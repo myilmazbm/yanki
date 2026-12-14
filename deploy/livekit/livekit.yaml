@@ -15,12 +15,15 @@
 # keeping the quotes. They are written as quoted strings on purpose: the template stays
 # valid YAML, so it can be linted and diffed.
 
-# Signalling / HTTP. YARP inside yanki.exe reverse-proxies this under
-# https://yanki.corp/media/{node}/rtc (planned, M5), so 7880 never needs to face clients directly.
+# Signalling / HTTP. yanki.exe reverse-proxies this under https://yanki.corp/media/{node}/
+# (M5), so 7880 only needs to be reachable from the Yanki api nodes.
 port: 7880
 
 rtc:
   # Media ports. One UDP port is enough: LiveKit multiplexes every peer connection on it.
+  # Whether production keeps one port or a range (udp_port: 50000-60000, one port per
+  # core and more, as the vendor recommends) is decided by the Spike A load measurement
+  # (docs/livekit-windows-spike.md, section 4); keep the firewall rule in step if it changes.
   udp_port: 7882
   # TCP fallback for clients whose network blocks UDP but allows outbound TCP.
   tcp_port: 7881
@@ -34,40 +37,64 @@ rtc:
 # Embedded TURN. No coturn in the Yanki footprint.
 turn:
   enabled: true
-  # Must resolve to this node and match the SAN of the certificate below.
+  # Must resolve to this node's address (node_ip) and be in the SAN of the certificate
+  # below. Clients check the certificate against their trust store (Edge: the Windows
+  # machine store), so it must come from an authority the clients trust (the company CA);
+  # with any other certificate the TURN/TLS path fails and a client that has no other
+  # path cannot join.
   domain: "<media-01.yanki.corp>"
   udp_port: 3478
-  tls_port: 5349
-  # PEM certificate and key readable by the LiveKit service account. TURN/TLS on 5349 is
-  # the fallback for clients that are blocked from using UDP entirely.
+  # TURN over TLS: the path of a client that can only reach this node on TCP 443. LiveKit
+  # always tells clients "turns:<domain>:443", whatever this port is, so it must be 443
+  # (or a load balancer must forward 443 to it). 443 must be free on the address TURN
+  # binds: a node that shares its server with yanki.exe (or IIS) needs a second address,
+  # set in bind_addresses below and as node_ip.
+  tls_port: 443
+  # PEM certificate (with its chain) and key, readable by the LiveKit service account.
+  # The files are read once at start-up: after a renewal, restart the service.
   cert_file: "<C:\\Program Files\\LiveKit\\turn-cert.pem>"
   key_file: "<C:\\Program Files\\LiveKit\\turn-key.pem>"
-  # Set to true instead of cert_file/key_file when a load balancer terminates TLS for 5349.
+  # Set to true instead of cert_file/key_file when a load balancer terminates TLS for 443.
   external_tls: false
+  # The addresses the TURN listeners bind; empty means all. On a server with a second
+  # address for media, name it here so TURN/TLS does not take 443 on the first one:
+  # bind_addresses: ["<10.20.30.42>"]
   # TURN hands every relayed allocation its own UDP port out of this range, so the range
   # must be open inbound as well - forgetting it is the classic "TURN connects but no
   # media" failure. The defaults are 30000-40000; they are pinned here so the firewall
   # rules and the config cannot drift apart. Narrow the range if the network team insists,
-  # but keep at least per_user_relay_allocation_limit ports per expected relayed
-  # participant on this node.
+  # but keep at least turn.per_user_relay_allocation_limit ports (24 since LiveKit 1.14.0,
+  # counted per identity) per expected relayed participant on this node.
   relay_range_start: 30000
   relay_range_end: 40000
+  # The embedded TURN refuses to relay to private, loopback and link-local addresses unless
+  # they are listed here (1.13.11 does this, 1.13.6 did not). A media node on a company
+  # network has a private node_ip, so without this line every relayed client fails: the
+  # TURN allocation succeeds, ICE towards the SFU never does. List node_ip alone (/32);
+  # relaying to this host stays limited to its own media ports.
+  allow_restricted_peer_cidrs: ["<10.20.30.41/32>"]
 
 # API credentials. The same pair goes into Yanki:Media:LiveKit:ApiKey / ApiSecret (planned, M5) on every
 # Yanki node; yanki.exe mints the room tokens. Rotate with `lk` or by editing both sides.
 keys:
   "<yanki>": "<api-secret-at-least-32-chars>"
 
-# Room lifecycle events (participant joined/left, room finished, track published) are
-# posted to the Yanki API, which is how the backend learns a room is empty and frees the
-# node for the next meeting. DISABLED until M5: the endpoint does not exist yet, and with
-# the block active every room event logs "failed to send webhook" and is retried. M5
-# enables it by removing the first "# " on each line of the block below.
-# webhook:
-#   # Must be one of the keys above; LiveKit signs the webhook with it.
-#   api_key: "<yanki>"
-#   urls:
-#     - https://yanki.corp/internal/livekit/webhook
+# Room lifecycle events (room started and finished, participant joined and left, track
+# published) are posted to the Yanki API. Delivery is best effort: a failed POST is
+# retried a few times within seconds and then dropped, so the backend also reconciles
+# with the room service and never relies on a webhook arriving.
+webhook:
+  # Must be one of the keys above; LiveKit signs every request with its secret.
+  api_key: "<yanki>"
+  urls:
+    # The Yanki address every api node answers on (the load balancer's name).
+    - "<https://yanki.corp/internal/livekit/webhook>"
+
+# A participant removed through the room service cannot join again with a token issued
+# before the removal (LiveKit 1.14.0; without Redis the list lives in this process and is
+# lost on a restart). The backend keeps removed participants out on its own as well.
+token_revocation:
+  enabled: true
 
 room:
   # Close a room 60 s after it was created if nobody ever joined.

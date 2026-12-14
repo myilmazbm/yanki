@@ -19,6 +19,9 @@
     with -WhatIf, but the image download and the seed-ISO build are marked TODO because
     they need a decision this milestone has not taken (which Ubuntu LTS, and whether the
     image is mirrored internally). Do not run it against production Hyper-V yet.
+    FROZEN since 2026-12-14 (M5): not completed and not kept in step with deploy\livekit
+    (LiveKit version, TURN/TLS on 443, relay range, webhook, token revocation). It is finished
+    only if the owner decides so after a failed Spike A (docs/livekit-windows-spike.md, section 5).
 
 .PARAMETER Name
     VM name. Default yanki-media-01.

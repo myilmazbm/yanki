@@ -31,7 +31,9 @@
             UDP 30000-40000 TURN relay allocations (turn.relay_range_* in livekit.yaml)
             TCP 7881  media over TCP for UDP-blocked clients
             TCP 7880  signalling (reverse-proxied by yanki.exe; scope it to the API nodes)
-            TCP 5349  TURN over TLS
+            TCP 443   TURN over TLS (turn.tls_port; LiveKit advertises 443 to clients)
+         The rule "LiveKit - TURN over TLS (TCP 5349)" that earlier versions of this script
+         created is removed.
       6. `livekit-service.exe install`. An existing registration is re-created: the old
          service is stopped (see "Stopping" below), the entries this script added for a
          previous service account are removed, then uninstall + install;
@@ -172,7 +174,7 @@
     the end as not previewed.
     Order on a new node: Get-LiveKit.ps1; this script with -NoStart, which copies the
     template to <InstallDir>\livekit.yaml; fill in that copy (node_ip, turn.domain,
-    certificate paths, keys); run this script again without -NoStart, which grants the
+    certificate paths, keys, the webhook address); run this script again without -NoStart, which grants the
     service account read on the TURN files the copy names and starts the service. Never
     fill in deploy\livekit\livekit.yaml in the repository checkout.
 #>
@@ -240,6 +242,9 @@ $AdminsSid = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+# Rules of earlier versions of this script that no port uses any more (removed from the
+# LiveKit group on every run).
+$RetiredRuleNames = @('LiveKit - TURN over TLS (TCP 5349)')
 $Ports = @(
     @{ Name = 'LiveKit - media (UDP 7882)'; Protocol = 'UDP'; Port = 7882; Remote = @('Any')
        Description = 'SRTP/ICE media between clients and the SFU.' }
@@ -249,8 +254,8 @@ $Ports = @(
        Description = 'Per-allocation relay ports; must match turn.relay_range_* in livekit.yaml. Without this TURN negotiates but no media flows.' }
     @{ Name = 'LiveKit - media over TCP (TCP 7881)'; Protocol = 'TCP'; Port = 7881; Remote = @('Any')
        Description = 'Media fallback for clients whose network blocks UDP.' }
-    @{ Name = 'LiveKit - TURN over TLS (TCP 5349)'; Protocol = 'TCP'; Port = 5349; Remote = @('Any')
-       Description = 'TURN over TLS, the last-resort path through strict proxies.' }
+    @{ Name = 'LiveKit - TURN over TLS (TCP 443)'; Protocol = 'TCP'; Port = 443; Remote = @('Any')
+       Description = 'TURN over TLS (turn.tls_port), the path of clients that can only reach TCP 443. LiveKit always advertises port 443.' }
     @{ Name = 'LiveKit - signalling (TCP 7880)'; Protocol = 'TCP'; Port = 7880; Remote = $SignalRemoteAddress
        Description = 'WebSocket signalling; reverse-proxied by yanki.exe under /media/{node}/rtc.' }
 )
@@ -973,7 +978,7 @@ else {
     $configTemplate = Join-Path $PSScriptRoot 'livekit.yaml'
     if ($PSCmdlet.ShouldProcess($ConfigTarget, "Copy the template from $configTemplate")) {
         Copy-Item -LiteralPath $configTemplate -Destination $ConfigTarget
-        Write-Warning "livekit.yaml was copied from the template to $ConfigTarget. Fill in node_ip, turn.domain, the certificate paths and keys in that copy (not in the template in the repository), then run this script again."
+        Write-Warning "livekit.yaml was copied from the template to $ConfigTarget. Fill in node_ip, turn.domain, the certificate paths, keys and the webhook address in that copy (not in the template in the repository), then run this script again."
     }
 }
 
@@ -1076,6 +1081,15 @@ else {
         }
         catch {
             throw "Firewall rule '$($rule.Name)' could not be set: $($_.Exception.Message.Trim()) The LiveKit service was not stopped or re-created."
+        }
+    }
+    # A node installed by an earlier version of this script has rules that no port uses any more.
+    foreach ($name in $RetiredRuleNames) {
+        foreach ($old in @(Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Where-Object { $_.Group -eq $FirewallGroup })) {
+            if ($PSCmdlet.ShouldProcess($name, 'Remove retired inbound rule')) {
+                Remove-NetFirewallRule -Name $old.Name -ErrorAction Stop
+                Write-Host "removed  $name (retired: TURN/TLS listens on 443)"
+            }
         }
     }
     Test-FirewallProfileInUse

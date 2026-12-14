@@ -34,7 +34,7 @@
     5/10/30 s, and 35 s later the service is Stopped with no LiveKit process and no event
     7031/7034 -> install as LocalSystem -> service Running, Automatic (Delayed Start),
     restart after 5 s / 10 s / 30 s with reset 86400 s, livekit-server.exe a High-priority
-    child of the wrapper under InstallDir, TCP 7880/7881/5349 listening, UDP 3478 and 7882
+    child of the wrapper under InstallDir, TCP 7880/7881/443 listening, UDP 3478 and 7882
     bound by it, GET http://127.0.0.1:7880/ returns 200 "OK", six enabled rules in the
     "LiveKit" firewall group, livekit.yaml not readable by Users / Authenticated Users /
     Everyone, none of the five groups left on the key, the default log directory with
@@ -80,7 +80,17 @@
     PEM private key for TURN/TLS.
 
 .PARAMETER LiveKitVersion
-    LiveKit release to install. Default 1.13.11, the same as Get-LiveKit.ps1's default.
+    LiveKit release to install. Default 1.14.0, the same as Get-LiveKit.ps1's default.
+
+.PARAMETER SourceDir
+    Passed to Get-LiveKit.ps1: a folder holding the release zip, for a VM without internet
+    access. WinSW and lk are then taken from their %TEMP% caches
+    (winsw-download\WinSW-x64-<version>.exe, livekit-cli-download\extract-<version>\lk.exe),
+    which must be filled beforehand.
+
+.PARAMETER WebhookUrl
+    Written into the webhook block of the node's livekit.yaml. Default a loopback address
+    where nothing listens: deliveries fail and LiveKit logs that, which the test ignores.
 
 .PARAMETER CliVersion
     lk release for the load test. Default 2.18.6.
@@ -103,13 +113,17 @@
     checks use FileInfo.GetAccessControl, which only .NET Framework has.
 #>
 #Requires -PSEdition Desktop
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'WebhookUrl',
+    Justification = 'Read from the script scope by Write-NodeConfig.')]
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $NodeIp,
     [Parameter(Mandatory)][string] $TurnDomain,
     [Parameter(Mandatory)][string] $CertFile,
     [Parameter(Mandatory)][string] $KeyFile,
-    [string] $LiveKitVersion = '1.13.11',
+    [string] $LiveKitVersion = '1.14.0',
+    [string] $SourceDir,
+    [string] $WebhookUrl = 'http://127.0.0.1:9/livekit-webhook',
     [string] $CliVersion = '2.18.6',
     [string] $InstallDir = (Join-Path $env:ProgramFiles 'LiveKit'),
     [string] $WorkDir = (Join-Path $env:TEMP 'livekit-install-test'),
@@ -224,7 +238,7 @@ function Test-Node {
     Write-Check ($owners[0] -eq $ProcessOwner -and $owners[1] -eq $ProcessOwner) "wrapper and livekit-server.exe run as '$ProcessOwner' (got '$($owners -join "', '")')"
 
     Write-Check (Test-Http) "GET $RootUrl returns 200 'OK'"
-    foreach ($port in 7880, 7881, 5349) {
+    foreach ($port in 7880, 7881, 443) {
         $listen = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $serverPid })
         Write-Check ($listen.Count -gt 0) "TCP $port listening (livekit-server.exe)"
     }
@@ -249,10 +263,11 @@ function Write-NodeConfig {
     param([Parameter(Mandatory)][string] $Cert, [Parameter(Mandatory)][string] $Key)
     $quote = { param($p) '"' + $p.Replace('\', '\\') + '"' }
     $yaml = [IO.File]::ReadAllText($Template)
-    $yaml = $yaml.Replace('"<10.20.30.41>"', "`"$NodeIp`"").Replace('"<media-01.yanki.corp>"', "`"$TurnDomain`"")
+    $yaml = $yaml.Replace('"<10.20.30.41>"', "`"$NodeIp`"").Replace('"<10.20.30.41/32>"', "`"$NodeIp/32`"").Replace('"<media-01.yanki.corp>"', "`"$TurnDomain`"")
     $yaml = $yaml.Replace('"<C:\\Program Files\\LiveKit\\turn-cert.pem>"', (& $quote $Cert))
     $yaml = $yaml.Replace('"<C:\\Program Files\\LiveKit\\turn-key.pem>"', (& $quote $Key))
     $yaml = $yaml.Replace('"<yanki>": "<api-secret-at-least-32-chars>"', "`"yanki`": `"$secret`"")
+    $yaml = $yaml.Replace('api_key: "<yanki>"', 'api_key: "yanki"').Replace('"<https://yanki.corp/internal/livekit/webhook>"', (& $quote $WebhookUrl))
     [IO.File]::WriteAllText($ConfigPath, $yaml, (New-Object System.Text.UTF8Encoding($false)))
     return @($yaml -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '"<[^"]*>"' }).Count
 }
@@ -309,10 +324,12 @@ $keyB = $null
 try {
     # --- leg a: Get-LiveKit + install as LocalSystem ------------------------------------
     Write-Host '--- leg a: Get-LiveKit.ps1 + Install-LiveKitService.ps1 as LocalSystem ---'
-    & $GetLiveKit -Version $LiveKitVersion -InstallDir $InstallDir
+    $sourceArgs = @{}
+    if ($SourceDir) { $sourceArgs.SourceDir = $SourceDir }
+    & $GetLiveKit -Version $LiveKitVersion -InstallDir $InstallDir @sourceArgs
     $reported = (& $ServerExe --version 2>&1 | Out-String).Trim()
     Write-Check ($reported -match ('(^|\s)v?' + [regex]::Escape($LiveKitVersion) + '$')) "livekit-server.exe reports $LiveKitVersion (got '$reported')"
-    $again = & $GetLiveKit -Version $LiveKitVersion -InstallDir $InstallDir 6>&1 | Out-String
+    $again = & $GetLiveKit -Version $LiveKitVersion -InstallDir $InstallDir @sourceArgs 6>&1 | Out-String
     Write-Check ($again -match '(?m)^current\s') 'second Get-LiveKit.ps1 run reports the binary as current'
     Assert-Step 'Leg a'
 
@@ -372,7 +389,12 @@ try {
     Assert-Step 'Leg a'
 
     Write-Host '--- leg a: install as LocalSystem ---'
+    # A node installed by an earlier script version has the TURN/TLS rule on 5349; the installer must remove it.
+    New-NetFirewallRule -DisplayName 'LiveKit - TURN over TLS (TCP 5349)' -Group 'LiveKit' -Direction Inbound -Action Allow `
+        -Protocol TCP -LocalPort 5349 -Profile Domain -ErrorAction Stop | Out-Null
     & $Install -InstallDir $InstallDir -Confirm:$false
+    Write-Check (@(Get-NetFirewallRule -DisplayName 'LiveKit - TURN over TLS (TCP 5349)' -ErrorAction SilentlyContinue).Count -eq 0) `
+        'the retired rule "LiveKit - TURN over TLS (TCP 5349)" placed before the install was removed by it'
     $first = Test-Node -Account 'LocalSystem' -ProcessOwner 'NT AUTHORITY\SYSTEM' -When 'after the first install'
     $acl = (Get-Item -LiteralPath $ConfigPath).GetAccessControl('Access')
     $usersAce = @(Get-AllowEntry -Path $ConfigPath -Sid $BroadGroups)
