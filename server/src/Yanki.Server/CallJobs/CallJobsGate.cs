@@ -10,8 +10,11 @@ namespace Yanki.Server.CallJobs;
 /// 503 and cannot start here, so the chains rest: no pass, no claim and no row in <c>jobs</c>; once every
 /// <see cref="CheckInterval"/> the node asks SQL whether a call is still ringing or live (one seek of
 /// <c>IX_calls_state</c> for one call). While one is (a call left from before the configuration changed, or one another
-/// node placed), the chains run as with a media node, so it is still brought to its end; at the next check after its end
-/// they rest again. Both chains of a node share one gate, so the node asks once per interval.
+/// node placed), the chains run as with a media node: a ringing call rings out at its deadline and a call never placed
+/// ends as failed after a minute; at the next check after its end they rest again. Not covered (open, for the lead): a
+/// live call on a media node no longer configured is not listed by the reconciliation and its webhook is refused, so it
+/// ends only when its seats leave or their sessions end, and the chains run until then. Both chains of a node share one
+/// gate, so the node asks once per interval.
 /// </summary>
 internal sealed class CallJobsGate : IDisposable
 {
