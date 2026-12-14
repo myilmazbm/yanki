@@ -113,7 +113,18 @@ export interface SelfView {
   /** The microphone or camera is being opened. */
   readonly micBusy: boolean;
   readonly cameraBusy: boolean;
+  /** This device shares a screen (m5-web-meeting), and what kind of surface. */
+  readonly screenOn: boolean;
+  readonly screenSurface?: ScreenSurface;
+  /** The browser's picker is open. */
+  readonly screenBusy: boolean;
 }
+
+/** What a shared screen is (the browser's `displaySurface`). */
+export type ScreenSurface = 'monitor' | 'window' | 'browser';
+
+/** How a request to share ended: shared, the person closed the picker, or it failed. */
+export type ScreenResult = 'shared' | 'cancelled' | 'failed';
 
 /** Everything the window draws of the media; plain data (no library object, no token). */
 export interface MediaSnapshot {
@@ -171,6 +182,18 @@ export interface CallMediaSession {
   join(): void;
   setMicrophone(on: boolean): Promise<void>;
   setCamera(on: boolean): Promise<void>;
+  /**
+   * Shares a screen (the browser's picker), or stops sharing. Sharing needs the right to publish;
+   * it stops by itself when the shared surface goes (the browser's own "stop sharing").
+   */
+  setScreen(on: boolean): Promise<ScreenResult>;
+  /**
+   * The videos on screen (m5-web-meeting's grid): `<identity>` (a camera) and
+   * `<identity>:screen`. Every other remote video is unsubscribed, and subscribed again when it is
+   * shown (T9: no subscription for a video not on screen). `null` (the default, the small call):
+   * every video is wanted.
+   */
+  showVideo(keys: readonly string[] | null): void;
   /** Another device of a kind (a speaker takes effect on the call's sound). */
   chooseDevice(kind: DeviceKind, deviceId: string): Promise<void>;
   /** After `audioBlocked`, from the person's press. */
@@ -207,6 +230,10 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   let speaker: string | undefined;
   let microphone: LibLocalTrack | null = null;
   let camera: LibLocalTrack | null = null;
+  let screen: LibLocalTrack | null = null;
+  let screenBusy = false;
+  /** The remote videos on screen (`showVideo`); `null`: all. */
+  let shown: ReadonlySet<string> | null = null;
   let micProblem: DeviceProblem | undefined;
   let cameraProblem: DeviceProblem | undefined;
   let busy: { micBusy: boolean; cameraBusy: boolean } = NOT_BUSY;
@@ -233,6 +260,9 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       ...(micProblem === undefined ? {} : { micProblem }),
       ...(cameraProblem === undefined ? {} : { cameraProblem }),
       ...busy,
+      screenOn: screen !== null,
+      ...surfaceOf(screen),
+      screenBusy,
     };
     const remotes: RemoteView[] = [];
     if (room !== null && (phase === 'connected' || phase === 'signal-lost'))
@@ -249,6 +279,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   }
 
   function changed(): void {
+    subscribe();
     snapshot = build();
     bindVideos();
     for (const listener of [...listeners]) listener();
@@ -351,8 +382,10 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     for (const entry of videos.values()) unbindVideo(entry);
     microphone?.stop();
     camera?.stop();
+    screen?.stop();
     microphone = null;
     camera = null;
+    screen = null;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -442,6 +475,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     const tracks: [LibLocalTrack, MediaSource][] = [];
     if (microphone !== null) tracks.push([microphone, 'microphone']);
     if (camera !== null) tracks.push([camera, 'camera']);
+    if (screen !== null) tracks.push([screen, 'screen_share']);
     return tracks;
   }
 
@@ -462,17 +496,19 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     if (publishAllowed()) return;
     drop('microphone');
     drop('camera');
+    drop('screen');
   }
 
   /** A local track goes: out of the room, stopped (the device's light goes out). */
-  function drop(kind: 'microphone' | 'camera'): void {
-    const track = kind === 'microphone' ? microphone : camera;
+  function drop(kind: 'microphone' | 'camera' | 'screen'): void {
+    const track = kind === 'microphone' ? microphone : kind === 'camera' ? camera : screen;
     if (track === null) return;
     if (kind === 'microphone') {
       microphone = null;
       analyser?.cleanup();
       analyser = null;
-    } else camera = null;
+    } else if (kind === 'camera') camera = null;
+    else screen = null;
     if (room !== null)
       void room.localParticipant.unpublishTrack(track, false).catch(() => undefined);
     track.stop();
@@ -560,6 +596,61 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
         entry.track = track;
       }
     }
+  }
+
+  /** Remote videos not on screen are unsubscribed, those on screen subscribed (`showVideo`). */
+  function subscribe(): void {
+    if (room === null || phase !== 'connected') return;
+    for (const participant of room.remoteParticipants.values())
+      for (const source of ['camera', 'screen_share'] as const) {
+        const publication = participant.getTrackPublication(source);
+        const want =
+          shown === null ||
+          shown.has(source === 'camera' ? participant.identity : `${participant.identity}:screen`);
+        if (publication?.setSubscribed !== undefined && publication.isDesired !== want)
+          publication.setSubscribed(want);
+      }
+  }
+
+  const isDisposed = (): boolean => disposed;
+
+  async function setScreen(on: boolean): Promise<ScreenResult> {
+    if (!on) {
+      drop('screen');
+      changed();
+      return 'shared';
+    }
+    if (disposed || screen !== null || screenBusy || !publishAllowed()) return 'failed';
+    screenBusy = true;
+    changed();
+    let track: LibLocalTrack;
+    try {
+      track = await library.createScreen();
+    } catch (error) {
+      screenBusy = false;
+      changed();
+      return error instanceof Error && error.name === 'NotAllowedError' ? 'cancelled' : 'failed';
+    }
+    screenBusy = false;
+    // Disposed while the picker was open (the window closed): read anew, not narrowed.
+    if (isDisposed() || !publishAllowed()) {
+      track.stop();
+      changed();
+      return 'failed';
+    }
+    screen = track;
+    // The browser's own "stop sharing" ends the track: the share is over.
+    track.on('ended', () => {
+      if (screen !== track) return;
+      drop('screen');
+      changed();
+    });
+    if (joined && room !== null && phase === 'connected' && teardown === null) {
+      publish(room, track, 'screen_share');
+      scheduleCheck(room, generation, 0);
+    }
+    changed();
+    return 'shared';
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -751,6 +842,11 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     setMicrophone: (on) => setDevice('microphone', on),
     setCamera: (on) => setDevice('camera', on),
     chooseDevice,
+    setScreen,
+    showVideo(keys) {
+      shown = keys === null ? null : new Set(keys);
+      changed();
+    },
     async startAudio() {
       const target = room;
       if (target === null) return;
@@ -786,6 +882,15 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       listeners.clear();
     },
   };
+}
+
+function surfaceOf(track: LibLocalTrack | null): { screenSurface?: ScreenSurface } {
+  // A fake track (tests) has no settings.
+  const settings = (track?.mediaStreamTrack as Partial<MediaStreamTrack> | undefined)?.getSettings;
+  const surface: unknown = settings?.call(track?.mediaStreamTrack).displaySurface;
+  return surface === 'monitor' || surface === 'window' || surface === 'browser'
+    ? { screenSurface: surface }
+    : {};
 }
 
 function remoteView(participant: LibParticipant): RemoteView {

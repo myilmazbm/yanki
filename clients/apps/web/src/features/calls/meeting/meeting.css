@@ -1,0 +1,7 @@
+/* The meeting views' stylesheet (features/calls/meeting), loaded with the meeting's lazy chunk. The
+   call kit's rule (src/ui/call/call.css): every class here carries the `yc:` prefix, so the first
+   load's stylesheet builds nothing from this folder. */
+@import 'tailwindcss/theme.css' layer(theme) theme(reference) prefix(yc);
+@reference '../../../styles/index.css';
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@source './';

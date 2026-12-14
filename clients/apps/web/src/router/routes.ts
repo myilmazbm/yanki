@@ -1,6 +1,7 @@
 import { createRoute, notFound } from '@tanstack/react-router';
 import { activityRoute } from '../features/activity/routes.ts';
 import { signInRoute } from '../features/auth/routes.ts';
+import { meetingLinkRoute } from '../features/calls/meeting/route.ts';
 import { newChatRoute } from '../features/people/routes.ts';
 import { settingsRoute } from '../features/settings/routes.ts';
 import { searchRoute } from '../features/search/routes.ts';
@@ -28,6 +29,7 @@ const adminRoute = createRoute({
 /** The route tree: the router and the shell only collect what features define. */
 export const routeTree = rootRoute.addChildren([
   signInRoute,
+  meetingLinkRoute,
   appRoute.addChildren([
     homeRoute,
     chatRoute.addChildren([chatIndexRoute, conversationRoute]),

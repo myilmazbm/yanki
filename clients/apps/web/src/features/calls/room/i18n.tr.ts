@@ -13,7 +13,8 @@ export default defineCatalog({
   audioStart: 'Sesi aç',
   devices: 'Aygıtlar',
   retry: 'Yeniden dene',
-  viewerCannotPublish: 'İzleyiciler mikrofonu ve kamerayı açamaz.',
+  viewerNote:
+    'İzleyici olarak katılıyorsunuz: toplantıyı görür ve duyarsınız; mikrofonunuz ve kameranız açılmaz.',
 
   // Before joining.
   checkTitle: 'Katılmadan önce',

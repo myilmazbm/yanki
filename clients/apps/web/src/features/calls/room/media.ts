@@ -10,6 +10,7 @@
 import {
   createAudioAnalyser,
   createLocalAudioTrack,
+  createLocalScreenTracks,
   createLocalVideoTrack,
   LogLevel,
   Room,
@@ -89,6 +90,9 @@ const SOURCES: Readonly<Record<MediaSource, Track.Source>> = {
   screen_share: Track.Source.ScreenShare,
 };
 
+/** A test rig's switch (localStorage, `'1'`): screen sharing offers this tab only. */
+export const SHARE_THIS_TAB_KEY = 'yanki.call.shareThisTab';
+
 /** The library's names of the events the wrapper listens to. */
 export const ROOM_EVENTS: Readonly<Record<RoomEventName, RoomEvent>> = {
   signalReconnecting: RoomEvent.SignalReconnecting,
@@ -133,7 +137,12 @@ function adaptRoom(room: Room): LibRoom {
         publishTrack: (track, options) =>
           local.publishTrack(
             track as unknown as LocalTrack,
-            options?.source === undefined ? undefined : { source: SOURCES[options.source] },
+            // A shared screen keeps its resolution (m5-web-meeting).
+            options?.source === 'screen_share'
+              ? SCREEN_PUBLISH_OPTIONS
+              : options?.source === undefined
+                ? undefined
+                : { source: SOURCES[options.source] },
           ),
         unpublishTrack: (track, stop) => local.unpublishTrack(track as unknown as LocalTrack, stop),
       };
@@ -190,6 +199,22 @@ export const livekitLibrary: MediaLibrary = {
       ...CAMERA_CAPTURE,
       ...(deviceId === undefined ? {} : { deviceId }),
     }),
+  // §5: the video of the surface the person picks, never its sound (not seen working). The
+  // flows' rig sets `SHARE_THIS_TAB_KEY` so that a test shares its own tab and never a screen
+  // (docs/m5-plan.md P8; with `--auto-accept-this-tab-capture`, docs/spike-media.md §9).
+  async createScreen() {
+    const thisTab = localStorage.getItem(SHARE_THIS_TAB_KEY) === '1';
+    const tracks = await createLocalScreenTracks({
+      audio: false,
+      resolution: ScreenSharePresets.h1080fps15.resolution,
+      contentHint: 'detail',
+      ...(thisTab ? { preferCurrentTab: true } : {}),
+    });
+    const video = tracks.find((track) => track.kind === Track.Kind.Video);
+    for (const track of tracks) if (track !== video) track.stop();
+    if (video === undefined) throw new Error('no screen');
+    return video;
+  },
   analyse(track) {
     if (typeof AudioContext === 'undefined') return null;
     const made = createAudioAnalyser(track as unknown as LocalAudioTrack, { cloneTrack: true });

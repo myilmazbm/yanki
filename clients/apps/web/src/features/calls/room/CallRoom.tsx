@@ -30,7 +30,7 @@
 import type { CallsClient, CurrentCall } from '@yanki/core/calls';
 import { useRouter } from '@tanstack/react-router';
 import { Minimize2 } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -40,6 +40,8 @@ import {
   useUserName,
 } from '../../../data/index.ts';
 import { desktopShell } from '../../../platform/desktopCall.ts';
+import { lazyPart } from '../../../shell/lazyPart.ts';
+import { PartBoundary } from '../../../shell/PartBoundary.tsx';
 import {
   announce,
   Button,
@@ -56,6 +58,7 @@ import { CallStrip } from '../../../ui/call/CallStrip.tsx';
 import { DeviceMenuGroup, DeviceSelect, LevelMeter } from '../../../ui/call/DeviceSelect.tsx';
 import { IncomingCallNote } from '../../../ui/call/IncomingCall.tsx';
 import { VideoTile } from '../../../ui/call/VideoTile.tsx';
+import type { MeetingRoomProps } from '../meeting/Meeting.tsx';
 import { callsMessages } from '../messages.ts';
 import type { CallWindowProps } from '../window.tsx';
 import type { CallMediaSession, MediaSnapshot, RemoteView } from './callMedia.ts';
@@ -78,6 +81,25 @@ import './room.css';
 /** The part of the router the window follows: a change of the location minimises it. */
 interface RouterHistory {
   readonly history: { subscribe(listener: () => void): () => void };
+}
+
+/**
+ * The small call's layout holds this many people (this device included); a call with more, and
+ * every meeting, is drawn by the meeting's views (m5-web-meeting), a lazy chunk of their own.
+ */
+export const SMALL_CALL_MAX = 4;
+
+const meetingPart = lazyPart<MeetingRoomProps>('Meeting', () =>
+  import('../meeting/Meeting.tsx').then((module) => module.MeetingRoom),
+);
+
+/**
+ * A webinar's viewer (P28): on a live connection the server's right says it (a co-host demoted or
+ * a viewer promoted there); before it, the role the call was read with.
+ */
+function isViewer(current: CurrentCall, snapshot: MediaSnapshot): boolean {
+  const live = snapshot.phase === 'connected' || snapshot.phase === 'signal-lost';
+  return live ? !snapshot.self.canPublish : current.call.role === 'viewer';
 }
 
 /** A note that says why the device is out of the call closes by itself after this. */
@@ -164,7 +186,10 @@ export function CallRoom({ calls, current, opened }: CallWindowProps) {
   const callId = current.call.id;
 
   // One media session per call, attached to the entry as its port; released with the window.
+  // The meeting's views are fetched now, with the window: a call that outgrows the small layout
+  // later does not import them in the middle of the call.
   useEffect(() => {
+    void meetingPart.preload();
     const held = holdMedia(calls, callId);
     let live = true;
     queueMicrotask(() => {
@@ -314,14 +339,16 @@ function InCall({
     started.current = true;
     const choice = readDevicePrefs();
     if (rang || !choice.check) media.join();
-    void media.prepare(rang ? { ...choice, cameraOn: false } : choice);
+    // A webinar's viewer opens no device (m5-web-meeting).
+    if (current.call.role !== 'viewer')
+      void media.prepare(rang ? { ...choice, cameraOn: false } : choice);
     // The remembered speaker, when it is still there, is the call's output.
     if (choice.speaker !== undefined && speakerChoice())
       void listDevices().then((found) => {
         const speaker = presentDevice(found.speaker, choice.speaker);
         if (speaker !== undefined) void media.chooseDevice('speaker', speaker);
       });
-  }, [media, rang]);
+  }, [media, rang, current.call.role]);
 
   // The call's start comes with a read over HTTP (a hint does not carry it); once the call is
   // answered its length counts from the answer.
@@ -370,6 +397,12 @@ function InCall({
     };
   }, [minimised]);
 
+  const viewer = isViewer(current, snapshot);
+  // The meeting's views once the call is a meeting or outgrew the small layout (they stay then).
+  const [large, setLarge] = useState(false);
+  if (!large && (call.kind === 'meeting' || snapshot.remotes.length + 1 > SMALL_CALL_MAX))
+    setLarge(true);
+
   const lists = useDevices(`${String(snapshot.self.micOn)}${String(snapshot.self.cameraOn)}`);
   const choose = (kind: DeviceKind, id: string): void => {
     setPrefs(writeDevicePrefs({ [kind]: id }));
@@ -399,6 +432,7 @@ function InCall({
     return (
       <div data-call-window="minimised">
         <MiniStrip
+          meeting={call.kind === 'meeting'}
           snapshot={snapshot}
           joined={snapshot.joined}
           duration={status}
@@ -413,6 +447,20 @@ function InCall({
     );
 
   const checking = !snapshot.joined;
+  const controls = (extra: ReactNode): ReactNode => (
+    <CallControlsRow
+      calls={calls}
+      current={current}
+      media={media}
+      snapshot={snapshot}
+      lists={lists}
+      prefs={prefs}
+      onChoose={choose}
+      viewer={viewer}
+      extra={extra}
+    />
+  );
+  const Meeting = meetingPart.Component;
   return createPortal(
     <section
       ref={panel}
@@ -456,10 +504,11 @@ function InCall({
           prefs={prefs}
           onPrefs={setPrefs}
           onChoose={choose}
+          viewer={viewer}
         />
       ) : (
         <>
-          <CallStage media={media} snapshot={snapshot} />
+          {large ? null : <CallStage media={media} snapshot={snapshot} />}
           {snapshot.audioBlocked ? (
             <p role="alert" className="yc:flex yc:items-center yc:gap-2 yc:text-sm">
               <span>{t('audioBlocked')}</span>
@@ -474,15 +523,33 @@ function InCall({
             </p>
           ) : null}
           <Problems media={media} snapshot={snapshot} />
-          <CallControlsRow
-            calls={calls}
-            current={current}
-            media={media}
-            snapshot={snapshot}
-            lists={lists}
-            prefs={prefs}
-            onChoose={choose}
-          />
+          {large ? (
+            // The meeting's views (m5-web-meeting); while their chunk loads, the controls alone. A
+            // chunk that cannot be loaded leaves the small call's tiles and the controls with the
+            // boundary's note: the call and its media stay (the window is not unmounted).
+            <PartBoundary
+              keep={
+                <>
+                  <CallStage media={media} snapshot={snapshot} />
+                  {controls(null)}
+                </>
+              }
+            >
+              <Suspense fallback={controls(null)}>
+                <Meeting
+                  calls={calls}
+                  current={current}
+                  media={media}
+                  snapshot={snapshot}
+                  viewer={viewer}
+                  Toggle={CallToggle}
+                  controls={controls}
+                />
+              </Suspense>
+            </PartBoundary>
+          ) : (
+            controls(null)
+          )}
         </>
       )}
     </section>,
@@ -491,11 +558,13 @@ function InCall({
 }
 
 function MiniStrip({
+  meeting,
   snapshot,
   joined,
   duration,
   onRestore,
 }: {
+  readonly meeting: boolean;
   readonly snapshot: MediaSnapshot;
   /** Past the check ("Return to call"); before it the strip offers "Join", which opens the check. */
   readonly joined: boolean;
@@ -505,7 +574,7 @@ function MiniStrip({
   const names = useNames(snapshot.remotes);
   return (
     <CallStrip
-      kind="call"
+      kind={meeting ? 'meeting' : 'call'}
       participants={names}
       count={snapshot.remotes.length + 1}
       {...(duration === undefined ? {} : { duration })}
@@ -693,33 +762,41 @@ function DeviceMenu({
   lists,
   prefs,
   onChoose,
+  viewer,
 }: {
   readonly lists: DeviceLists;
   readonly prefs: DevicePrefs;
   readonly onChoose: (kind: DeviceKind, id: string) => void;
+  /** A webinar's viewer chooses only the speaker (m5-web-meeting). */
+  readonly viewer: boolean;
 }) {
+  if (viewer && !speakerChoice()) return null;
   return (
     <Menu align="end" trigger={<CallAction kind="more" />}>
-      <DeviceMenuGroup
-        kind="microphone"
-        devices={lists.microphone}
-        value={presentDevice(lists.microphone, prefs.microphone)}
-        onValueChange={(id) => {
-          onChoose('microphone', id);
-        }}
-      />
-      <MenuSeparator />
-      <DeviceMenuGroup
-        kind="camera"
-        devices={lists.camera}
-        value={presentDevice(lists.camera, prefs.camera)}
-        onValueChange={(id) => {
-          onChoose('camera', id);
-        }}
-      />
+      {viewer ? null : (
+        <>
+          <DeviceMenuGroup
+            kind="microphone"
+            devices={lists.microphone}
+            value={presentDevice(lists.microphone, prefs.microphone)}
+            onValueChange={(id) => {
+              onChoose('microphone', id);
+            }}
+          />
+          <MenuSeparator />
+          <DeviceMenuGroup
+            kind="camera"
+            devices={lists.camera}
+            value={presentDevice(lists.camera, prefs.camera)}
+            onValueChange={(id) => {
+              onChoose('camera', id);
+            }}
+          />
+        </>
+      )}
       {speakerChoice() ? (
         <>
-          <MenuSeparator />
+          {viewer ? null : <MenuSeparator />}
           <DeviceMenuGroup
             kind="speaker"
             devices={lists.speaker}
@@ -742,6 +819,7 @@ export function CallControlsRow({
   lists,
   prefs,
   onChoose,
+  viewer,
   extra,
 }: {
   readonly calls: CallsClient;
@@ -751,6 +829,8 @@ export function CallControlsRow({
   readonly lists: DeviceLists;
   readonly prefs: DevicePrefs;
   readonly onChoose: (kind: DeviceKind, id: string) => void;
+  /** A webinar's viewer: no microphone or camera control at all (m5-web-meeting). */
+  readonly viewer: boolean;
   /** m5-web-meeting's controls (screen sharing, the host's). */
   readonly extra?: ReactNode;
 }) {
@@ -758,24 +838,25 @@ export function CallControlsRow({
   const [asking, setAsking] = useState(false);
   const id = current.call.id;
   const { self } = snapshot;
-  const viewer = self.canPublish ? {} : { disabledReason: t('viewerCannotPublish') };
   return (
     <footer className="yc:flex yc:flex-wrap yc:items-center yc:justify-center yc:gap-2">
-      <CallToggle
-        kind="microphone"
-        on={self.micOn}
-        busy={self.micBusy}
-        {...viewer}
-        onToggle={() => void media.setMicrophone(!self.micOn)}
-      />
-      <CallToggle
-        kind="camera"
-        on={self.cameraOn}
-        busy={self.cameraBusy}
-        {...viewer}
-        onToggle={() => void media.setCamera(!self.cameraOn)}
-      />
-      <DeviceMenu lists={lists} prefs={prefs} onChoose={onChoose} />
+      {viewer ? null : (
+        <>
+          <CallToggle
+            kind="microphone"
+            on={self.micOn}
+            busy={self.micBusy}
+            onToggle={() => void media.setMicrophone(!self.micOn)}
+          />
+          <CallToggle
+            kind="camera"
+            on={self.cameraOn}
+            busy={self.cameraBusy}
+            onToggle={() => void media.setCamera(!self.cameraOn)}
+          />
+        </>
+      )}
+      <DeviceMenu lists={lists} prefs={prefs} onChoose={onChoose} viewer={viewer} />
       {extra}
       <CallAction
         kind="leave"
@@ -843,6 +924,7 @@ function PreJoin({
   prefs,
   onPrefs,
   onChoose,
+  viewer,
 }: {
   readonly calls: CallsClient;
   readonly call: CurrentCall;
@@ -852,12 +934,13 @@ function PreJoin({
   readonly prefs: DevicePrefs;
   readonly onPrefs: (prefs: DevicePrefs) => void;
   readonly onChoose: (kind: DeviceKind, id: string) => void;
+  /** A webinar's viewer: nothing to check but the speaker (m5-web-meeting). */
+  readonly viewer: boolean;
 }) {
   const t = useT(roomMessages);
   const { self } = snapshot;
   const level = useLevel(media, self.micOn);
   const join = useRef<HTMLButtonElement>(null);
-  const viewer = self.canPublish ? {} : { disabledReason: t('viewerCannotPublish') };
   const hint = (kind: 'microphone' | 'camera', problem: DeviceProblem | undefined) =>
     problem === undefined ? undefined : (
       <ProblemLine
@@ -871,63 +954,73 @@ function PreJoin({
     problem === 'denied' || problem === 'system';
   return (
     <div className="yc:flex yc:min-h-0 yc:flex-1 yc:flex-col yc:gap-4 yc:overflow-y-auto yc:md:flex-row">
-      <div className="yc:flex yc:flex-col yc:gap-2 yc:md:flex-1">
-        <SelfTile media={media} snapshot={snapshot} />
-        <div className="yc:flex yc:items-center yc:justify-center yc:gap-2">
-          <CallToggle
-            kind="microphone"
-            on={self.micOn}
-            busy={self.micBusy}
-            {...viewer}
-            onToggle={() => void media.setMicrophone(!self.micOn)}
-          />
-          <CallToggle
-            kind="camera"
-            on={self.cameraOn}
-            busy={self.cameraBusy}
-            {...viewer}
-            onToggle={() => {
-              const on = !self.cameraOn;
-              onPrefs(writeDevicePrefs({ cameraOn: on }));
-              void media.setCamera(on);
-            }}
-          />
+      {viewer ? (
+        <p data-call-viewer="" className="yc:text-sm yc:md:flex-1">
+          {t('viewerNote')}
+        </p>
+      ) : (
+        <div className="yc:flex yc:flex-col yc:gap-2 yc:md:flex-1">
+          <SelfTile media={media} snapshot={snapshot} />
+          <div className="yc:flex yc:items-center yc:justify-center yc:gap-2">
+            <CallToggle
+              kind="microphone"
+              on={self.micOn}
+              busy={self.micBusy}
+              onToggle={() => void media.setMicrophone(!self.micOn)}
+            />
+            <CallToggle
+              kind="camera"
+              on={self.cameraOn}
+              busy={self.cameraBusy}
+              onToggle={() => {
+                const on = !self.cameraOn;
+                onPrefs(writeDevicePrefs({ cameraOn: on }));
+                void media.setCamera(on);
+              }}
+            />
+          </div>
         </div>
-      </div>
+      )}
       <div className="yc:flex yc:flex-col yc:gap-3 yc:md:w-(--yk-layout-panel)">
-        <DeviceSelect
-          kind="microphone"
-          devices={lists.microphone}
-          value={presentDevice(lists.microphone, prefs.microphone) ?? lists.microphone.at(0)?.id}
-          onValueChange={(id) => {
-            onChoose('microphone', id);
-          }}
-          blocked={blocked(self.micProblem)}
-          hint={hint('microphone', self.micProblem)}
-          preview={
-            blocked(self.micProblem) ? undefined : (
-              <>
-                <LevelMeter level={level} />
-                {self.micProblem === undefined ? null : hint('microphone', self.micProblem)}
-              </>
-            )
-          }
-        />
-        <DeviceSelect
-          kind="camera"
-          devices={lists.camera}
-          value={presentDevice(lists.camera, prefs.camera) ?? lists.camera.at(0)?.id}
-          onValueChange={(id) => {
-            onChoose('camera', id);
-          }}
-          blocked={blocked(self.cameraProblem)}
-          hint={hint('camera', self.cameraProblem)}
-          preview={
-            blocked(self.cameraProblem) || self.cameraProblem === undefined
-              ? undefined
-              : hint('camera', self.cameraProblem)
-          }
-        />
+        {viewer ? null : (
+          <>
+            <DeviceSelect
+              kind="microphone"
+              devices={lists.microphone}
+              value={
+                presentDevice(lists.microphone, prefs.microphone) ?? lists.microphone.at(0)?.id
+              }
+              onValueChange={(id) => {
+                onChoose('microphone', id);
+              }}
+              blocked={blocked(self.micProblem)}
+              hint={hint('microphone', self.micProblem)}
+              preview={
+                blocked(self.micProblem) ? undefined : (
+                  <>
+                    <LevelMeter level={level} />
+                    {self.micProblem === undefined ? null : hint('microphone', self.micProblem)}
+                  </>
+                )
+              }
+            />
+            <DeviceSelect
+              kind="camera"
+              devices={lists.camera}
+              value={presentDevice(lists.camera, prefs.camera) ?? lists.camera.at(0)?.id}
+              onValueChange={(id) => {
+                onChoose('camera', id);
+              }}
+              blocked={blocked(self.cameraProblem)}
+              hint={hint('camera', self.cameraProblem)}
+              preview={
+                blocked(self.cameraProblem) || self.cameraProblem === undefined
+                  ? undefined
+                  : hint('camera', self.cameraProblem)
+              }
+            />
+          </>
+        )}
         {speakerChoice() ? (
           <DeviceSelect
             kind="speaker"

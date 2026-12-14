@@ -37,6 +37,13 @@ export interface LibPublication {
   readonly trackSid: string;
   readonly isMuted: boolean;
   readonly track?: LibTrack | undefined;
+  /**
+   * A remote publication: this device wants it (every one does until told otherwise: the room
+   * subscribes to everything, `autoSubscribe`). m5-web-meeting turns off what is not on screen.
+   */
+  readonly isDesired?: boolean;
+  /** A remote publication: subscribe or not (each call is a message to the server). */
+  setSubscribed?(subscribed: boolean): void;
 }
 
 export interface LibParticipant {
@@ -107,6 +114,12 @@ export interface MediaLibrary {
   createRoom(speaker: string | undefined): LibRoom;
   createMicrophone(deviceId: string | undefined): Promise<LibLocalTrack>;
   createCamera(deviceId: string | undefined): Promise<LibLocalTrack>;
+  /**
+   * The browser's screen picker (m5-web-meeting): the shared surface's video, without its sound
+   * (the study did not see a shared tab's sound work, docs/spike-media.md §5). Rejects when the
+   * person cancels the picker (`NotAllowedError`) or the platform cannot share.
+   */
+  createScreen(): Promise<LibLocalTrack>;
   /** The microphone's level, 0 to 1; `null` where the platform has no Web Audio. */
   analyse(track: LibLocalTrack): { level(): number; cleanup(): void } | null;
 }
