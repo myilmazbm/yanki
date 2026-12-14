@@ -9,6 +9,7 @@ using Yanki.Core.Domain;
 using Yanki.Core.Media;
 using Yanki.Core.Sessions;
 using Yanki.Data.Calls;
+using Yanki.Server.CallJobs;
 using Yanki.Server.Endpoints.Chat;
 
 namespace Yanki.Server.Endpoints.Calls;
@@ -37,6 +38,7 @@ internal sealed class CallRequests
     private readonly LogRateGate _unavailableGate;
     private readonly TokenBucketSet<Guid> _starts;
     private readonly TokenBucketSet<Guid> _requests;
+    private CallRoomCheck? _roomCheck;
 
     public CallRequests(
         ICallAccessStore access,
@@ -397,6 +399,24 @@ internal sealed class CallRequests
                 return MediaUnavailable();
             }
 
+            // P29: on a healthy node, the room is asked for (once per call for a few seconds, CallRoomCheck); a room the node
+            // lost (a restart between two probes) or another room than ours is placed again through the guarded path, and
+            // every client is sent to the placement in force. A node that does not answer is no verdict: as before.
+            if (call.MediaNode is { } node && call.MediaRoomId is { } roomId && IsHealthy(node))
+            {
+                CallRoomVerdict verdict = await RoomCheck.CheckAsync(call.CallId, new CallPlacement(node, roomId), (basis, ct) => VerifyRoomAsync(callId, basis, ct), cancellationToken);
+                switch (verdict.State)
+                {
+                    case CallRoomState.Ended:
+                        return CallProblem(CallAnswer.Ended);
+                    case CallRoomState.NoNode:
+                        return MediaUnavailable();
+                    case CallRoomState.Present or CallRoomState.Replaced when verdict.Placement is { } placement:
+                        call = call with { MediaNode = placement.NodeName, MediaRoomId = placement.RoomId };
+                        break;
+                }
+            }
+
             (MediaSeat? media, ProblemHttpResult? problem, CallSnapshot placedCall) = await MediaForAsync(call, principal.UserId, cancellationToken);
             return media is null ? problem! : TypedResults.Ok(JoinResponse(placedCall, principal.UserId, media));
         }
@@ -404,6 +424,74 @@ internal sealed class CallRequests
         {
             return Unavailable("POST /api/v1/calls/{id}/locate", ex);
         }
+    }
+
+    /// <summary>P29's check, shared by every locate of one call for a few seconds (<see cref="CallRoomCheck"/>).</summary>
+    private CallRoomCheck RoomCheck => LazyInitializer.EnsureInitialized(ref _roomCheck, () => new CallRoomCheck(_time));
+
+    /// <summary>
+    /// One run of P29's check for <paramref name="basis"/>: one single-room query to the node; when the room is gone or is
+    /// another room than ours, the call is read again (a placement recorded meanwhile is taken as it is) and placed again
+    /// through the guarded path that moves a room off a dead node (<see cref="PlaceAsync"/>).
+    /// </summary>
+    private async Task<CallRoomVerdict> VerifyRoomAsync(Guid callId, CallPlacement basis, CancellationToken cancellationToken)
+    {
+        if (Rooms is not { } rooms)
+        {
+            return new CallRoomVerdict(CallRoomState.Unknown, basis);
+        }
+
+        string? found;
+        try
+        {
+            found = await rooms.RoomIdAsync(basis.NodeName, callId, cancellationToken);
+        }
+        catch (MediaNodeUnavailableException)
+        {
+            return new CallRoomVerdict(CallRoomState.Unknown, basis);
+        }
+
+        if (string.Equals(found, basis.RoomId, StringComparison.Ordinal))
+        {
+            return new CallRoomVerdict(CallRoomState.Present, basis);
+        }
+
+        CallSnapshot? fresh = await _store.ReadAsync(callId, cancellationToken);
+        if (fresh is not { IsLive: true })
+        {
+            return new CallRoomVerdict(CallRoomState.Ended, null);
+        }
+
+        if (fresh.MediaNode is not { } freshNode || fresh.MediaRoomId is not { } freshRoom)
+        {
+            return new CallRoomVerdict(CallRoomState.Unknown, basis);
+        }
+
+        if (!string.Equals(freshNode, basis.NodeName, StringComparison.Ordinal) || !string.Equals(freshRoom, basis.RoomId, StringComparison.Ordinal))
+        {
+            // Placed again meanwhile (the reconciliation, or another node's locate): that placement stands.
+            return new CallRoomVerdict(CallRoomState.Replaced, new CallPlacement(freshNode, freshRoom));
+        }
+
+        Placed placed = await PlaceAsync(fresh, basis.NodeName, cancellationToken);
+        if (placed.Ended)
+        {
+            return new CallRoomVerdict(CallRoomState.Ended, null);
+        }
+
+        if (placed.Placement is not { } placement)
+        {
+            return new CallRoomVerdict(CallRoomState.NoNode, null);
+        }
+
+        if (placed.Wrote)
+        {
+            string from = basis.NodeName;
+            string to = placement.NodeName;
+            CallJobsLog.LocateRoomRecreated(_logger, callId, from, to);
+        }
+
+        return new CallRoomVerdict(CallRoomState.Replaced, placement);
     }
 
     /// <summary>

@@ -568,7 +568,11 @@ public sealed class LiveKitRoomService
             }
         }
 
-        return new LiveKitParticipant(identity, sid, state, tracks);
+        // ParticipantInfo.permission (livekit_models.proto: ParticipantPermission, can_publish = 2); proto3's JSON may leave a
+        // false out, and a participant listed with no permission at all is read as one that may not publish.
+        bool canPublish = TryGet(participant, "permission", "permission", out JsonElement permission) &&
+                          TryGet(permission, "can_publish", "canPublish", out JsonElement publish) && publish.ValueKind == JsonValueKind.True;
+        return new LiveKitParticipant(identity, sid, state, tracks, canPublish);
     }
 
     private static readonly string[] ParticipantStates = ["JOINING", "JOINED", "ACTIVE", "DISCONNECTED"];
@@ -611,7 +615,8 @@ public sealed record LiveKitRoom(string Name, string Sid, string Metadata);
 /// <param name="Sid">LiveKit's participant session id.</param>
 /// <param name="State">JOINING, JOINED, ACTIVE or DISCONNECTED.</param>
 /// <param name="Tracks">The published tracks (<c>GetParticipant</c>; the listing carries them too).</param>
-public sealed record LiveKitParticipant(string Identity, string Sid, string State, IReadOnlyList<LiveKitTrack> Tracks);
+/// <param name="CanPublish">The participant's permission to publish now (<c>permission.can_publish</c>).</param>
+public sealed record LiveKitParticipant(string Identity, string Sid, string State, IReadOnlyList<LiveKitTrack> Tracks, bool CanPublish);
 
 /// <summary>A published track.</summary>
 /// <param name="Sid">LiveKit's track id.</param>

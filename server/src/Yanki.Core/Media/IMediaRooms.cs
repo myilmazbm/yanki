@@ -65,6 +65,14 @@ public interface IMediaRooms
     Task<IReadOnlyList<MediaRoomListing>> ListRoomsAsync(string nodeName, CancellationToken cancellationToken);
 
     /// <summary>
+    /// P29: asks one node for one call's room (LiveKit's <c>ListRooms</c> with the room's name; no participant is read):
+    /// LiveKit's room id when the room exists there, null when it does not. "Where is my call" uses it to see a room the node
+    /// lost (a restart between two probes) and to make it again.
+    /// </summary>
+    /// <exception cref="MediaNodeUnavailableException">The node did not answer: never "no room" (the node's health is the probe's business).</exception>
+    Task<string?> RoomIdAsync(string nodeName, Guid callId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The last health of every configured node, from the implementation's probe (readiness, <c>doctor</c>, the admin
     /// screens of wave 2, and the call endpoints' quick 503 when none is healthy). A snapshot; no network call.
     /// </summary>
@@ -115,7 +123,11 @@ public sealed record MediaRoomListing(string RoomName, string RoomId, IReadOnlyL
 /// <summary>One connected participant, as LiveKit lists it.</summary>
 /// <param name="Identity">The identity (a user id in text form, or something that is not ours).</param>
 /// <param name="MediaSessionId">LiveKit's participant session id.</param>
-public sealed record MediaParticipantListing(string Identity, string MediaSessionId);
+/// <param name="CanPublish">
+/// Whether the connection may publish now (LiveKit's <c>permission.can_publish</c>; false when LiveKit gives no permission).
+/// P28's second guard: the reconciliation switches it off for a webinar viewer's seat.
+/// </param>
+public sealed record MediaParticipantListing(string Identity, string MediaSessionId, bool CanPublish);
 
 /// <summary>The health of one configured media node.</summary>
 /// <param name="NodeName">The configured name.</param>
