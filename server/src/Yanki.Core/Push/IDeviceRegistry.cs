@@ -32,8 +32,8 @@ public interface IDeviceRegistry
 /// <param name="UserId">The registering session's user.</param>
 /// <param name="SessionId">The registering session.</param>
 /// <param name="Platform">From the existing set.</param>
-/// <param name="Name">Shown in "your devices"; at most <see cref="PushBounds.DeviceNameMaxLength"/> UTF-16 units.</param>
-/// <param name="AppVersion">The application's version; at most <see cref="PushBounds.AppVersionMaxLength"/> characters.</param>
+/// <param name="Name">Shown in "your devices"; at most <see cref="PushContract.MaxDeviceNameLength"/> UTF-16 units.</param>
+/// <param name="AppVersion">The application's version; at most <see cref="PushContract.MaxAppVersionLength"/> characters.</param>
 /// <param name="Now">The node's clock (<c>TimeProvider</c>), UTC.</param>
 public sealed record DeviceRegistration(
     Guid DeviceId,

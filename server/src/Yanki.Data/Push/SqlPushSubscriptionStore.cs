@@ -76,12 +76,12 @@ internal sealed class SqlPushSubscriptionStore(SqlConnectionSource connections) 
     {
         ArgumentNullException.ThrowIfNull(registration);
         RequireEndpoint(registration.Endpoint);
-        if (registration.P256dh is not { Length: PushBounds.P256dhLength } || registration.P256dh[0] != 0x04)
+        if (registration.P256dh is not { Length: PushContract.P256dhBytes } || registration.P256dh[0] != 0x04)
         {
             throw new ArgumentException("The subscription's public key is not an uncompressed P-256 point.", nameof(registration));
         }
 
-        if (registration.Auth is not { Length: PushBounds.AuthLength })
+        if (registration.Auth is not { Length: PushContract.AuthSecretBytes })
         {
             throw new ArgumentException("The subscription's authentication secret is not 16 bytes.", nameof(registration));
         }
@@ -92,8 +92,8 @@ internal sealed class SqlPushSubscriptionStore(SqlConnectionSource connections) 
         ChatSql.AddGuid(command, "@user", registration.UserId);
         ChatSql.AddGuid(command, "@session", registration.SessionId);
         PushSql.AddEndpoint(command, registration.Endpoint);
-        command.Parameters.Add("@p256dh", SqlDbType.Binary, PushBounds.P256dhLength).Value = registration.P256dh;
-        command.Parameters.Add("@auth", SqlDbType.Binary, PushBounds.AuthLength).Value = registration.Auth;
+        command.Parameters.Add("@p256dh", SqlDbType.Binary, PushContract.P256dhBytes).Value = registration.P256dh;
+        command.Parameters.Add("@auth", SqlDbType.Binary, PushContract.AuthSecretBytes).Value = registration.Auth;
         SqlTime.AddTimestamp(command, "@now", registration.Now);
         object? result = await command.ExecuteScalarAsync(cancellationToken);
         return (PushSubscriptionPut)(byte)result!;
@@ -101,7 +101,7 @@ internal sealed class SqlPushSubscriptionStore(SqlConnectionSource connections) 
 
     public async Task<bool> RemoveAsync(Guid userId, string endpoint, CancellationToken cancellationToken)
     {
-        if (!PushBounds.IsValidEndpoint(endpoint))
+        if (!PushContract.IsEndpoint(endpoint))
         {
             return false;
         }
@@ -115,7 +115,7 @@ internal sealed class SqlPushSubscriptionStore(SqlConnectionSource connections) 
 
     public async Task<bool> RemoveGoneAsync(string endpoint, CancellationToken cancellationToken)
     {
-        if (!PushBounds.IsValidEndpoint(endpoint))
+        if (!PushContract.IsEndpoint(endpoint))
         {
             return false;
         }
@@ -178,7 +178,7 @@ internal sealed class SqlPushSubscriptionStore(SqlConnectionSource connections) 
 
     private static void RequireEndpoint(string endpoint)
     {
-        if (!PushBounds.IsValidEndpoint(endpoint))
+        if (!PushContract.IsEndpoint(endpoint))
         {
             throw new ArgumentException("The endpoint is not an https URL of printable ASCII within the bound.", nameof(endpoint));
         }
@@ -193,5 +193,5 @@ internal static class PushSql
 
     /// <summary>Adds <c>@endpoint</c> as <c>varchar(2048)</c>.</summary>
     public static void AddEndpoint(SqlCommand command, string endpoint) =>
-        command.Parameters.Add("@endpoint", SqlDbType.VarChar, PushBounds.EndpointMaxLength).Value = endpoint;
+        command.Parameters.Add("@endpoint", SqlDbType.VarChar, PushContract.MaxEndpointLength).Value = endpoint;
 }

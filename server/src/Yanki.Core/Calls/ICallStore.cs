@@ -136,7 +136,7 @@ public interface ICallStore
 /// <param name="RingDeadline">The ring's end (ringing calls); null for a meeting.</param>
 /// <param name="Webinar">A webinar (meetings only).</param>
 /// <param name="Title">A meeting's optional title (at most <see cref="CallBounds.TitleMaxUnits"/> UTF-16 units).</param>
-/// <param name="LinkSecret">A link meeting's secret (<see cref="CallBounds.LinkSecretLength"/> bytes); null otherwise.</param>
+/// <param name="LinkSecret">A link meeting's secret (<see cref="CallContract.LinkSecretBytes"/> bytes); null otherwise.</param>
 /// <param name="Ring">The people to ring (a ringing call: every other member of the conversation); empty for a meeting.</param>
 /// <param name="Now">The node's clock, UTC.</param>
 /// <remarks>

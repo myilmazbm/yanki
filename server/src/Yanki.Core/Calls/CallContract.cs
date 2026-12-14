@@ -66,23 +66,29 @@ public static class CallContract
     /// <summary>The start mode that opens a meeting (K8, P3).</summary>
     public const string ModeMeeting = "meeting";
 
-    /// <summary>Default rate of the per-user start bucket (T3: starting a call has a bucket of its own): starts per minute.</summary>
+    /// <summary>
+    /// Default rate of the per-user start bucket (T3: starting a call has a bucket of its own): starts per minute. The
+    /// setting is <c>Yanki:Media:CallStartsPerMinute</c> (<c>MediaOptions</c>).
+    /// </summary>
     public const double DefaultStartsPerMinute = 10;
 
-    /// <summary>Default burst of the per-user start bucket.</summary>
+    /// <summary>Default burst of the per-user start bucket (<c>Yanki:Media:CallStartBurst</c>).</summary>
     public const int DefaultStartBurst = 5;
 
-    /// <summary>Default rate of the per-user bucket of the other call writes (accept, decline, join, host controls…): per second.</summary>
+    /// <summary>
+    /// Default rate of the per-user bucket of the other call writes (accept, decline, cancel, leave, end, join, locate, the
+    /// host controls): per second. The setting is <c>Yanki:Media:CallRequestsPerSecond</c>.
+    /// </summary>
     public const double DefaultCallRequestsPerSecond = 5;
 
-    /// <summary>Default burst of the per-user call request bucket.</summary>
+    /// <summary>Default burst of the per-user call request bucket (<c>Yanki:Media:CallRequestBurst</c>).</summary>
     public const int DefaultCallRequestBurst = 20;
 
     /// <summary>
     /// Whether <paramref name="name"/> is a media node's name (T6): 1 to <see cref="MaxMediaNodeNameLength"/> characters of
     /// <c>a-z</c>, <c>0-9</c> and <c>-</c>.
     /// </summary>
-    public static bool IsMediaNodeName(string? name)
+    public static bool IsMediaNodeName([NotNullWhen(true)] string? name)
     {
         if (string.IsNullOrEmpty(name) || name.Length > MaxMediaNodeNameLength)
         {
@@ -101,7 +107,7 @@ public static class CallContract
     }
 
     /// <summary>Whether <paramref name="id"/> is an id LiveKit gives: 1 to <see cref="MaxLiveKitIdLength"/> printable ASCII characters.</summary>
-    public static bool IsLiveKitId(string? id)
+    public static bool IsLiveKitId([NotNullWhen(true)] string? id)
     {
         if (string.IsNullOrEmpty(id) || id.Length > MaxLiveKitIdLength)
         {

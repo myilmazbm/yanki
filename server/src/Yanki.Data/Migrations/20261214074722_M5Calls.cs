@@ -183,7 +183,7 @@ namespace Yanki.Data.Migrations
                 name: "IX_calls_ringing",
                 table: "calls",
                 column: "ring_deadline",
-                filter: "[state] = 0")
+                filter: "[state] < 2 AND [ring_deadline] IS NOT NULL")
                 .Annotation("SqlServer:Include", new[] { "version" });
 
             migrationBuilder.CreateIndex(

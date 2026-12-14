@@ -93,7 +93,7 @@ public sealed record CallSeat(
 public sealed record CallRules(int ParticipantLimit, TimeSpan SeatConnectGrace)
 {
     /// <summary>The defaults: the vocabulary's participant limit and a 30-second grace.</summary>
-    public static CallRules Default { get; } = new(CallBounds.DefaultParticipantLimit, TimeSpan.FromSeconds(30));
+    public static CallRules Default { get; } = new(CallContract.DefaultMaxParticipants, TimeSpan.FromSeconds(30));
 }
 
 /// <summary>What happens to the call, base of every event the state machine takes.</summary>

@@ -78,12 +78,12 @@ internal sealed class SqlDeviceRegistry(SqlConnectionSource connections) : IDevi
         ArgumentNullException.ThrowIfNull(registration);
         ArgumentException.ThrowIfNullOrWhiteSpace(registration.Name);
         ArgumentNullException.ThrowIfNull(registration.AppVersion);
-        if (registration.Name.Length > PushBounds.DeviceNameMaxLength)
+        if (registration.Name.Length > PushContract.MaxDeviceNameLength)
         {
             throw new ArgumentException("The device name is longer than the bound.", nameof(registration));
         }
 
-        if (registration.AppVersion.Length > PushBounds.AppVersionMaxLength)
+        if (registration.AppVersion.Length > PushContract.MaxAppVersionLength)
         {
             throw new ArgumentException("The application version is longer than the bound.", nameof(registration));
         }

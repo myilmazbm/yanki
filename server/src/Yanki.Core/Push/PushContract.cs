@@ -62,7 +62,7 @@ public static class PushContract
     /// with a host, without user info and without a fragment. The allow-list is checked apart
     /// (<see cref="HostMatches"/>).
     /// </summary>
-    public static bool IsEndpoint(string? endpoint)
+    public static bool IsEndpoint([NotNullWhen(true)] string? endpoint)
     {
         if (string.IsNullOrEmpty(endpoint) || endpoint.Length > MaxEndpointLength)
         {

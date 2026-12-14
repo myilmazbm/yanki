@@ -20,7 +20,7 @@ namespace Yanki.Core.Media;
 public interface IMediaNodeKeyStore
 {
     /// <summary>The key of the configured node <paramref name="nodeName"/>, or null when none was set.</summary>
-    /// <exception cref="ArgumentException"><paramref name="nodeName"/> is not a valid node name (<see cref="MediaNames.IsValidNodeName"/>).</exception>
+    /// <exception cref="ArgumentException"><paramref name="nodeName"/> is not a valid node name (<see cref="Calls.CallContract.IsMediaNodeName"/>).</exception>
     ValueTask<MediaNodeKey?> GetAsync(string nodeName, CancellationToken cancellationToken);
 
     /// <summary>Stores the key of <paramref name="nodeName"/>, replacing any earlier key.</summary>

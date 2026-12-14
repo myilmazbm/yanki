@@ -1,45 +1,17 @@
 namespace Yanki.Core.Calls;
 
 /// <summary>
-/// M5 (m5-schema): the bounds the schema and the settings of calls take from the shared vocabulary. The wire's own
-/// constants are <c>CallContract</c>'s (m5-contracts, written in parallel); where both name a bound they are the same
-/// number (the settings' ranges are the protocol's "Sınırlar (M5)"), and once both are merged one set should go.
+/// M5: the bounds of the call schema that the wire does not know. Every bound a client sees, sends or is announced (the
+/// ring length, the ring limit, the participant limit, the link secret, a media node's name, LiveKit's ids) is
+/// <see cref="CallContract"/>'s and nowhere else (one place for a bound, the lead's decision at the end of wave 0); the
+/// settings' validation and the schema refer to those constants.
 /// </summary>
 public static class CallBounds
 {
-    /// <summary>A link meeting's secret: 32 random bytes (carried in the link in base64url; P4).</summary>
-    public const int LinkSecretLength = 32;
-
     /// <summary>
-    /// A meeting's title, in UTF-16 units: bounded like a group conversation's name (<c>conversations.title</c>,
-    /// <c>Yanki:Chat:MaxGroupTitleLength</c> code points, at most 1,000, so at most 2,000 UTF-16 units).
+    /// The <c>calls.title</c> column, in UTF-16 units: a meeting's title is bounded like a group conversation's name
+    /// (<c>Yanki:Chat:MaxGroupTitleLength</c> code points, a setting of at most 1,000, so at most 2,000 UTF-16 units). The
+    /// request's bound is the setting's (the route answers <c>422 limit_exceeded</c>); this is only the column's width.
     /// </summary>
     public const int TitleMaxUnits = 2_000;
-
-    /// <summary>Ring length (T1, T3): default in seconds.</summary>
-    public const int DefaultRingSeconds = 30;
-
-    /// <summary>Ring length: the smallest allowed setting, in seconds.</summary>
-    public const int MinRingSeconds = 10;
-
-    /// <summary>Ring length: the largest allowed setting, in seconds.</summary>
-    public const int MaxRingSeconds = 120;
-
-    /// <summary>K8: a group rings only while its member count is at most this many (default of the setting).</summary>
-    public const int DefaultRingLimit = 8;
-
-    /// <summary>The ring limit: the smallest allowed setting (the protocol's <c>ringMaxMembers</c>, 2 to 50).</summary>
-    public const int MinRingLimit = 2;
-
-    /// <summary>The ring limit: the largest allowed setting.</summary>
-    public const int MaxRingLimit = 50;
-
-    /// <summary>T9: the most people joined to one call at once (default of the setting, until Spike A says otherwise).</summary>
-    public const int DefaultParticipantLimit = 50;
-
-    /// <summary>The participant limit: the smallest allowed setting (the protocol's <c>maxCallParticipants</c>, 2 to 500).</summary>
-    public const int MinParticipantLimit = 2;
-
-    /// <summary>The participant limit: the largest allowed setting.</summary>
-    public const int MaxParticipantLimit = 500;
 }
