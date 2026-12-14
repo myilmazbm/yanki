@@ -27,7 +27,8 @@ namespace Yanki.Realtime.Hub.Delivery;
 /// neither waits for a subscriber fan-out, and a peer's snapshot set is built before the lock is taken. A delta for
 /// an incarnation this node holds nothing for is dropped: every link's presence starts with a snapshot, and a delta
 /// queued before it is older than the lists it carries; so a late delta of a link that already ended cannot bring a
-/// gone incarnation back.
+/// gone incarnation back. A late snapshot does create the entry again; the mesh reports that incarnation gone once
+/// more after delivering it (<c>MeshNode.DeliverPresence</c>), which removes it.
 /// </remarks>
 internal sealed class PresenceDirectory : IPresenceDirectory
 {

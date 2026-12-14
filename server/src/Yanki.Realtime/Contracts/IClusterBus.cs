@@ -99,7 +99,8 @@ public interface IClusterReceiver
     /// <summary>
     /// A peer incarnation is gone: it said <c>NodeBye</c>, or it is no longer alive in <c>cluster_nodes</c>,
     /// or a new incarnation of that node replaced it. Its presence entries are removed (its users go
-    /// <c>OFFLINE</c> unless online elsewhere).
+    /// <c>OFFLINE</c> unless online elsewhere). May come again for an incarnation already gone (a snapshot of its
+    /// ended link delivered after the first report): removing what is no longer held does nothing.
     /// </summary>
     void OnPeerGone(string peerIncarnation);
 

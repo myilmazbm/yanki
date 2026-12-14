@@ -151,9 +151,14 @@ süresini kapsar. Yerel sıralayıcı kendi teslim ettiğini ikinci kez teslim e
   aynı kilit altında birlikte okunur) numaralı bir anlık görüntü olarak gönderir. Alıcı kendi kilidini tutarken yayın
   yapabildiği için liste mesh kilitlerinin dışında, bağlantı açıldıktan sonra okunur; bu arada bağlantıya bir delta
   kuyruklanmışsa liste yeniden okunur, böylece görüntü daha yeni bir geçişi geride bırakmaz (görüntüden önce kuyruklanan
-  deltalar taşıdığı listeden eskidir). Yeniden okuma en çok 8 denemeyle sınırlıdır; 8. denemede liste olduğu gibi gönderilir
-  (sürekli geçiş yağmurunda çok kısa süren bir eskilik mümkündür, sonraki delta düzeltir). Sonraki geçişler `PublishPresence`
-  ile numaralı delta olarak gider.
+  deltalar taşıdığı listeden eskidir). Okuma en çok 9 kez denenir. Hiçbiri deltasız geçmezse (bağlantı bir yeniden bağlanma
+  dalgasının ortasında kuruluyorsa) bağlantının ilk görüntüsü okunduğu gibi gönderilir, çünkü görüntüsü olmayan bağlantının
+  deltaları atılır. Bu görüntü, deltası kendisinden önce kuyruğa girmiş bir geçişi örtebilir: alıcı deltayı uygular, sonra
+  daha eski liste onun yerini alır. Bunu yalnız o oturumun (ya da kişinin) o düğümdeki bir sonraki geçişi düzeltirdi, gitmiş
+  bir cihazın böyle bir geçişi olmaz. Bu yüzden bağlantı işaretlenir ve bakım döngüsü (`Maintain`) bir saniye sonra görüntüyü
+  yeniden okur; deltasız geçen bir okuma kuyruğa girene dek bu her saniye tekrarlanır. Görüntü listeleri bütünüyle
+  değiştirdiği için sonraki görüntü her zaman güvenlidir; deltasız geçmeyen yeniden deneme hiçbir şey göndermez. Sonraki
+  geçişler `PublishPresence` ile numaralı delta olarak gider.
 - **Oturumlar (M5, `docs/m5-plan.md` P22).** Push kuralı tek bir `api` düğümünde koşar ve "bu oturum herhangi bir düğüme bağlı
   mı" diye sorar (`IPresenceDirectory.IsSessionConnected`). Bunun için `NodePresence` oturum kimliklerini de taşır (ham 16 bayt,
   ağ sırası). Yerelde bir oturum, bağlantılarından biri canlı hedef olduğu andan (`ActivateLive`, `Welcome`'dan hemen sonra)
@@ -169,7 +174,10 @@ süresini kapsar. Yerel sıralayıcı kendi teslim ettiğini ikinci kez teslim e
   görüntüsündeki küme kilit dışında kurulur, kilit altında yalnız yerine konur.
 - **Anlık görüntüsü olmayan enkarnasyonun deltası atılır** (kişiler ve oturumlar). Her bağlantının durum bilgisi anlık
   görüntüyle başlar ve ondan önce kuyruğa giren delta onun listesinden eskidir; böylece bitmiş bir bağlantının geç kalan deltası,
-  `OnPeerGone`'dan sonra o enkarnasyonu geri getiremez.
+  `OnPeerGone`'dan sonra o enkarnasyonu geri getiremez. Anlık görüntü ise girdiyi yeniden kurar: bağlantı okuyucusunu
+  beklemeden biter, bu yüzden biten bağlantının teslim edilmekte olan görüntüsü `OnPeerGone`'dan sonra gelebilir. Mesh her
+  görüntüyü teslim ettikten sonra o enkarnasyonun yerini yenisinin alıp almadığına ya da gitmiş sayılıp sayılmadığına bakar;
+  öyleyse `OnPeerGone`'u bir kez daha çağırır (bayrak ilk çağrıdan önce konduğu için ikisinden biri en sona kalır).
 - **Bedeli.** Oturum başına bellek: yerelde bir sözlük girdisi, her peer enkarnasyonunda bir küme girdisi (kimlik 16 bayt,
   .NET yapısıyla girdi başına 30–40 bayt dolayı; 50.000 bağlı oturumda düğüm başına birkaç MB). Kuralın sorusu yerel sözlükte ve
   her peer'in kümesinde birer aramadır. Kablo: oturum kimliği çerçevede 18 bayttır (16 bayt artı alan başlığı); kişinin de

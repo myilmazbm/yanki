@@ -4,6 +4,7 @@ using Yanki.Core.Data;
 using Yanki.Core.Ids;
 using Yanki.IntegrationTests.Data;
 using Yanki.Protocol.V1;
+using Yanki.Realtime.Cluster;
 using Yanki.Realtime.Contracts;
 
 namespace Yanki.IntegrationTests.Cluster;
@@ -95,6 +96,48 @@ public sealed class MeshSessionPresenceTests(YankiDatabaseFixture fixture, ITest
         b.Faults.Heal(a.NodeId);
         await ConnectedAsync(a, fresh, true);
         Assert.False(a.Receiver.Directory.IsSessionConnected(kept));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_link_that_comes_up_while_sessions_churn_ends_with_exactly_the_live_sessions()
+    {
+        await using var cluster = NewCluster("a", "b");
+        MeshTestNode a = await cluster.StartAsync("a");
+        MeshTestNode b = await cluster.StartAsync("b");
+        await LinkedAsync(a, b);
+        Guid user = UuidV7.Shared.Next();
+        Guid[] sessions = [.. Enumerable.Range(0, MeshNode.SnapshotReads + 1).Select(_ => UuidV7.Shared.Next())];
+        Guid[] connections = [.. sessions.Select(s => Connect(b, user, s))];
+        foreach (Guid session in sessions)
+        {
+            await ConnectedAsync(a, session, true);
+        }
+
+        // The link is made again, and every read of b's snapshot for it is followed by a session closing on b (a wave): no
+        // read stays clear, so the snapshot goes as read, behind the delta of the last close, and would leave that session
+        // connected on a. The read b makes again a moment later repairs it.
+        int reads = 0;
+        b.Faults.AfterSnapshotRead = peer =>
+        {
+            if (peer != a.NodeId)
+            {
+                return;
+            }
+
+            int i = Interlocked.Increment(ref reads) - 1;
+            if (i < MeshNode.SnapshotReads)
+            {
+                Close(b, connections[i], user, sessions[i]);
+            }
+        };
+        a.Mesh.DropLink(b.NodeId);
+
+        Assert.True(
+            await MeshTestCluster.EventuallyAsync(
+                () => Volatile.Read(ref reads) > MeshNode.SnapshotReads && a.Receiver.Directory.SessionCounts.Peers == 1, Settle),
+            $"a holds {a.Receiver.Directory.SessionCounts.Peers} sessions after {Volatile.Read(ref reads)} reads");
+        Assert.All(sessions[..^1], s => Assert.False(a.Receiver.Directory.IsSessionConnected(s)));
+        Assert.True(a.Receiver.Directory.IsSessionConnected(sessions[^1]));
     }
 
     [RequiresSqlServerFact]

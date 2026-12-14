@@ -110,6 +110,12 @@ internal sealed class MeshLink
     /// <summary>Presence deltas queued on this link (written under <see cref="MeshPeer.Gate"/>), for the snapshot rule.</summary>
     public long PresenceDeltas;
 
+    /// <summary>
+    /// When this link's presence snapshot is read again (under <see cref="MeshPeer.Gate"/>): set when no read of the list
+    /// stayed clear of a delta (<c>MeshNode.QueuePresenceSnapshot</c>), cleared by the snapshot that did.
+    /// </summary>
+    public long? SnapshotRetryAtMs;
+
     public string PeerIncarnation { get; }
 
     public bool Dialer { get; }
