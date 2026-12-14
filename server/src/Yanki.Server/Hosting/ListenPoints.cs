@@ -11,8 +11,9 @@ internal sealed record ListenPoint(int Port, string Setting, bool Mesh);
 
 /// <summary>
 /// Every TCP port a node opens, in every role: each client url (<c>Yanki:Server:Urls</c>, replaced by <c>--urls</c>; every
-/// role serves <c>/healthz</c> and <c>/readyz</c> there, the api role also clients) and, on an api or search node with the
-/// mesh enabled, the mesh port (<see cref="HostingPlan.MeshListener"/>). Nothing else of the node listens: metrics go to SQL,
+/// role serves <c>/healthz</c> and <c>/readyz</c> there, the api role also clients), on an api or search node with the
+/// mesh enabled the mesh port (<see cref="HostingPlan.MeshListener"/>) and, on a push relay, the relay port (M5,
+/// <see cref="HostingPlan.RelayListener"/>). Nothing else of the node listens: metrics go to SQL,
 /// health is served on the client urls. Read by the start (to name the setting of a refused bind) and by <c>yanki doctor</c>.
 /// </summary>
 internal static class ListenPoints
@@ -22,7 +23,8 @@ internal static class ListenPoints
     /// <param name="urlsFromCommandLine">True when <c>--urls</c> gave them.</param>
     /// <param name="plan">The hosting plan.</param>
     /// <param name="cluster">The cluster options (the mesh listen address).</param>
-    public static IReadOnlyList<ListenPoint> Of(IEnumerable<string> urls, bool urlsFromCommandLine, HostingPlan plan, ClusterOptions cluster)
+    /// <param name="push">The push options (M5: the relay port's listen address), or null.</param>
+    public static IReadOnlyList<ListenPoint> Of(IEnumerable<string> urls, bool urlsFromCommandLine, HostingPlan plan, ClusterOptions cluster, PushOptions? push = null)
     {
         ArgumentNullException.ThrowIfNull(urls);
         ArgumentNullException.ThrowIfNull(plan);
@@ -57,6 +59,16 @@ internal static class ListenPoints
                 plan.MeshPort,
                 string.Create(CultureInfo.InvariantCulture, $"{ClusterOptions.SectionName}:{nameof(ClusterOptions.MeshPort)} {plan.MeshPort}{on}"),
                 Mesh: true));
+        }
+
+        if (plan.RelayListener)
+        {
+            string? listen = push?.Relay?.ListenAddress;
+            string on = string.IsNullOrWhiteSpace(listen) ? string.Empty : $" on Yanki:Push:Relay:ListenAddress {listen.Trim()}";
+            points.Add(new ListenPoint(
+                plan.RelayPort,
+                string.Create(CultureInfo.InvariantCulture, $"Yanki:Push:Relay:Port {plan.RelayPort}{on}"),
+                Mesh: false));
         }
 
         return points;

@@ -14,6 +14,7 @@ import {
 } from '../../data/index.ts';
 import type { DirectoryLookup } from '../../data/index.ts';
 import { desktopNotify } from '../../platform/desktop.ts';
+import { registerNotifyPolicy } from '../../platform/notifyPolicy.ts';
 import { textMessages } from '../../text/messages.ts';
 import type { fileLine, plainText } from '../../text/plainText.ts';
 import { useT } from '../../ui/index.ts';
@@ -22,8 +23,16 @@ import { settingsMessages } from './messages.ts';
 import { MessageNotifier } from './notifier.ts';
 import { getNotifyPrefs, notificationsAllowed } from './notifyPrefs.ts';
 import type { NotifyContent } from './notifyPrefs.ts';
+import { pagePush, useWebPush } from './push/usePush.ts';
 
 type T = Translate<typeof settingsCatalog>;
+
+// The person's choice, for the calls' ring and missed call (M5, `features/calls`): registered when
+// this part loads (the tab's first idle period).
+registerNotifyPolicy({
+  allowed: notificationsAllowed,
+  content: (userId) => getNotifyPrefs(userId).content,
+});
 
 const allConversations = (state: ChatState): readonly ConversationView[] => state.conversations;
 
@@ -128,6 +137,8 @@ export function MessageNotifications({
   lines,
 }: MessageNotificationsProps): null {
   useMessageNotifications(baseline, track, open, openConversation, lines);
+  // Web push (M5, T15 d) rides on this part: loaded in the same idle period, never in the first load.
+  useWebPush(useChatClient(), openConversation);
   return null;
 }
 
@@ -197,6 +208,21 @@ function useMessageNotifications(
           (files, caption) => lines.fileLine(live.current.words, files, caption),
         );
         if (desktopNotify(view.id, title, body, view.id)) return;
+        // While web push is on, through the worker's registration: a push's notification for the
+        // same conversation then replaces this one instead of standing beside it (a page's and a
+        // worker's notifications are kept apart by the browser). Its click is the worker's: the
+        // tab comes forward and opens the conversation (`sw/handlers.ts`).
+        const registration = pagePush().activeRegistration();
+        if (registration !== null) {
+          void registration
+            .showNotification(title, {
+              body,
+              tag: view.id,
+              data: { kind: 'message', conversationId: view.id },
+            })
+            .catch(() => undefined);
+          return;
+        }
         let shown: Notification;
         try {
           // `tag`: a newer message of the same conversation replaces the older notification.

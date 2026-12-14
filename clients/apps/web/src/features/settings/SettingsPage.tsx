@@ -17,6 +17,7 @@ import {
 import { RadioGroup } from '../../ui/RadioGroup.tsx';
 import { Switch } from '../../ui/Switch.tsx';
 import { settingsPageMessages } from './page/messages.ts';
+import { PushLine } from './push/PushLine.tsx';
 import {
   requestNotifyPermission,
   setNotifyPrefs,
@@ -155,6 +156,7 @@ function Notifications({ id }: { readonly id: string }) {
           { value: 'hidden', label: t('contentHidden'), description: t('contentHiddenHint') },
         ]}
       />
+      <PushLine />
       <p className="text-sm text-fg-muted">{t('keptForYou')}</p>
     </section>
   );

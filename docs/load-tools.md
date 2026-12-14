@@ -123,9 +123,14 @@ durumuyla `id` üzerinden karşılaştırılır. Kayıp ölçütündeki "çift",
 geçerlidir.
 
 **Tel çiftleri** (`serverDuplicates`, her yol): sunucunun aynı `seq`'i telde iki kez yollaması protokolde serbesttir (T2) ve
-öldürmeden sonra beklenir (yeniden bağlanma dalgasında oynatması bitmiş bir konuşmanın gecikmiş canlı ya da boşluk doldurma kopyası).
-Kaosta tel çiftleri her öldürme ve her yuvaya dönüş aralığında sayılır ve raporlanır, ölçüt değildir; bu aralıkların dışında madde
-3'teki gibi 0 olmalıdır, değilse koşu kalır.
+öldürmeden sonra beklenir (yeniden bağlanma dalgasında sınırı üretecin bilmediği bir tekrar: `ResyncRequired`'la açılmış bir
+konuşmanın ya da `ReplayComplete`'i uygulanmadan biten bir bağlantının gecikmiş canlı ya da boşluk doldurma kopyası; sınırın altındaki
+izinli tekrar artık burada değildir). Kaosta tel çiftleri her öldürme ve her yuvaya dönüş aralığında sayılır ve raporlanır, ölçüt
+değildir; bu aralıkların dışında madde 3'teki gibi 0 olmalıdır, değilse koşu kalır. M5'ten (P34) beri tel çiftleri protokolün izin
+verdiği "sınırın altında bir kez daha" tekrarını içermez (aşağıda "Teslim sayımı"); onun zaman çizelgesi olaylar dosyasında ayrıdır
+(`replayBoundRepeats`). Kaos değerlendirmesi bugün yalnız `wireDuplicates` zaman çizelgesini okur: izinli tekrar kaos raporunda
+görünmez, yalnız `wsload`'un kendi raporunda ve olaylar dosyasındadır. Bu yüzden M2'nin aralık içi sayıları bugünküyle doğrudan
+karşılaştırılmaz.
 
 **Üretecin duruşu** (lider kararı 2, 2026-11-30; metni `docs/m2-plan.md` §4). Madde 4'ün yargılanan sayıları saniyedir (5, 15, 10
 sn); yavaş bir üreteç onları yalnız kötüleştirir ve sunulan yükü hız kuralı korur. Bu yüzden kaosta üretecin doygunluğu
@@ -310,6 +315,29 @@ olmayan WS kopyaları ayrıca `serverDuplicates`'ta sayılır (sunucu aynı `seq
 örtüşmesi); `http` yolunun ve HTTP ile alınmış bir `seq`'in WS kopyası istemcinin kendi örtüşmesidir. Üretecin tanımadığı bir
 `path` değeri canlı sayılmaz: `unknown` yoluna ve `path:<değer>` hata koduna yazılır.
 
+**Sınırın altında bir kez daha** (`docs/protocol.md` "Kapı ve tampon"): kapı açıldıktan sonra, konuşmanın oynatma sınırının
+(`throughSeq`, `throughRev`) altındaki ya da ona eşit bir canlı olay bir kez daha gelebilir. Bu tekrar `serverDuplicates`'a değil,
+yol başına `replayBoundRepeats`'e sayılır ve hiçbir denetimi düşürmez. Sınıf yalnız şudur: canlı yoldan (`live`,
+`liveDuringReplay`, `gapFill`, `catchUp`) gelen bir WS kopyası; geldiği bağlantının kendi `ReplayComplete`'inin o konuşma için
+bildirdiği `throughSeq`'in altında ya da ona eşit; o `seq`'in o bağlantıdaki ilk tekrarı (her bağlantı kendi kapılarını açar; aynı
+`seq` art arda iki yeniden bağlanmada her bağlantıda bir kez tekrar edebilir, aynı bağlantıdaki sonraki kopya başarısızdır).
+Konuşmanın kapısı bağlantının `ReplayComplete`'inden önce açılır, bu yüzden tekrar ondan önce de gelebilir. Konuşma hâlâ
+oynatılırken (hiçbir `ResyncRequired` onu adlandırmadı) gelen tekrar, `seq`'i bu bağlantının o konuşma için `replay` yolundan
+aldığı en yüksek `seq`'in altında ya da ona eşitse geldiği anda beklenen sayılır: oynatma yalnız `from < seq ≤ throughSeq`
+gönderir ve kapıyı `ResyncRequired`'sız açan tek şey sınırla yapılan bitiştir; bağlantı sonra biterse ya da `ResyncRequired`
+gelirse karar değişmez. Erken gelen öteki tekrar `ReplayComplete`'i bekler; o konuşmanın imleci uygulanmazsa (bağlantı
+`ReplayComplete`'siz biter, araya `ResyncRequired` girer) tekrar başarısızdır.
+Geri kalan her tekrar eskisi gibi `serverDuplicates`'tadır ve koşuyu düşürür: sınırın üstünde; o bağlantı o konuşmayı oynatmadıysa
+(resume kümesinde değildi ya da `ReplayComplete`'ten önce bir `ResyncRequired` onu adlandırdı; istemci o imleci uygulamaz); `replay`
+ya da `rebroadcast` yolunda; aynı `seq`'in aynı bağlantıdaki üçüncü teslimi. Rapor ikisini de yazar: `delivery.serverDuplicates`,
+`delivery.replayBoundRepeats` ve metin satırı `server duplicates: <n> failing, <m> at or below the connection's replay bound`.
+`MessageChanged` tekrarlarını üreteç saymaz. Bu sınıf T8'in tampon sözünün bozulmasını da gizler: kapı tamponundaki sınırın
+altında ya da ona eşit bir olayı atmak yerine bırakan bir gerileme (`ReplayGate`'in `Passes`'ında `>` yerine `>=` gibi) telde izinli
+tekrardan ayırt edilemez ve yük koşusunu artık düşürmez. Üreteç ikisini ayıramaz; o sözü sunucu testleri korur:
+`Yanki.UnitTests`'te `DeliveryTests.ReplayGate_ReleasesBufferedEventsAboveTheBound_AndAnOverflowResyncsOnlyThatConversation`
+(sınırdaki tamponlu olay atılır) ve `ResumeReplayTests.TheSwitchFromReplayToLiveHasNoGapAndNoDuplicate`, sözleşme akışı
+`api/fixtures/chat/resume_live_gate_after_bound.json`.
+
 **İstemci davranışı** (protokolün ölçümü etkileyen kuralları): bitişik su işareti ayrı tutulur (yetkili okumalar onu alınmamış
 `seq`'lerin üstünden de ilerletir; alınan küme ise yalnız gerçekten gelendir, denetim onu karşılaştırır); 1 sn'den eski delik
 `afterSeq` sayfalarıyla doldurulur (`http` yolu; en çok 50 sayfa, aşılırsa `httpFillTruncated`); `ResyncRequired` `[0, 1 sn]`
@@ -348,7 +376,7 @@ port tükenmesi, doygunluk, kararlı durum `--min-steady`'den (20 dk) kısa, ak�
 `--rate-tolerance` (%1) dışında. Denetimler: kararlı durumda bağlı en az bağlantı = hedef, her istemci `/sync`'ini okumuş,
 fan-out canlı teslim p99 < 150 ms, ack p99 < 30 ms (her akış), geçmiş p99 < 50 ms, `/sync` p99 < 100 ms, dalgada en geç
 `Welcome` ≤ 5 sn, `since` taşıyan bağlanmalarda en geç `ReplayComplete` ≤ 5 sn, en geç `/sync` ≤ 15 sn, eksik `ReplayComplete`
-ve eksik `/sync` yok ve dönmeyen istemci yok, 0 `recoverySyncFailures`, yol başına 0 `serverDuplicates`, 0 `unknown` yol, dalga ya da `--allow-resync` yoksa 0 `ResyncRequired` ve kararlı pencerede canlı yol dışı ilk gelişler ≤ %0,01 (`delivery.steadyOffLiveShare`; raporda `delivery.steadyFirstArrivals`),
+ve eksik `/sync` yok ve dönmeyen istemci yok, 0 `recoverySyncFailures`, yol başına 0 `serverDuplicates` (`replayBoundRepeats` raporlanır, denetim değildir), 0 `unknown` yol, dalga ya da `--allow-resync` yoksa 0 `ResyncRequired` ve kararlı pencerede canlı yol dışı ilk gelişler ≤ %0,01 (`delivery.steadyOffLiveShare`; raporda `delivery.steadyFirstArrivals`),
 0 `RATE_LIMITED` (WS ve HTTP; `rev` patlaması yapılandırılmışsa patlama evresinin WS retleri sayılır, yargılanmaz: aşağıda
 "Patlama evresindeki `RATE_LIMITED`"), 0 `idMismatches`, akış başına 0 hata, 0 zaman aşımı, 0 atlanmış gönderim. Çıkış kodu: 0 geçerli
 ve hepsi geçti, 1 bir denetim kaldı, 3 geçersiz, 2 kullanım hatası. Sunucudaki kuyruk taşması sayacı üretecin ölçtüğü bir şey
@@ -434,7 +462,7 @@ doldurmaların bittiği an]` (Stopwatch tick'i; aynı host'taki süreçler aras�
 dosyadadır), istemci başına başarısız gönderimleri (`s`: `[amaçlanan an, sonuçlandığı an, gönderildiği uç, tür]`, tür 0 hata, 1 zaman
 aşımı, 2 `RATE_LIMITED`) ve 200 dönmeyen kurtarma `/sync`'lerini (`f`: `[an, durum, tür]`, tür 0 yeniden bağlanma, 1
 `ResyncRequired`), sıcak kanalın gönderenleri (sıra no), bütün mesajların ilk gelişlerinin yollara göre 100 ms'lik zaman çizelgesi
-ve aynı dilimlerde tel çiftleri (`wireDuplicates`, geliş anına göre), aynı dilimlerde yalnız o an yuvaya dönüşle taşınmayan
+ve aynı dilimlerde tel çiftleri (`wireDuplicates`, geliş anına göre) ve izin verilen tekrarlar (`replayBoundRepeats`), aynı dilimlerde yalnız o an yuvaya dönüşle taşınmayan
 istemcilerin ilk gelişleri (`unmovedTimeline`: istemci yuvaya dönüş planlandığı andan taşındıktan sonraki kurtarması bitene kadar
 "taşınan"dır) ve süreç boyunca istisnayla biten yuvaya dönüş görevlerinin sayısı (`rehomeFaults`). `--status <dosya>` her 500 ms'de
 `yanki-wsload-status/1`'i yeniden yazar: evre, kararlı pencere, uç başına bağlı istemci ve sıcak kanal göndereni, yeniden

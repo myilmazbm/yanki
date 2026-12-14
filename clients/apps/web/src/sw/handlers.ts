@@ -1,0 +1,306 @@
+// The service worker's two events (docs/m5-plan.md T15 d; docs/protocol.md "Bildirimin içeriği"):
+// a push and a click on a notification. Plain functions over the few browser calls they need, so
+// the rule is testable without a worker; `worker.ts` binds them to the worker's globals.
+//
+// A push carries ids only ({kind, conversationId, messageId | callId}). The worker asks its own
+// server what the notification may say, with the browser's session cookie and a bounded wait, and
+// words it in the person's language by the person's choice; whatever fails, it shows the general
+// sentence. Every push shows exactly one notification (browsers require it): there is no path
+// that shows none.
+import { createTranslator } from '@yanki/i18n';
+import type { Translate } from '@yanki/i18n';
+import { brand } from '@yanki/tokens';
+import { textMessages } from '../text/messages.ts';
+import { plainText, shownName } from '../text/plainText.ts';
+import type workerCatalog from './i18n.tr.ts';
+import { workerMessages } from './messages.ts';
+import type { WorkerLocale, WorkerPrefs } from './prefs.ts';
+import { idOf, OPEN_MESSAGE } from './shared.ts';
+
+export type PushKind = 'message' | 'missed_call' | 'incoming_call';
+
+/** A push's payload as the protocol defines it, checked. */
+export interface PushPayload {
+  readonly kind: PushKind;
+  readonly conversationId: string;
+  readonly messageId?: string;
+  readonly callId?: string;
+}
+
+/** `POST /api/v1/push/notification`'s answer (docs/protocol.md; every field but the type optional). */
+export interface PushContent {
+  readonly conversationType: 'dm' | 'group' | 'channel';
+  readonly conversationTitle?: string;
+  readonly senderName?: string;
+  readonly text?: string;
+  readonly attachmentCount?: number;
+}
+
+/** What a notification of ours carries for its click (never content). */
+export interface NotificationData {
+  readonly kind: PushKind;
+  readonly conversationId: string;
+  readonly callId?: string;
+}
+
+export interface ShownNotification {
+  readonly tag: string;
+  readonly data: unknown;
+  close(): void;
+}
+
+export interface WindowClientLike {
+  readonly focused: boolean;
+  readonly visibilityState: string;
+  focus(): Promise<unknown>;
+  postMessage(message: unknown): void;
+}
+
+export interface WorkerDeps {
+  /** The page's record (`prefs.ts`), `null` when there is none. */
+  readonly readPrefs: () => Promise<WorkerPrefs | null>;
+  /** The POST to our own origin, with the browser's cookie; rejects on a network error. */
+  readonly post: (
+    path: string,
+    body: string,
+    signal: AbortSignal,
+  ) => Promise<{ readonly status: number; json(): Promise<unknown> }>;
+  readonly show: (title: string, options: NotificationOptions) => Promise<void>;
+  readonly notifications: (tag: string) => Promise<readonly ShownNotification[]>;
+  readonly windows: () => Promise<readonly WindowClientLike[]>;
+  readonly openWindow: (url: string) => Promise<unknown>;
+  /** The browser's languages, for the general sentence when no record names one. */
+  readonly languages: readonly string[];
+  /** Waits `ms` (an incoming call's notification lives for the ring). */
+  readonly sleep: (ms: number) => Promise<void>;
+  /** How long the content is waited for. Default 4 s. */
+  readonly contentTimeoutMs?: number;
+}
+
+/** The content request's bound: past it the general sentence is shown. */
+const CONTENT_TIMEOUT_MS = 4_000;
+/** Code points of message text a notification carries at most (as the page's, `notifications.tsx`). */
+const MAX_BODY = 120;
+const KINDS: readonly string[] = ['message', 'missed_call', 'incoming_call'] satisfies PushKind[];
+const PERSON_TOKEN = /<@([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})>/g;
+
+type T = Translate<typeof workerCatalog>;
+
+/** The payload as the protocol defines it, or `null` (a malformed push still shows a notification). */
+export function parsePayload(value: unknown): PushPayload | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const conversationId = idOf(record.conversationId);
+  if (typeof record.kind !== 'string' || !KINDS.includes(record.kind)) return null;
+  if (conversationId === undefined) return null;
+  const kind = record.kind as PushKind;
+  if (kind === 'message') {
+    const messageId = idOf(record.messageId);
+    return messageId === undefined ? null : { kind, conversationId, messageId };
+  }
+  const callId = idOf(record.callId);
+  if (callId === undefined) return null;
+  const messageId = idOf(record.messageId);
+  return messageId === undefined
+    ? { kind, conversationId, callId }
+    : { kind, conversationId, callId, messageId };
+}
+
+function parseContent(value: unknown): PushContent | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const type = record.conversationType;
+  if (type !== 'dm' && type !== 'group' && type !== 'channel') return null;
+  const text = (key: string): string | undefined => {
+    const field = record[key];
+    return typeof field === 'string' && field !== '' ? field : undefined;
+  };
+  const count = record.attachmentCount;
+  const conversationTitle = text('conversationTitle');
+  const senderName = text('senderName');
+  const body = text('text');
+  return {
+    conversationType: type,
+    ...(conversationTitle === undefined ? {} : { conversationTitle }),
+    ...(senderName === undefined ? {} : { senderName }),
+    ...(body === undefined ? {} : { text: body }),
+    ...(typeof count === 'number' && Number.isInteger(count) && count > 0
+      ? { attachmentCount: count }
+      : {}),
+  };
+}
+
+/** The language of the general sentence when the page left no record: the browser's. */
+export function browserLocale(languages: readonly string[]): WorkerLocale {
+  for (const tag of languages) {
+    const primary = tag.split('-').at(0);
+    if (primary === 'tr' || primary === 'en') return primary;
+  }
+  return 'tr';
+}
+
+/** The general sentence of a kind (no content, or the content could not be read). */
+function general(kind: PushKind, t: T, hidden: boolean): string {
+  if (kind === 'missed_call') return t('missedCall');
+  if (kind === 'incoming_call') return t('incomingCall');
+  return hidden ? t('newMessageHidden') : t('newMessage');
+}
+
+/** One line of a message's text: the format's markers dropped by the one parser of the format. */
+function line(text: string, t: T, locale: WorkerLocale): string {
+  // The answer names no one: a person's mention reads "@" and the general word for a person. A
+  // mention of everyone reads as the shared word when the token is the canonical one.
+  const userIds = [...text.matchAll(PERSON_TOKEN)].flatMap((match) => match.slice(1, 2));
+  const words = createTranslator(textMessages, locale);
+  return plainText(
+    text,
+    { userIds, everyone: true },
+    { user: () => t('user'), everyone: words('everyone') },
+    MAX_BODY,
+  );
+}
+
+/**
+ * Title and body by the person's choice; never more than the choice allows. `content` is `null`
+ * when it was not asked for (choice "hidden", no record) or could not be read.
+ */
+export function compose(
+  payload: PushPayload | null,
+  content: PushContent | null,
+  prefs: WorkerPrefs | null,
+  locale: WorkerLocale,
+): { title: string; body: string } {
+  const t = createTranslator(workerMessages, locale);
+  const kind = payload?.kind ?? 'message';
+  const choice = prefs?.content ?? 'hidden';
+  if (content === null || choice === 'hidden') {
+    return { title: brand.name, body: general(kind, t, choice === 'hidden') };
+  }
+  const dm = content.conversationType === 'dm';
+  // Names a person gave are shown with their direction marks made visible (`shownName`).
+  const sender = content.senderName === undefined ? undefined : shownName(content.senderName);
+  const name = sender ?? t('user');
+  const conversation = dm
+    ? (sender ?? brand.name)
+    : content.conversationTitle !== undefined
+      ? shownName(content.conversationTitle)
+      : t(content.conversationType === 'channel' ? 'general' : 'group');
+  if (choice === 'sender') return { title: conversation, body: general(kind, t, false) };
+  if (kind === 'incoming_call')
+    return { title: conversation, body: dm ? t('incomingCall') : t('calling', { name }) };
+  if (kind === 'missed_call')
+    return { title: conversation, body: dm ? t('missedCall') : t('missedFrom', { name }) };
+  const caption = content.text === undefined ? '' : line(content.text, t, locale);
+  const count = content.attachmentCount ?? 0;
+  const files = count > 0 ? t('files', { count }) : '';
+  const text =
+    files === ''
+      ? caption || t('newMessage')
+      : caption === ''
+        ? files
+        : t('filesCaption', { files, text: caption });
+  return { title: conversation, body: dm ? text : t('sender', { name, text }) };
+}
+
+/**
+ * The tag a notification of this push has: the page's tags (conversation; call for a call). The
+ * same tag replaces only a notification shown through this worker's registration (Chromium keys a
+ * page's own `new Notification` apart): the page's message notifications go through it while push
+ * is on; the ring's notices (`features/calls/ring`) do not yet, an open seam for the lead.
+ */
+export function tagOf(payload: PushPayload): string {
+  return payload.kind === 'message' ? payload.conversationId : (payload.callId ?? '');
+}
+
+async function readContent(payload: PushPayload, deps: WorkerDeps): Promise<PushContent | null> {
+  const controller = new AbortController();
+  const timeout = deps.sleep(deps.contentTimeoutMs ?? CONTENT_TIMEOUT_MS).then(() => {
+    controller.abort();
+    return null;
+  });
+  const request = (async () => {
+    try {
+      const response = await deps.post(
+        '/api/v1/push/notification',
+        JSON.stringify(payload),
+        controller.signal,
+      );
+      // 401 (no session), 404 (not visible), anything else: the general sentence.
+      if (response.status !== 200) return null;
+      return parseContent(await response.json());
+    } catch {
+      return null;
+    }
+  })();
+  return Promise.race([request, timeout]);
+}
+
+/**
+ * A push: one notification, always. `data` is the payload as the browser decrypted it (already
+ * JSON-parsed, `undefined` when it was not JSON).
+ */
+export async function handlePush(data: unknown, deps: WorkerDeps): Promise<void> {
+  const payload = parsePayload(data);
+  let prefs: WorkerPrefs | null = null;
+  try {
+    prefs = await deps.readPrefs();
+  } catch {
+    prefs = null;
+  }
+  const locale = prefs?.locale ?? browserLocale(deps.languages);
+  const content =
+    payload !== null && prefs !== null && prefs.content !== 'hidden'
+      ? await readContent(payload, deps)
+      : null;
+  let words: { title: string; body: string };
+  try {
+    words = compose(payload, content, prefs, locale);
+  } catch {
+    // Whatever went wrong in the wording, the general sentence still goes out.
+    words = compose(payload, null, null, locale);
+  }
+  const { title, body } = words;
+  if (payload === null) {
+    await deps.show(title, { body });
+    return;
+  }
+  const tag = tagOf(payload);
+  const notificationData: NotificationData = {
+    kind: payload.kind,
+    conversationId: payload.conversationId,
+    ...(payload.callId === undefined ? {} : { callId: payload.callId }),
+  };
+  await deps.show(title, { body, tag, data: notificationData });
+  if (payload.kind !== 'incoming_call') return;
+  // A ring ends: the missed call's notification (same tag) replaces this one when there is one;
+  // otherwise it is closed when the longest ring is over, while the worker still runs.
+  await deps.sleep((prefs?.ringSeconds ?? 60) * 1000);
+  for (const shown of await deps.notifications(tag)) {
+    if ((shown.data as Partial<NotificationData> | null)?.kind === 'incoming_call') shown.close();
+  }
+}
+
+/**
+ * A click on one of our notifications (a push's, or a message notification the page showed
+ * through the registration): an open tab of the application comes forward and opens the
+ * conversation; with none, a new one opens on it. It never answers a call.
+ */
+export async function handleClick(
+  notification: { readonly data: unknown; close(): void },
+  deps: Pick<WorkerDeps, 'windows' | 'openWindow'>,
+): Promise<void> {
+  notification.close();
+  const data = notification.data as Partial<NotificationData> | null | undefined;
+  const conversationId = idOf(data?.conversationId);
+  const windows = await deps.windows();
+  const target =
+    windows.find((client) => client.focused) ??
+    windows.find((client) => client.visibilityState === 'visible') ??
+    windows.at(0);
+  if (target === undefined) {
+    await deps.openWindow(conversationId === undefined ? '/' : `/chat/${conversationId}`);
+    return;
+  }
+  await target.focus().catch(() => undefined);
+  if (conversationId !== undefined) target.postMessage({ type: OPEN_MESSAGE, conversationId });
+}

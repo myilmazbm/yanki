@@ -1,0 +1,122 @@
+{
+  "format": 2,
+  "featureLevel": 5,
+  "description": "M5 (T5, T9; \"Koltuk\", \"Çıkarılan dışarıda kalır\"). bob joins alice's link meeting and his connection is told his seat (a person's own hint: a link meeting has no conversation). alice removes him: his connection is told REMOVED, with no seat, and from then on neither the link nor \"where is my call\" gives him a seat or a token: 403 call_removed. Written by m5-meetings (kept next to its tests until m5-integration moves it to api/fixtures/chat).",
+  "actors": {
+    "alice": { "user": "alice" },
+    "bob": { "user": "bob" }
+  },
+  "seed": {
+    "users": ["alice", "bob"]
+  },
+  "steps": [
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-700000052201",
+        "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2d01" }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "featureLevel": 5,
+          "limits": { "callsEnabled": true }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/meetings", "json": { "requestId": "0190f0a1-0000-7000-8000-700000052202" } },
+      "response": {
+        "status": 201,
+        "json": { "call": { "id": "{{bind:meeting}}", "secret": "{{bind:secret}}" }, "media": { "url": "…", "token": "…" }, "serverTime": "…" }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/calls/{{ref:meeting}}/join",
+        "json": { "requestId": "0190f0a1-0000-7000-8000-700000052203", "secret": "{{ref:secret}}" }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "call": { "id": "{{ref:meeting}}", "seat": { "state": "CALL_PARTICIPANT_STATE_JOINED", "role": "participant", "requestId": "0190f0a1-0000-7000-8000-700000052203" } },
+          "media": { "url": "…", "token": "…" },
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "callHint": {
+          "callId": "{{ref:meeting}}",
+          "conversationId": "{{absent}}",
+          "kind": "CALL_KIND_MEETING",
+          "state": "CALL_STATE_ACTIVE",
+          "version": "…",
+          "startedBy": "{{user:alice}}",
+          "ownState": "CALL_PARTICIPANT_STATE_JOINED",
+          "seatRequestId": "0190f0a1-0000-7000-8000-700000052203",
+          "ringRemainingMs": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "DELETE", "path": "/api/v1/calls/{{ref:meeting}}/participants/{{user:bob}}" },
+      "response": { "status": 200, "json": { "call": { "id": "{{ref:meeting}}", "state": "CALL_STATE_ACTIVE" }, "serverTime": "…" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "callHint": {
+          "callId": "{{ref:meeting}}",
+          "conversationId": "{{absent}}",
+          "kind": "CALL_KIND_MEETING",
+          "state": "CALL_STATE_ACTIVE",
+          "version": "…",
+          "startedBy": "{{user:alice}}",
+          "ownState": "CALL_PARTICIPANT_STATE_REMOVED",
+          "seatRequestId": "{{absent}}",
+          "ringRemainingMs": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/calls/{{ref:meeting}}/join",
+        "json": { "requestId": "0190f0a1-0000-7000-8000-700000052204", "secret": "{{ref:secret}}" }
+      },
+      "response": { "status": 403, "json": { "title": "…", "status": 403, "code": "call_removed" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/calls/{{ref:meeting}}/locate", "json": { "requestId": "0190f0a1-0000-7000-8000-700000052203" } },
+      "response": { "status": 403, "json": { "title": "…", "status": 403, "code": "call_removed" } }
+    }
+  ]
+}

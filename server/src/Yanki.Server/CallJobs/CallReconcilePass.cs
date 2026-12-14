@@ -174,6 +174,9 @@ internal sealed class CallReconcilePass(
         // slow nodes can use up the pass's budget, and the cards must not wait for them.
         result.CardsWritten = await cards.RecoverAsync(now, CardGrace, MaxCardsPerPass, cancellationToken);
 
+        // P19's backstop: whoever still rings or sits in a call of a conversation they left (CallMembershipBackstop; its own share of the budget).
+        result.Differences += services.GetService<CallMembershipBackstop>() is { } members ? await members.RunAsync(cancellationToken) : 0;
+
         // (3) Each healthy node's rooms against our calls on it.
         if (_rooms.Value is { } rooms)
         {

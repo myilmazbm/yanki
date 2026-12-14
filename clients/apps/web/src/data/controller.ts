@@ -48,7 +48,7 @@ import type {
 } from '../platform/lifecycle.ts';
 import { SignInStepError } from '../platform/lifecycle.ts';
 import type { AppServices } from '../platform/services.tsx';
-import type { TabLock } from './activeTab.ts';
+import type { ReleaseRequestInfo, TabLock } from './activeTab.ts';
 import type { LocalData } from './localData.ts';
 import { databaseName, DeletionFailedError } from './localData.ts';
 import { dataMessages } from './messages.ts';
@@ -63,6 +63,13 @@ import type { ErrorReporter } from './reporter.ts';
  * - `stopping`: the engine is being stopped and the store closed.
  */
 export type DataPhase = 'idle' | 'starting' | 'active' | 'other-tab' | 'taking-over' | 'stopping';
+
+/**
+ * Why the engine stops (the stopping hooks' second argument): the user signs out; this tab hands
+ * the app to another tab; the session ended (revoked or expired; the server takes a call's seat out
+ * itself, P1); a newer version took the store over.
+ */
+export type StopReason = 'sign-out' | 'hand-over' | 'session-end' | 'outdated';
 
 export interface DataState {
   readonly phase: DataPhase;
@@ -79,6 +86,12 @@ export interface DataState {
   readonly takeoverWaiting: boolean;
   /** The last "use here" could not start the engine. */
   readonly takeoverFailed: boolean;
+  /**
+   * "Use here" found a call running in the active tab (M5, T13): nothing was taken; the gate asks
+   * the person whether to end that call ({@link DataLayer.confirmTakeOver}) or to stay
+   * ({@link DataLayer.dismissCallQuestion}).
+   */
+  readonly callElsewhere: boolean;
   /** The sign-out waits for the user's answer to the pending-operations warning. */
   readonly confirmingSignOut: boolean;
   /**
@@ -189,6 +202,7 @@ const INITIAL: DataState = {
   blocked: false,
   takeoverWaiting: false,
   takeoverFailed: false,
+  callElsewhere: false,
   confirmingSignOut: false,
   outdated: false,
 };
@@ -218,26 +232,40 @@ export class DataLayer {
   private reporter: ErrorReporter | null = null;
   private gates = 0;
   private answer: ((ok: boolean) => void) | null = null;
-  private readonly stopping = new Set<(cancel: boolean) => Promise<void>>();
+  private readonly stopping = new Set<(cancel: boolean, why: StopReason) => Promise<void>>();
+  /** Whether a call runs in this tab (M5: the calls part registers it); none until then. */
+  private callRunning: () => boolean = () => false;
 
   constructor(deps: DataLayerDeps) {
     this.deps = deps;
     this.blockedGraceMs = deps.blockedGraceMs ?? 2_000;
     this.takeoverWaitMs = deps.takeoverWaitMs ?? 5_000;
-    deps.lock.onReleaseRequest((fromNewer, fromOlder) => {
-      this.onReleaseRequest(fromNewer, fromOlder);
+    deps.lock.onReleaseRequest((fromNewer, fromOlder, request) => {
+      this.onReleaseRequest(fromNewer, fromOlder, request);
     });
   }
 
   /**
    * `hook` runs when the engine stops, before the store closes (M4 T12: the file uploads stop;
    * `cancel` when the user signs out: they are also removed on the server and forgotten; otherwise
-   * their record stays for the next engine, which removes them and names the files). Returns the
+   * their record stays for the next engine, which removes them and names the files); `why` says
+   * which way it stops (M5: a call is left first on a sign-out and a hand-over). Returns the
    * unregister.
    */
-  onStopping(hook: (cancel: boolean) => Promise<void>): () => void {
+  onStopping(hook: (cancel: boolean, why: StopReason) => Promise<void>): () => void {
     this.stopping.add(hook);
     return () => this.stopping.delete(hook);
+  }
+
+  /**
+   * Registers whether a call runs in this tab (M5, T13): while it does, another tab's "use here"
+   * is not answered by handing over (see `activeTab.ts`). Returns the unregister.
+   */
+  setCallCheck(running: () => boolean): () => void {
+    this.callRunning = running;
+    return () => {
+      if (this.callRunning === running) this.callRunning = () => false;
+    };
   }
 
   /** The session's error reporter; `null` without a session. */
@@ -299,7 +327,7 @@ export class DataLayer {
     this.releaseOnSignedOut = true;
     let failure: unknown;
     try {
-      await this.deactivate(true);
+      await this.deactivate(true, true, 'sign-out');
     } catch (error) {
       failure = error;
     }
@@ -362,12 +390,34 @@ export class DataLayer {
    * than this code, nothing is asked of the working tab and this tab says it is out of date.
    */
   readonly takeOver = (): void => {
+    this.startTakeOver(false);
+  };
+
+  /** The person said yes to ending the call that runs in the active tab: "use here" again. */
+  readonly confirmTakeOver = (): void => {
+    if (!this.state.getState().callElsewhere) return;
+    this.startTakeOver(true);
+  };
+
+  /** The person keeps the call in the active tab: the question goes, this tab stays as it is. */
+  readonly dismissCallQuestion = (): void => {
+    this.set({ callElsewhere: false });
+  };
+
+  private startTakeOver(confirmed: boolean): void {
     const { session, services } = this;
     const { phase, outdated } = this.state.getState();
     if (phase !== 'other-tab' || outdated || session === null || services === null) return;
     const controller = new AbortController();
     this.takeover = controller;
-    this.set({ phase: 'taking-over', takeoverFailed: false, takeoverWaiting: false });
+    // The holder answered that a call runs there: the wait ends and the gate asks the person.
+    const asked = { inCall: false };
+    this.set({
+      phase: 'taking-over',
+      takeoverFailed: false,
+      takeoverWaiting: false,
+      callElsewhere: false,
+    });
     const waiting = this.deps.timers.setTimeout(() => {
       if (this.takeover === controller) this.set({ takeoverWaiting: true });
     }, this.takeoverWaitMs);
@@ -382,6 +432,14 @@ export class DataLayer {
           storeIsNewer === undefined
             ? undefined
             : async () => (await storeIsNewer(name).catch(() => undefined)) !== true,
+          {
+            confirmed,
+            onInCall: () => {
+              if (this.takeover !== controller || controller.signal.aborted) return;
+              asked.inCall = true;
+              controller.abort();
+            },
+          },
         );
         this.deps.timers.clearTimeout(waiting);
         this.set({ takeoverWaiting: false });
@@ -404,7 +462,10 @@ export class DataLayer {
         await this.starting;
       } catch (error) {
         this.deps.timers.clearTimeout(waiting);
-        if (controller.signal.aborted) {
+        if (asked.inCall && this.state.getState().phase === 'taking-over') {
+          // Nothing was taken; the person decides (the gate's question).
+          this.set({ phase: 'other-tab', takeoverWaiting: false, callElsewhere: true });
+        } else if (controller.signal.aborted) {
           // Left or signed out meanwhile: nothing to say here.
         } else if (isNewerStore(error)) {
           // Found newer on disk before a request (nothing was asked of the working tab), or at the
@@ -418,7 +479,7 @@ export class DataLayer {
         if (this.takeover === controller) this.takeover = null;
       }
     })();
-  };
+  }
 
   /** The gate is mounted (the warning can be a dialog). Returns the unmount function. */
   gateMounted(): () => void {
@@ -638,7 +699,7 @@ export class DataLayer {
     const { client, drafts } = state;
     void (async () => {
       try {
-        for (const hook of this.stopping) await hook(false).catch(() => undefined);
+        for (const hook of this.stopping) await hook(false, 'outdated').catch(() => undefined);
         await drafts?.close();
         await client?.shutdown();
         await storage.close();
@@ -733,7 +794,7 @@ export class DataLayer {
    * Stops the engine and closes the store, then lets another tab have the lock, unless
    * `keepLock`: the caller still deletes the store and releases the lock itself afterwards.
    */
-  private async deactivate(keepLock = false, cancel = keepLock): Promise<void> {
+  private async deactivate(keepLock: boolean, cancel: boolean, why: StopReason): Promise<void> {
     const { client } = this.state.getState();
     if (client === null) {
       if (!keepLock) this.deps.lock.release();
@@ -744,7 +805,7 @@ export class DataLayer {
     // The wiring goes first: the close this causes is not a session end.
     for (const off of this.wiring.splice(0)) off();
     try {
-      for (const hook of this.stopping) await hook(cancel).catch(() => undefined);
+      for (const hook of this.stopping) await hook(cancel, why).catch(() => undefined);
       // What was typed last is written before the store closes (an expired session keeps it).
       await drafts?.close();
       await client.shutdown();
@@ -758,9 +819,14 @@ export class DataLayer {
 
   /**
    * Another tab asked for the app; `fromNewer`: its store schema is above this tab's, `fromOlder`:
-   * below it.
+   * below it; `request`: whether that tab can ask its person about a call, and whether the person
+   * said yes (absent: a request kept while this tab started, when no call can run here yet).
    */
-  private onReleaseRequest(fromNewer: boolean, fromOlder = false): void {
+  private onReleaseRequest(
+    fromNewer: boolean,
+    fromOlder = false,
+    request?: ReleaseRequestInfo,
+  ): void {
     const { phase, outdated } = this.state.getState();
     if (outdated) {
       // Nothing runs here any more; the shell stays until the user reloads.
@@ -779,12 +845,19 @@ export class DataLayer {
       return;
     }
     if (phase !== 'active') return;
+    // M5 (T13): a call runs here. Handing over would cut it: only the person's yes in the asking
+    // tab does. A tab that can ask is told; an older one is not answered and keeps waiting until
+    // the call is over (its next request is answered then).
+    if (request !== undefined && !request.confirmed && this.callRunning()) {
+      if (request.asks) this.deps.lock.tellInCall(request.from);
+      return;
+    }
     if (fromNewer) {
       this.deps.logger.warn('handing over to a tab of a newer version; this tab is out of date');
     }
     // The uploads stop and keep their record (not cancelled here): the tab that takes over cancels
     // them on the server and says which files to add again, as after a reload (M4 T12).
-    void this.deactivate(false, false)
+    void this.deactivate(false, false, 'hand-over')
       .catch((error: unknown) => {
         this.deps.logger.error('hand-over to another tab failed', { error: describe(error) });
       })
@@ -813,7 +886,7 @@ export class DataLayer {
       this.takeover?.abort();
       // Revoked: the lock is kept until the store is deleted, so no waiting tab opens it meanwhile.
       try {
-        await this.deactivate(reason === 'revoked', false);
+        await this.deactivate(reason === 'revoked', false, 'session-end');
       } catch (error) {
         this.deps.logger.error('engine stop failed', { error: describe(error) });
       }

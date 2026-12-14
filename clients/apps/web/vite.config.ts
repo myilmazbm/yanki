@@ -6,7 +6,7 @@ import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:z
 import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { build, defineConfig } from 'vite';
 import type { Plugin, ProxyOptions } from 'vite';
 
 /**
@@ -156,6 +156,50 @@ function buildOutput(): Plugin {
   };
 }
 
+/** The service worker's source and the file it becomes (`src/sw/shared.ts` `WORKER_URL`). */
+const WORKER_ENTRY = fileURLToPath(new URL('./src/sw/worker.ts', import.meta.url));
+const WORKER_FILE = 'sw.js';
+
+/**
+ * The service worker (M5, T15 d): built on its own, after the application, into `dist/sw.js` at
+ * the root (its scope is the whole application; `assets/` would narrow it), one classic script
+ * with everything it uses inside, so it shares no chunk with the application and the first load
+ * does not change. Not content-hashed: the browser checks it for updates by its fixed name (the
+ * hosting serves it revalidated, like `index.html`). No source map. `buildOutput` compresses it
+ * with the rest of `dist`.
+ */
+function serviceWorker(): Plugin {
+  let outDir = '';
+  return {
+    name: 'yanki-service-worker',
+    apply: 'build',
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    async writeBundle() {
+      await build({
+        configFile: false,
+        logLevel: 'warn',
+        publicDir: false,
+        build: {
+          target: 'es2022',
+          outDir,
+          emptyOutDir: false,
+          copyPublicDir: false,
+          sourcemap: false,
+          minify: true,
+          lib: {
+            entry: WORKER_ENTRY,
+            formats: ['iife'],
+            name: 'yankiServiceWorker',
+            fileName: () => WORKER_FILE,
+          },
+        },
+      });
+    },
+  };
+}
+
 const { version } = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
 ) as {
@@ -169,6 +213,7 @@ export default defineConfig({
     babel({ presets: [reactCompilerPreset()] }),
     tailwindcss(),
     devSession(),
+    serviceWorker(),
     buildOutput(),
   ],
   build: {

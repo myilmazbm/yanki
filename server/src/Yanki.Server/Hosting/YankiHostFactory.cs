@@ -91,7 +91,7 @@ internal static class YankiHostFactory
         builder.Services.AddSingleton(plan);
 
         var urls = ResolveUrls(builder.Configuration, arguments);
-        if (!plan.MeshListener)
+        if (!plan.BindsInCode)
         {
             builder.WebHost.UseUrls(urls);
         }
@@ -335,6 +335,7 @@ internal static class YankiHostFactory
         }
 
         ValidateMesh(app);
+        PushRelayHosting.Validate(app);
         ValidateComposition(app);
 
         var logging = app.Services.GetRequiredService<IOptions<LoggingOptions>>().Value;
@@ -622,7 +623,7 @@ internal static class YankiHostFactory
 
         // First, so a request on the wrong port never reaches authentication or an endpoint.
         var plan = app.Services.GetRequiredService<HostingPlan>();
-        if (plan.MeshListener)
+        if (plan.BindsInCode)
         {
             BindMeshNode(app, plan);
             MeshListener.GatePorts(app, plan);

@@ -37,6 +37,26 @@ internal sealed record HostingPlan(NodeRole Roles, bool MeshListener, int MeshPo
     /// <summary>True when the node answers search requests (M3, T10): over the mesh listener, and in process on an api node.</summary>
     public bool ServesSearch => (Roles & NodeRole.Search) == NodeRole.Search;
 
+    /// <summary>
+    /// True when <c>push-relay</c> is the node's only role (M5, T15 c): the SQL-less node of the DMZ. It registers the
+    /// relay and the host's own services only (<see cref="PushRelayHosting"/>): no data layer, no cluster membership, no
+    /// key ring, no client endpoints.
+    /// </summary>
+    public bool RelayOnly => Roles == NodeRole.PushRelay;
+
+    /// <summary>
+    /// True when the node opens the relay's listener on <see cref="RelayPort"/> (M5): a relay-only node always; a node
+    /// that combines <c>push-relay</c> with other roles (<c>all</c>) only when <c>Yanki:Push:Relay:AllowedClientThumbprints</c>
+    /// or <c>AllowedClientSubjects</c> names an inner node, so an installation that never configured a relay opens no port.
+    /// </summary>
+    public bool RelayListener { get; init; }
+
+    /// <summary>The relay's port (<c>Yanki:Push:Relay:Port</c>); meaningful only with <see cref="RelayListener"/>.</summary>
+    public int RelayPort { get; init; } = 9445;
+
+    /// <summary>True when Kestrel's endpoints are bound in code (<see cref="MeshListener.Bind"/>) rather than by <c>UseUrls</c>.</summary>
+    public bool BindsInCode => MeshListener || RelayListener;
+
     /// <summary>Derives the plan from the assembled configuration.</summary>
     /// <param name="configuration">Configuration after every source, the command line included.</param>
     /// <returns>The plan.</returns>
@@ -62,6 +82,25 @@ internal sealed record HostingPlan(NodeRole Roles, bool MeshListener, int MeshPo
             : ClusterOptions.DefaultMeshPort;
 
         var meshListener = enabled && (roles & (NodeRole.Api | NodeRole.Search)) != NodeRole.None && port is >= 1 and <= 65_535;
-        return new HostingPlan(roles, meshListener, port);
+
+        // M5 (m5-push-relay): the relay's listener.
+        var relayPort = int.TryParse(
+            configuration[$"{PushOptions.SectionName}:Relay:{nameof(PushRelayOptions.Port)}"],
+            System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var configuredRelayPort)
+            ? configuredRelayPort
+            : new PushRelayOptions().Port;
+        var relayRole = (roles & NodeRole.PushRelay) == NodeRole.PushRelay;
+        var clientsListed = Listed(configuration, nameof(PushRelayOptions.AllowedClientThumbprints)) ||
+            Listed(configuration, nameof(PushRelayOptions.AllowedClientSubjects));
+        var relayListener = relayRole && (roles == NodeRole.PushRelay || clientsListed) && relayPort is >= 1 and <= 65_535;
+
+        return new HostingPlan(roles, meshListener, port) { RelayListener = relayListener, RelayPort = relayPort };
     }
+
+    private static bool Listed(IConfiguration configuration, string key) =>
+        configuration.GetSection($"{PushOptions.SectionName}:Relay:{key}")
+            .GetChildren()
+            .Any(static entry => !string.IsNullOrWhiteSpace(entry.Value));
 }

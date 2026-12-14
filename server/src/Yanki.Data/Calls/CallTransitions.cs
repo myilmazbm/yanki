@@ -21,7 +21,8 @@ namespace Yanki.Data.Calls;
 /// packages that change calls after this one: m5-calls-jobs (the ring deadline with <see cref="CallRingTimeoutEvent"/>,
 /// the reconciliation's absences and session ends) and m5-meetings (the host controls, joins). A caller that has no
 /// snapshot yet uses <see cref="RunAsync(Guid, Func{CallSnapshot, CallEvent}, CancellationToken)"/>.</para>
-/// <para><b>Effects</b> run in the order: hints, then the media side (remove, publish permission, mute, room deletion),
+/// <para><b>Effects</b> run in the order: hints, then the media side (remove with the revocation, disconnect without it,
+/// publish permission, mute, room deletion: each as the decision says, never read from the row),
 /// then the card's trigger (<see cref="ICallEndedObserver"/>, m5-calls-jobs) when the call ended in a conversation (also
 /// one never placed: the observer decides that it leaves no card, P20). A failing media call is logged and left to the reconciliation (T4); it never fails the request that committed.</para>
 /// </remarks>
@@ -109,7 +110,7 @@ public sealed class CallTransitions
             {
                 // Nothing of ours changes, but the media side may still have to act: a person connected without a seat
                 // (a removed one coming back with an old token, T5) is removed again.
-                if (decision.Effects.RemoveFromRoom.Count > 0 || decision.Effects.MuteMicrophone is not null)
+                if (decision.Effects.DropsAnyone || decision.Effects.MuteMicrophone is not null)
                 {
                     await EffectsAsync(call, call, decision, cancellationToken);
                 }
@@ -196,22 +197,17 @@ public sealed class CallTransitions
         if (rooms is not null && node is not null && roomId is not null)
         {
             var room = new MediaRoomRef(node, roomId, after.CallId);
+            // P28, P30: the decision says why each person is dropped, and so whether the revocation moment is written; the
+            // row is not read for it (a demoted webinar co-host's seat stays JOINED and must still be revoked, a person whose
+            // membership ended is LEFT and must be too).
             foreach (Guid user in effects.RemoveFromRoom)
             {
-                // P30: only a real removal (the person's row is REMOVED: removed now, or connected again after a
-                // removal) writes the revocation moment; a seat that left, a seat whose session ended and a connection
-                // that holds no seat are dropped without it, so the person may come back at once with a new token.
-                // Open (the lead's decision): the cause is read from the row, not carried by the effect, so a webinar
-                // demotion (P28: dropped with the revocation written, the seat stays JOINED) put into RemoveFromRoom would
-                // be a plain disconnect here. A demotion must not rely on this dispatch until the effects carry the cause.
-                if (after.SeatOf(user)?.State == Core.Domain.CallParticipantState.Removed)
-                {
-                    await MediaAsync(after.CallId, "remove", () => rooms.RemoveParticipantAsync(room, user, cancellationToken));
-                }
-                else
-                {
-                    await MediaAsync(after.CallId, "disconnect", () => rooms.DisconnectParticipantAsync(room, user, cancellationToken));
-                }
+                await MediaAsync(after.CallId, "remove", () => rooms.RemoveParticipantAsync(room, user, cancellationToken));
+            }
+
+            foreach (Guid user in effects.DisconnectFromRoom)
+            {
+                await MediaAsync(after.CallId, "disconnect", () => rooms.DisconnectParticipantAsync(room, user, cancellationToken));
             }
 
             foreach (KeyValuePair<Guid, bool> change in effects.SetCanPublish)

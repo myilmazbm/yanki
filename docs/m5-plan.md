@@ -597,6 +597,58 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   kapı, bağlantı başına kısa süreli bir sınır tutup altındakini düşürür (bağlantının ömrü boyunca konuşma başına sınır
   50 bin bağlantıda bellek ister: önerilmez), ya da protokol yeniden oynatma penceresinde "en az bir kez" der ve araç o
   pencereyi ayrı sayar. Sıcak yoldur; makine ayrılmışken ölçülür.
+  *Sonuç (aynı gün, `m5-replay-duplicates`):* kayıtlar okundu ve bu madde düzeltildi: bu, yeni bulunmuş bir kusur
+  değildir. M2'nin kaos kaydı bu tekrarı adıyla yazmış ve "ürüne bağlantı başına taban eklenmez" kararını vermişti;
+  M2 de M3 de "bağlantı, oynatma sınırının altındaki canlı olayı bir daha almaz" diye söz vermemişti. Sunucu
+  değişmedi. Protokolün kapı paragrafı artık açıkça söyler; yük aracı bu tekrarı kendi adıyla sayar ve koşuyu
+  düşürmez (başka her tekrar düşürür); çekirdekte bir test, eski bir canlı kopyanın hiçbir mesajı, konuşma satırını,
+  okunmamış ya da başlık durumunu değiştirmediğini ve mesaj düzeyinde olay çıkarmadığını sabitler.
+- **P35. Odadan düşürmenin nedeni kararın etkisinde taşınır (2026-12-14).** `m5-meetings` yayın izni geri alınan
+  webinar yardımcı sunucusunu "odadan çıkar" listesine koyup iptal yazan çıkarmayı bekliyordu (P28); bu arada birleşen
+  `m5-calls-jobs` nedeni kişinin satırından okuyordu (P30/P31: yalnız "çıkarıldı" satırı iptal yazar). Birleşik ağaçta
+  geri alma düz bir bağlantı kesmeye dönüştü ve yayın izni taşıyan eski belirteç yaşamaya devam etti; paketin kendi
+  testi bunu yakaladı, birleştirme geri alındı. Karar: durum makinesi kimi neden düşürdüğünü bilir ve etki bunu söyler;
+  dağıtım satıra bakmaz. **İptal yazarak:** sunucunun çıkarması, webinar'da geri alma, üyeliğin bitmesi (P36),
+  "çıkarıldı" satırı olan kişinin bulunan bağlantısı. **İptalsiz:** ayrılma, oturumu biten koltuk, başka cihaza taşınan
+  koltuk, koltuğu olmayan bağlantı. P31'in "geri almanın iptalini toplantılar paketi doğrudan yazar" cümlesi bununla
+  kalkar.
+- **P36. Konuşmadan ayrılan aramadan ayrılmış olur; "çıkarılmış" olmaz (P19'un düzeltmesi, 2026-12-14).** Kurulduğu
+  hâliyle P19 kişinin satırını "çıkarıldı" yapıyordu; bu durum arama boyunca kalıcıdır. Gruptan yanlışlıkla çıkarılıp
+  geri eklenen kişi süren aramaya bir daha giremiyor ve kendisine "toplantıdan çıkarıldınız" deniyordu. Karar:
+  "çıkarıldı" yalnız bir sunucunun çıkarmasıdır. Üyeliğin bitmesi koltuğu ayrılma olarak bitirir (çalan satır, kişisi
+  ayrılan çalan satır gibi biter: artık konuşmada olmayan kişiye cevapsız arama bildirilmez), odadan düşürme iptal
+  yazar (P35), kişiyi dışarıda tutan başka bir şey yoktur: katılmanın kendi üyelik denetimi üye olmayanı reddeder,
+  yeniden üye olanı oturtur. **Kalıcı güvence:** üyelik değişikliğini işleyen adım, değişikliği yazan düğümün
+  belleğindeki bir kuyruktur (düğüm durursa, kuyruk dolarsa ya da değişiklik arama modülü olmayan düğümde yazılırsa kişi
+  koltukta kalır); kuyruk hızlı yol olarak kalır, arama işlerinin mutabakatı konuşmaya bağlı canlı aramalarda üyeliği
+  kalmamış çalan ya da oturan satırlar için aynı olayı üretir (geçiş başına tek küme ifadesi). **Protokole üç cümle:**
+  aramayı göremeyen kişinin katılma isteğinde önce arama kovası (429), sonra 404 (bedelsiz 404 tahmini sınırsız
+  bırakırdı); bağlantıyla katılma arama isteği kovasını paylaşır, ayrı ayarı yoktur; webinar'da geri alınan kişi
+  odadan iptalle düşer, koltuğu ve istek kimliği kalır, istemci aynı kimlikle aramasının yerini sorar ve izleyici
+  belirteci alır (belirteçlerin reddedildiği iki saniye boyunca saniyede bir yineler). Sessize almanın yarışı (yetkisi
+  o anda geri alınan yardımcı sunucu bir kez sessize alabilir) kabul edilmiştir: kalıcı bir şey değişmez.
+- **P37. Üyeliği biten kişinin iptali tek denemeye bağlı kalmaz; son çalan kişi konuşmadan çıkınca arama "reddedildi"
+  biter (2026-12-14).** `m5-meetings-merge`'in incelemesinden. (a) Konuşmadan ayrılan oturan kişinin odadan
+  düşürülmesi iptalle bir kez denenir; o çağrı medya düğümüne ulaşmazsa satır artık "ayrıldı"dır ve mutabakat koltuğu
+  olmayan bağlantıyı yalnız keser (P30), iptal bir daha yazılmaz. Karar: konuşmaya bağlı bir aramada, koltuğu olmayan
+  ve kişisi o konuşmanın üyesi olmayan bağlantı her bulunduğunda iptalle düşürülür; öteki herkesin koltuksuz
+  bağlantısı bugünkü gibi yalnız kesilir. Üyelik okuması tek anahtar aramasıdır ve yalnız koltuksuz bağlantı için
+  yapılır. (b) Üyeliğin bitmesi çalan satırı "reddedildi" yapıyor ama çalacak kimse kalmayan aramayı "cevapsız"
+  bitiriyordu; son reddin bitirdiği arama ise "reddedildi" biter. Karar: tek kural, son reddin yolu. (c) P28'in ikinci
+  kalkanının testi (geri alması medya düğümüne ulaşmayan yardımcı sunucu) kalkanı kuran `m5-calls-jobs-finish`
+  birleşene dek atlanır. Üçü de `m5-calls-shields`'tedir; iki paket `main`'e girince başlar.
+- **P38. Web push'un üç açık noktası (2026-12-14).** `m5-web-push`'un incelemesinden. (a) **Cihaz kaydı push içindir.**
+  Protokol "istemci, oturumun ilk düzey 5 `Welcome`'ından sonra cihazını kaydeder" diyordu; M5'te cihaz kaydını
+  kullanan tek şey push aboneliğidir. Karar: web, cihazını abone olmadan hemen önce (ve sürümü değişince) kaydeder;
+  push kullanmayan oturum kayıt isteği atmaz. Protokolün cümlesi buna çekilir (`m5-integration`); mobil kendi kuralını
+  M6'da yazar. (b) **Bildirim metninde adlar.** İçerik ucu metni ham bahsetme işaretleriyle döndürüyor ve işçi kişiyi
+  "@Kullanıcı" diye gösteriyor; sayfa gerçek adı gösterir. Karar: ucun yanıtı, metinde bahsedilen kişilerin görünen
+  adlarını da taşır (kimlik → ad; kişinin görebildiği adlar) ve işçi onları yazar. Sözleşme değişikliğidir (OpenAPI
+  ve kilit, ayrı commit); düzey 5'ten önce yapılır. (c) **Aramanın sayfa bildirimi ile push'u aynı kutuda.** Tarayıcı,
+  sayfanın gösterdiği bildirim ile işçinin gösterdiğini ayrı tutar: aynı etiket ikisi arasında yer değiştirmez; zilin
+  ve cevapsız aramanın sayfa bildirimi push'unkinin yanında ikinci bir kutu olarak kalır. Karar: push açıkken sayfa,
+  arama bildirimlerini de işçinin kaydı üzerinden gösterir (mesajlarda yapıldığı gibi). (b) ve (c) ile web
+  belgesinin işçi satırı `m5-push-polish`'tedir; `m5-push-presence` ve `m5-web-surfaces` birleşince başlar.
 
 ## 4. İş paketleri
 
@@ -1049,6 +1101,103 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   okuması aynı 1.000 kişide eski ve yeni biçimde 38,9 / 39,5 okuma, 0,03 ms. Dalgadaki yinelenen teslimler tabanda
   da var: P34. Okuyucunun beş bulgusundan ikisi düzeltildi; üçü liderin kararıdır (P20'nin düzeltmesi; ikisi
   `m5-calls-jobs-finish`'e yazıldı).
+- **`m5-web-ring` birleşti (2026-12-14, `0aa589f5`).** Web çalıyor ve web'in arama yanının yeri kuruldu. İlk yükte
+  yalnız küçük bir yükleyici ile adlı yuvaların kayıt defteri var; sohbet bağlantısını tutan sekmede, istemci
+  başladıktan, etkin düzey 5 olduktan ve sayfa boşa çıktıktan sonra tek bir parça yüklenir (çekirdeğin arama girişi ve
+  zil: 20,03 / 24 kB); düzey 5'in altında hiçbir şey yüklenmez ve çizilmez. Zil, girişin durumundan çizilir ve süreyi
+  kendi saymaz; sessiz zil (K8) sessiz kutudur; "başka cihazda yanıtlandı" kısa bir notla söylenir. Masaüstü kabuğunda
+  sayfa zil başına bir kez kimin çalacağını sorar ve uyar (P26 dahil). Sayfanın kendi zili: Web Audio ile iki tonlu ses
+  (tarayıcı reddederse hata vermez, zil sürerken ilk tıklamada başlar), sayfa görülmüyorken aramanın kimliğiyle
+  etiketli bildirim, sekme başlığında işaret; zilin gösterdiği ad kişinin bildirim içeriği tercihine uyar. Cevapsız
+  arama bir kez, sessize alma ve bildirim düzeyi gözetilerek bildirilir. Aramadaki sekmeden uygulamayı almak isteyen
+  sekmeye "orada arama sürüyor" denir ve kişiye sorulur; eski sürüm sekme soramaz, bekler. İstemci denetimlerinin tamamı
+  ve 45 web akışı paketin ucunda geçti. Okuyucunun beş bulgusundan üçü düzeltildi. *Liderin kararları:* (1) **ilk yük
+  birleşik hâlde 249,59 / 250 kB**: paket payını aştı (yükleyici ve kayıt defteri 0,59 kB; devralma sorusunun
+  iletişim kutusu ve metinleri 0,80 kB). Soru ilk yükten çıkarılır (yalnız öteki sekme "arama sürüyor" dediğinde
+  gerekir): `m5-web-surfaces`'ın ilk işi; yuvalar için 0,3 kB kalır; (2) kabuğun içinde sayfa, zili için kabuğun
+  mesaj bildirimini kullanmaz (zil bitince geri alınamıyor ve Windows'un sesini çalıyor): kutu ve ses yeter, bildirim
+  kabuğun gelen arama bildirimidir; (3) eski sürüm sekme arama bitince uygulamayı sorusuz alır: bu, kişinin o sekmede
+  bastığı "burada kullan"dır ve yalnız yükseltme penceresinde olur; kalır; (4) zil, ayarlardaki bildirim anahtarına
+  bağlı bir bildirim değildir: bildirimler kapalıyken de arama çalar (kutu, ses, kabuğun gelen arama bildirimi);
+  anahtara yalnız gizli sekmedeki tarayıcı bildirimi uyar; (5) zilin metni "arıyor" der, "sesli arama" demez
+  (sözleşmede aramanın sesli/görüntülü türü yoktur); (6) boşta yüklenen parçanın bütçesi 24 kB'dir; düğmeler ve bant
+  eklenince `m5-web-surfaces` yeni sayıyı ölçümüyle önerir; (7) çekirdeğin arama görünümüne zilin kalan süresi
+  eklenmez (kabuğa üst sınır olarak çalma süresi verilir; zili her zaman sayfa bitirir). (2), (4) ve (5)
+  `m5-web-surfaces`'a yazıldı. Bu paketle birlikte `m5-web-surfaces` ve `m5-web-call` başladı.
+- **`main` doğrulandı (2026-12-14 15:40Z, `b39584d8`; `m5-calls-finish` ve `m5-web-ring` birleşmiş hâliyle).** .NET
+  2.257 test ve 21 atlanan (sözleşme 159, bütünleştirme 978, arama 103, birim 938, yük araçları 79); istemci
+  denetimleri; web 45 akış; ilk yük 249,59 / 250 kB, boşta yüklenen arama parçası 20,03 / 24 kB; kabuk 90 ve 90 test.
+  Kalan yok. `cc137202` gönderiminin CI'ı ve masaüstü iş akışı yeşil bitti; masaüstündeki beş arama senaryosu koşucuda
+  da geçti (adımın kendi günlük satırlarından okundu) ve adım artık işi düşürür.
+- **`m5-meetings` bitti; `main`'e alınması ayrı pakettir (2026-12-14).** Bağlantıyla toplantı (toplantı başına 32
+  rastgele bayt; sabit süreli karşılaştırma; yanlış, eksik ve bilinmeyen için aynı işten sonra aynı 404), katılma
+  (katılımcı sınırı sürüm korumalı yazımın bulduğu satırda yeniden kararlaştırılır: sınırda iki katılma birlikte
+  kazanamaz), sessize alma, çıkarma, yardımcı sunucu ve webinar rolleri (P28) ile konuşmadan ayrılanı aramadan alan
+  adım (P19) kuruldu; M5'in istemci yollarından 501 yanıtlayan kalmadı. Dalında bütün .NET takımları geçti (bir ağ
+  zamanlama testi bir kez düştü, tek başına 9/9 geçti); okuyucunun yedi bulgusundan ikisi düzeltildi, beşi liderin
+  kararıdır (P36). Olay akışına eklenen sarmalayıcı olay başına 3–6 ns ölçüldü (paylaşılan makinede, tanılama).
+  **Liderin birleştirme denemesi geri alındı:** metin çakışması yoktu ve derleme temizdi, ama paketin webinar testi
+  birleşik ağaçta düştü (P35). `m5-meetings-merge` toplantıları `main`'in ucuna getirir ve P35 ile P36'yı kurar.
+  *`m5-integration`'a:* arama modülü gerçek zamanlı modülden sonra kaydedilir (ters sıra kayıtta hata verir);
+  taslak üç toplantı akışı sözleşme klasörüne taşınır.
+- **`m5-push-relay-merge` birleşti: aktarıcı `main`'de (2026-12-14).** İşletim belgesinde push 19, medya düğümleri
+  20, aktarıcı 21'dir (betiğin kaçırdığı beş gönderme elle düzeltildi). Açılış kuralı tek bir soruya bağlandı: "bu
+  düğüm aktarıcı üzerinden mi gönderiyor?" (`api` rolü, push açık, doğrudan gönderim kapalı ve gönderim yolu
+  aktarıcının istemcisi). Küme sertifikası yalnız o zaman istenir; soru kayıttan yanıtlanır, böylece istemcinin
+  çevresine sarılan bir sarmalayıcı denetimi kapatamaz. Kendi gönderim yolunu koyan düzenek sertifikasız başlar.
+  Yalnız-aktarıcı düğümün raporu iletişim adresi ve anahtar tutmadığını söyler; iletişim adresi yokken "aktarıcı
+  yoldur" denmez, "push çalışamaz, hiçbir şey gönderilmez" denir. Dalında bütün .NET takımları geçti (sözleşme 159,
+  bütünleştirme 992, arama 103, birim 967, yük araçları 79); birleşik ağaçta derleme uyarısız, push, aktarıcı, açılış
+  ve arama testleri geçti. Okuyucunun beş bulgusundan dördü düzeltildi. *Liderin kararı:* push açık ve doğrudan
+  gönderim kapalıyken aktarıcının adresini ve sabitlenmiş kimliğini isteyen ayar denetimi yerinde kalır: bu bir ayar
+  biçimi kuralıdır, ürünün birleşiminde her zaman doğrudur ve `config validate` onu düğümü kurmadan söyleyebilir;
+  sınama düzenekleri kimsenin aramadığı bir adres yazar. Betik denetim aracı indirilmedi (kural): 23 betik iki
+  PowerShell sürümünde ayrıştırıldı; aktarıcının kendi dalında araçla temiz çıkan betiklerde bu birleştirme yalnız bölüm
+  numaralarını değiştirdi. *`m5-integration`'a:* aktarıcının `Modules.cs`, açılış ve küme kaydı satırları paketin
+  raporundadır; düzey 5 akış düzeneği arama deposu kaydedilmeden kurulamıyor (medya modülü onu ister). *`m5-lab`'a:*
+  aktarıcı `doctor` atlanarak kurulur; sahip çıkışa izin vermeden aktarıcıda `doctor`, gerçek abonelik ve gerçek
+  push yoktur; izin gelince push hizmetlerinin kök sertifikalarının aktarıcı makinede bulunduğu denetlenir.
+- **`main` doğrulandı ve gönderildi (2026-12-14 16:41Z, `f4d70a0f`; aktarıcı birleşmiş hâliyle).** .NET 2.307 test ve
+  21 atlanan (sözleşme 159, bütünleştirme 998, arama 103, birim 968, yük araçları 79); istemci denetimleri; web 45
+  akış; ilk yük 249,59 / 250 kB; kabuk 90 ve 90 test. Kalan yok. Gönderim öncesi taramada işletim belgesinin örnek
+  adresleri (iç ağ ve DMZ örnekleri) görüldü: depodaki kurulum betiklerinde M4'ten beri duran belge örnekleridir.
+- **`m5-meetings-merge` birleşti: toplantılar `main`'de (2026-12-14, `6cd434f2`).** P35 ve P36 kuruldu. Etkiler iki
+  liste taşır (iptalle düşürülenler, iptalsiz kesilenler) ve dağıtım satıra bakmaz; ilk birleştirmede düşen webinar
+  testi geçer. Konuşmadan ayrılan oturan kişi "ayrıldı", çalan kişi "reddetti" olur (ona cevapsız arama bildirilmez);
+  yalnız sunucunun çıkarması kalıcıdır. Üyelik adımı kişiyi almadan önce üyeliği yeniden okur (araya giren geri
+  ekleme ve katılma korunur); mutabakat, kartların kurtarılmasından sonra ve geçişin kendi payı içinde, tek küme
+  ifadesiyle kalıcı güvencedir (ifade her canlı satırın üyeliğini arar, bütün üyelikleri taramaz: 400 canlı arama ve
+  1.600 canlı satırda ~3.500 okuma, ~2,6 ms; paylaşılan makinede, tanılama). Eski tabandan gelen bir P20 hatası
+  düzeltildi: bağlantıyla toplantı yerleşiminden önce duyuruluyor, yani kimseye duyurulmuyordu. İşletim belgesinde
+  toplantıların paragrafı ve olay tablosu (5200–5206) arama işlerinin sonunda, 21. bölümden önce durur. Birleşik
+  ağaçta derleme uyarısız; arama, toplantı, medya ve push testleri geçti (110 ve 77); paket bütün takımları koşamadı
+  (bayrak hep başkalarındaydı, P32): onun koşusu liderin `main` doğrulamasıdır. Açık kalan üç nokta P37'dir.
+  *İstemci paketlerine:* geri almada ipucu "katıldı" ve aynı istek kimliğiyle gelir, LiveKit düşürür; istemci aynı
+  kimlikle yer sorar. Üyelik bitince ipucu "ayrıldı" ya da "reddetti"dir ve katılma, kişi yeniden üye olana dek 404
+  yanıtlar; "çıkarıldınız" artık yalnız sunucunun çıkarmasıdır. *`m5-admin-media`'ya:* "çıkarıldı" satırı her zaman
+  çıkaranı taşır.
+- **`m5-replay-duplicates` birleşti (2026-12-14).** P34'ün sonucu yukarıdadır. *Liderin kararları:* (1) çekirdek,
+  değişiklik getirmeyen bir kopyada da "konuşma değişti" sinyalini verir ve gelen her mesaj çerçevesinde gönderenin
+  "yazıyor" göstergesini kapatır (eski kopya dahil): görünümler aynı kalır, bildirim yalnız büyüyen son sıra
+  numarasına bakar; bilinen ve zararsız olarak kabul edilir, çekirdeğin 36 kB'lik bütçesi bunun için harcanmaz;
+  (2) kaos değerlendirmesi yeni sayacı henüz okumaz: `m5-measure` onu rapora "bildirilen sayı" olarak ekler ve
+  düzenleme senaryosunun dalga içi muafiyetinin hâlâ gerekip gerekmediğine bakar; (3) aynı bağlantıda bir
+  `ResyncRequired`'dan sonra gelen tekrar hata sayılmaya devam eder (protokol orada sınır vermez).
+- **`m5-web-push` birleşti (2026-12-14).** Hizmet işçisi uygulamanın kökünde kendi dosyasıdır (7,53 / 9 kB; yalnız
+  push'u ve bildirime tıklamayı işler: istek yakalamaz, önbellek tutmaz) ve her push için tam bir bildirim gösterir.
+  İçerik tercihi "tam" ya da "gönderen" ise push'un neyle ilgili olduğunu oturum çereziyle ve dört saniyelik sınırla
+  sunucuya sorar, olmazsa genel cümleyi gösterir; "gizli"de ya da tercih kaydı yokken hiç sormaz. Sayfa yalnız sunucu
+  düzey 5'te anahtar duyurduğunda, bildirimler açıkken, tarayıcı izni verilmişken ve masaüstü kabuğunun dışında abone
+  olur; anahtarsız `Welcome` hiçbir şeyi değiştirmez (P21); reddedilen adres o anahtar için hatırlanır. Çıkış ve
+  oturumun bitişi aboneliği sunucuda ve tarayıcıda, işçinin kaydını, bildirimlerini ve küçük deposunu kaldırır;
+  sürmekte olan bir denemeyi üç saniyeden uzun beklemez. Push açıkken sayfa kendi mesaj bildirimlerini işçinin kaydı
+  üzerinden gösterir (P38 c'nin mesaj yarısı). İlk yüke bir şey girmedi: birleşik ağaçta 249,60 / 250 kB. İstemci
+  denetimlerinin tamamı ve 45 web akışı paketin ucunda geçti; birleşik ağaçta biçim, tür, lint ve web'in 351 testi
+  geçti. Okuyucunun altı bulgusundan üçü düzeltildi; üçü P38'dir. Gerçek bir push hizmetine istek atılmadı ve izin
+  sorusu gösterilmedi: gerçek push laboratuvar günündedir (10. satır b). Push, düzey yükselene ve anahtar duyurulana
+  dek uykudadır. *`m5-lab`'a:* adımlar paketin raporundadır (https kökeni ve güvenilen sertifika; Edge'in
+  `*.wns.windows.com`'a çıkışı; Windows bildirimlerinin Edge için açık olması; Chrome'un push bağlantısının adı
+  üreticinin sayfasından doğrulanmadı).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
