@@ -637,6 +637,18 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   bitiriyordu; son reddin bitirdiği arama ise "reddedildi" biter. Karar: tek kural, son reddin yolu. (c) P28'in ikinci
   kalkanının testi (geri alması medya düğümüne ulaşmayan yardımcı sunucu) kalkanı kuran `m5-calls-jobs-finish`
   birleşene dek atlanır. Üçü de `m5-calls-shields`'tedir; iki paket `main`'e girince başlar.
+- **P38. Web push'un üç açık noktası (2026-12-14).** `m5-web-push`'un incelemesinden. (a) **Cihaz kaydı push içindir.**
+  Protokol "istemci, oturumun ilk düzey 5 `Welcome`'ından sonra cihazını kaydeder" diyordu; M5'te cihaz kaydını
+  kullanan tek şey push aboneliğidir. Karar: web, cihazını abone olmadan hemen önce (ve sürümü değişince) kaydeder;
+  push kullanmayan oturum kayıt isteği atmaz. Protokolün cümlesi buna çekilir (`m5-integration`); mobil kendi kuralını
+  M6'da yazar. (b) **Bildirim metninde adlar.** İçerik ucu metni ham bahsetme işaretleriyle döndürüyor ve işçi kişiyi
+  "@Kullanıcı" diye gösteriyor; sayfa gerçek adı gösterir. Karar: ucun yanıtı, metinde bahsedilen kişilerin görünen
+  adlarını da taşır (kimlik → ad; kişinin görebildiği adlar) ve işçi onları yazar. Sözleşme değişikliğidir (OpenAPI
+  ve kilit, ayrı commit); düzey 5'ten önce yapılır. (c) **Aramanın sayfa bildirimi ile push'u aynı kutuda.** Tarayıcı,
+  sayfanın gösterdiği bildirim ile işçinin gösterdiğini ayrı tutar: aynı etiket ikisi arasında yer değiştirmez; zilin
+  ve cevapsız aramanın sayfa bildirimi push'unkinin yanında ikinci bir kutu olarak kalır. Karar: push açıkken sayfa,
+  arama bildirimlerini de işçinin kaydı üzerinden gösterir (mesajlarda yapıldığı gibi). (b) ve (c) ile web
+  belgesinin işçi satırı `m5-push-polish`'tedir; `m5-push-presence` ve `m5-web-surfaces` birleşince başlar.
 
 ## 4. İş paketleri
 
@@ -1171,6 +1183,21 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   (2) kaos değerlendirmesi yeni sayacı henüz okumaz: `m5-measure` onu rapora "bildirilen sayı" olarak ekler ve
   düzenleme senaryosunun dalga içi muafiyetinin hâlâ gerekip gerekmediğine bakar; (3) aynı bağlantıda bir
   `ResyncRequired`'dan sonra gelen tekrar hata sayılmaya devam eder (protokol orada sınır vermez).
+- **`m5-web-push` birleşti (2026-12-14).** Hizmet işçisi uygulamanın kökünde kendi dosyasıdır (7,53 / 9 kB; yalnız
+  push'u ve bildirime tıklamayı işler: istek yakalamaz, önbellek tutmaz) ve her push için tam bir bildirim gösterir.
+  İçerik tercihi "tam" ya da "gönderen" ise push'un neyle ilgili olduğunu oturum çereziyle ve dört saniyelik sınırla
+  sunucuya sorar, olmazsa genel cümleyi gösterir; "gizli"de ya da tercih kaydı yokken hiç sormaz. Sayfa yalnız sunucu
+  düzey 5'te anahtar duyurduğunda, bildirimler açıkken, tarayıcı izni verilmişken ve masaüstü kabuğunun dışında abone
+  olur; anahtarsız `Welcome` hiçbir şeyi değiştirmez (P21); reddedilen adres o anahtar için hatırlanır. Çıkış ve
+  oturumun bitişi aboneliği sunucuda ve tarayıcıda, işçinin kaydını, bildirimlerini ve küçük deposunu kaldırır;
+  sürmekte olan bir denemeyi üç saniyeden uzun beklemez. Push açıkken sayfa kendi mesaj bildirimlerini işçinin kaydı
+  üzerinden gösterir (P38 c'nin mesaj yarısı). İlk yüke bir şey girmedi: birleşik ağaçta 249,60 / 250 kB. İstemci
+  denetimlerinin tamamı ve 45 web akışı paketin ucunda geçti; birleşik ağaçta biçim, tür, lint ve web'in 351 testi
+  geçti. Okuyucunun altı bulgusundan üçü düzeltildi; üçü P38'dir. Gerçek bir push hizmetine istek atılmadı ve izin
+  sorusu gösterilmedi: gerçek push laboratuvar günündedir (10. satır b). Push, düzey yükselene ve anahtar duyurulana
+  dek uykudadır. *`m5-lab`'a:* adımlar paketin raporundadır (https kökeni ve güvenilen sertifika; Edge'in
+  `*.wns.windows.com`'a çıkışı; Windows bildirimlerinin Edge için açık olması; Chrome'un push bağlantısının adı
+  üreticinin sayfasından doğrulanmadı).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
