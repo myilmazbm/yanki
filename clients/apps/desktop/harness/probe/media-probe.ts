@@ -120,9 +120,10 @@ async function withShell(
 
 /**
  * (2) The ring: under each registration, the shell in the tray (`--background`, its window not shown), a real ring
- * toast raised by a second launch, "Answer" pressed through UI Automation; whether and how fast the press reached the
- * running process with its arguments, whether the window it then shows got the foreground, and the withdrawal. Then a
- * second ring with "Decline" pressed: T14 (c) needs both buttons to reach the running process.
+ * toast raised by a second launch (the shell's decision is printed: a `page` decision raises nothing), "Answer" pressed
+ * through UI Automation; whether and how fast the press reached the running process with its arguments, whether the
+ * window it then shows got the foreground, and the withdrawal. Then, in a fresh shell in the tray, a second ring with
+ * "Decline" pressed: T14 (c) needs both buttons to reach the running process.
  */
 async function ring() {
   const registrations: { name: string; mode: string | null }[] = [
@@ -143,7 +144,13 @@ async function ring() {
         shell
           .entries()
           .filter((e) => e.kind.startsWith('ring.') && e.t >= raisedAt)
-          .map((e) => ({ kind: e.kind, setting: e.setting, hresult: e.hresult })),
+          .map((e) => ({
+            kind: e.kind,
+            owner: e.owner,
+            reason: e.reason,
+            setting: e.setting,
+            hresult: e.hresult,
+          })),
       );
       const pressedAt = Date.now();
       uia('press', ['-Name', ANSWER, '-TimeoutSec', '15']);
@@ -178,29 +185,44 @@ async function ring() {
           )
           .map((e) => ({ kind: e.kind, ok: e.ok, reason: e.reason })),
       );
-      // The same ring raised again (another call id) and declined.
-      const declineId = `0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b5${String(i)}`;
-      await shell.second(['--test-ring', declineId]);
-      await sleep(2000);
-      const declinedAt = Date.now();
-      uia('press', ['-Name', DECLINE, '-TimeoutSec', '15']);
-      await sleep(3000);
-      const decline = shell
-        .entries()
-        .find((e) => e.kind === 'ring.action' && e.t >= declinedAt - 50);
-      say(
-        `ring[${reg.name}].decline-reached-shell`,
-        decline === undefined
-          ? false
-          : {
-              action: decline.action,
-              arguments: decline.arguments,
-              afterMs: Math.round(decline.t - declinedAt),
-            },
-      );
-      await shell.second(['--test-ring-end', declineId]);
-      await sleep(1000);
     });
+    // The same ring raised again (another call id) and declined, in a fresh shell in the tray: Answer above showed the
+    // window, which would make the shell decide "page" (`active`) and raise nothing.
+    await withShell(
+      `ring-${reg.name}-decline`,
+      ['--background', '--test-real-toast'],
+      async (shell) => {
+        const declineId = `0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b5${String(i)}`;
+        const raisedAt = Date.now();
+        await shell.second(['--test-ring', declineId]);
+        await sleep(2000);
+        say(
+          `ring[${reg.name}].decline-decided`,
+          shell
+            .entries()
+            .filter((e) => e.kind === 'ring.decided' && e.t >= raisedAt)
+            .map((e) => ({ owner: e.owner, reason: e.reason })),
+        );
+        const declinedAt = Date.now();
+        uia('press', ['-Name', DECLINE, '-TimeoutSec', '15']);
+        await sleep(3000);
+        const decline = shell
+          .entries()
+          .find((e) => e.kind === 'ring.action' && e.t >= declinedAt - 50);
+        say(
+          `ring[${reg.name}].decline-reached-shell`,
+          decline === undefined
+            ? false
+            : {
+                action: decline.action,
+                arguments: decline.arguments,
+                afterMs: Math.round(decline.t - declinedAt),
+              },
+        );
+        await shell.second(['--test-ring-end', declineId]);
+        await sleep(1000);
+      },
+    );
     uia('unregister');
   }
 }
