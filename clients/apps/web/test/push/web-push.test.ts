@@ -291,7 +291,7 @@ test('a second person on the same browser profile never inherits the subscriptio
   browser.prefs = { content: 'full', locale: 'en', ringSeconds: 45 };
   await apply(push, { ...person, userId: 'user-b', content: 'hidden' }, server(5, KEY_A));
   expect(browser.log).toContain('unsubscribe https://push.example/1');
-  expect(browser.subscription?.endpoint).toBe('https://push.example/2');
+  expect(browser.subscription).toMatchObject({ endpoint: 'https://push.example/2' });
   expect(browser.storage.get(OWNER_KEY)).toBe('user-b');
   expect(browser.prefs).toEqual({ content: 'hidden', locale: 'tr', ringSeconds: 45 });
 });

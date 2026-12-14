@@ -131,7 +131,7 @@ function decodeKey(key: string): Uint8Array<ArrayBuffer> | null {
     const bytes = new Uint8Array(binary.length);
     for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
     // An uncompressed P-256 point (docs/protocol.md "Duyuru": 65 bytes).
-    return bytes.length === 65 && bytes[0] === 4 ? bytes : null;
+    return bytes.length === 65 && bytes.at(0) === 4 ? bytes : null;
   } catch {
     return null;
   }

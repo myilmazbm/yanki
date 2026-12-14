@@ -94,8 +94,20 @@ export function useWebPush(
       const server = serverOf(client);
       if (server !== null) push.setServer(server);
     };
-    update();
-    return client.ws.on('welcome', update);
+    // Push is an extra of this part: whatever fails here leaves the message notifications as
+    // they are (a client without its realtime half, as the tests' fakes, leaves push unknown).
+    try {
+      update();
+      return client.ws.on('welcome', () => {
+        try {
+          update();
+        } catch {
+          // The next Welcome tries again.
+        }
+      });
+    } catch {
+      return undefined;
+    }
   }, [client]);
 
   useEffect(() => {

@@ -133,7 +133,7 @@ function parseContent(value: unknown): PushContent | null {
 /** The language of the general sentence when the page left no record: the browser's. */
 export function browserLocale(languages: readonly string[]): WorkerLocale {
   for (const tag of languages) {
-    const primary = tag.split('-')[0];
+    const primary = tag.split('-').at(0);
     if (primary === 'tr' || primary === 'en') return primary;
   }
   return 'tr';
@@ -150,9 +150,7 @@ function general(kind: PushKind, t: T, hidden: boolean): string {
 function line(text: string, t: T, locale: WorkerLocale): string {
   // The answer names no one: a person's mention reads "@" and the general word for a person. A
   // mention of everyone reads as the shared word when the token is the canonical one.
-  const userIds = [...text.matchAll(PERSON_TOKEN)].flatMap((match) =>
-    match[1] === undefined ? [] : [match[1]],
-  );
+  const userIds = [...text.matchAll(PERSON_TOKEN)].flatMap((match) => match.slice(1, 2));
   const words = createTranslator(textMessages, locale);
   return plainText(
     text,
@@ -293,7 +291,7 @@ export async function handleClick(
   const target =
     windows.find((client) => client.focused) ??
     windows.find((client) => client.visibilityState === 'visible') ??
-    windows[0];
+    windows.at(0);
   if (target === undefined) {
     await deps.openWindow(conversationId === undefined ? '/' : `/chat/${conversationId}`);
     return;
