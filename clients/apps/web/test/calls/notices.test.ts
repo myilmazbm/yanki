@@ -2,11 +2,18 @@
 // the desktop shell a ring raises none of the page's own (the shell's message notification could
 // not be withdrawn when the ring ends and plays Windows' sound; the shell's incoming-call
 // notification is the notification), while the missed call still goes through the shell; in a
-// browser a ring's notification is shown as before; the person's switch rules both.
+// browser a ring's notification is shown as before; the person's switch rules both. While web
+// push is on (P38 c) both are shown through the worker's registration, so a push for the same call
+// replaces the box instead of standing beside it, and the ring's end closes only the ring's box.
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { showNotice } from '../../src/features/calls/ring/notices.ts';
 import type { Notice } from '../../src/features/calls/ring/notices.ts';
-import type { NotifyPolicy } from '../../src/platform/notifyPolicy.ts';
+import { registerNoticeRegistration } from '../../src/platform/notifyPolicy.ts';
+import type {
+  NoticeRegistration,
+  NotifyPolicy,
+  RegisteredNotification,
+} from '../../src/platform/notifyPolicy.ts';
 
 const shell = vi.hoisted(() => ({ active: false, notified: [] as string[] }));
 vi.mock('../../src/platform/desktop.ts', () => ({
@@ -40,7 +47,51 @@ const notice = (ring: boolean, tag: string): Notice => ({
   onClick: () => undefined,
 });
 
+/**
+ * The worker's registration as the browser keeps it: one notification per tag, a later one with
+ * the same tag replaces the earlier (a push's as well as the page's).
+ */
+class FakeRegistration implements NoticeRegistration {
+  readonly open = new Map<string, RegisteredNotification>();
+
+  showNotification(_title: string, options?: NotificationOptions): Promise<void> {
+    this.add(options?.tag ?? '', options?.data);
+    return Promise.resolve();
+  }
+
+  /** What the worker shows for a push. */
+  push(tag: string, kind: string): void {
+    this.add(tag, { kind, callId: tag });
+  }
+
+  getNotifications(filter?: GetNotificationOptions): Promise<readonly RegisteredNotification[]> {
+    return Promise.resolve(
+      [...this.open.values()].filter((n) => filter?.tag === undefined || n.tag === filter.tag),
+    );
+  }
+
+  kinds(): string[] {
+    return [...this.open.values()].map(
+      (n) => `${n.tag ?? ''}:${String((n.data as { kind?: string }).kind)}`,
+    );
+  }
+
+  private add(tag: string, data: unknown): void {
+    const shown: RegisteredNotification = {
+      tag,
+      data,
+      close: () => {
+        if (this.open.get(tag) === shown) this.open.delete(tag);
+      },
+    };
+    this.open.set(tag, shown);
+  }
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 afterEach(() => {
+  registerNoticeRegistration(() => null);
   shell.active = false;
   shell.notified.length = 0;
   made.length = 0;
@@ -64,5 +115,58 @@ describe('a call notification', () => {
     expect(showNotice(off, null, notice(true, 'again'))).toBeNull();
     expect(showNotice(off, null, notice(false, 'missed'))).toBeNull();
     expect(made).toEqual(['ring']);
+  });
+
+  test("with web push on: the ring's box and a push's for the same call are one; its end closes only the ring's", async () => {
+    vi.stubGlobal('Notification', FakeNotification);
+    const registration = new FakeRegistration();
+    registerNoticeRegistration(() => registration);
+
+    const ring = showNotice(on, null, notice(true, 'call-1'));
+    expect(ring).not.toBeNull();
+    expect(made).toEqual([]);
+    expect(registration.kinds()).toEqual(['call-1:incoming_call']);
+    // The push for the same call arrives: still one box.
+    registration.push('call-1', 'incoming_call');
+    expect(registration.kinds()).toEqual(['call-1:incoming_call']);
+    // Another call rings meanwhile; the first ring ends: its box goes, the other call's stays.
+    registration.push('call-2', 'incoming_call');
+    ring?.close();
+    await settle();
+    expect(registration.kinds()).toEqual(['call-2:incoming_call']);
+
+    // A push's missed call replaced the page's ring box before the ring's end was seen here: it stays.
+    const late = showNotice(on, null, notice(true, 'call-3'));
+    registration.push('call-3', 'missed_call');
+    late?.close();
+    await settle();
+    expect(registration.kinds()).toEqual(['call-2:incoming_call', 'call-3:missed_call']);
+
+    // The page's missed call goes through the registration too, and replaces the push's.
+    const missed = showNotice(on, null, {
+      ...notice(false, 'call-2'),
+      conversationId: '0193c3f0-0000-7000-8000-000000000001',
+    });
+    expect(registration.open.get('call-2')?.data).toEqual({
+      kind: 'missed_call',
+      callId: 'call-2',
+      conversationId: '0193c3f0-0000-7000-8000-000000000001',
+    });
+    missed?.close();
+    await settle();
+    expect(registration.kinds()).toEqual(['call-3:missed_call']);
+    expect(made).toEqual([]);
+  });
+
+  test('with web push on, inside the desktop shell: as without it (no ring box; the missed call through the shell)', () => {
+    vi.stubGlobal('Notification', FakeNotification);
+    const registration = new FakeRegistration();
+    registerNoticeRegistration(() => registration);
+    shell.active = true;
+    expect(showNotice(on, null, notice(true, 'ring'))).toBeNull();
+    expect(showNotice(on, null, notice(false, 'missed'))).not.toBeNull();
+    expect(shell.notified).toEqual(['missed']);
+    expect(registration.kinds()).toEqual([]);
+    expect(made).toEqual([]);
   });
 });

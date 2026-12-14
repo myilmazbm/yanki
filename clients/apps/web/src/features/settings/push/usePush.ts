@@ -8,6 +8,7 @@ import {
   registerSignOutStep,
   subscribeSession,
 } from '../../../platform/lifecycle.ts';
+import { registerNoticeRegistration } from '../../../platform/notifyPolicy.ts';
 import { deviceId } from '../../../platform/webPlatform.ts';
 import { OPEN_MESSAGE } from '../../../sw/shared.ts';
 import { idOf } from '../../../sw/shared.ts';
@@ -26,6 +27,8 @@ export function pagePush(): WebPush {
   if (instance !== null) return instance;
   const push = new WebPush(browserDeps(deviceId));
   instance = push;
+  // The calls' ring and missed call show through the registration while push is on (P38 c).
+  registerNoticeRegistration(() => push.activeRegistration());
   // After the data layer's steps (its warning may cancel; lifecycle.ts): the server's session
   // still exists while the steps run, so the subscription is deleted with it.
   registerSignOutStep(async () => {
