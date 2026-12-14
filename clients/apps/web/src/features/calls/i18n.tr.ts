@@ -45,7 +45,9 @@ export default defineCatalog({
 
   // The surfaces in a conversation (m5-web-surfaces): the header's buttons, the "live, join" band
   // above the timeline, "call back" on a call card, and what a refused start or join says.
-  startCall: 'Ara',
+  // Not a bare "Ara": that is also the search's word, and the header's button is an icon whose
+  // label is all a screen reader says.
+  startCall: 'Arama başlat (çaldır)',
   startMeeting: 'Toplantı başlat',
   joinCall: 'Katıl',
   joinHere: 'Buraya taşı',
