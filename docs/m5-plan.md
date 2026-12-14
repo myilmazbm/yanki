@@ -718,6 +718,22 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   (2) seçicinin listesi ve ses seçeneği için yoklamanın araması `m5-shell-scenarios`'ta iyileştirilir; (3) gerçek
   bildirim bir kişiye gösterilir (laboratuvarda sahibin açacağı oturumda ya da pilotta); `m5-shell-call` o kişinin
   izleyeceği beş dakikalık adımları yazar.
+- **`m5-ci-filecheck` birleşti: hata üründe değil, testin sahte tarayıcısındaydı (2026-12-14, `9224216a`).** Sahte
+  tarayıcı, işaretin yerini bütün çağrıların paylaştığı tek bir alanda tutuyor ve yanıtını oradan veriyordu; takılı iki
+  çağrı birlikte bırakılınca işaretsiz dosyanın çağrısı ötekinin az önce yazdığı değeri okuyup "zararlı" diyebiliyordu.
+  Ürün de geç gelen "zararlı" yanıtı için kuralının dediğini yaptı: yazdı. Okuma ile yazmaya gecikme konarak yeniden
+  üretildi (aynı satırda aynı 5'e karşı 6; altıncı karar ikinci dosyanındı ve geç-zararlı yolundan yazılmıştı). Ürünün
+  yolları testin sorduğu soru için okundu: geç gelen ve zararlı olmayan bir yanıtı yazan ya da bir kararı iki kez yazan
+  yol bulunmadı. Düzeltme yalnız testtedir: sahte tarayıcı her çağrıyı kendi yerel değerinden yanıtlar; sahte yazıcı ve
+  yayıncı kilit altında kaydeder (gerçek bir ikinci karar da kaybolamaz). Sınama gevşetilmedi: ürün yerelde geç "zararsız"
+  yazacak ya da iki kez yazacak biçimde bozulunca düzeltilmiş test düşer. Tarama sınıfı art arda yirmi kez geçti.
+  *Liderin kararı ve izleme listesi (M7):* okuyucunun bulduğu eski bir kusur: sağlayıcı çağrısı tam süre bitişinde
+  dönerse bir kararın sayacı ve günlük olayı iki kez sayılabilir (saklanan karar doğru kalır; yazıcının ikinci yazışı
+  hiçbir şey değiştirmez). Düzeltmesi dondurulmuş bir çekirdek arayüzüne dokunur; işletmenin sayılarını az da olsa
+  yanıltır, güvenliği etkilemez: M7'nin izleme listesine. *Ders:* işçinin iki yuvasından ve bakım geçişinden çağrılan
+  test sahteleri eşzamanlı çağrılır; çağrı başına yanıt yerelde tutulur, kayıt kilit altında yapılır. Bütün .NET
+  takımları bu dalda ayrıca koşmadı (takım bayrağı o sırada bir ölçümdeydi); değişiklik tek bir test dosyasıdır, sınıfı
+  `main`'de geçti ve gönderimin CI'ı hepsini koşar.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
