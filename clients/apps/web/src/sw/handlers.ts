@@ -202,7 +202,12 @@ export function compose(
   return { title: conversation, body: dm ? text : t('sender', { name, text }) };
 }
 
-/** The tag a notification of this push has: the page's tags (conversation; call for a call). */
+/**
+ * The tag a notification of this push has: the page's tags (conversation; call for a call). The
+ * same tag replaces only a notification shown through this worker's registration (Chromium keys a
+ * page's own `new Notification` apart): the page's message notifications go through it while push
+ * is on; the ring's notices (`features/calls/ring`) do not yet, an open seam for the lead.
+ */
 export function tagOf(payload: PushPayload): string {
   return payload.kind === 'message' ? payload.conversationId : (payload.callId ?? '');
 }

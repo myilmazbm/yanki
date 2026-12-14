@@ -459,7 +459,11 @@ export class WebPush {
     this.set('on');
   }
 
-  /** `PUT /api/v1/push/web`, the device first (docs/protocol.md: `409 device_required` otherwise). */
+  /**
+   * `PUT /api/v1/push/web`, the device first (docs/protocol.md: `409 device_required` otherwise).
+   * The protocol has the client register its device at every level-5 session; this module does it
+   * only before a subscription. Who registers web devices at the `Welcome` is open for the lead.
+   */
   private async tell(
     subscription: SubscriptionLike,
     generation: number,
