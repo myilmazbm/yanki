@@ -4074,11 +4074,14 @@ DMZ'nin kendi güvenlik duvarının ya da çıkış denetiminin işidir (aşağ�
 "Push": {
   "Enabled": true,
   "AllowedHosts": [ "notify.windows.com", "fcm.googleapis.com" ],
+  "Subject": "mailto:push-admin@corp.example",
   "Relay": { "Url": "https://relay.corp.example:9445", "AllowedThumbprints": [ "<aktarıcı sertifikası>" ] }
 }
 ```
 
-`Yanki:Cluster:Certificate`'in yazılı olması gerekir (mesh kapalı olsa da). Güvenlik duvarında iç düğümden aktarıcıya
+`Yanki:Cluster:Certificate`'in yazılı olması gerekir (mesh kapalı olsa da): push'u aktarıcı üzerinden gönderen `api`
+düğümü onsuz açılmaz ve nedenini söyler. `Subject` için §19'a bakın; yoksa push "çalışamaz" kalır, aktarıcı hiç
+aranmaz. Güvenlik duvarında iç düğümden aktarıcıya
 TCP 9445 açılır; ters yön gerekmez. Tek sunuculu kurulumda (`all`) aktarıcı ayrı bir makine olmalıdır: aynı makine
 internete çıkabiliyorsa `Yanki:Push:DirectSend` daha yalındır.
 
