@@ -1158,7 +1158,8 @@ düğüm 0 test düğümü (`yanki-testnode`) olarak koşar; iki kip aynı progr
 düğümün belleğinde koşu için üretilir (saklanmaz), aktarım her isteği `201` ile kabul edip süreç içinde bırakır (süreç dışına hiçbir
 istek çıkmaz, hiçbir adres aranmaz); koşudan önce yaşayan her oturuma bir abonelik yazılır (koşu için üretilen tek anahtar ve sır,
 adres `push.invalid` altında), böylece kuralın verdiği her push şifrelenir, imzalanır ve aktarıma verilir. Abonelikler her koşudan
-önce ve `measure` koşusundan sonra silinir (başarısız koşuda da). Test düğümü durunca `node-push.json`'u yazar: aktarımın aldığı
+önce ve `measure` koşusundan sonra silinir (başarısız koşuda da). Push kuralının işi (`push-rule`, imleci taşır) de her
+koşudan önce silinir: her koşu "şimdi"den başlar, önceki bir koşunun son dakikasının mesajlarını yeniden oynatmaz. Test düğümü durunca `node-push.json`'u yazar: aktarımın aldığı
 istekler, gövde uzunlukları, biçimi doğru istekler, her ayrı imzanın doğrulanması, her yüz gövdeden birinin abonelerin anahtarıyla
 açılması; `Yanki.Push` ölçerinin toplamları; saniyede bir sürecin işlemci zamanı. Rapor `push.steady` altında üretecin kararlı
 penceresindeki düğüm işlemcisini (çekirdek) ve saniyedeki gönderilen push'u verir. `--files` ile birlikte verilemez.

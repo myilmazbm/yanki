@@ -14,7 +14,8 @@ namespace Yanki.Cluster;
 /// every request inside the node (nothing leaves the process, no address outside it is ever dialled); every seeded
 /// session that is live gets one web push subscription (one key pair and one secret made for the run, an endpoint under
 /// the reserved name <c>push.invalid</c>), so every push the rule decides is encrypted, signed and handed to the
-/// transport. The subscriptions are deleted before every run of either mode and after a <c>measure</c> run. After the
+/// transport. The subscriptions and the push rule's job (its cursor) are deleted before every run of either mode, the subscriptions
+/// also after a <c>measure</c> run. After the
 /// run the test node's record gives, over the generator's steady window, the node's processor time, the requests the
 /// transport received per second, and the push meter's totals.
 /// </summary>
@@ -23,6 +24,9 @@ internal sealed class PushLoad
 {
     /// <summary>The reserved host of the seeded endpoints and the allow-list (RFC 6761: never resolves).</summary>
     public const string Host = "push.invalid";
+
+    /// <summary>The push rule's job type (<c>PushRuleWorker.JobType</c>; the tool does not reference Yanki.Push).</summary>
+    private const string RuleJobType = "push-rule";
 
     private PushLoad(string mode, string folder)
     {
@@ -81,7 +85,7 @@ internal sealed class PushLoad
             ]);
     }
 
-    /// <summary>Deletes every subscription; with <c>measure</c>, makes the run's key and one subscription per live session.</summary>
+    /// <summary>Deletes every subscription and the rule's job; with <c>measure</c>, makes the run's key and one subscription per live session.</summary>
     public async Task PrepareAsync(string connection, CancellationToken cancellationToken)
     {
         await using var sql = new SqlConnection(connection);
@@ -89,6 +93,15 @@ internal sealed class PushLoad
         await using (var delete = new SqlCommand("DELETE FROM dbo.web_push_subscriptions;", sql) { CommandTimeout = 600 })
         {
             await delete.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        // The rule's job carries its cursor from the last run that had push on; without it the next owner starts from SQL
+        // Server's clock, so every run starts from "now" instead of replaying up to a minute of an earlier run's messages.
+        // The nodes are stopped here, so nothing holds the job.
+        await using (var job = new SqlCommand("DELETE FROM dbo.jobs WHERE type = @type;", sql) { CommandTimeout = 600 })
+        {
+            job.Parameters.Add("@type", System.Data.SqlDbType.NVarChar, 64).Value = RuleJobType;
+            await job.ExecuteNonQueryAsync(cancellationToken);
         }
 
         if (Mode != "measure")
