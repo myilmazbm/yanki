@@ -46,7 +46,9 @@ namespace Yanki.Server.CallJobs;
 /// and node (5104), <b>left alone</b> (an operator may have made it); the room of a call that ended is deleted; the room
 /// of a live call placed on another node (a ghost after a move, on a node that came back) is deleted when it is seen in two
 /// passes in a row with the same LiveKit id (one pass alone could be a move between its room's creation and its record).
-/// A live call not placed yet is left alone (m5-calls-finish's).</para>
+/// The room of a live call not placed yet is left alone (its start may be placing it now); the call itself is not: the
+/// ring pass applies its ring deadline, and this pass ends one with no ring deadline after <see cref="UnplacedLimit"/>
+/// (P20, below).</para>
 /// <para><b>P28's second guard.</b> A webinar viewer's seat whose listed connection may publish
 /// (<see cref="MediaParticipantListing.CanPublish"/>) has publishing switched off (<see cref="IMediaRooms.SetCanPublishAsync"/>),
 /// counted and logged (5113). It should never happen once a demotion drops the person and re-admits them with a viewer's
