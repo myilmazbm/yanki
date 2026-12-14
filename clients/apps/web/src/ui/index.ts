@@ -35,8 +35,8 @@
  * classes carry the `yc:` prefix (`yc:bg-surface`; the reason is in the file). The call kit takes
  * the kit's first-load pieces (Button, Menu, Avatar...) from this file. (A lazy part that reached a
  * first-load module by another path used to split it out of the first load's chunks, 3.4 kB once;
- * since m5-web-diet the first load is one chunk by the build's rule, `vite.config.ts`, and such an
- * import costs nothing.)
+ * since m5-web-diet every first-load module stays in the first load's chunks by the build's rule
+ * (`vite.config.ts`), and such an import costs nothing.)
  */
 export { announce, mountAnnouncer } from './announcer.ts';
 export type { Politeness } from './announcer.ts';
