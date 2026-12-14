@@ -13,7 +13,8 @@ laboratuvar VM'inde kurulum + işlev denetimi (§1.2), ardından bağımsız bir
 bulgularıyla ikinci tur ve LiveKit 1.13.11 (§1.3) yapıldı. 2026-12-14'te LiveKit 1.14.0 aynı
 laboratuvarda yeniden kabul edildi; TURN/TLS 443'te gerçek bir sertifika zinciriyle, webhook'lar
 ve M5'in kodunun dayandığı üç davranış sınandı (§1.9); betiklerin sabit sürümü 1.14.0'dır. Spike A'nın
-asıl konusu olan yük ölçümü (§2–§4) **açık**.
+asıl konusu olan yük ölçümü aynı gün laboratuvarda, **geçici** olarak koşuldu (§1.11, §4: dört ölçüt karşılandı, port
+aralığı önerildi); gerçek sunucu donanımındaki ölçüm (§2) M7'den önce yapılacak ve **açıktır**.
 
 ---
 
@@ -582,6 +583,129 @@ Management" kuralı kayıtla birebir uyduğu için kaldırıldı; aynı denemele
 kayıtla karşılaştırılamadı (kuralların adları kayıttan sonra, kaydı olmayan bir anda değişti) ve yerinde bırakıldı. Ham
 günlükler depo dışındadır.
 
+### 1.11 Onuncu tur: yük ölçümü laboratuvarda — geçici (2026-12-14)
+
+**Bu, Spike A'nın laboratuvardaki ölçümüdür ve geçicidir** (M5 planı K1): "Windows zorlanıyor mu" sorusunu yanıtlar, "bir
+sunucu kaç toplantı taşır" sorusunu yanıtlamaz. Gerçek sunucu donanımındaki ölçüm M7'den önce yapılır; özet ve hüküm §4'te.
+
+**Koşullar.**
+- Medya düğümü: geliştirme makinesinin üstünde 8 işlemcili, 16 GB'lık bir sanal makine (Windows Server 2025, etki alanı
+  üyesi, statik bellek), üzerinde LiveKit'ten başka bizim hiçbir şeyimiz yok. Yük üreteci aynı ana bilgisayarda ikinci bir
+  sanal makine (4 işlemci, 6 GB, Windows Server 2025); ikisi aynı sanal anahtarda, aralarında fiziksel ağ kartı yok.
+  Fiziksel makine (32 mantıksal işlemci) başka paketlerin işleriyle paylaşılır: her koşu, makinenin test süitleri ve yük
+  koşuları için tutulan bayrağını tutarken koştu (o sırada başka süit ya da yük koşusu yoktu), ama ana bilgisayarın öteki
+  işleri sürüyordu; o yüzden fiziksel makinenin yükü (hipervizörün mantıksal işlemci sayaçları) her koşuda ölçüldü.
+- LiveKit 1.14.0, kabul edilmiş kurulumla: depodaki betikler, internetsiz düğüm gibi `-SourceDir` (arşiv ve `lk` 2.18.6
+  geliştirme makinesine indirildi, özetleri üreticinin `checksums.txt`'ine karşı doğrulandı, sanal makinelere kopyalandı),
+  servis LocalSystem, şablonun doldurulmuş kopyası. Adlı sapmalar: webhook bloğu çıkarıldı (koşuda Yankı düğümü yok);
+  `turn.domain` düğümün adresi, sertifikanın SAN'ında o adres (laboratuvarın etki alanı `.local` ile biter, §1.10).
+- Ölçüm: `Invoke-LiveKitLoadTest.ps1` üreteçte, Windows PowerShell 5.1'de, belgenin profiliyle: 8 görüntü yayıncısı, 100
+  abone, `-Layout 3x3`, 10 dakika; sinyalleşme düğümün 7880'ine adresle. `lk` yayıncıları simulcast yayımlar, H.264 ve VP8
+  dönüşümlü, "high" çözünürlük; 3x3'te her abone sekiz izin orta katmanını ister (`lk` kaynağı,
+  `pkg/loadtester/loadtester.go`). Abonenin kaybı `lk`'nın RTP sıra boşluklarından sayılır: üretecin kendi düşürdüğü paket
+  de kayıp görünür; o yüzden üretecin işlemcisi ve UDP alma hataları da ölçüldü.
+- Sayaçlar, 5 sn'de bir: betiğin kendi CSV'si (düğüm, üreteçten uzaktan `Get-Counter`; 1. ölçüt bundan okunur); ayrıca
+  düğümde ve üreteçte yerel bir örnekleyici (toplam ve süreç işlemcisi, çalışma kümesi, ağ, UDP datagramları ve alma
+  hataları, ağ kartı düşürmeleri) ve geliştirme makinesinde hipervizör sayaçları. "Kararlı" = düğümün gönderdiği hızın
+  90. yüzdeliğinin yarısını aştığı örnekler (katılımdan sonraki on dakika). Her koşudan sonra düğümün System ve
+  Application günlüklerinde uyarı ve üstü olaylar ve LiveKit'in kendi `warn`/`error` satırları okundu.
+- İki yapılandırma (planın T8'i): `rtc.udp_port: 7882` (tek port, tek UDP kanalı) ve `rtc.udp_port: "7882-7889"`
+  (işlemci sayısı kadar port: LiveKit işlemci başına bir UDP kanalı açar, `mediatransportutil` `rtcconfig`). Sıra tek,
+  aralık, tek, aralık; her değişiklikte `Install-LiveKitService.ps1` yeniden çalıştırıldı (servisi yeniden kurdu ve medya
+  kuralını `livekit.yaml`'daki portlara göre açtı, aşağıda).
+
+**Koşular** (UTC başlangıç; dört koşuda da betiğin bütün denetimleri PASS, çıkış 0, 626–628 sn):
+
+| | 1: tek port | 2: aralık | 3: tek port | 4: aralık |
+|---|---|---|---|---|
+| Başlangıç | 19:37:48 | 20:06:59 | 20:44:40 | 21:11:07 |
+| Katılım (`lk`) | 108/108, hata 0 | 108/108, hata 0 | 108/108, hata 0 | 108/108, hata 0 |
+| Alınan izler | 800/800 | 800/800 | 800/800 | 800/800 |
+| Kayıp: toplam / en kötü abone | 3 paket (%0) / %0,001 | 0 / %0 | 0 / %0 | 0 / %0 |
+| Abonelerin aldığı toplam bit hızı (`lk`) | 432,8 Mbps | 433,3 Mbps | 433,2 Mbps | 433,3 Mbps |
+| Düğüm toplam CPU, betiğin CSV'si: ortalama / **tepe** | 15,2 / **22,7** % | 6,4 / **18,0** % | 15,6 / **21,7** % | 6,9 / **12,2** % |
+| Düğüm toplam CPU, yerel örnekleyici: kararlı ortalama / tepe | 16,4 / 43 % | 7,4 / 21 % | 16,9 / 32 % | 8,1 / 22 % |
+| `livekit-server` CPU, bir çekirdeğin yüzdesi (betik): ortalama / tepe | 100,2 / 156,3 | 34,6 / 85,9 | 101,7 / 146,1 | 39,1 / 78,9 |
+| `livekit-server` özel çalışma kümesi, tepe | 700 MB | 682 MB | 661 MB | 664 MB |
+| Düğümün ağ çıkışı (betik, Mbit = 2^20 bit): ortalama / tepe | 441,8 / 591,0 | 436,9 / 546,7 | 440,1 / 550,4 | 438,7 / 554,6 |
+| Düğümün gönderdiği UDP datagramı/sn, kararlı ortalama | 52.488 | 51.920 | 52.651 | 51.746 |
+| UDP alma hatası ve ağ kartı düşürmesi (düğüm ve üreteç) | 0 | 0 | 0 | 0 |
+| Üreteç toplam CPU (yerel): kararlı ortalama / tepe | 39,6 / 67 % | 23,1 / 46 % | 37,7 / 58 % | 19,0 / 33 % |
+| Üreteçte `lk` CPU, bir çekirdeğin yüzdesi, kararlı ortalama | 115 | 58 | 113 | 55 |
+| Fiziksel makine (hipervizör): kararlı ortalama / tepe | 23,8 / 92 % | 16,1 / 97 % | 21,9 / 43 % | 12,4 / 22 % |
+| Düğümün olay günlüğü, uyarı ve üstü, koşu penceresinde | 0 | 0 | 0 | 0 |
+| LiveKit `warn`/`error` satırları | 102 | 98 | 78 | 111 |
+
+Okunuşu:
+- **Dört ölçütün üçü dört koşuda da karşılandı**: tepe CPU %22,7'yi geçmedi (eşik %60), en kötü abonenin kaybı %0,001
+  (eşik %1), 108 katılımcının hepsi girdi ve her abone sekiz izin sekizini aldı. 4. ölçüt aşağıda.
+- **Sınır ne düğüm ne üreteçti.** Düğümün sekiz işlemcisi ortalama %7–17 kullanıldı; üretecin dört işlemcisi en çok %67'de,
+  UDP alma hatası ve ağ kartı düşürmesi iki tarafta da sıfır. Profil yarılamaya gerek kalmadan taşındı; ama bu profil bu
+  düğümü zorlamadı, düğümün sınırı bu koşulardan okunamaz.
+- **Tek port Windows'ta pahalıdır.** Aynı trafiği (aynı bit hızı, aynı datagram sayısı) tek portla gönderirken
+  `livekit-server` bir çekirdeğin ~%100'ünü, sekiz portla ~%35–39'unu harcadı; düğümün toplam işlemcisi %15–17'ye karşı
+  %7–8. Fark iki tekrarda da aynı yöndeydi ve büyüklüğü tuttu. Üreteçteki `lk`'nın işlemcisi de tek port koşularında
+  iki katıydı (115'e karşı 58); bunun nedeni bu koşulardan çıkmıyor (fiziksel makinenin yükü de tek port koşularında
+  biraz yüksekti, 22–24'e karşı 12–16), ama düğümdeki fark iki tekrarda da aynı. Karar: **şablon ve işletim belgesi
+  aralık önerir**, en az düğümün işlemci sayısı kadar port (üreticinin önerisi de budur): şablonda `"7882-7897"` (§2'deki 16
+  işlemcili düğüm için; LiveKit işlemci sayısından fazlasını açmaz). Tek port planda (plan-v1) yazılı olandı; yük altında
+  ödenen bedeli bu ölçümle görüldü.
+- Tepeler: 1. koşuda yerel örnekleyici düğümde bir kez %43 gördü (19:47:48, koşunun son 30 sn'si); aynı anda fiziksel
+  makine %92'deydi, bizim iki sanal makinemizin sanal işlemcileri ise ortalama %31 ve %58'de: yükün bir kısmı makinenin
+  başka işleriydi. Betiğin aynı koşudaki tepesi %22,7. 2. koşudaki fiziksel %97 de bizim değildi (aynı anda düğümün sanal
+  işlemcileri %9, üretecinkiler %22, ana bilgisayarın kendi bölümü bir örnek önce %97); düğümün tepesi o koşuda %18–21.
+  Sanal makine işlemcisi paylaşılan fiziksel işlemcilerde ölçüldüğü için bu tepeler tanısaldır.
+- LiveKit'in `warn`/`error` satırlarının hepsi her koşunun son saniyesindedir ve tek türdür: gömülü TURN'ün "Failed to close
+  conn: tls: failed to send closeNotify alert (but connection was closed anyway)"; `lk` katılımcıları çıkarken kapanan
+  TURN/TLS bağlantıları başına bir satır. Koşu süresince hiçbir uyarı ya da hata yok. Düğümün olay günlüğünde koşu
+  pencerelerinde hiçbir şey yok (oturumun tamamında yalnız sanal makinenin açılışına ait olaylar).
+- Çalışma kümesi 108 katılımcıda ~620–700 MB'ta durdu; on dakikada büyüme eğilimi görülmedi (daha uzun koşu yapılmadı).
+
+**Kısıtlı istemci (4. ölçüt).** İstemci sanal makinesinde, kurulu Edge 159.0.4402.55 başsız, sahte aygıtlarla ve sessiz,
+sayfa `livekit-client` 2.26.3 (npm bütünlük özeti doğrulandı) ve istemcinin loopback'inden sunuldu; her seri yeni profilli
+tek bir Edge sürecinde art arda katılımdır. Odada `lk`'nın bir yayıncısı ses ve simulcast görüntü yayımladı (`lk` aynı
+makinede; kısıtlama kuralları yalnız Edge'i adlandırdığı için onun UDP'si açıktı). Kısıtlama koşunun kendi giden
+`Yanki lab:` kurallarıdır (Edge'den düğüme bütün UDP; ikinci seride TCP 7881 de). Sinyalleşme vekilsiz, düğümün 7880'ine
+adresle; `turn.domain` düğümün adresi. Süreler katılımın başından; "ilk ses" ve "ilk görüntü paketi" `getStats()`'ın
+`packetsReceived > 0` olduğu an, "ilk kare" `framesDecoded > 0` (20 ms'de bir yoklandı).
+
+| Seri | Katılım | Seçilen yol (`getStats()`) | Bağlanma: en kısa / ortanca / en uzun | Aktarma adayı | İlk ses | İlk çözülen görüntü karesi |
+|---|---|---|---|---|---|---|
+| Kısıtsız | 10/10 | 10 × yerel `host` UDP → 7882 | 65 / 67 / 100 ms | — | 66 / 68 / 135 ms | 1368 / 1510 / 3459 ms |
+| UDP kapalı | 10/10 | 8 × ICE/TCP 7881, 2 × `relay`/`tls` | 116 / 168 / 255 ms | 70 / 78 / 135 ms | 116 / 168 / 259 ms | 1398 / 1498 / 3502 ms |
+| UDP ve 7881 kapalı | 12/12 | 12 × `relay`, `relayProtocol: tls`, 443 → 7882 | 165 / 169 / 201 ms | 72 / 85 / 119 ms | 165 / 171 / 232 ms | 1342 / 1525 / 3514 ms |
+
+- **TURN/TLS ile ilk medya 3 sn'nin çok altında**: on iki katılımın en uzunu bağlanmada 201 ms, ilk seste 232 ms; kayıp 0,
+  gidiş-dönüş 1 ms. `m5-lab-turn`'ün aynı yapılandırmadaki serisiyle (`turn.domain` = adres; bağlanma 165 / 166 / 260 ms,
+  §1.10) uyuşuyor: üç saniye bu yolda tutuyor.
+- **İlk görüntü karesi yolu değil yayıncıyı ölçer**: kısıtsız UDP'de de aynı 1,3–3,5 sn ve iki kümede (~1,5 ve ~3,45 sn).
+  SFU yeni aboneye görüntüyü bir anahtar kareyle başlatır; `lk`'nın sentetik yayıncısı hazır kodlanmış bir dosyayı döngüyle
+  gönderir ve anahtar kare isteğine yanıt vermez, abone dosyadaki bir sonraki anahtar kareyi bekler. Tarayıcıdaki gerçek
+  bir yayıncı isteğe yeni bir anahtar kareyle yanıt verir; bu tur onu ölçmedi.
+- UDP'si kapalı istemci çoğunlukla ICE/TCP'ye (7881) geçti, iki katılımda TURN/TLS'i seçti (yarış); süreler aynı aralıkta.
+- Ölçülmeyenler: vekil üzerinden ve adla sinyalleşme, WebView2, yük altındaki düğümde TURN/TLS (7. çıkış satırı
+  `m5-lab`'ındır).
+
+**Betiklerde değişenler** (bu turun gösterdiği):
+- `Install-LiveKitService.ps1`: medya kuralı artık `livekit.yaml`'daki `rtc.udp_port`'u açar (bir port ya da aralık; yoksa
+  `port_range_start`–`port_range_end`, o da yoksa LiveKit'in varsayılanı 50000–60000); kuralın adı portları taşır ve başka
+  portlar için kalmış medya kuralı kaldırılır. Önceden kural 7882'ye sabitti: aralıklı düğümde 7883–7889'a gelen bağlantılar
+  güvenlik duvarında kalırdı. Laboratuvarda dört yapılandırma değişikliğinde de kural doğru portlarla yeniden yazıldı.
+  `turn.domain` `.local` ile bitiyorsa betik uyarır (§1.10; planın notu). İkisi `-WhatIf` ile geliştirme makinesinde
+  sınandı (uyarı ve `UDP 7882-7889` kuralı göründü, hiçbir şey değişmedi).
+- `Invoke-LiveKitLoadTest.ps1`: her örnek artık betiği çalıştıran makinenin (üretecin) toplam işlemcisini de taşır, özet
+  ortalamasını ve tepesini yazar ve %90'dan sonra kayıp ve hataların üretecin olabileceğini söyler (3. ve 4. koşu bu
+  sürümle koştu: üreteç ortalama %38,4 / tepe %70 ve %19,6 / %39). Ağ sütunları "Mbps" adını taşıyıp 2^20 bitle
+  bölüyordu; artık 10^6 (yukarıdaki tablodaki betik değerleri eski bölmeyle). Belgede yazdığı başka her şey yazdığı gibi
+  çalıştı: `-SkipDownload` ile PATH'teki `lk`, odayı yaratıp silme, uzaktan sayaçlar (`-NodeComputerName`), dört denetim.
+- İki betik Windows PowerShell 5.1 ve PowerShell 7'nin kendi ayrıştırıcısıyla hatasız ayrıştı (çözümleyici indirilmedi),
+  ikisi de yalnız ASCII.
+
+**Laboratuvarda kalanlar.** Hiçbir şey: LiveKit servisi, kuralları, klasörleri ve önbellekleri, çalışma klasörleri,
+sınama kökü (istemcinin güvenilen köklerinde 28 → 29 → 28), `Yanki lab:` kuralları ve istemcideki araç klasörü kaldırıldı;
+üç makinenin güvenlik duvarı listeleri ile düğümün ve istemcinin servis, zamanlanmış görev, makine sertifikası ve klasör
+listeleri koşudan öncekilerle aynı. SQL makinesine ve dizine dokunulmadı. Ham günlükler depo dışındadır.
+
 ---
 
 ## 2. Spike A kurulumu (gerçek donanım)
@@ -654,16 +778,38 @@ tepe Mbps, ve koşu sırasında Windows Olay Günlüğü'nde SFU kaynaklı herha
 
 ## 4. Sonuçlar
 
-Spike A koşulduğunda doldurulacak.
+### Laboratuvar ölçümü — geçici (2026-12-14)
 
-| Ölçüt | Eşik | Ölçülen | Geçti / Kaldı |
+**Laboratuvar ölçümüdür, geçicidir** (M5 planı K1; ayrıntı, ham sayılar ve koşullar §1.11). Donanım: geliştirme
+makinesinin üstünde 8 işlemcili, 16 GB'lık bir sanal makine; yük üreteci aynı ana bilgisayarda ikinci bir sanal makine
+(4 işlemci, 6 GB); fiziksel işlemciler başka işlerle paylaşıldı. LiveKit 1.14.0, `lk` 2.18.6, profil §2'deki gibi
+(8 yayıncı, 100 abone, 3x3, 10 dk); dört koşu, iki yapılandırma (tek UDP portu, işlemci sayısı kadar port).
+
+| Ölçüt | Eşik | Ölçülen (dört koşunun en kötüsü) | Geçti / Kaldı |
 |---|---|---|---|
-| Tepe ana bilgisayar CPU'su | < %60 | | |
-| Paket kaybı (en kötü abone) | < %1 | | |
-| Katılım başarısı | 108/108, 0 hata | | |
-| TURN/TLS geri dönüş süresi | < 3 sn | | |
+| Tepe ana bilgisayar (düğüm) CPU'su | < %60 | %22,7 (tek port); aralıkta %18,0 | Geçti |
+| Paket kaybı (en kötü abone) | < %1 | %0,001 (bir koşuda 3 paket; öteki üçünde 0) | Geçti |
+| Katılım başarısı | 108/108, 0 hata | 108/108, 0 hata, 800/800 iz (dört koşuda da) | Geçti |
+| TURN/TLS geri dönüş süresi | < 3 sn | ICE `relay`/`tls` ile bağlanma en çok 201 ms, ilk ses en çok 232 ms (12 katılım; vekilsiz, adresle) | Geçti |
 
-Koşu bilgisi: tarih, LiveKit sürümü, `lk` sürümü, SFU donanımı, CSV dosya adı.
+Sınır ne düğüm ne üreteçti (düğüm ortalama %7–17, üreteç en çok %67, iki tarafta UDP alma hatası 0). Port kararı:
+**aralık**, en az işlemci sayısı kadar port (tek portta `livekit-server` aynı trafik için ~3 kat işlemci harcadı);
+şablon ve `docs/operations.md` bunu önerir. Koşu bilgisi: 2026-12-14, LiveKit 1.14.0, `lk` 2.18.6, ham CSV ve `lk`
+günlükleri depo dışında.
+
+**Hüküm (geçici):**
+1. "Windows'ta kal" bu ölçümle desteklenir: belgenin profili Windows Server'daki LiveKit'i zorlamadı (8 işlemcinin
+   ortalama %7–17'si, tepe %23), kayıp ve katılım kusursuz, TURN/TLS'e düşen istemci 0,2 sn'de medyada.
+2. Söyleyemediği: bir sunucunun kaç toplantı taşıdığı ve nerede doyduğu (profil düğümü doyurmadı; tek bir sanal anahtar,
+   fiziksel ağ kartı yok, işlemciler paylaşılır; sentetik `lk` istemcileri kodlama ve çözme yapmaz; on dakika).
+3. M7'den önce gerçek donanımda ölçülecek: §2'deki düğüm, fiziksel ağ, birden çok ve daha güçlü üreteç; doyana dek artan
+   eşzamanlı toplantılar (düğüm başı kapasite, %60 noktası), aralıklı yapılandırmayla; bir saatlik koşuda bellek; yük
+   altındaki düğümde TURN/TLS ve vekil üzerinden, adla, gerçek tarayıcı ve WebView2 istemcileriyle katılım.
+
+### Gerçek donanım (M7'den önce)
+
+Henüz koşulmadı; §2'deki kurulumla koşulduğunda yukarıdaki tablonun aynısı buraya yazılır (tarih, LiveKit sürümü, `lk`
+sürümü, SFU donanımı, CSV dosya adı).
 
 ---
 
@@ -707,7 +853,7 @@ Her iki yolda da aynı portlar gerekir.
 |---|---|---|---|
 | 7880 | TCP | Yalnız Yankı API düğümleri | Sinyalleşme ve oda hizmeti; istemciler Yankı'nın adresinden (`/media/{node}/`) vekil üzerinden ulaşır |
 | 7881 | TCP | İstemciler | UDP engelli istemciler için medya (ICE/TCP; §1.9'da UDP'si kapalı istemci bunu seçti) |
-| 7882 | UDP | İstemciler | Birincil medya (SRTP/ICE), tüm eşler tek portta çoğullanır (tek port mu aralık mı: §4) |
+| 7882–7897 | UDP | İstemciler | Birincil medya (SRTP/ICE); `rtc.udp_port` aralığı, işlemci başına bir UDP kanalı (§4: aralık önerilir) |
 | 3478 | UDP | İstemciler | Gömülü TURN |
 | 443 | TCP | İstemciler | TURN over TLS (LiveKit istemciye her zaman 443'ü bildirir; 2026-12-14'e kadar 5349'du) |
 | 30000–40000 | UDP | İstemciler | TURN aktarım tahsisleri — **unutulursa medya akmaz** |
