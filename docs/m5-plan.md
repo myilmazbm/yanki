@@ -612,6 +612,9 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   "çıkarıldı" satırı olan kişinin bulunan bağlantısı. **İptalsiz:** ayrılma, oturumu biten koltuk, başka cihaza taşınan
   koltuk, koltuğu olmayan bağlantı. P31'in "geri almanın iptalini toplantılar paketi doğrudan yazar" cümlesi bununla
   kalkar.
+  *Ek (aynı gün, P37 a, `m5-calls-shields`):* koltuğu olmayan bağlantının bir istisnası vardır: konuşmaya bağlı
+  aramada kişisi o konuşmanın artık üyesi olmayan koltuksuz bağlantı, her bulunduğunda (webhook'ta ve mutabakatta)
+  iptalle düşürülür.
 - **P36. Konuşmadan ayrılan aramadan ayrılmış olur; "çıkarılmış" olmaz (P19'un düzeltmesi, 2026-12-14).** Kurulduğu
   hâliyle P19 kişinin satırını "çıkarıldı" yapıyordu; bu durum arama boyunca kalıcıdır. Gruptan yanlışlıkla çıkarılıp
   geri eklenen kişi süren aramaya bir daha giremiyor ve kendisine "toplantıdan çıkarıldınız" deniyordu. Karar:
@@ -1309,6 +1312,28 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   kullanılmadı** (kitaplık sarmalayıcının ardında sahtedir); gerçek görüşme akış düzeneğindedir. Okuyucunun on
   bulgusundan altısı düzeltildi; dördü P40'tır. *`m5-web-meeting`'e ve akış paketlerine:* pencerenin dikişleri ve
   test kimlikleri paketin raporundadır.
+- **`m5-calls-shields` birleşti (2026-12-14); P37 kuruldu.** (a) Medya düğümünün bildirdiği ya da mutabakatın
+  bulduğu, koltuğu olmayan bir bağlantının kişisi aramanın konuşmasının üyesi değilse olay bunu taşır ve durum
+  makinesi bağlantıyı her bulunuşunda iptalle düşürür; üyenin koltuksuz bağlantısı yalnız kesilir (P30). Üyelik
+  okuması tek anahtar aramasıdır ve yalnız koltuksuz bağlantı için yapılır. (b) Üyeliğin bitmesi çalan satırı reddin
+  kendi yolundan geçirir: çalacak kimsesi kalmayan arama "reddedildi" biter (birebirde hemen); hiçbir satır "cevapsız"
+  olmaz. (c) P28'in ikinci kalkanının testi atlanmadan koşuyor. Protokolün yer sorma satırı P29'u söyler (oda sağlıklı
+  düğümde de denetlenir; yanıtın düğümü ve odası değişebilir; 503 "şimdi değil"dir, aramanın sonu değildir; yanıt
+  vermeyen düğüm eski yeri verir) ve istemci kuralı "yer sormadan gelen yeni çift aramanın sonu değildir" der. Dalında
+  bütün .NET takımları bir test dışında geçti (vekilin bilinen testi; aşağıda). Okuyucunun üç bulgusundan biri
+  düzeltildi; ikisi liderindir: P35'in eki yukarıda yazıldı; *karar:* koltuğu "katıldı" ve istek kimliği kendisinin
+  olan istemcinin reddedilen belirteci, kişi odadan düşürülmüş olsun ya da belirteç yeni bir katılmadan gelmiş olsun,
+  iki saniye boyunca saniyede bir yeniden denenir (geri eklenen kişinin katılması bir iptalin iki saniyelik
+  penceresine denk gelebilir): protokolün cümlesi `m5-level5`'in dondurmadan önceki okumasında genişletilir;
+  istemcide bunu `m5-call-relocate`'in "bağlantım gitti" yolu zaten karşılar.
+- **`m5-proxy-flake` birleşti (2026-12-14): hata testin sahtesindeydi, üründe değil.** Sahte medya düğümü
+  karşılamasını yazar yazmaz bağlantıyı kesiyordu; kesme, henüz sokete verilmemiş her baytı (101 yanıtı dahil) atar.
+  Yüklü makinede 101 çıkmadan kesilince vekil, el sıkışmadan önce ölen düğüm için doğru yanıtı veriyordu: 502.
+  Sahtenin çıkışını geciktiren bir kancayla bilerek yeniden üretildi (aynı ileti, aynı satır). Sahte artık
+  istemcinin ilk çerçevesini bekleyip öyle kesiyor; "ölü" kapı testin ömrü boyunca bağlı tutuluyor (paralel bir
+  testin dinleyicisine verilemesin). Hiçbir doğrulama gevşemedi; karşılamanın geldiği de artık doğrulanıyor;
+  "bağlantıyı kabul edip 101'den önce kesen düğüm 502 alır" durumu kendi adımıyla sabitlendi. Ürün değişmedi. Bu
+  test bugün yük altında üç tam koşuda birer kez düşmüştü.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
