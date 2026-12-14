@@ -597,6 +597,30 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   kapı, bağlantı başına kısa süreli bir sınır tutup altındakini düşürür (bağlantının ömrü boyunca konuşma başına sınır
   50 bin bağlantıda bellek ister: önerilmez), ya da protokol yeniden oynatma penceresinde "en az bir kez" der ve araç o
   pencereyi ayrı sayar. Sıcak yoldur; makine ayrılmışken ölçülür.
+- **P35. Odadan düşürmenin nedeni kararın etkisinde taşınır (2026-12-14).** `m5-meetings` yayın izni geri alınan
+  webinar yardımcı sunucusunu "odadan çıkar" listesine koyup iptal yazan çıkarmayı bekliyordu (P28); bu arada birleşen
+  `m5-calls-jobs` nedeni kişinin satırından okuyordu (P30/P31: yalnız "çıkarıldı" satırı iptal yazar). Birleşik ağaçta
+  geri alma düz bir bağlantı kesmeye dönüştü ve yayın izni taşıyan eski belirteç yaşamaya devam etti; paketin kendi
+  testi bunu yakaladı, birleştirme geri alındı. Karar: durum makinesi kimi neden düşürdüğünü bilir ve etki bunu söyler;
+  dağıtım satıra bakmaz. **İptal yazarak:** sunucunun çıkarması, webinar'da geri alma, üyeliğin bitmesi (P36),
+  "çıkarıldı" satırı olan kişinin bulunan bağlantısı. **İptalsiz:** ayrılma, oturumu biten koltuk, başka cihaza taşınan
+  koltuk, koltuğu olmayan bağlantı. P31'in "geri almanın iptalini toplantılar paketi doğrudan yazar" cümlesi bununla
+  kalkar.
+- **P36. Konuşmadan ayrılan aramadan ayrılmış olur; "çıkarılmış" olmaz (P19'un düzeltmesi, 2026-12-14).** Kurulduğu
+  hâliyle P19 kişinin satırını "çıkarıldı" yapıyordu; bu durum arama boyunca kalıcıdır. Gruptan yanlışlıkla çıkarılıp
+  geri eklenen kişi süren aramaya bir daha giremiyor ve kendisine "toplantıdan çıkarıldınız" deniyordu. Karar:
+  "çıkarıldı" yalnız bir sunucunun çıkarmasıdır. Üyeliğin bitmesi koltuğu ayrılma olarak bitirir (çalan satır, kişisi
+  ayrılan çalan satır gibi biter: artık konuşmada olmayan kişiye cevapsız arama bildirilmez), odadan düşürme iptal
+  yazar (P35), kişiyi dışarıda tutan başka bir şey yoktur: katılmanın kendi üyelik denetimi üye olmayanı reddeder,
+  yeniden üye olanı oturtur. **Kalıcı güvence:** üyelik değişikliğini işleyen adım, değişikliği yazan düğümün
+  belleğindeki bir kuyruktur (düğüm durursa, kuyruk dolarsa ya da değişiklik arama modülü olmayan düğümde yazılırsa kişi
+  koltukta kalır); kuyruk hızlı yol olarak kalır, arama işlerinin mutabakatı konuşmaya bağlı canlı aramalarda üyeliği
+  kalmamış çalan ya da oturan satırlar için aynı olayı üretir (geçiş başına tek küme ifadesi). **Protokole üç cümle:**
+  aramayı göremeyen kişinin katılma isteğinde önce arama kovası (429), sonra 404 (bedelsiz 404 tahmini sınırsız
+  bırakırdı); bağlantıyla katılma arama isteği kovasını paylaşır, ayrı ayarı yoktur; webinar'da geri alınan kişi
+  odadan iptalle düşer, koltuğu ve istek kimliği kalır, istemci aynı kimlikle aramasının yerini sorar ve izleyici
+  belirteci alır (belirteçlerin reddedildiği iki saniye boyunca saniyede bir yineler). Sessize almanın yarışı (yetkisi
+  o anda geri alınan yardımcı sunucu bir kez sessize alabilir) kabul edilmiştir: kalıcı bir şey değişmez.
 
 ## 4. İş paketleri
 
@@ -1077,6 +1101,17 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   denetimleri; web 45 akış; ilk yük 249,59 / 250 kB, boşta yüklenen arama parçası 20,03 / 24 kB; kabuk 90 ve 90 test.
   Kalan yok. `cc137202` gönderiminin CI'ı ve masaüstü iş akışı yeşil bitti; masaüstündeki beş arama senaryosu koşucuda
   da geçti (adımın kendi günlük satırlarından okundu) ve adım artık işi düşürür.
+- **`m5-meetings` bitti; `main`'e alınması ayrı pakettir (2026-12-14).** Bağlantıyla toplantı (toplantı başına 32
+  rastgele bayt; sabit süreli karşılaştırma; yanlış, eksik ve bilinmeyen için aynı işten sonra aynı 404), katılma
+  (katılımcı sınırı sürüm korumalı yazımın bulduğu satırda yeniden kararlaştırılır: sınırda iki katılma birlikte
+  kazanamaz), sessize alma, çıkarma, yardımcı sunucu ve webinar rolleri (P28) ile konuşmadan ayrılanı aramadan alan
+  adım (P19) kuruldu; M5'in istemci yollarından 501 yanıtlayan kalmadı. Dalında bütün .NET takımları geçti (bir ağ
+  zamanlama testi bir kez düştü, tek başına 9/9 geçti); okuyucunun yedi bulgusundan ikisi düzeltildi, beşi liderin
+  kararıdır (P36). Olay akışına eklenen sarmalayıcı olay başına 3–6 ns ölçüldü (paylaşılan makinede, tanılama).
+  **Liderin birleştirme denemesi geri alındı:** metin çakışması yoktu ve derleme temizdi, ama paketin webinar testi
+  birleşik ağaçta düştü (P35). `m5-meetings-merge` toplantıları `main`'in ucuna getirir ve P35 ile P36'yı kurar.
+  *`m5-integration`'a:* arama modülü gerçek zamanlı modülden sonra kaydedilir (ters sıra kayıtta hata verir);
+  taslak üç toplantı akışı sözleşme klasörüne taşınır.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
