@@ -2818,6 +2818,1589 @@
         }
       }
     },
+    "/api/v1/conversations/{id}/calls": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Starts a call or a meeting in a conversation, or answers the live one.",
+        "operationId": "CallsStart",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallJoinResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallJoinResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/meetings": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Opens a meeting by link.",
+        "operationId": "CallsCreateMeeting",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMeetingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallJoinResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallJoinResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls": {
+      "get": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "The caller's ringing and live calls.",
+        "operationId": "CallsList",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}": {
+      "get": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "One call.",
+        "operationId": "CallsGet",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/accept": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Accepts a ringing call.",
+        "operationId": "CallsAccept",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallSeatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallJoinResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/decline": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Declines a ring.",
+        "operationId": "CallsDecline",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/cancel": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Cancels a ringing call.",
+        "operationId": "CallsCancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/leave": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Leaves a call.",
+        "operationId": "CallsLeave",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/end": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Ends a call for everyone.",
+        "operationId": "CallsEnd",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/join": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Joins a live call or meeting.",
+        "operationId": "CallsJoin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallJoinResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/locate": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Hands the seat of this request a fresh media pair.",
+        "operationId": "CallsLocate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallSeatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallJoinResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/participants/{userId}/mute": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Mutes a participant's microphone.",
+        "operationId": "CallsMuteParticipant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/participants/{userId}": {
+      "delete": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Removes a participant from a meeting.",
+        "operationId": "CallsRemoveParticipant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/participants/{userId}/cohost": {
+      "put": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Makes a participant a cohost, or takes it back.",
+        "operationId": "CallsSetCohost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallCohostRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{id}": {
+      "put": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Registers a device.",
+        "operationId": "PushRegisterDevice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/push/web": {
+      "put": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Stores a web push subscription.",
+        "operationId": "PushPutWebSubscription",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebPushSubscriptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Removes the session's web push subscriptions.",
+        "operationId": "PushDeleteWebSubscriptions",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/push/notification": {
+      "post": {
+        "tags": [
+          "push"
+        ],
+        "summary": "What a push's notification shows.",
+        "operationId": "PushGetNotification",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushNotificationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushNotificationDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/teams": {
       "get": {
         "tags": [
@@ -6375,6 +7958,185 @@
           }
         }
       }
+    },
+    "/api/v1/admin/media/nodes": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The media nodes.",
+        "operationId": "AdminListMediaNodes",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMediaNodesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/media/calls": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The live calls.",
+        "operationId": "AdminListLiveCalls",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminLiveCallsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/push": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The state of push.",
+        "operationId": "AdminGetPushState",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPushStateDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6885,6 +8647,82 @@
         },
         "description": "Response of `GET /api/v1/admin/jobs`."
       },
+      "AdminLiveCallDto": {
+        "required": [
+          "id",
+          "kind",
+          "state",
+          "startedAt",
+          "participants"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The call (the room's name).",
+            "format": "uuid"
+          },
+          "kind": {
+            "description": "Its kind.",
+            "$ref": "#/components/schemas/CallKindDto"
+          },
+          "state": {
+            "description": "Ringing or active.",
+            "$ref": "#/components/schemas/CallStateDto"
+          },
+          "startedAt": {
+            "type": "string",
+            "description": "When it was started.",
+            "format": "date-time"
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CallParticipantDto"
+            },
+            "description": "Its participant rows."
+          },
+          "conversationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Its conversation; omitted for a link meeting.",
+            "format": "uuid"
+          },
+          "node": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The media node it is placed on; omitted before placement."
+          }
+        },
+        "description": "M5: one live call as the admin panel sees it (no title, no secret)."
+      },
+      "AdminLiveCallsResponse": {
+        "required": [
+          "calls"
+        ],
+        "type": "object",
+        "properties": {
+          "calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminLiveCallDto"
+            },
+            "description": "Live calls, newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Present when there is a next page."
+          }
+        },
+        "description": "M5: the answer of `GET /api/v1/admin/media/calls`."
+      },
       "AdminLossAuditResponse": {
         "required": [
           "day",
@@ -7024,6 +8862,60 @@
           }
         },
         "description": "One (UTC day, session) row of the loss audit (P17 c, P18 a)."
+      },
+      "AdminMediaNodeDto": {
+        "required": [
+          "name",
+          "healthy",
+          "rooms",
+          "participants"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The node's configured name."
+          },
+          "healthy": {
+            "type": "boolean",
+            "description": "The last health probe of the answering node succeeded."
+          },
+          "rooms": {
+            "type": "integer",
+            "description": "Live calls placed on the node (our records), a JSON number.",
+            "format": "int32"
+          },
+          "participants": {
+            "type": "integer",
+            "description": "Joined participants of those calls (our records), a JSON number.",
+            "format": "int32"
+          },
+          "checkedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the answering node last probed it; omitted when never.",
+            "format": "date-time"
+          }
+        },
+        "description": "M5 (T6): one configured media node as the cluster sees it."
+      },
+      "AdminMediaNodesResponse": {
+        "required": [
+          "nodes"
+        ],
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminMediaNodeDto"
+            },
+            "description": "Every configured media node, by name."
+          }
+        },
+        "description": "M5: the answer of `GET /api/v1/admin/media/nodes`."
       },
       "AdminMemberDto": {
         "required": [
@@ -7248,6 +9140,36 @@
           }
         },
         "description": "Response of `GET /api/v1/admin/nodes`."
+      },
+      "AdminPushStateDto": {
+        "required": [
+          "enabled",
+          "direct",
+          "devices",
+          "subscriptions"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Push is on (`Yanki:Push`)."
+          },
+          "direct": {
+            "type": "boolean",
+            "description": "Inner nodes send to the push services themselves (the separate switch, off by default) instead of through the relay."
+          },
+          "devices": {
+            "type": "integer",
+            "description": "Registered devices, a JSON number.",
+            "format": "int32"
+          },
+          "subscriptions": {
+            "type": "integer",
+            "description": "Stored web push subscriptions, a JSON number.",
+            "format": "int32"
+          }
+        },
+        "description": "M5 (T15, K4): the state of push."
       },
       "AdminScannerProofDto": {
         "required": [
@@ -7603,6 +9525,378 @@
         },
         "description": "M3 (T12): response of `GET /api/v1/conversations/{id}/audit`."
       },
+      "CallCardDto": {
+        "required": [
+          "callId",
+          "kind",
+          "outcome",
+          "startedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "callId": {
+            "type": "string",
+            "description": "The call.",
+            "format": "uuid"
+          },
+          "kind": {
+            "description": "Its kind.",
+            "$ref": "#/components/schemas/CallKindDto"
+          },
+          "outcome": {
+            "description": "How it ended.",
+            "$ref": "#/components/schemas/CallOutcomeDto"
+          },
+          "startedAt": {
+            "type": "string",
+            "description": "When it was started.",
+            "format": "date-time"
+          },
+          "durationSeconds": {
+            "type": "integer",
+            "description": "Seconds it was active (a JSON number); omitted when 0 (it never became active).",
+            "format": "int32",
+            "default": 0
+          }
+        },
+        "description": "M5 (T10): the card of a `MESSAGE_KIND_CALL` message, the proto3 JSON of `yanki.v1.CallCard` (the same\nobject as on the WebSocket). Who took part is not in it."
+      },
+      "CallCohostRequest": {
+        "required": [
+          "cohost"
+        ],
+        "type": "object",
+        "properties": {
+          "cohost": {
+            "type": "boolean",
+            "description": "`true` makes the participant a cohost; `false` takes it back (a webinar's former cohost becomes a viewer)."
+          }
+        },
+        "description": "M5 (T9): body of `PUT /api/v1/calls/{id}/participants/{userId}/cohost`."
+      },
+      "CallDto": {
+        "required": [
+          "id",
+          "kind",
+          "state",
+          "version",
+          "startedBy",
+          "startedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The call's id; also the LiveKit room's name (canonical text).",
+            "format": "uuid"
+          },
+          "kind": {
+            "description": "Direct, group or meeting.",
+            "$ref": "#/components/schemas/CallKindDto"
+          },
+          "state": {
+            "description": "Ringing, active or ended.",
+            "$ref": "#/components/schemas/CallStateDto"
+          },
+          "version": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Raised by every transition of the call or of one of its participants (an int64 string); a client keeps the highest.",
+            "format": "int64"
+          },
+          "startedBy": {
+            "type": "string",
+            "description": "The caller, or the meeting's creator (its first host).",
+            "format": "uuid"
+          },
+          "startedAt": {
+            "type": "string",
+            "description": "When the call was started.",
+            "format": "date-time"
+          },
+          "conversationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The conversation; omitted for a meeting opened by a link.",
+            "format": "uuid"
+          },
+          "outcome": {
+            "description": "Written once when the call ends; omitted while it lives.",
+            "$ref": "#/components/schemas/CallOutcomeDto"
+          },
+          "answeredAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When it became active (a meeting: when it started); omitted while it rings and when it never became active.",
+            "format": "date-time"
+          },
+          "endedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When it ended; omitted while it lives.",
+            "format": "date-time"
+          },
+          "ringDeadline": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "While it rings: the instant the ring ends, set by the server (remaining = this − `serverTime` of the same answer); omitted otherwise.",
+            "format": "date-time"
+          },
+          "webinar": {
+            "type": "boolean",
+            "description": "A meeting in webinar mode (T9: only hosts and cohosts publish); fixed at creation; omitted when false.",
+            "default": false
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A link meeting's optional title; omitted when none."
+          },
+          "secret": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A link meeting's secret (base64url, 43 characters): only to a person with a participant row in it that is not removed (P4); omitted otherwise."
+          },
+          "seat": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The caller's own place in the call; omitted when the caller has no participant row.",
+                "$ref": "#/components/schemas/CallSeatDto"
+              }
+            ]
+          },
+          "participants": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CallParticipantDto"
+            },
+            "description": "Only in `GET /api/v1/calls/{id}`: every participant row; never another person's seat request."
+          }
+        },
+        "description": "M5 (T3, T9, T11): a call or a meeting as the caller may see it. Empty fields are omitted. The participant list is\ncarried only by `GET /api/v1/calls/{id}`; the list read is cheap on purpose (it runs after every Welcome)."
+      },
+      "CallJoinResponse": {
+        "required": [
+          "call",
+          "media",
+          "serverTime"
+        ],
+        "type": "object",
+        "properties": {
+          "call": {
+            "description": "The call as it stands after the request, with the caller's `seat`.",
+            "$ref": "#/components/schemas/CallDto"
+          },
+          "media": {
+            "description": "Where and with what the client connects; used at once.",
+            "$ref": "#/components/schemas/CallMediaDto"
+          },
+          "serverTime": {
+            "type": "string",
+            "description": "The server's clock when the answer was made.",
+            "format": "date-time"
+          }
+        },
+        "description": "The answer of a request that hands out a seat's media pair (start, meeting creation, accept, join, locate)."
+      },
+      "CallKindDto": {
+        "enum": [
+          "CALL_KIND_UNSPECIFIED",
+          "CALL_KIND_DIRECT",
+          "CALL_KIND_GROUP",
+          "CALL_KIND_MEETING"
+        ],
+        "description": "M5 (T3): `yanki.v1.CallKind`, written with its proto3 JSON names."
+      },
+      "CallListResponse": {
+        "required": [
+          "calls",
+          "serverTime"
+        ],
+        "type": "object",
+        "properties": {
+          "calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CallDto"
+            },
+            "description": "The caller's ringing and live calls, and the live calls of every conversation the caller is a member of; each at most once, without participants."
+          },
+          "serverTime": {
+            "type": "string",
+            "description": "The server's clock when the list was read.",
+            "format": "date-time"
+          }
+        },
+        "description": "M5 (T1, T11): the answer of `GET /api/v1/calls`."
+      },
+      "CallMediaDto": {
+        "required": [
+          "url",
+          "token"
+        ],
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The signalling address on this node's own origin (`wss://…`); opaque to the client (its shape is the proxy's)."
+          },
+          "token": {
+            "type": "string",
+            "description": "The media token for the seat, valid for a short time; never logged, never stored by the client beyond the connection."
+          }
+        },
+        "description": "M5 (T5, T6, T7): what a client connects to the call's room with: used at once. A new pair comes from\n`POST /api/v1/calls/{id}/locate` with the request id that holds the seat."
+      },
+      "CallOutcomeDto": {
+        "enum": [
+          "CALL_OUTCOME_UNSPECIFIED",
+          "CALL_OUTCOME_COMPLETED",
+          "CALL_OUTCOME_MISSED",
+          "CALL_OUTCOME_DECLINED",
+          "CALL_OUTCOME_CANCELLED",
+          "CALL_OUTCOME_FAILED"
+        ],
+        "description": "M5 (T3): `yanki.v1.CallOutcome`, written with its proto3 JSON names; omitted while the call lives."
+      },
+      "CallParticipantDto": {
+        "required": [
+          "userId",
+          "state",
+          "role"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "The person.",
+            "format": "uuid"
+          },
+          "state": {
+            "description": "Their participant state (`…_REMOVED`: kept out by a host).",
+            "$ref": "#/components/schemas/CallParticipantStateDto"
+          },
+          "role": {
+            "description": "Their role.",
+            "$ref": "#/components/schemas/CallRoleDto"
+          }
+        },
+        "description": "M5 (T5, T9): one participant row as anybody who may read the call sees it."
+      },
+      "CallParticipantStateDto": {
+        "enum": [
+          "CALL_PARTICIPANT_STATE_UNSPECIFIED",
+          "CALL_PARTICIPANT_STATE_RINGING",
+          "CALL_PARTICIPANT_STATE_JOINED",
+          "CALL_PARTICIPANT_STATE_LEFT",
+          "CALL_PARTICIPANT_STATE_DECLINED",
+          "CALL_PARTICIPANT_STATE_MISSED",
+          "CALL_PARTICIPANT_STATE_REMOVED"
+        ],
+        "description": "M5 (T3, T5): `yanki.v1.CallParticipantState`, written with its proto3 JSON names."
+      },
+      "CallResponse": {
+        "required": [
+          "call",
+          "serverTime"
+        ],
+        "type": "object",
+        "properties": {
+          "call": {
+            "description": "The call as it stands after the request.",
+            "$ref": "#/components/schemas/CallDto"
+          },
+          "serverTime": {
+            "type": "string",
+            "description": "The server's clock when the answer was made (a ring's remaining time is `ringDeadline − serverTime`).",
+            "format": "date-time"
+          }
+        },
+        "description": "The answer of a call write and of `GET /api/v1/calls/{id}`."
+      },
+      "CallRoleDto": {
+        "enum": [
+          "participant",
+          "host",
+          "cohost",
+          "viewer"
+        ],
+        "description": "M5 (T9): a participant's role, a lower-case word."
+      },
+      "CallSeatDto": {
+        "required": [
+          "state",
+          "role"
+        ],
+        "type": "object",
+        "properties": {
+          "state": {
+            "description": "The caller's participant state.",
+            "$ref": "#/components/schemas/CallParticipantStateDto"
+          },
+          "role": {
+            "description": "The caller's role.",
+            "$ref": "#/components/schemas/CallRoleDto"
+          },
+          "requestId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The client-made request id that holds the caller's seat; omitted when no request holds it (rung, declined, left…). A device whose own request it is not shows \"continued on another device\".",
+            "format": "uuid"
+          }
+        },
+        "description": "M5 (T5, P2): the caller's own place in a call. Only ever in an answer to that person."
+      },
+      "CallSeatRequest": {
+        "required": [
+          "requestId"
+        ],
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "A UUID the client made for this seat on this device; the same on every retry and on every locate of the seat.",
+            "format": "uuid"
+          }
+        },
+        "description": "M5 (T5, P2): body of accept and locate: the client-made request id that takes or holds the seat."
+      },
+      "CallStartMode": {
+        "enum": [
+          "ring",
+          "meeting"
+        ],
+        "description": "M5 (K8, P3): what a start asks for, a lower-case word."
+      },
+      "CallStateDto": {
+        "enum": [
+          "CALL_STATE_UNSPECIFIED",
+          "CALL_STATE_RINGING",
+          "CALL_STATE_ACTIVE",
+          "CALL_STATE_ENDED"
+        ],
+        "description": "M5 (T3): `yanki.v1.CallState`, written with its proto3 JSON names."
+      },
       "ChangesPageResponse": {
         "required": [
           "changes",
@@ -7896,6 +10190,17 @@
               "$ref": "#/components/schemas/AttachmentDto"
             },
             "description": "M4 (T10): the files of a file message, in send order; omitted when none and once deleted."
+          },
+          "call": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "M5 (T10): the card of a call message (`MESSAGE_KIND_CALL`); omitted on other messages and once deleted.",
+                "$ref": "#/components/schemas/CallCardDto"
+              }
+            ]
           }
         },
         "description": "A message in its current state: the proto3 JSON of `yanki.v1.ChatMessage`, the same object as on\nthe WebSocket. Empty fields are omitted (`rev` 0, no body or metadata, not deleted)."
@@ -8181,6 +10486,34 @@
         },
         "description": "Body of `POST /api/v1/admin/identity-sources`."
       },
+      "CreateMeetingRequest": {
+        "required": [
+          "requestId"
+        ],
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "Client-made UUID, the same on every retry; it also holds the creator's seat.",
+            "format": "uuid"
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Optional; bounded like a group's title (`Yanki:Chat:MaxGroupTitleLength`)."
+          },
+          "webinar": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "A webinar (fixed for the meeting's life)."
+          }
+        },
+        "description": "M5 (T9, K9, P4): body of `POST /api/v1/meetings` (a meeting opened by a link, bound to no conversation)."
+      },
       "CreateTeamRequest": {
         "required": [
           "requestId",
@@ -8260,6 +10593,35 @@
         },
         "description": "The current session as the client sees it."
       },
+      "DeviceDto": {
+        "required": [
+          "id",
+          "platform",
+          "name",
+          "appVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device id the client made once and keeps in its profile.",
+            "format": "uuid"
+          },
+          "platform": {
+            "description": "The platform.",
+            "$ref": "#/components/schemas/DevicePlatformDto"
+          },
+          "name": {
+            "type": "string",
+            "description": "The label."
+          },
+          "appVersion": {
+            "type": "string",
+            "description": "The application's version."
+          }
+        },
+        "description": "M5 (T15 b): a registered device as its own person sees it."
+      },
       "DevicePlatform": {
         "enum": [
           "unknown",
@@ -8271,6 +10633,30 @@
           "ios",
           null
         ]
+      },
+      "DevicePlatformDto": {
+        "enum": [
+          "web",
+          "windows",
+          "mac-os",
+          "linux",
+          "android",
+          "ios"
+        ],
+        "description": "M5 (T15 b): a device's platform as a client registers it: the stored `DevicePlatform` with the same numbers and\nlower-case names, without `unknown` (a client always knows its platform). A type of its own so that the\ndocument's nullable `DevicePlatform` of the admin reads stays as it is."
+      },
+      "DeviceResponse": {
+        "required": [
+          "device"
+        ],
+        "type": "object",
+        "properties": {
+          "device": {
+            "description": "The device as registered.",
+            "$ref": "#/components/schemas/DeviceDto"
+          }
+        },
+        "description": "The answer of `PUT /api/v1/devices/{id}`."
       },
       "EmptyResponse": {
         "type": "object",
@@ -8472,6 +10858,27 @@
           "cancelled"
         ],
         "description": "Lifecycle of a Job."
+      },
+      "JoinCallRequest": {
+        "required": [
+          "requestId"
+        ],
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "A UUID the client made for this seat on this device; a new one takes the seat over from another device.",
+            "format": "uuid"
+          },
+          "secret": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A link meeting's secret from its link (base64url, 43 characters); not needed for a call of a conversation the caller is a member of, nor for a person already in the meeting."
+          }
+        },
+        "description": "M5 (T9): body of `POST /api/v1/calls/{id}/join`."
       },
       "LdapSignInRequest": {
         "type": "object",
@@ -8813,6 +11220,89 @@
           }
         }
       },
+      "PushKindDto": {
+        "enum": [
+          "message",
+          "missed_call",
+          "incoming_call"
+        ],
+        "description": "M5 (T15 a): the kind a push payload names."
+      },
+      "PushNotificationDto": {
+        "required": [
+          "conversationType"
+        ],
+        "type": "object",
+        "properties": {
+          "conversationType": {
+            "description": "`dm`, `group` or `channel`.",
+            "$ref": "#/components/schemas/ConversationType"
+          },
+          "conversationTitle": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A group's or channel's title; omitted for a DM, an untitled group and the General channel."
+          },
+          "senderName": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The display name of the message's sender, or of the caller."
+          },
+          "text": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The message's text, at most 200 UTF-16 units (cut, never inside a pair); omitted for a call, a deleted message and a file without caption."
+          },
+          "attachmentCount": {
+            "type": "integer",
+            "description": "How many files the message carries (a JSON number); omitted when none.",
+            "format": "int32",
+            "default": 0
+          }
+        },
+        "description": "M5 (T15 d): what a notification of a push shows, read with the session of the browser that got it; the worker\nwords it in the person's language and applies the person's content preference. Empty fields are omitted."
+      },
+      "PushNotificationRequest": {
+        "required": [
+          "kind",
+          "conversationId"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "description": "The payload's kind.",
+            "$ref": "#/components/schemas/PushKindDto"
+          },
+          "conversationId": {
+            "type": "string",
+            "description": "The payload's conversation.",
+            "format": "uuid"
+          },
+          "messageId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The payload's message (a new message, a missed call's card).",
+            "format": "uuid"
+          },
+          "callId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The payload's call (an incoming or a missed call).",
+            "format": "uuid"
+          }
+        },
+        "description": "M5 (T15 d): body of `POST /api/v1/push/notification`, what the service worker learned from a push (the payload's\nfields as they came)."
+      },
       "ReactionGroupDto": {
         "required": [
           "emoji",
@@ -8871,6 +11361,29 @@
           }
         },
         "description": "M3 (T3): response of `GET /api/v1/conversations/{id}/messages/{messageId}/reactions`."
+      },
+      "RegisterDeviceRequest": {
+        "required": [
+          "platform",
+          "name",
+          "appVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "platform": {
+            "description": "The device's platform, the stored set without its \"unknown\" (`web`, `windows`, `mac-os`, `linux`, `android`, `ios`; the desktop application is `windows`).",
+            "$ref": "#/components/schemas/DevicePlatformDto"
+          },
+          "name": {
+            "type": "string",
+            "description": "A label of the installation (the browser and system, say), 1 to 100 characters."
+          },
+          "appVersion": {
+            "type": "string",
+            "description": "The application's version, 1 to 32 characters."
+          }
+        },
+        "description": "M5 (T15 b): body of `PUT /api/v1/devices/{id}`."
       },
       "RemoveMemberResponse": {
         "required": [
@@ -9216,6 +11729,32 @@
           }
         },
         "description": "Body of a successful sign-in."
+      },
+      "StartCallRequest": {
+        "required": [
+          "requestId",
+          "mode"
+        ],
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "Client-made UUID, the same on every retry; it also holds the starter's seat.",
+            "format": "uuid"
+          },
+          "mode": {
+            "description": "`ring` (1:1 and small groups) or `meeting`.",
+            "$ref": "#/components/schemas/CallStartMode"
+          },
+          "webinar": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "Only with `meeting`: a webinar (fixed for the meeting's life)."
+          }
+        },
+        "description": "M5 (T3, K8, P3): body of `POST /api/v1/conversations/{id}/calls`."
       },
       "Stream": {
         "type": "string",
@@ -9867,6 +12406,29 @@
           }
         },
         "description": "Response of `POST /api/v1/users/resolve` and `GET /api/v1/users/search`."
+      },
+      "WebPushSubscriptionRequest": {
+        "required": [
+          "endpoint",
+          "p256dh",
+          "auth"
+        ],
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "description": "The push service's address for this browser: an https URL on port 443, at most 2048 ASCII characters, its host on the organisation's allow-list."
+          },
+          "p256dh": {
+            "type": "string",
+            "description": "The browser's public key: base64url of 65 bytes (an uncompressed P-256 point)."
+          },
+          "auth": {
+            "type": "string",
+            "description": "The authentication secret: base64url of 16 bytes."
+          }
+        },
+        "description": "M5 (T15 b): body of `PUT /api/v1/push/web`: the browser's `PushSubscription` (its `toJSON()` keys\nflattened). Never logged."
       }
     }
   },
@@ -9888,6 +12450,12 @@
     },
     {
       "name": "updates"
+    },
+    {
+      "name": "calls"
+    },
+    {
+      "name": "push"
     },
     {
       "name": "teams"

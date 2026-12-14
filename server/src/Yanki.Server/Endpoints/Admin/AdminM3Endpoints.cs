@@ -148,6 +148,9 @@ public static class AdminM3Endpoints
         // M4 (m4-contracts): the file policy and file lists on the same group (AdminFileEndpoints).
         group.MapYankiAdminFiles();
 
+        // M5 (m5-contracts): the media and push reads on the same group (AdminMediaEndpoints).
+        group.MapYankiAdminMedia();
+
         return group;
     }
 

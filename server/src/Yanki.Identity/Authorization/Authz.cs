@@ -56,6 +56,9 @@ internal sealed class Authz(IOrgAdminLookup orgAdmins, IConversationMembership m
         // M4 (m4-contracts): the file policy and the file lists of the admin panel.
         AuthzAction.FilesRead,
         AuthzAction.FilesPolicyWrite,
+
+        // M5 (m5-contracts): the admin panel's media and push reads.
+        AuthzAction.MediaRead,
     }.ToFrozenSet();
 
     /// <summary>

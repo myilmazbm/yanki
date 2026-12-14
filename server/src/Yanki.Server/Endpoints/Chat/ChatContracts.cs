@@ -32,6 +32,7 @@ namespace Yanki.Server.Endpoints.Chat;
 /// <param name="Thread">M3 (T1, P8): the root's thread summary; <c>{}</c> on a root without replies read from SQL; omitted on a reply and when not carried.</param>
 /// <param name="DeletedByModerator">M3 (K5): deleted by someone other than the sender; omitted when false.</param>
 /// <param name="Attachments">M4 (T10): the files of a file message, in send order; omitted when none and once deleted.</param>
+/// <param name="Call">M5 (T10): the card of a call message (<c>MESSAGE_KIND_CALL</c>); omitted on other messages and once deleted.</param>
 /// <remarks>
 /// The M3 fields are absent when empty (a proto3 default), so a message with M2 data has exactly its M2 bytes
 /// (<c>ChatMessageParityTests</c> pins the field names against the proto message).
@@ -54,7 +55,8 @@ public sealed record ChatMessageDto(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ReactionGroupDto>? Reactions = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThreadSummaryDto? Thread = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DeletedByModerator = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Files.AttachmentDto>? Attachments = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Files.AttachmentDto>? Attachments = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Calls.CallCardDto? Call = null)
 {
     /// <summary>Never the body or the metadata.</summary>
     public override string ToString() => $"ChatMessageDto {{ Id = {Id}, Seq = {Seq}, Rev = {Rev} }}";

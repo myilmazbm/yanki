@@ -35,9 +35,19 @@ public sealed record NodeFeatureLevel(int Level)
     /// </summary>
     public const int M4 = 4;
 
+    /// <summary>
+    /// The level of M5: calls, meetings, devices and push, the call hint, the call card and the M5 fields of
+    /// <c>Welcome.limits</c> (docs/protocol.md "Düzey 5 (T16)"). Defined by m5-contracts; it becomes <see cref="Current"/>
+    /// with m5-level5 at the end of wave 1 (docs/m5-plan.md T16), a change of this file's constant only.
+    /// </summary>
+    public const int M5 = 5;
+
     /// <summary>Whether this node announces M3 (<see cref="Level"/> ≥ <see cref="M3"/>).</summary>
     public bool AnnouncesM3 => Level >= M3;
 
     /// <summary>Whether this node announces M4 (<see cref="Level"/> ≥ <see cref="M4"/>): it fills the M4 fields of <c>Welcome.limits</c>.</summary>
     public bool AnnouncesM4 => Level >= M4;
+
+    /// <summary>Whether this node announces M5 (<see cref="Level"/> ≥ <see cref="M5"/>): it fills the M5 fields of <c>Welcome.limits</c>.</summary>
+    public bool AnnouncesM5 => Level >= M5;
 }

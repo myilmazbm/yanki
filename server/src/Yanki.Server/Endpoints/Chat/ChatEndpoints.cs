@@ -8,7 +8,10 @@ using Yanki.Core.Data;
 using Yanki.Core.Operations;
 using Yanki.Identity;
 using Yanki.Realtime.Hub.Inbound;
+using Yanki.Server.Endpoints.Calls;
 using Yanki.Server.Endpoints.Files;
+using Yanki.Server.Endpoints.Media;
+using Yanki.Server.Endpoints.Push;
 using Yanki.Server.Endpoints.Updates;
 
 namespace Yanki.Server.Endpoints.Chat;
@@ -129,6 +132,12 @@ public static class ChatEndpoints
         group.MapYankiChatM4();
         endpoints.MapYankiFiles();
         endpoints.MapYankiUpdates();
+
+        // M5 (m5-contracts): the call, meeting, device and push routes and the media webhook, mapped from here for the same
+        // reason; the lead may move the three calls to Modules.cs.
+        endpoints.MapYankiCalls();
+        endpoints.MapYankiPush();
+        endpoints.MapYankiMediaWebhook();
 
         return group;
     }
