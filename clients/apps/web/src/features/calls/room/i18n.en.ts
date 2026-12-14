@@ -13,6 +13,7 @@ export default {
   audioStart: 'Turn on sound',
   devices: 'Devices',
   retry: 'Try again',
+  viewerCannotPublish: 'Viewers cannot turn on the microphone or camera.',
 
   checkTitle: 'Before you join',
   checkJoin: 'Join',

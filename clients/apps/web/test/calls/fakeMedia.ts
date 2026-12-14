@@ -6,6 +6,7 @@ import type {
   LibPublication,
   LibRoom,
   LibTrack,
+  LocalTrackEventName,
   MediaLibrary,
   MediaSource,
   RoomEventName,
@@ -30,7 +31,11 @@ export class FakeTrack implements LibTrack {
 export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
   isMuted = false;
   stopped = false;
+  /** The device went away (`end`); an unmute captures it anew. */
+  ended = false;
   deviceId: string | undefined;
+  /** The room whose sender carries the track (the library's `track.sender`, shared by rooms). */
+  sender: FakeLocalParticipant | undefined;
   readonly mediaStreamTrack = {} as MediaStreamTrack;
   /** The next `unmute` fails with this. */
   unmuteError: unknown;
@@ -40,15 +45,23 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
     this.deviceId = deviceId;
   }
   mute(): Promise<this> {
+    // As the library: nothing for a track already muted.
+    if (this.isMuted) return Promise.resolve(this);
     this.isMuted = true;
     this.emit('muted');
     return Promise.resolve(this);
   }
   unmute(): Promise<this> {
+    // As the library: "Track already unmuted" changes nothing, also for an ended track.
+    if (!this.isMuted) return Promise.resolve(this);
     if (this.unmuteError !== undefined) {
       const error: unknown = this.unmuteError;
       this.unmuteError = undefined;
       return Promise.reject(error instanceof Error ? error : new Error('unmute'));
+    }
+    if (this.ended) {
+      this.ended = false;
+      this.emit('restarted');
     }
     this.isMuted = false;
     this.emit('unmuted');
@@ -56,24 +69,35 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
   }
   restartTrack(options: { readonly deviceId: string }): Promise<void> {
     this.deviceId = options.deviceId;
+    this.ended = false;
+    this.emit('restarted');
     return Promise.resolve();
+  }
+  /** As the browser: a track opened without a device id captures the default one. */
+  getDeviceId(): Promise<string | undefined> {
+    return Promise.resolve(this.deviceId ?? 'default');
   }
   stop(): void {
     this.stopped = true;
   }
-  on(event: 'muted' | 'unmuted' | 'ended', listener: () => void): this {
+  on(event: LocalTrackEventName, listener: () => void): this {
     let set = this.listeners.get(event);
     if (set === undefined) this.listeners.set(event, (set = new Set()));
     set.add(listener);
     return this;
   }
-  off(event: 'muted' | 'unmuted' | 'ended', listener: () => void): this {
+  off(event: LocalTrackEventName, listener: () => void): this {
     this.listeners.get(event)?.delete(listener);
     return this;
   }
-  /** The server muted it (a host's mute) or the device went away (`ended`). */
-  emit(event: 'muted' | 'unmuted' | 'ended'): void {
+  /** The server muted it (a host's mute), the device went away (`ended`), or it was restarted. */
+  emit(event: LocalTrackEventName): void {
     for (const listener of [...(this.listeners.get(event) ?? [])]) listener();
+  }
+  /** The device went away: the track ends, still unmuted (the browser does not mute it). */
+  end(): void {
+    this.ended = true;
+    this.emit('ended');
   }
 }
 
@@ -110,9 +134,16 @@ export class FakeLocalParticipant extends FakeParticipant {
         isMuted: track.isMuted,
         track,
       });
+    if (track instanceof FakeLocalTrack) track.sender = this;
     return Promise.resolve();
   }
-  unpublishTrack(): Promise<void> {
+  /** As the library: the publication goes and the shared track loses its sender. */
+  unpublishTrack(track: LibLocalTrack): Promise<void> {
+    for (const [source, publication] of this.publications)
+      if (publication.track === track) {
+        this.publications.delete(source);
+        if (track instanceof FakeLocalTrack) track.sender = undefined;
+      }
     return Promise.resolve();
   }
 }
@@ -138,9 +169,30 @@ export class FakeRoom implements LibRoom {
     if (error === undefined) this.settle?.resolve();
     else this.settle?.reject(error);
   }
+  /** The disconnect finishes only when the test says (`finishDisconnect`). */
+  holdDisconnect = false;
+  private finishing: (() => void) | undefined;
   disconnect(stopTracks: boolean): Promise<void> {
     this.disconnects.push(stopTracks);
-    return Promise.resolve();
+    if (!this.holdDisconnect) {
+      this.unpublishAll();
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.finishing = () => {
+        this.unpublishAll();
+        resolve();
+      };
+    });
+  }
+  finishDisconnect(): void {
+    this.finishing?.();
+  }
+  /** The library's end of a room: every local track still published there is unpublished. */
+  private unpublishAll(): void {
+    for (const publication of [...this.localParticipant.publications.values()])
+      if (publication.track instanceof FakeLocalTrack)
+        void this.localParticipant.unpublishTrack(publication.track);
   }
   startAudio(): Promise<void> {
     this.canPlaybackAudio = true;

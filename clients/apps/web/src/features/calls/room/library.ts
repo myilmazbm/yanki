@@ -19,10 +19,18 @@ export interface LibLocalTrack extends LibTrack {
   unmute(): Promise<unknown>;
   /** Opens another device in place of this one; a publication keeps sending the new one. */
   restartTrack(options: { readonly deviceId: string }): Promise<void>;
+  /** The device the track captures (`false`: as the browser names it, without a lookup). */
+  getDeviceId(normalize: false): Promise<string | undefined>;
   stop(): void;
-  on(event: 'muted' | 'unmuted' | 'ended', listener: () => void): unknown;
-  off(event: 'muted' | 'unmuted' | 'ended', listener: () => void): unknown;
+  on(event: LocalTrackEventName, listener: () => void): unknown;
+  off(event: LocalTrackEventName, listener: () => void): unknown;
 }
+
+/**
+ * A local track's events the wrapper follows: muted and unmuted (also by the server), ended (the
+ * device went away), restarted (the track captures again, also after the library's own restart).
+ */
+export type LocalTrackEventName = 'muted' | 'unmuted' | 'ended' | 'restarted';
 
 export interface LibPublication {
   /** Set once the server acknowledged the publication. */
@@ -43,6 +51,10 @@ export interface LibLocalParticipant extends LibParticipant {
   readonly permissions?:
     { readonly canPublish: boolean; readonly canSubscribe: boolean } | undefined;
   publishTrack(track: LibLocalTrack, options?: { readonly source?: MediaSource }): Promise<unknown>;
+  /**
+   * The room lets go of the track: its publication and its sender. The library does this part
+   * before its first wait unless a publication of the track is still on its way.
+   */
   unpublishTrack(track: LibLocalTrack, stopOnUnpublish?: boolean): Promise<unknown>;
 }
 

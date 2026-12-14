@@ -9,6 +9,7 @@ import {
   createCallMediaSession,
   JOIN_TIMEOUT_MS,
   PUBLISH_CHECK_MS,
+  TEARDOWN_WAIT_MS,
 } from '../../src/features/calls/room/callMedia.ts';
 import type { CallMediaSession } from '../../src/features/calls/room/callMedia.ts';
 import type { DeviceProblem } from '../../src/features/calls/room/devices.ts';
@@ -23,11 +24,12 @@ let signals: CallMediaSignal[];
 let played: HTMLMediaElement[];
 let media: CallMediaSession;
 
-function session(classify: DeviceProblem = 'failed'): CallMediaSession {
+function session(classify: DeviceProblem = 'failed', listed = true): CallMediaSession {
   return createCallMediaSession({
     library,
     signal: (signal) => signals.push(signal),
     classify: () => Promise.resolve(classify),
+    listed: () => Promise.resolve(listed),
     audio: {
       add: (element) => played.push(element),
       remove: (element) => {
@@ -187,6 +189,35 @@ describe('publishing', () => {
     expect(mic?.stopped).toBe(false);
   });
 
+  test('the old room lets go of the tracks before the new room publishes them, however late it ends', async () => {
+    await inCall();
+    const old = library.room;
+    old.holdDisconnect = true; // a dying node: the old room's end comes late
+    media.port.connect({ url: URL_B, token: TOKEN });
+    const moved = library.room;
+    moved.joined();
+    await vi.advanceTimersByTimeAsync(0);
+    old.finishDisconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(library.tracks.map((t) => t.sender)).toEqual([
+      moved.localParticipant,
+      moved.localParticipant,
+    ]);
+  });
+
+  test('a publication still on its way in the old room is waited for, at most a while', async () => {
+    await inCall();
+    const old = library.room;
+    old.localParticipant.unpublishTrack = () => new Promise(() => undefined);
+    media.port.connect({ url: URL_B, token: TOKEN });
+    const moved = library.room;
+    moved.joined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(moved.localParticipant.published).toEqual([]);
+    await vi.advanceTimersByTimeAsync(TEARDOWN_WAIT_MS);
+    expect(moved.localParticipant.published.map(([, s]) => s)).toEqual(['microphone', 'camera']);
+  });
+
   test("after the library's own full reconnect the server's copy is checked too", async () => {
     await inCall();
     const room = library.room;
@@ -234,10 +265,71 @@ describe('devices', () => {
     expect(media.getSnapshot().self).toMatchObject({ micOn: false, micProblem: 'denied' });
   });
 
-  test('a device that went away is said and is off', async () => {
+  test('a device taken away is said and is off; turning it on opens it again and the sentence goes', async () => {
     await inCall();
-    library.tracks[0]?.emit('ended');
-    expect(media.getSnapshot().self.micProblem).toBe('in-use');
+    const [mic, camera] = library.tracks;
+    mic?.end();
+    camera?.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(media.getSnapshot().self).toMatchObject({
+      micOn: false,
+      cameraOn: false,
+      micProblem: 'in-use',
+      cameraProblem: 'in-use',
+    });
+    await media.setMicrophone(true);
+    await media.setCamera(true);
+    expect(media.getSnapshot().self).toMatchObject({ micOn: true, cameraOn: true });
+    expect(media.getSnapshot().self.micProblem).toBeUndefined();
+    expect(media.getSnapshot().self.cameraProblem).toBeUndefined();
+    expect(mic?.ended).toBe(false);
+  });
+
+  test('an unplugged device is "none"; the library restarting it ends the sentence', async () => {
+    media = session('failed', false);
+    await inCall();
+    const [mic] = library.tracks;
+    mic?.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(media.getSnapshot().self).toMatchObject({ micOn: false, micProblem: 'none' });
+    mic?.emit('restarted');
+    expect(media.getSnapshot().self.micProblem).toBeUndefined();
+  });
+
+  test('a viewer captures and publishes nothing; given the right, the person turns the microphone on', async () => {
+    await media.prepare({ cameraOn: true });
+    media.join();
+    media.port.connect({ url: URL_A, token: TOKEN });
+    const room = library.room;
+    room.localParticipant.permissions = { canPublish: false, canSubscribe: true };
+    room.joined();
+    await vi.advanceTimersByTimeAsync(PUBLISH_CHECK_MS);
+    expect(library.tracks.map((t) => t.stopped)).toEqual([true, true]);
+    expect(room.localParticipant.published).toEqual([]);
+    expect(media.getSnapshot().self).toMatchObject({
+      micOn: false,
+      cameraOn: false,
+      canPublish: false,
+    });
+    await media.setMicrophone(true);
+    expect(library.tracks).toHaveLength(2);
+    // A co-host now, on the live connection.
+    room.localParticipant.permissions = { canPublish: true, canSubscribe: true };
+    room.emit('participantPermissionsChanged');
+    expect(media.getSnapshot().self).toMatchObject({ micOn: false, canPublish: true });
+    await media.setMicrophone(true);
+    expect(room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
+    expect(media.getSnapshot().self.micOn).toBe(true);
+  });
+
+  test('the right to publish taken back on the live connection stops the capture', async () => {
+    await inCall();
+    const room = library.room;
+    room.localParticipant.permissions = { canPublish: false, canSubscribe: true };
+    room.emit('participantPermissionsChanged');
+    expect(library.tracks.map((t) => t.stopped)).toEqual([true, true]);
+    expect(room.localParticipant.publications.size).toBe(0);
+    expect(media.getSnapshot().self).toMatchObject({ micOn: false, cameraOn: false });
   });
 
   test('another microphone replaces the track in place', async () => {
