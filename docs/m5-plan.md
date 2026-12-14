@@ -1227,6 +1227,29 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   birleşik ağaçta derleme uyarısız, küme, varlık ve push testleri geçti (67 ve 255). Ölçümün sayıları ve kesin
   olmayan yanı P39 b'dedir (karşılama süresi ve mesaj onayı tabanla aynı; dalga penceresinde onay p99 1,34–1,51 ms).
   Okuyucunun beş bulgusundan üçü düzeltildi; ikisi P39'dur.
+- **`m5-calls-jobs-finish` birleşti (2026-12-14); `m5-integration`'ın dört ön koşulu `main`'de.** P29'un ikinci
+  yarısı: sağlıklı düğümde "aramam nerede" odanın hâlâ durduğunu denetler (arama başına tek ortak denetim; yanıtı
+  denetimin bitişinden sonra üç saniye geçerlidir; düğümü en çok bir saniye bekler); giden ya da kimliği değişen oda
+  aynı korumalı taşımayla yeniden yapılır ve her istemci yürürlükteki yerleşimi alır; yanıt vermeyen düğüm hüküm
+  vermez. P28'in ikinci kalkanı: katılımcı listesi bağlantının yayın yapıp yapamadığını söyler; mutabakat yayın
+  yapabilen izleyici koltuğunun yayınını kapatır ve bunu yaparken koltuğu yeniden okur (geçiş sırasında yapılan
+  yükseltme korunur); toplantıların o güne dek atlanan testi koşuyor (P37 c tamam). P20'nin ikinci yarısı: zil geçişi
+  yerleşmemiş aramaya süreyi uygular, yalnız yeniden duyuruyu atlar; mutabakat, zil süresi olmayan ve bir dakikadır
+  yerleşmemiş canlı aramayı "başarısız" bitirir; push kuralının iki ifadesi yalnız yerleşmiş aramayı görür.
+  **Borçlu sayılar** (paylaşılan makine, tanılama): boş zil geçişi 1 ifade ve 0 okuma, boş mutabakat 2 ifade; boş bir
+  kümede iki zincir tek `api` düğümüyle dakikada ~9 ms SQL işlemci süresi ve ~1.500 okuma (iki düğümle ~15 ms ve
+  ~2.200); 300 çalan aramayla geçiş ~9 ms; kart yazımı 21 okuma (yanındaki gönderim 14,5); düzenleme önce ve sonra
+  aynı (20 okuma). Yeniden duyurunun beş saniyelik sınırı tek düğümde ve küme yayını olmadan ~4 saniye ölçüldü;
+  sınıra `api` düğümlerinin saat farkı da girer (düğümlerin saatleri bir saniye içinde uyuşmalıdır: iptal kuralının
+  zaten istediği koşul). Dalında bütün .NET takımları bir test dışında geçti: sinyal vekilinin "ölü medya düğümü"
+  testi yük altında bir kez düştü (101 yerine 502), tek başına 3/3 geçti; yazarın koşusunda da bir kez düşmüştü.
+  Okuyucunun altı bulgusundan beşi düzeltildi. *Liderin kararları:* (1) "aramam nerede"nin oda denetimi protokolün yer
+  sorma satırına yazılır (yanıtın düğümü ve odası sağlıklı düğümde de değişebilir; 503 aramayı bitirmez):
+  `m5-calls-shields`; (2) işlerin vadesi düğüm saatiyle yazılmaya devam eder (ortak iş kuyruğu değişmez); çok
+  düğümlü yeniden duyuru aralığı, binlerce çalan aramayla ve gerçek yayınla `m5-measure`'da ölçülür, P36'nın geçişe
+  eklediği ifadeyle birlikte; (3) vekil testinin düşmesi kendi küçük paketine verilir (`m5-proxy-flake`: test mi ürün
+  mü yarışıyor). *Birleştirmede:* iki düğüm arasında çaldıran push testi yerleşmiş arama ekler (kural artık başkasını
+  görmez); testi bir önce birleşen paket yazmıştı.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
