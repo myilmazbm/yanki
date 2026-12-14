@@ -130,6 +130,9 @@ describe('a live repeat at or below the replay bound (P34)', () => {
     // `changed.conversations` even when the row comes out equal (asserted by value below): views
     // rebuilt from an equal row are equal, and the web's notifier acts only on a grown `lastSeq`.
     // A message-level change, a removal or an Activity item would be something to hang on.
+    // Not pinned here, open with the lead (P34 follow-up): the empty `changed.conversations`
+    // entry itself, and the store's `onFrame`, which ends the sender's typing indicator on every
+    // appended frame, a repeat included.
     const raised: string[] = [];
     engine.on('changed', (change) => {
       if (change.messages.length > 0 || change.removed.length > 0) raised.push('changed');
