@@ -13,6 +13,18 @@
     second fence: the mesh port itself accepts only peers whose certificate is on the
     node's allow-list (Yanki:Cluster:AllowedPeerThumbprints / AllowedPeerSubjects).
 
+    A push relay (M5, -PushRelay) gets other rules instead, and no 8443 rule:
+
+      in   TCP 9445  the relay port, from -RelayRemoteAddress (the inner nodes) only
+      out  TCP 443   yanki.exe (-ProgramPath) to anywhere: the push services
+      out  block     yanki.exe on every other TCP port and on UDP (name resolution is the
+                     DNS Client service's, not yanki.exe's, so it is not affected)
+
+    A block rule wins over any allow rule in Windows Firewall, so the outbound fence holds
+    whatever the profile's default outbound action is. Windows Firewall cannot filter by
+    host name: limiting the destinations to the push services' names is the DMZ firewall's
+    or proxy's work (docs/operations.md section 19).
+
     Every rule is named "Yanki - <purpose>" and grouped under "Yanki", so
     `Get-NetFirewallRule -Group Yanki` shows the complete footprint and
     -Remove cleans it up without touching anything else. This script is the only
@@ -42,9 +54,23 @@
     Addresses allowed to reach the mesh port: the other api nodes' IP addresses, a
     subnet, or 'LocalSubnet'. Default LocalSubnet.
 
+.PARAMETER PushRelay
+    The push relay's rules (above) instead of the client rules.
+
+.PARAMETER RelayPort
+    The relay port (Yanki:Push:Relay:Port). Default 9445.
+
+.PARAMETER RelayRemoteAddress
+    The inner nodes' addresses, the only ones allowed to reach the relay port. Required with
+    -PushRelay.
+
+.PARAMETER ProgramPath
+    yanki.exe, for the relay's outbound rules. Default C:\Program Files\Yanki\yanki.exe.
+
 .PARAMETER FirewallProfile
     Firewall profiles the rules apply to. Default 'Domain' (production nodes are
-    domain-joined). Use 'Any' in a workgroup lab.
+    domain-joined); with -PushRelay 'Any' (a DMZ machine is usually in no domain). Use
+    'Any' in a workgroup lab.
 
 .PARAMETER Remove
     Remove every Yanki firewall rule instead of creating them.
@@ -60,6 +86,10 @@
 .EXAMPLE
     .\Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress 10.20.0.21, 10.20.0.22
     Open 8443, and 9443 to the two other api nodes only.
+
+.EXAMPLE
+    .\Set-YankiFirewall.ps1 -PushRelay -RelayRemoteAddress 10.20.0.21, 10.20.0.22
+    A push relay: 9445 from the two api nodes, yanki.exe out on TCP 443 only.
 
 .EXAMPLE
     .\Set-YankiFirewall.ps1 -Remove
@@ -78,6 +108,10 @@ param(
     [switch] $EnableMesh,
     [ValidateRange(1, 65535)][int] $MeshPort = 9443,
     [ValidateNotNullOrEmpty()][string[]] $MeshRemoteAddress = @('LocalSubnet'),
+    [switch] $PushRelay,
+    [ValidateRange(1, 65535)][int] $RelayPort = 9445,
+    [string[]] $RelayRemoteAddress = @(),
+    [string] $ProgramPath = (Join-Path $env:ProgramFiles 'Yanki\yanki.exe'),
     [ValidateSet('Any', 'Domain', 'Private', 'Public', 'Domain,Private')]
     [string] $FirewallProfile = 'Domain',
     [switch] $Remove
@@ -123,6 +157,34 @@ function Set-YankiRule {
     }
 }
 
+# An outbound rule for one program (M5, the push relay). Updated in place like the inbound ones.
+function Set-YankiOutboundRule {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory)][string] $Name,
+        [Parameter(Mandatory)][string] $Description,
+        [Parameter(Mandatory)][ValidateSet('Allow', 'Block')][string] $Action,
+        [Parameter(Mandatory)][ValidateSet('TCP', 'UDP')][string] $Protocol,
+        [string[]] $RemotePort = @('Any'),
+        [Parameter(Mandatory)][string] $Program
+    )
+
+    $what = "Outbound $Action $Protocol $($RemotePort -join ',') for $Program, profile $FirewallProfile"
+    $existing = Get-NetFirewallRule -DisplayName $Name -ErrorAction SilentlyContinue
+    if ($existing) {
+        if ($PSCmdlet.ShouldProcess($Name, "Update rule ($what)")) {
+            Set-NetFirewallRule -DisplayName $Name -Description $Description -Direction Outbound -Action $Action `
+                -Protocol $Protocol -RemotePort $RemotePort -Program $Program -Profile $FirewallProfile -Enabled True
+            Write-Host "updated  $Name"
+        }
+    }
+    elseif ($PSCmdlet.ShouldProcess($Name, "Create rule ($what)")) {
+        New-NetFirewallRule -DisplayName $Name -Group $Group -Description $Description -Direction Outbound -Action $Action `
+            -Protocol $Protocol -RemotePort $RemotePort -Program $Program -Profile $FirewallProfile -Enabled True | Out-Null
+        Write-Host "created  $Name"
+    }
+}
+
 function Remove-YankiRule {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param([Parameter(Mandatory)][string] $Name)
@@ -147,10 +209,22 @@ if (-not (Test-Elevated)) {
     }
 }
 
+if ($PushRelay -and -not $PSBoundParameters.ContainsKey('FirewallProfile')) { $FirewallProfile = 'Any' }
+
 $rules = @(
     @{ Name = 'Yanki - HTTPS (clients and API)'; Port = $HttpsPort; Remote = @('Any')
        Description = 'Inbound TLS traffic for Yanki clients, REST API and WebSocket sessions.' }
 )
+if ($PushRelay) {
+    if (-not $Remove -and $RelayRemoteAddress.Count -eq 0) {
+        throw '-PushRelay needs -RelayRemoteAddress: the inner nodes allowed to reach the relay port.'
+    }
+    # The relay serves clients nothing: its health url is on loopback. Its one inbound port is the relay's.
+    $rules = @(
+        @{ Name = 'Yanki - Push relay (inner nodes)'; Port = $RelayPort; Remote = $RelayRemoteAddress
+           Description = 'The push relay port (mutual TLS); only the inner Yanki nodes may connect.' }
+    )
+}
 if ($EnableHttp) {
     $rules += @{ Name = 'Yanki - HTTP (behind load balancer)'; Port = $HttpPort; Remote = @('LocalSubnet')
                  Description = 'Plain HTTP for a TLS-terminating load balancer on an isolated back-end network.' }
@@ -176,6 +250,16 @@ if ($Remove) {
 
 foreach ($rule in $rules) {
     Set-YankiRule -Name $rule.Name -Description $rule.Description -Port $rule.Port -RemoteAddress $rule.Remote
+}
+
+if ($PushRelay) {
+    Set-YankiOutboundRule -Name 'Yanki - Push relay out (TCP 443)' -Action Allow -Protocol TCP -RemotePort @('443') -Program $ProgramPath `
+        -Description 'The push relay reaches the push services on TCP 443 only.'
+    Set-YankiOutboundRule -Name 'Yanki - Push relay out (other TCP blocked)' -Action Block -Protocol TCP `
+        -RemotePort @('1-442', '444-65535') -Program $ProgramPath `
+        -Description 'yanki.exe on the push relay opens no TCP connection but to port 443.'
+    Set-YankiOutboundRule -Name 'Yanki - Push relay out (UDP blocked)' -Action Block -Protocol UDP -Program $ProgramPath `
+        -Description 'yanki.exe on the push relay sends no UDP (name resolution is the DNS Client service''s).'
 }
 
 if (-not $WhatIfPreference) {
