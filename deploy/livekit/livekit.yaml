@@ -84,9 +84,14 @@ keys:
   "<yanki>": "<api-secret-at-least-32-chars>"
 
 # Room lifecycle events (room started and finished, participant joined and left, track
-# published) are posted to the Yanki API. Delivery is best effort: a failed POST is
-# retried a few times within seconds and then dropped, so the backend also reconciles
-# with the room service and never relies on a webhook arriving.
+# published) are posted to the Yanki API. Delivery is best effort (LiveKit 1.14.0, seen in
+# the lab): an event is tried 5 times with 1/2/4/8 s between attempts and a 10 s timeout
+# each (about 15 s against a refused connection, about 65 s against a slow endpoint), then
+# dropped. A room's events go out one after another: those queued behind a failing one are
+# dropped once older than 30 s, so one outage loses the room's later events too, and
+# nothing is resent. The endpoint answers 2xx at once and deduplicates by the event's id
+# (a slow answer brings the same event again); the backend also reconciles with the room
+# service and never relies on a webhook arriving.
 webhook:
   # This node's key name from the block above; LiveKit signs every request with its secret,
   # and Yanki checks the signature with the key it holds for this node.
@@ -95,9 +100,12 @@ webhook:
     # The Yanki address every api node answers on (the load balancer's name).
     - "<https://yanki.corp/internal/livekit/webhook>"
 
-# A participant removed through the room service cannot join again with a token issued
-# before the removal (LiveKit 1.14.0; without Redis the list lives in this process and is
-# lost on a restart). The backend keeps removed participants out on its own as well.
+# RemoveParticipant revokes the removed identity's earlier tokens for that room (LiveKit
+# 1.14.0). Two limits, both seen in the lab: tokens issued in the 60 s before the removal
+# stay valid unless the call sets revoke_token_ts (LiveKit's clock-skew leeway), and the
+# list lives in memory and is lost on a restart (no Redis). The backend therefore sets
+# revoke_token_ts and keeps removed participants out on its own as well
+# (docs/operations.md, the removed participant).
 token_revocation:
   enabled: true
 
