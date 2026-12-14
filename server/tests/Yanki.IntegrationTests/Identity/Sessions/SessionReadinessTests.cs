@@ -69,7 +69,7 @@ public sealed class SessionReadinessTests(YankiDatabaseFixture fixture) : IClass
     public async Task A_node_without_the_api_role_has_no_sessions_check()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(1));
-        await using SessionNodeHost node = await SessionNodeHost.StartAsync(fixture.ConnectionString, ["Yanki:Node:Roles=push-relay"]);
+        await using SessionNodeHost node = await SessionNodeHost.StartAsync(fixture.ConnectionString, ["Yanki:Node:Roles=worker"]);
 
         Assert.DoesNotContain(
             node.Resolve<IOptions<HealthCheckServiceOptions>>().Value.Registrations,

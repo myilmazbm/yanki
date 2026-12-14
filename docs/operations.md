@@ -816,6 +816,7 @@ katılımcı bağlar, ardından `--duration` kadar bekler).
 | 8443 | TCP | Yankı düğümü | İstemciler / yük dengeleyici |
 | 8080 | TCP | Yankı düğümü | Yalnızca TLS'i yük dengeleyici sonlandırıyorsa (`-EnableHttp`) |
 | 9443 | TCP | Yankı `api` düğümü | Mesh (M2, `Yanki:Cluster:Enabled`): yalnızca diğer `api` düğümleri, karşılıklı TLS (`Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress`); tek bir adreste dinlemesi için `Yanki:Cluster:MeshListenAddress` (bölüm 4.2) |
+| 9445 | TCP | Push aktarıcısı (DMZ) | Yalnız iç `api` düğümleri, karşılıklı TLS (M5, `Set-YankiFirewall.ps1 -PushRelay -RelayRemoteAddress`; bölüm 21). Aktarıcı dışarıya yalnız TCP 443'le çıkar |
 | 7880 | TCP | LiveKit | Yalnızca Yankı `api` düğümleri (sinyal vekili ve oda hizmeti çağrıları) |
 | 7881 | TCP | LiveKit | İstemciler (UDP engelliyse ICE/TCP) |
 | 7882 | UDP | LiveKit | İstemciler (birincil medya) |
@@ -1397,6 +1398,8 @@ Bugün var olan denetimler (tam liste):
 | `search-retention` | (`search` ya da `worker` rolünde) `message_changes` saklama süresi ölçülen en uzun yeniden kurmadan uzun mu (değilse Error), bir günlük kesinti payı kalıyor mu (değilse Warning); hazır olmayan arama düğümleri (Warning; saklama süresinden uzun süredir yazılmamış satırlar artık olmayan süreçlerindir, yok sayılır ve ayrıca listelenir) |
 | `files-share` | (M4; `api` ya da `worker` rolünde) Dosya payı (§13): `doctor`'ın çalıştığı kimlikle kök, yazma, diske boşaltma, yeniden adlandırma, geri okuma, silme ve gecikme (bir adım başarısızsa Error, 500 ms'den yavaşsa Warning); çalışan hizmetin kendi kimliğiyle kaydettiği son denetim (`file_share_checks`: başarısızsa Error, kayıt yoksa ya da 5 dakikadan eskiyse Warning). Pay yazılmamışsa Warning |
 | `files-scanner` | (M4) Kötü amaçlı yazılım taraması (§14): tarama açık mı, AMSI sağlayıcısı kayıtlı mı, bu `worker` düğümünün geçerli bir kanıtı var mı ve hangi boyut için (yoksa Error: `yanki doctor --prove-scanner`; pay yazılmamış düğümde Warning, §14.4), hangi düğümler tarar ve yayınlar, son 24 saatte taranamayan (varsa Warning) ve taranmayan dosya sayısı. Kendisi tarama yapmaz |
+| `push-relay` | (M5) Aktarıcı portu açık düğümde: kip, sertifika, kabul edilen iç düğümler, her izinli son ek için aktarıcıda ad çözümü ve 443'te TLS el sıkışması (hiçbir şey gönderilmez; §21.4) |
+| `push-relay-link` | (M5) Push'u aktarıcı üzerinden gönderen `api` düğümünde: aktarıcıya karşılıklı TLS, sabitlenen kimlik ve aktarıcının hiçbir şey göndermeden reddettiği bir çağrı (§21.4) |
 | `sql` | `doctor`'ın hangi hesapla bağlandığı (`checkedAs`: çalıştıran kişinin Windows kimliği ya da bağlantı dizesindeki SQL girişi; servis hesabı değildir, servisin girip giremediğini `/readyz` söyler), veritabanına erişim (ana bağlantı dizesiyle ve oturum denetimi havuzunun `Application Name`'iyle; ikincisi reddedilirse Error, `docs/configuration.md` "Oturum denetimi havuzu"), beklenen ayarlar (`READ_COMMITTED_SNAPSHOT` ve `AUTO_UPDATE_STATISTICS_ASYNC` açık; kapalıysa uyarı, `docs/data-model.md` "İstatistikler") ve bekleyen göçler (bekleyen göç uyarıdır: `yanki migrate`) |
 
 Mesh eşleri ve `jobs` gecikmesi (M2) ve LiveKit (M5) denetimleri ilgili
@@ -3963,3 +3966,185 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
 **Ölçüler** (`Yanki.CallJobs` ölçeri): `yanki.calls.jobs.passes` (`job`: `ring`, `reconcile`; `result`: `ok`, `failed`,
 `overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `ring_failed`, `joined`, `absent`, `session_ended`,
 `room_recreated`, `room_deleted`, `foreign_room`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
+
+## 21. Push aktarıcısı (M5)
+
+Tarayıcı push'u her zaman tarayıcı üreticisinin internetteki hizmetinden geçer (Edge'de Microsoft'unki, Chrome'da
+Google'ınki). İç düğümler internete çıkmaz; dışarı yalnız DMZ'deki **aktarıcı** çıkar (`push-relay` rolü,
+`docs/m5-plan.md` K4 ve T15 c, sözleşmesi `api/proto/yanki/cluster/v1/relay.proto`). Push kurulumda kapalıdır
+(`Yanki:Push:Enabled` `false`); kapalıyken hiçbir düğüm dışarı istek atmaz ve aktarıcı gerekmez.
+
+**Resim.** İçeride bildirim kuralını koşan `api` düğümü push isteğini kendisi hazırlar: web push'ta gövdeyi şifreler ve
+VAPID imzasını atar (anahtar içeride, anahtar halkasındadır). Sonra **kendisi** DMZ'deki aktarıcıya bağlanır (karşılıklı
+TLS, `Yanki:Push:Relay:Url`), isteği tek bir çağrıyla verir ve push hizmetinin yanıt kodunu geri alır. Aktarıcı içeriye
+hiçbir zaman bağlanmaz; SQL'e, dizine, anahtar halkasına ve öteki düğümlerin dinleyicilerine erişimi yoktur, kullanıcı
+verisi ve anahtar tutmaz, çağrılar arasında hiçbir şey saklamaz (yeniden başlarken kuyruk yoktur: yeniden deneme içerideki
+kuralın işidir). Ele geçirilmiş bir aktarıcıyla elde edilebilecek tek şey, izinli push hizmetlerine istek göndermektir.
+
+**İki tür aktarıcı düğümü.** Tek rolü `push-relay` olan süreç (`yanki config validate`'in "push relay (effective)"
+satırı ve açılıştaki 5660 bunu `relay only` diye söyler) yalnız aktarıcıyı ve sunucunun kendi parçalarını kurar:
+`Yanki:Database` okunmaz ve istenmez, `cluster_nodes` satırı yazılmaz, anahtar halkası, kimlik, sohbet, arama ve dosya
+modülleri yoktur; `/readyz` yalnız boşaltmaya bakar; istemci adresinde yalnız `/healthz`, `/readyz` ve `/api/v1/ping`
+vardır. `push-relay` başka rollerle birlikteyse (`all`) düğüm olağan bir düğümdür ve aktarıcı çağrısını da sunar, ama
+yalnız `Yanki:Push:Relay:AllowedClientThumbprints` ya da `AllowedClientSubjects` bir iç düğüm adlandırıyorsa: aktarıcıyı
+hiç yapılandırmamış tek sunuculu kurulum ek bir port açmaz.
+
+**Aktarıcı portu** (`Yanki:Push:Relay:Port`, varsayılan 9445; `ListenAddress` ile tek adrese, iç düğümlere bakan ağ
+kartına bağlanır) yalnız HTTP/2 üzerinden TLS'tir, istemci sertifikası ister ve yalnız aktarıcının çağrısını sunar: küme
+yayını, arama hizmeti, sağlık uçları ve başka hiçbir şey orada yoktur (port kapısı; mesh portu da aktarıcı çağrısını
+sunmaz).
+
+### 21.1 Kimlikler ve sertifikalar
+
+- **Aktarıcının sertifikası** (`Yanki:Push:Relay:Certificate`, `Store` ya da `Pfx`; geliştirme sertifikası reddedilir):
+  TLS sunucu kimlik doğrulaması (EKU 1.3.6.1.5.5.7.3.1) yeter; aktarıcı kimseyi aramadığı için istemci kullanımı
+  gerekmez. Şirketin sertifika yetkilisinden ya da kendinden imzalı olabilir: iç düğümler onu parmak iziyle sabitler
+  (`Yanki:Push:Relay:AllowedThumbprints`; özneyle tanımak, `AllowedSubjects`, iç düğümde hatasız doğrulanan zincir ister).
+  **Bu sertifika yalnız aktarıcınındır ve yalnız sunucu kullanımı (EKU'da yalnız 1.3.6.1.5.5.7.3.1) taşımalıdır.** Asıl
+  koruma budur: mesh'in her dinleyicisi (`api` düğümlerinin yayını, `search` düğümlerinin arama hizmeti) arayandan istemci
+  kullanımı ister ve yalnız sunucu kullanımlı sertifikayı hangi listede olursa olsun `WrongUsage` ile reddeder;
+  `yanki doctor`'ın `push-relay` satırı istemci kullanımı da taşıyan aktarıcı sertifikasını uyarır. Ayrıca aktarıcıyı
+  kendi yapılandırmasında adlandıran düğüm (`Yanki:Push:Relay:AllowedThumbprints` / `AllowedSubjects`, pratikte push
+  gönderen `api` düğümleri) bu kimliği mesh'in izin listesinde kabul etmez (açılış reddeder) ve mesh politikası onu
+  listeye bakmadan reddeder (`RelayIdentity`). Aktarıcıyı adlandırmayan düğümde (ör. yalnız `search` rolündeki düğüm) bu
+  ikinci çit yoktur: aktarıcının kimliğini mesh'in hiçbir izin listesine koymayın (ortak bir özne listesine de), ya da
+  o düğümlerin `Yanki:Push:Relay:AllowedThumbprints` listesine de yazın.
+- **İç düğümün kimliği** `Yanki:Cluster:Certificate`'tir (mesh kapalı tek sunuculu kurulumda da): TLS istemci kimlik
+  doğrulaması (1.3.6.1.5.5.7.3.2) taşımalıdır; Computer şablonu taşır. Push açık ve `DirectSend` kapalıyken `api` düğümü
+  bu sertifikayı açılışta yükler; yüklenemiyorsa açılmaz. Aktarıcı iç düğümleri
+  `Yanki:Push:Relay:AllowedClientThumbprints` ile tanır. **DMZ'de parmak izi kullanılır; kurulum betiği yalnız onu
+  kabul eder**: Windows zinciri çağıran süreçte kurar, iptal listesi ve AIA indirmeleri (çoğu zaman `http://`, 80)
+  `yanki.exe`'den çıkar ve betiğin güvenlik duvarı `yanki.exe`'yi 443 dışına çıkarmaz (§21.2). Özneyle tanıma hatasız
+  zincir ve bilinen iptal durumu ister; iptal listesine ulaşamayan aktarıcı her iç düğümü `UntrustedChain` ile reddeder.
+  Yalnız parmak izleri yazılıysa aktarıcı iptal listesi hiç aramaz; sabitlenen bir sertifika listeden çıkarılarak geri
+  alınır. `AllowedClientSubjects` yalnız elle yazılır ve ancak iç yetkilinin iptal listesi adreslerine giden yol da elle
+  açılmışsa (`yanki.exe` için 80'e izin, DMZ güvenlik duvarında o adresler) işe yarar.
+- **Hizmet hesabı.** Aktarıcı makinesi çoğu zaman etki alanı üyesi değildir, gMSA kullanılamaz. `Install-Yanki.ps1
+  -Roles push-relay` hizmeti `NT AUTHORITY\LocalService` ile kurar (parolasız, yerel ve en az yetkili yerleşik hesap;
+  ağda anonim görünür, aktarıcının Windows kimliğiyle kimliğini doğrulayacağı bir yer yoktur), veri klasörüne yazma ve
+  aktarıcı sertifikasının özel anahtarına okuma izni verir. Başka bir hesap `-ServiceAccount` ile verilir.
+- **Yenileme.** Aktarıcı sertifikası değişince yeni parmak izi önce her iç düğümün `AllowedThumbprints` listesine
+  **eklenir** (iki parmak izi bir süre birlikte durabilir), sonra aktarıcıda sertifika değiştirilip hizmet yeniden
+  başlatılır, en sonda eski parmak izi listelerden çıkarılır. İç düğümün sertifikası için aynı sıra aktarıcının
+  `AllowedClientThumbprints` listesiyle izlenir. `yanki doctor`'ın `push-relay` satırı 30 günden az kalan süreyi uyarır.
+
+### 21.2 Kurulum
+
+Aktarıcı makinesinde (yönetici olarak; SQL ön koşulu yoktur):
+
+```powershell
+.\Install-Yanki.ps1 -Roles push-relay -RelayCertificateThumbprint <aktarıcı sertifikası> `
+    -RelayClientThumbprints <api-01'in küme sertifikası>, <api-02'ninki> `
+    -RelayRemoteAddress 10.20.0.21, 10.20.0.22 -RelayListenAddress 10.30.0.5
+```
+
+Betik `appsettings.relay.template.json`'u yazar (veritabanı bölümü yok), `yanki migrate` çalıştırmaz, sağlık adresini
+yalnız `http://127.0.0.1:9446`'da açar, hizmeti kurar, güvenlik duvarını aşağıdaki gibi ayarlar, `/readyz`'i bekler ve
+`yanki doctor`'ı çalıştırır. `-PushAllowedHosts` verilmezse izinli liste `notify.windows.com` ve `fcm.googleapis.com`'dur.
+İç düğümler yalnız parmak iziyle (`-RelayClientThumbprints`) verilir (§21.1).
+
+**`yanki doctor` internete çıkar.** Aktarıcıdaki `push-relay` satırı her izinli push hizmetinin adını çözer ve onunla
+TCP 443'te TLS el sıkışması yapar (hiçbir şey göndermez; §21.4). Dışarı çıkış henüz izinli değilse (bir laboratuvarda,
+DMZ'nin kuralı açılmadan önce) betiği `-SkipDoctor` ile çalıştırın ve satırı çıkış açıldıktan sonra elle çalıştırın.
+
+**Kök sertifikalar önceden kurulu olmalıdır.** Windows eksik bir kök sertifikayı ilk kullanımda Windows Update'ten
+indirir; bu indirme de `yanki.exe`'den çıkar ve 80'deki engele takılır. Push hizmetlerinin zincirlerinin kökleri
+aktarıcının `LocalMachine\Root` deposunda yoksa el sıkışma güvenilmeyen zincirle düşer ve her push `Unreachable` olur.
+Denetim: internete çıkabilen bir makinede her push hizmetinin sertifika zincirindeki kökün parmak izi alınır ve
+aktarıcıda `Test-Path Cert:\LocalMachine\Root\<parmak izi>` ile aranır; eksik kök (yalnız açık sertifikası) o depoya
+eklenir. Çıkış açıldıktan sonra `push-relay` satırı aynı şeyi gösterir (güvenilmeyen zincir Error'dur).
+
+Güvenlik duvarı (`Set-YankiFirewall.ps1 -PushRelay`; `Yanki` grubunda, `-Remove` hepsini kaldırır):
+
+| Yön | Kural | Ne |
+|---|---|---|
+| Gelen | `Yanki - Push relay (inner nodes)` | TCP 9445, yalnız `-RelayRemoteAddress` (iç düğümler). 8443 açılmaz |
+| Giden | `Yanki - Push relay out (TCP 443)` | `yanki.exe`, TCP 443, her hedef |
+| Giden | `Yanki - Push relay out (other TCP blocked)` | `yanki.exe`, 443 dışındaki bütün TCP portları: engel |
+| Giden | `Yanki - Push relay out (UDP blocked)` | `yanki.exe`, bütün UDP: engel (ad çözümlemesi DNS İstemcisi hizmetinindir, etkilenmez) |
+
+Windows Güvenlik Duvarı'nda engel kuralı izin kuralından önce gelir; profilin varsayılan giden eylemi ne olursa olsun
+`yanki.exe` 443 dışına çıkamaz. Windows Güvenlik Duvarı ada göre süzemez: hedefleri push hizmetlerinin adlarıyla sınırlamak
+DMZ'nin kendi güvenlik duvarının ya da çıkış denetiminin işidir (aşağıdaki adresler). Profil varsayılanı `-PushRelay`'le
+`Any`'dir (DMZ makinesi çoğu zaman alansızdır).
+
+İç düğümlerde (`api`) `appsettings.json`'a elle:
+
+```json
+"Push": {
+  "Enabled": true,
+  "AllowedHosts": [ "notify.windows.com", "fcm.googleapis.com" ],
+  "Relay": { "Url": "https://relay.corp.example:9445", "AllowedThumbprints": [ "<aktarıcı sertifikası>" ] }
+}
+```
+
+`Yanki:Cluster:Certificate`'in yazılı olması gerekir (mesh kapalı olsa da). Güvenlik duvarında iç düğümden aktarıcıya
+TCP 9445 açılır; ters yön gerekmez. Tek sunuculu kurulumda (`all`) aktarıcı ayrı bir makine olmalıdır: aynı makine
+internete çıkabiliyorsa `Yanki:Push:DirectSend` daha yalındır.
+
+### 21.3 Aktarıcının çıkması gereken adresler (bugün: web push)
+
+| Hizmet | İzinli son ek | `doctor`'ın sınadığı ad | Kaynak |
+|---|---|---|---|
+| Microsoft'un push hizmeti (Edge'in aboneliği) | `notify.windows.com` (WNS'nin "CloudServiceDNS"i `*.notify.windows.com`), TCP 443 | `cloud.notify.windows.com` | Microsoft Learn, "Adding WNS Traffic to the Firewall Allowlist" (2025-07-29 güncellemesi); sınanan ad "Windows Push Notification Services (WNS) overview"un gönderim örneğindeki adrestir (2026-08-30 güncellemesi) |
+| Google'ın push hizmeti (Chrome'un aboneliği) | `fcm.googleapis.com`, TCP 443 | `fcm.googleapis.com` | Firebase, "Configure your Network for FCM" |
+
+Microsoft, WNS'nin vekil sunucu ardında çalışmayabileceğini ve doğrudan bağlantının en iyisi olduğunu yazar; aktarıcı vekil
+kullanmaz. Tarayıcıların kendisi de (istemci tarafı) kendi push bağlantısına çıkabilmelidir (Edge için `*.wns.windows.com`);
+o aktarıcının değil istemci ağının kuralıdır. **M6** mobil sağlayıcıların adreslerini (Apple'ın ve Google'ın, Google'ın
+belirteç ucu dahil) izinli listeye ekler; aktarıcının kodu ve sözleşmesi değişmez.
+
+**Aktarıcının kendi denetimleri** (iç düğüm denetlemiş olsa da her istekte): hedef `https` ve 443'tür (değilse
+`NOT_HTTPS_443`), adı izinli bir son ekle bütün etiketlerinden eşleşir (`evilnotify.windows.com` eşleşmez; IP adresi hiç
+eşleşmez; `NOT_ALLOWED`), yönlendirme izlenmez (`REDIRECT`), bekleme sınırı aşılmaz (`DEADLINE`). Ad aktarıcıda çözülür
+ve **yanıttaki adreslerden biri bile** iç ya da ayrılmış bir aralıktaysa istek gönderilmez (`NOT_ALLOWED`, 5602): IPv4'te
+0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.168/16, 198.18/15, 198.51.100/24,
+203.0.113/24, 224/4 ve 240/4; IPv6'da ::, ::1, fc00::/7, fe80::/10, fec0::/10, ff00::/8, 2001:db8::/32, 100::/64 ve IPv4
+taşıyan biçimlerin (::ffff:0:0/96, 64:ff9b::/96, 2002::/16) içindeki IPv4. Bağlantı çözülen adreslerin kendisine açılır,
+ad ikinci kez çözülmez. Yalnız kapalı başlık kümesi (`TTL`, `Urgency`, `Topic`, `Content-Encoding`, `Content-Type`,
+`Authorization`) yazılır; satır sonu ya da denetim karakteri taşıyan değer, bilinmeyen ya da yinelenen başlık, 4096
+baytı aşan gövde ve 1–30000 ms dışındaki bekleme isteği hiçbir şey gönderilmeden `INVALID_ARGUMENT` alır.
+
+### 21.4 Günlük ve `doctor`
+
+Hiçbir satır hedef adresi, yolunu ya da sorgusunu (tarayıcının aboneliği kişiyi tanımlar), bir başlık değerini (VAPID
+imzası, M6'da sağlayıcının belirteci), gövdeyi ya da adın çözüldüğü adresi yazmaz; yalnız eşleşen izinli son eki, durumu
+ya da ret nedenini ve süreyi.
+
+| Olay | Düzey | Nerede | Ne zaman |
+|---|---|---|---|
+| 5600 | Debug | aktarıcı | Push hizmeti kabul etti (2xx): son ek, durum, süre |
+| 5601 | Information | aktarıcı | Gönderilmedi ya da yanıt gelmedi: son ek (eşleşmediyse `-`), neden, süre, istisnanın türü |
+| 5602 | Warning | aktarıcı | İzinli bir ad iç ya da ayrılmış bir adrese çözüldü (DMZ'nin DNS'ine bakın) |
+| 5603 | Information | aktarıcı | Push hizmeti 2xx dışında yanıt verdi (404/410 abonelik yok, 429/5xx sonra): son ek, durum, süre |
+| 5620 | Information | aktarıcı | Sınır dışı istek, `INVALID_ARGUMENT`: alanın adı |
+| 5621 | Warning | aktarıcı | Çağrıda iç düğümün sertifikası reddedildi: karar, parmak izi |
+| 5640 | Information | iç düğüm | Push aktarıcı üzerinden yanıt almadı: son ek, neden (`RelayUnreachable` dahil), gRPC durumu, süre |
+| 5641 | Warning | iç düğüm | Aktarıcının sertifikası reddedildi (sabitlenen değil): karar, parmak izi |
+| 5642 | Debug | iç düğüm | Push hizmeti aktarıcı üzerinden yanıt verdi |
+| 5660 | Information | her ikisi | Açılışta bir kez: düğüm aktarıcı açısından nedir (`relay only` / `combined` / gönderen) |
+| 5661 | Warning | aktarıcı | Aktarıcı portu TLS el sıkışmasında bir iç düğümün sertifikasını reddetti |
+
+`yanki doctor`'ın iki satırı vardır. **`push-relay`** (aktarıcıda; **internete çıkar**, ayrıntısındaki `egressProbe`
+bunu söyler, §21.2): kip, port ve adresi ve orada bir şeyin yanıt verip vermediği (yanıt yoksa Warning: hizmet çalışıyor
+mu?), sertifikanın yüklenmesi, özel anahtarı (doctor'ı çalıştıranın hesabıyla), sunucu kullanımı ve süresi (istemci
+kullanımı da taşıyorsa Warning, §21.1), kabul edilen iç düğümlerin sayısı ve her izinli son ek için aktarıcıda ad çözümü
+(iç adres Error) ile 443'te TLS el sıkışması; el sıkışmadan sonra hiçbir şey gönderilmez. Varsayılan son eklerde sınanan
+ad üreticinin belgelediği push adıdır (§21.3) ve gerçek bir push gibi, adıyla birlikte doğrulanır: çözülmüyorsa ya da el
+sıkışma düşüyorsa Error'dur. Yöneticinin eklediği son ekte sınanan son ekin kendi adıdır: adresi yoksa Warning'dir (push
+sunucuları onun altındaki adlardır; gerçek ilk push sınar) ve başka bir ada verilmiş sertifika kabul edilir. Güvenilmeyen
+zincir (DMZ'de içeriği açan bir vekil, eksik kök sertifika) her durumda Error'dur. **`push-relay-link`**
+(push'u aktarıcı üzerinden gönderen `api` düğümünde): aktarıcıya kendi sertifikasıyla bağlanır, aktarıcının sabitlenen
+kimliğini denetler ve aktarıcının hiçbir şey göndermeden reddettiği boş bir çağrı yapar; `INVALID_ARGUMENT` gelirse iki
+taraf birbirini kabul etmiş ve aktarıcı çağrısını sunuyor demektir. Öteki düğümlerde neden denetlenecek bir şey olmadığını
+söyler.
+
+### 21.5 Push hizmetine ulaşılamıyorsa
+
+Aktarıcıda 5601 `Unreachable` (ad çözülmüyor, bağlantı ya da TLS kurulamıyor) ya da `Deadline` satırları görülür, iç
+düğümde aynı nedenle 5640. Sohbet etkilenmez: push gönderim yolunun dışındadır, kişi açık bağlantısından ve masaüstü
+bildiriminden haber almaya devam eder. Aktarıcı hiçbir şeyi biriktirmez; yeniden denemeye içerideki kural karar verir.
+Bakılacaklar: aktarıcıda `yanki doctor`'ın `push-relay` satırı (hangi son ekte ad, hangisinde el sıkışma düşüyor), DMZ
+güvenlik duvarının yukarıdaki adlara 443'ü açıp açmadığı, DMZ'nin DNS'i, TLS'i açan bir çıkış vekili (güvenilmeyen
+zincir). İç düğümde `RelayUnreachable` ise yol aktarıcıya kadar kopuktur: `push-relay-link` satırı, 9445'in iç düğümden
+açık olduğu, iki yanın parmak izleri (5641 / 5661) ve aktarıcı hizmetinin çalıştığı.

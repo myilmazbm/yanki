@@ -25,7 +25,8 @@ internal sealed class LoopbackGuardService(IServiceProvider services, Func<IServ
 {
     /// <summary>What to do instead, appended to every refusal.</summary>
     public const string Remedy =
-        "Bind 127.0.0.1 on a development machine (Urls 'http://127.0.0.1:0', Yanki:Cluster:MeshListenAddress=127.0.0.1): " +
+        "Bind 127.0.0.1 on a development machine (Urls 'http://127.0.0.1:0', Yanki:Cluster:MeshListenAddress=127.0.0.1, " +
+        "Yanki:Push:Relay:ListenAddress=127.0.0.1): " +
         "Windows Firewall asks about every new program path that listens beyond loopback.";
 
     /// <summary>Throws when <paramref name="beyond"/> names any endpoint.</summary>
@@ -51,10 +52,12 @@ internal sealed class LoopbackGuardService(IServiceProvider services, Func<IServ
 
         string[] urls;
         ClusterOptions cluster;
+        PushOptions push;
         try
         {
             urls = services.GetRequiredService<IOptions<ServerOptions>>().Value.Urls;
             cluster = services.GetRequiredService<IOptions<ClusterOptions>>().Value;
+            push = services.GetRequiredService<IOptions<PushOptions>>().Value;
         }
         catch (OptionsValidationException)
         {
@@ -62,7 +65,7 @@ internal sealed class LoopbackGuardService(IServiceProvider services, Func<IServ
             return Task.CompletedTask;
         }
 
-        Refuse("A development node would listen", MeshListener.EndpointsBeyondLoopback(urls, plan, cluster));
+        Refuse("A development node would listen", MeshListener.EndpointsBeyondLoopback(urls, plan, cluster, push));
         return Task.CompletedTask;
     }
 

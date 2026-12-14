@@ -61,7 +61,11 @@ internal static class ClusterRegistration
         services.TryAddSingleton<ISearchMeshClient>(static sp => sp.GetRequiredService<SearchMeshClient>());
         services.TryAddSingleton(static sp => new MeshPeerCertificatePolicy(
             sp.GetRequiredService<IOptions<ClusterOptions>>().Value,
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            PushRelayPeerPolicies.RelayIdentity(sp.GetRequiredService<IOptions<PushOptions>>().Value)));
+
+        // M5 (m5-push-relay, T15 c): the inner node's client of the push relay (dialled, never dialling in).
+        services.AddYankiPushRelayClient(configuration);
 
         // This node's cluster_nodes row where the mesh does not write it (every role, so not role-gated).
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, NodeRecordService>());
