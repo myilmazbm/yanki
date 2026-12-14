@@ -75,7 +75,7 @@ internal static class ConfigValidateCommand
 
         // A relay-only node holds no push contact and no key by design: its Subject row says so instead of "(not set)".
         const string subjectKey = PushOptions.SectionName + ":" + nameof(PushOptions.Subject);
-        var settings = ConfigurationReport.Rows(bound, app.Services)
+        var settings = RowsForRoles(ConfigurationReport.Rows(bound, app.Services), roles)
             .Select(row => plan.RelayOnly && row.Key == subjectKey ? (row.Key, "(not used on a relay-only node)") : row);
 
         // Every section the node binds (host and modules), as the node reads it; then the values derived from them.
@@ -109,5 +109,45 @@ internal static class ConfigValidateCommand
         }
 
         return exitCode;
+    }
+
+    /// <summary>
+    /// M5 (m5-integration): the sections a node binds on every role but uses on some only are shown on those roles and
+    /// summed up in one line on the others: <c>Yanki:Media</c> on <c>api</c> nodes (calls, the media nodes, the signalling
+    /// proxy, the call jobs), <c>Yanki:Push</c> on <c>api</c> nodes (the rule and its sender) and <c>push-relay</c> nodes
+    /// (the relay's own keys). Validation is unchanged: every bound section is still validated on every node.
+    /// </summary>
+    internal static IEnumerable<(string Key, string Value)> RowsForRoles(IEnumerable<(string Key, string Value)> rows, NodeRole roles)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        bool api = (roles & NodeRole.Api) == NodeRole.Api;
+        bool relay = (roles & NodeRole.PushRelay) == NodeRole.PushRelay;
+        (string Section, bool Shown)[] sections =
+        [
+            (MediaOptions.SectionName, api),
+            (PushOptions.SectionName, api || relay),
+        ];
+        var summarized = new HashSet<string>(StringComparer.Ordinal);
+        foreach ((string Key, string Value) row in rows)
+        {
+            (string Section, bool Shown)? hidden = null;
+            foreach ((string section, bool shown) in sections)
+            {
+                if (!shown && row.Key.StartsWith(section + ":", StringComparison.Ordinal))
+                {
+                    hidden = (section, shown);
+                    break;
+                }
+            }
+
+            if (hidden is null)
+            {
+                yield return row;
+            }
+            else if (summarized.Add(hidden.Value.Section))
+            {
+                yield return (hidden.Value.Section, "(not used on this node's roles)");
+            }
+        }
     }
 }

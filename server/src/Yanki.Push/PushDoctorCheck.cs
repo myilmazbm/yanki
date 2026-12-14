@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Diagnostics;
+using Yanki.Core.Hosting;
 using Yanki.Core.Push;
 using Yanki.Push.Sender;
 
@@ -14,7 +15,15 @@ namespace Yanki.Push;
 /// nor <c>Yanki:Push:DirectSend</c>); otherwise OK with the route and the allow-list's size. Contacts nothing outside the
 /// node (the relay's reachability is the relay's own line); never prints a key, an address or an allow-list entry.
 /// </summary>
-public sealed class PushDoctorCheck(IOptions<PushOptions> options, PushTransportResolver transports, IWebPushKeyStore keys) : IDoctorCheck
+/// <remarks>
+/// Push is sent from <c>api</c> nodes only (the rule's job and its sender, m5-integration): on a node without the role the
+/// line says so and checks nothing, whatever <c>Yanki:Push</c> holds. The relay has its own line (<c>push-relay</c>).
+/// </remarks>
+public sealed class PushDoctorCheck(
+    IOptions<PushOptions> options,
+    PushTransportResolver transports,
+    IWebPushKeyStore keys,
+    INodeInfo? node = null) : IDoctorCheck
 {
     /// <inheritdoc />
     public string Name => "push";
@@ -22,6 +31,11 @@ public sealed class PushDoctorCheck(IOptions<PushOptions> options, PushTransport
     /// <inheritdoc />
     public async Task<DoctorResult> RunAsync(CancellationToken cancellationToken)
     {
+        if (node is not null && !node.HasRole(NodeRole.Api))
+        {
+            return DoctorResult.Ok("Not an api node: push is sent from api nodes only.");
+        }
+
         PushOptions value = options.Value;
         PushRoute route = transports.Route;
         if (route == PushRoute.Off)

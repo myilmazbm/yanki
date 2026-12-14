@@ -11,7 +11,7 @@ namespace Yanki.Media.Proxy;
 internal sealed class MediaProxyMetrics : IDisposable
 {
     /// <summary>The media module's meter (m5-integration adds it to <c>YankiInstruments.Meters</c>).</summary>
-    public const string MeterName = "Yanki.Media";
+    public const string MeterName = Core.Diagnostics.YankiInstruments.Meters.Media;
 
     /// <summary>Up-down counter, <c>{connection}</c>: proxied signalling WebSockets open now.</summary>
     public const string ConnectionsOpen = "yanki.media.proxy.connections_open";

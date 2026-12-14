@@ -4,7 +4,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
-using Yanki.Core.Configuration;
 using Yanki.Core.Data;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Ids;
@@ -101,15 +100,13 @@ public static class YankiDataServiceCollectionExtensions
 
         // M5 (m5-schema): the device and subscription stores and the cluster's secrets (the secret store needs the key
         // ring's ISecretProtector, which the identity module registers). The call store is m5-calls' (Yanki.Data/Calls).
-        // The M5 settings are bound here, on every node that has the data layer, until the media and push modules
-        // register themselves (each registration is idempotent, so those modules call them again harmlessly).
+        // The M5 settings (Yanki:Media, Yanki:Push) are bound where the modules are registered (Modules.AddModules,
+        // m5-integration), not here.
         services.TryAddSingleton<IDeviceRegistry, SqlDeviceRegistry>();
         services.TryAddSingleton<IPushSubscriptionStore, SqlPushSubscriptionStore>();
         services.TryAddSingleton<SqlClusterSecretStore>();
         services.TryAddSingleton<IMediaNodeKeyStore>(static provider => provider.GetRequiredService<SqlClusterSecretStore>());
         services.TryAddSingleton<IWebPushKeyStore>(static provider => provider.GetRequiredService<SqlClusterSecretStore>());
-        services.AddYankiMediaOptions(configuration);
-        services.AddYankiPushOptions(configuration);
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDoctorCheck, SqlDoctorCheck>());
 

@@ -12,7 +12,7 @@ namespace Yanki.Media.LiveKit;
 public sealed class LiveKitMetrics : IDisposable
 {
     /// <summary>The media module's meter name (the proxy's too).</summary>
-    public const string MeterName = "Yanki.Media";
+    public const string MeterName = Core.Diagnostics.YankiInstruments.Meters.Media;
 
     /// <summary>Observable gauge, <c>{node}</c>: configured media nodes healthy now (this node's probe).</summary>
     public const string NodesHealthy = "yanki.media.nodes.healthy";
