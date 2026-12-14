@@ -61,6 +61,14 @@ const LAZY_BUDGETS = [
     count: 2,
     budget: 24 * 1024,
   },
+  // The service worker of web push (M5, T15 d): its own file at the root, never part of the first
+  // load (measured 7.5 kB, most of it the message format's parser, which it carries for one line).
+  {
+    label: 'web push: service worker',
+    chunks: /^sw\.js$/,
+    count: 1,
+    budget: 9 * 1024,
+  },
 ];
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const indexPath = join(dist, 'index.html');

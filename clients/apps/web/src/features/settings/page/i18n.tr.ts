@@ -29,6 +29,19 @@ export default defineCatalog({
   contentSender: 'Yalnız sohbetin adı',
   contentHidden: 'Hiçbir ayrıntı yok',
   contentHiddenHint: 'Yalnız "yeni mesaj" yazar; ekranı başkaları görebiliyorsa seçin.',
+  pushTitle: 'Yankı kapalıyken',
+  pushOn:
+    'Açık: bu tarayıcı, Yankı kapalıyken de yeni mesajlar ve aramalar için bildirim gösterir.',
+  pushPending: 'Hazırlanıyor…',
+  pushOff: 'Kapalı: Yankı kapalıyken bildirim almak için yukarıdaki bildirimleri açın.',
+  pushPermission: 'Kapalı: tarayıcının bu site için bildirim izni yok.',
+  pushNotOffered: 'Bu sunucu, Yankı kapalıyken tarayıcıya bildirim göndermiyor.',
+  pushUnsupported: 'Bu tarayıcı, Yankı kapalıyken bildirim alamıyor.',
+  pushDesktop:
+    'Bu masaüstü uygulamasıdır: bildirimlerini Windows gösterir, tarayıcı bildirimine gerek yok.',
+  pushRefused:
+    'Kurumunuz bu tarayıcının bildirim hizmetine izin vermiyor; Yankı kapalıyken bildirim gelmez.',
+  pushFailed: 'Şu an kurulamadı; biraz sonra yeniden denenecek.',
   account: 'Hesap',
   signedInAs: '{name} olarak oturum açtınız.',
   signOut: 'Oturumu kapat',
