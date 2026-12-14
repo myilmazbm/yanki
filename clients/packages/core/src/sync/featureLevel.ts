@@ -13,6 +13,12 @@ export const FEATURE_LEVEL_M3 = 3;
 export const FEATURE_LEVEL_M4 = 4;
 
 /**
+ * The level that carries M5 (docs/protocol.md "Düzey 5 (T16)"): calls, meetings, devices and web
+ * push (the separate entry `@yanki/core/calls`), and the read-cursor exception of the call card.
+ */
+export const FEATURE_LEVEL_M5 = 5;
+
+/**
  * The level this client implements: 4, the M4 client rules (attachments, uploads, the group
  * rename; m4-level4, docs/m4-plan.md T14). Against a node that announces 3 the effective level is
  * 3 and every M4 request waits or is refused locally ("Düzey 4 (T14)"). The client flow runner

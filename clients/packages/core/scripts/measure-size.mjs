@@ -16,6 +16,10 @@
 //     separate, lazily loaded entry with its own budget; 5.90 kB when it was written, 6.56 kB after its
 //     review's fixes, 0.16 kB of which is checking a caption's mentions and thread root at selection; a
 //     proposal for the lead). Nothing of it may reach the chat client entry (checked by that entry's budget);
+//   * the calls entry (`@yanki/core/calls`, `createCallsClient`): 7 kB (M5, docs/m5-plan.md T12: a
+//     separate entry with its own budget, like the uploads entry; nothing of it reaches the chat client
+//     entry, and the chat client entry grew only by the call card's read-cursor rule, P12, 27 bytes; 5.84 kB when it
+//     was written, a proposal for the lead);
 //   * the WebSocket-only entry (`createWsClient`): 15 kB, the M0 budget it was set for. It is
 //     measured in the same run at no extra cost and also checks tree-shaking: an app that only
 //     imports `createWsClient` must not drag in the sync engine or `MemoryStorage`.
@@ -87,6 +91,14 @@ try {
       budget: 7 * 1024,
       size: await measure({
         entry: entryFor('uploads', 'createFileSender', 'src/uploads/index.ts'),
+        external: EXTERNALS,
+      }),
+    },
+    {
+      label: 'calls entry, core only',
+      budget: 7 * 1024,
+      size: await measure({
+        entry: entryFor('calls', 'createCallsClient', 'src/calls/index.ts'),
         external: EXTERNALS,
       }),
     },

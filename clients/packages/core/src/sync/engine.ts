@@ -1,5 +1,5 @@
 import type { Ack, ServerFrame, Welcome } from '@yanki/protocol/v1';
-import { DeliveryPath, PresenceStatus } from '@yanki/protocol/v1';
+import { DeliveryPath, MessageKind, PresenceStatus } from '@yanki/protocol/v1';
 import type { ChatApi } from '../api/client.js';
 import { isYankiApiError } from '../api/errors.js';
 import { messageFromProto } from '../api/message.js';
@@ -38,7 +38,7 @@ import type { TimerHost } from '../time.js';
 import type { ResumeCursors } from '../ws/types.js';
 import type { Cursor } from './cursor.js';
 import { applyRange, applyValue, cursorOf, raiseTo } from './cursor.js';
-import { FEATURE_LEVEL_M3 } from './featureLevel.js';
+import { FEATURE_LEVEL_M3, FEATURE_LEVEL_M5 } from './featureLevel.js';
 import {
   completeSetFacts,
   insertSeq,
@@ -1967,7 +1967,13 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         // read cursor on an own root (not on an own reply), and the root is a reset point of
         // the mention counter at its seq (T4 base source 2 b). `parentId` never changes, so a
         // message held as a reply stays one when a node below level 3 sends it without the field.
-        if (message.parentId === undefined && held?.parentId === undefined) {
+        // M5 (P12, "Arama kartı"): from level 5 the server's call card is not that: it moves no
+        // cursor and resets no counter (it still counts as one's own, never unread).
+        if (
+          message.parentId === undefined &&
+          held?.parentId === undefined &&
+          !(message.kind === MessageKind.CALL && this.level() >= FEATURE_LEVEL_M5)
+        ) {
           if (message.seq > c.lastReadSeq) {
             // This device's own send (its Ack, or its own event while the entry is still in the
             // outbox) passes the range as its read report would (P20 (hd) (a)); another

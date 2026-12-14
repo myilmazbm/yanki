@@ -9,8 +9,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./uploads": "./src/uploads/index.ts",
+    "./calls": "./src/calls/index.ts",
     "./storage-conformance": "./src/storage/conformance.ts",
-    "./testing/convergence": "./test/convergence.ts"
+    "./testing/convergence": "./test/convergence.ts",
+    "./testing/calls": "./test/calls/fake.ts"
   },
   "scripts": {
     "gen": "openapi-typescript ../../../api/openapi/yanki.v1.json -o src/api/gen/openapi.ts --empty-objects-unknown --default-non-nullable false && prettier --write --log-level warn src/api/gen/openapi.ts",
