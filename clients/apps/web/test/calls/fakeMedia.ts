@@ -101,6 +101,25 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
   }
 }
 
+/**
+ * A remote publication this device can want or not (m5-web-meeting's subscriptions): it records
+ * each change the wrapper asked for.
+ */
+export class FakeRemotePublication implements LibPublication {
+  isDesired = true;
+  /** Every `setSubscribed` the wrapper sent, in order. */
+  readonly asked: boolean[] = [];
+  constructor(
+    readonly track: LibTrack,
+    public isMuted = false,
+    readonly trackSid = 'T',
+  ) {}
+  setSubscribed(subscribed: boolean): void {
+    this.isDesired = subscribed;
+    this.asked.push(subscribed);
+  }
+}
+
 export class FakeParticipant implements LibParticipant {
   isSpeaking = false;
   connectionQuality = 'good';
@@ -229,9 +248,9 @@ export class FakeRoom implements LibRoom {
     const participant = new FakeParticipant(identity);
     const audio = new FakeTrack('audio');
     const video = new FakeTrack('video');
-    participant.publications.set('microphone', { trackSid: 'A', isMuted: false, track: audio });
+    participant.publications.set('microphone', new FakeRemotePublication(audio, false, 'A'));
     if (camera)
-      participant.publications.set('camera', { trackSid: 'V', isMuted: false, track: video });
+      participant.publications.set('camera', new FakeRemotePublication(video, false, 'V'));
     this.remoteParticipants.set(identity, participant);
     this.emit('participantConnected');
     this.emit('trackSubscribed', audio);
@@ -242,8 +261,14 @@ export class FakeRoom implements LibRoom {
 export class FakeLibrary implements MediaLibrary {
   readonly rooms: FakeRoom[] = [];
   readonly tracks: FakeLocalTrack[] = [];
-  /** The next microphone or camera fails with this. */
-  readonly failNext: { microphone?: Error | undefined; camera?: Error | undefined } = {};
+  /** The next microphone, camera or screen fails with this. */
+  readonly failNext: {
+    microphone?: Error | undefined;
+    camera?: Error | undefined;
+    screen?: Error | undefined;
+  } = {};
+  /** The shared screens made (m5-web-meeting). */
+  readonly screens: FakeLocalTrack[] = [];
   createRoom(): FakeRoom {
     const room = new FakeRoom();
     this.rooms.push(room);
@@ -254,6 +279,16 @@ export class FakeLibrary implements MediaLibrary {
   }
   createCamera(deviceId: string | undefined): Promise<FakeLocalTrack> {
     return this.create('camera', 'video', deviceId);
+  }
+  createScreen(): Promise<FakeLocalTrack> {
+    const error = this.failNext.screen;
+    if (error !== undefined) {
+      this.failNext.screen = undefined;
+      return Promise.reject(error);
+    }
+    const track = new FakeLocalTrack('video', undefined);
+    this.screens.push(track);
+    return Promise.resolve(track);
   }
   analyse(): { level(): number; cleanup(): void } {
     return { level: () => 0.5, cleanup: () => undefined };

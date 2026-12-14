@@ -217,7 +217,8 @@ export function MeetingRoom({
     };
   }, [notice]);
 
-  // The people list: for the list's reader and for the hosts' controls (they need the roles).
+  // The people list (with the roles): read while the list is open and for the hosts' controls,
+  // not by every viewer of a large webinar at every arrival.
   const roomKey = remotes
     .map((r) => r.identity)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
@@ -231,13 +232,7 @@ export function MeetingRoom({
       clearInterval(timer);
     };
   }, [panel]);
-  const people = usePeople(
-    calls,
-    call.id,
-    meeting && (panel || hosting || call.webinar),
-    roomKey,
-    refresh,
-  );
+  const people = usePeople(calls, call.id, meeting && (panel || hosting), roomKey, refresh);
   const roles = new Map(people?.map((p) => [p.userId, p.role]));
 
   // A webinar: the right to speak given on the live connection (the role follows with a read), or
@@ -277,8 +272,9 @@ export function MeetingRoom({
     wasSharing.current = self.screenOn;
   }, [self.screenOn, t]);
 
-  // The tiles: a shared screen first, this device, the others. In a webinar only those who may
-  // speak (and anyone with something on) get a tile: the viewers are in the people list.
+  // The tiles: a shared screen first, this device, the others. In a webinar only the host, the
+  // co-hosts known from the list and anyone with something on get a tile: the viewers are in the
+  // people list.
   const shareTile = shown !== undefined && shown !== selfId ? screenKey(shown) : undefined;
   const speakers = call.webinar
     ? remotes.filter(
@@ -286,7 +282,7 @@ export function MeetingRoom({
           r.micOn ||
           r.cameraOn ||
           r.screenOn ||
-          roles.get(r.identity) === 'host' ||
+          r.identity === call.startedBy ||
           roles.get(r.identity) === 'cohost',
       )
     : remotes;

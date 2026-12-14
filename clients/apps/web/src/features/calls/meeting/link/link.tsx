@@ -101,6 +101,9 @@ export function MeetingLink({
   };
   const [asking, setAsking] = useState(() => request.kind === 'join' && inCall());
 
+  /** The join was asked (by the link itself or by the person): once. */
+  const started = useRef(false);
+
   const settle = (result: CallResult, failed: (problem: CallProblem) => string): void => {
     setBusy(false);
     if (result.ok) {
@@ -111,6 +114,7 @@ export function MeetingLink({
 
   const join = (): void => {
     if (request.kind !== 'join') return;
+    started.current = true;
     setAsking(false);
     setBusy(true);
     setProblem(null);
@@ -122,10 +126,8 @@ export function MeetingLink({
   };
 
   // A link is joined at once unless another call has to be left first.
-  const started = useRef(false);
   useEffect(() => {
     if (started.current || request.kind !== 'join' || asking) return;
-    started.current = true;
     join();
   });
 
