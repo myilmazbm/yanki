@@ -314,7 +314,8 @@ public static class PushEndpoints
             content.SenderName,
             content.Text,
             content.AttachmentCount,
-            content.MentionNames?.Select(static name => new PushMentionNameDto(name.UserId, name.DisplayName)).ToArray()));
+            content.MentionNames?.Select(static name => new PushMentionNameDto(name.UserId, name.DisplayName)).ToArray(),
+            content.MentionsEveryone));
     }
 
     private const string Conflict = "Conflict";
