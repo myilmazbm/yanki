@@ -14,7 +14,9 @@
          "spike" for 10 minutes; the Spike A profile adds -Layout 3x3 (first example);
       4. samples the SFU host every -SampleIntervalSeconds while the test runs and writes
          one row per sample to a CSV: total CPU %, livekit-server process CPU % and
-         working set, and network bytes in/out per second;
+         working set, and network bytes in/out per second, plus the total CPU of the machine
+         running the script (the generator: a saturated generator's dropped packets and
+         joins look like the SFU's loss and errors; the summary warns from 90 %);
       5. reads lk's "Subscriber summaries" table and prints one PASS/FAIL line per check:
          every participant connected (no "could not connect", error count 0), every
          subscriber received min(publishers, cap of -Layout) tracks - lk subscribes each
@@ -149,6 +151,8 @@ $CpuPassThreshold = 60
 $LkLayoutCap = @{ 'speaker' = 6; '3x3' = 9; '4x4' = 16; '5x5' = 25 }
 $LkJoinsPerSecond = 5
 $LossPassThresholdPercent = 1
+# Generator CPU from which the summary warns that the generator, not the SFU, may be the limit.
+$GeneratorBusyPercent = 90
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -324,8 +328,8 @@ function Get-NodeSample {
             TotalCpuPercent  = [math]::Round((& $pick '% processor time' | Where-Object { $_.Path -like '*processor(_total)*' } | Select-Object -First 1 -ExpandProperty CookedValue), 2)
             LiveKitCpuPercent = [math]::Round((& $pick '% processor time' | Where-Object { $_.Path -like '*process(livekit-server)*' } | Select-Object -First 1 -ExpandProperty CookedValue), 2)
             LiveKitWorkingSetMB = [math]::Round(((& $pick 'working set - private' | Select-Object -First 1 -ExpandProperty CookedValue) / 1MB), 1)
-            NetworkInMbps    = [math]::Round(($bytesIn * 8 / 1MB), 2)
-            NetworkOutMbps   = [math]::Round(($bytesOut * 8 / 1MB), 2)
+            NetworkInMbps    = [math]::Round(($bytesIn * 8 / 1e6), 2)
+            NetworkOutMbps   = [math]::Round(($bytesOut * 8 / 1e6), 2)
         }
     }
     catch {
@@ -352,14 +356,23 @@ function Get-NodeSample {
             TotalCpuPercent     = [double]$cpu.PercentProcessorTime
             LiveKitCpuPercent   = $procCpu
             LiveKitWorkingSetMB = $procWs
-            NetworkInMbps       = [math]::Round((($net | Measure-Object -Property BytesReceivedPersec -Sum).Sum * 8 / 1MB), 2)
-            NetworkOutMbps      = [math]::Round((($net | Measure-Object -Property BytesSentPersec -Sum).Sum * 8 / 1MB), 2)
+            NetworkInMbps       = [math]::Round((($net | Measure-Object -Property BytesReceivedPersec -Sum).Sum * 8 / 1e6), 2)
+            NetworkOutMbps      = [math]::Round((($net | Measure-Object -Property BytesSentPersec -Sum).Sum * 8 / 1e6), 2)
         }
     }
     catch {
         Write-Warning "Could not sample counters on ${ComputerName}: $($_.Exception.Message)"
         return $null
     }
+}
+
+# Total CPU of the machine running this script (the load generator), from the
+# locale-independent CIM class; -1 when it cannot be read.
+function Get-GeneratorCpu {
+    try {
+        return [double](Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction Stop).PercentProcessorTime
+    }
+    catch { return -1 }
 }
 
 # --- preconditions --------------------------------------------------------------------
@@ -455,6 +468,9 @@ try {
             while (-not $process.HasExited -and (Get-Date) -lt $deadline) {
                 $sample = Get-NodeSample -ComputerName $NodeComputerName
                 if ($sample) {
+                    # The generator's own CPU, read locally: a saturated generator drops packets and
+                    # joins that lk then reports as the SFU's loss or errors.
+                    $sample | Add-Member -NotePropertyName GeneratorCpuPercent -NotePropertyValue (Get-GeneratorCpu)
                     $samples.Add($sample)
                     $sample | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Append
                 }
@@ -538,6 +554,15 @@ if ($samples.Count -gt 0) {
     Write-Host ("  total CPU        avg {0:N1} %, peak {1:N1} %" -f $cpuStats.Average, $cpuStats.Maximum)
     Write-Host ("  livekit-server   avg {0:N1} %, peak {1:N1} % of one core-equivalent" -f $lkCpuStats.Average, $lkCpuStats.Maximum)
     Write-Host ("  network peak     {0:N1} Mbps in, {1:N1} Mbps out" -f $inStats.Maximum, $outStats.Maximum)
+    $genCpu = @($samples | Where-Object { $_.GeneratorCpuPercent -ge 0 })
+    if ($genCpu.Count -gt 0) {
+        $genStats = $genCpu | Measure-Object -Property GeneratorCpuPercent -Average -Maximum
+        Write-Host ("  generator CPU    avg {0:N1} %, peak {1:N1} % ({2}, this machine)" -f $genStats.Average, $genStats.Maximum, $env:COMPUTERNAME)
+        if ($genStats.Maximum -ge $GeneratorBusyPercent) {
+            Write-Host ("  NOTE       the generator reached {0:N0} % CPU: loss, missing tracks or failed joins may be the generator's, not the SFU's. " -f $genStats.Maximum +
+                'Use a larger generator or a smaller profile before judging the SFU.')
+        }
+    }
     Write-Host ''
     if (-not $loadOk) {
         Write-Host 'CPU      not judged: the load did not run as configured, so the counters say nothing about the SFU.'

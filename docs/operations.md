@@ -789,7 +789,9 @@ betiğinin çalışan düğümü durdurduğu dört yerin hepsinde (ikinci kurulu
 LocalSystem kurulumundan önce eski betiklerin açtığı `LiveKit - TURN over TLS (TCP 5349)` kuralını koyar ve kurulumun
 onu kaldırmasını bekler; TCP 443'ün LiveKit tarafından dinlendiğini denetler.
 2026-11-25'te bir laboratuvar VM'inde (Windows Server 2025) LiveKit 1.13.6 ve 1.13.11 ile, 2026-12-14'te bugünkü
-haliyle LiveKit 1.14.0 ile tüm denetimler geçti (`docs/livekit-windows-spike.md` §1.5 ve §1.9).
+haliyle LiveKit 1.14.0 ile tüm denetimler geçti (`docs/livekit-windows-spike.md` §1.5 ve §1.9); o koşularda şablon tek
+UDP portuydu (7882). Test aralıklı şablonda da yalnız UDP 7882'nin bağlı olduğunu denetler: aralığın öteki portlarını
+ve medya kuralının portlarını denetlemez.
 
 `Invoke-LiveKitLoadTest.ps1` odayı kendisi oluşturur (`room.auto_create: false`) ve
 sonra siler; anahtar ve sır `lk`'ya yalnızca ortam değişkenleriyle (`LIVEKIT_URL`,
@@ -819,12 +821,22 @@ katılımcı bağlar, ardından `--duration` kadar bekler).
 | 9445 | TCP | Push aktarıcısı (DMZ) | Yalnız iç `api` düğümleri, karşılıklı TLS (M5, `Set-YankiFirewall.ps1 -PushRelay -RelayRemoteAddress`; bölüm 21). Aktarıcı dışarıya yalnız TCP 443'le çıkar |
 | 7880 | TCP | LiveKit | Yalnızca Yankı `api` düğümleri (sinyal vekili ve oda hizmeti çağrıları) |
 | 7881 | TCP | LiveKit | İstemciler (UDP engelliyse ICE/TCP) |
-| 7882 | UDP | LiveKit | İstemciler (birincil medya) |
+| 7882–7897 | UDP | LiveKit | İstemciler (birincil medya; şablondaki aralık, en az işlemci sayısı kadar port: aşağıda) |
 | 3478 | UDP | LiveKit | İstemciler (TURN) |
 | 443 | TCP | LiveKit (TURN/TLS) | İstemciler (yalnız TCP 443'e çıkabilen ağlar). Medya düğümünün kendi adresinde; aynı sunucuda `yanki.exe` ya da IIS 443'ü tutuyorsa ikinci adreste |
 | 30000–40000 | UDP | LiveKit | İstemciler (TURN aktarım tahsisleri) |
 
-**Medya düğümünün trafiği yön yön (M5).** İstemciden medya düğümüne: UDP 7882, TCP 7881, TCP 443 (TURN/TLS),
+**Medya portları: tek port değil, aralık (M5).** `livekit.yaml`'daki `rtc.udp_port` bir port (`7882`) ya da bir aralık
+(`"7882-7897"`) olabilir; aralıkta LiveKit işlemci başına bir UDP kanalı açar (aralığın başından, işlemci sayısı kadar;
+fazlası kullanılmaz) ve bağlantıları bunlara dağıtır. Şablon ve öneri **aralıktır, en az düğümün işlemci sayısı kadar
+port** (üreticinin önerisi): laboratuvardaki yük ölçümünde (8 işlemcili Windows Server sanal makinesi, 8 yayıncı ve
+100 abone, 10 dakika, her yapılandırma iki kez) aynı toplantı tek portla `livekit-server`'a bir çekirdeğin yaklaşık
+%100'ünü, 8 portla %35–39'unu harcattı; düğümün toplam işlemcisi %15–17'ye karşı %7–8 idi, kayıp ve katılım ikisinde de aynıydı
+(`docs/livekit-windows-spike.md` §1.11 ve §4; geçici, gerçek donanımdaki ölçüm M7'den önce). Aralığı değiştirince
+`Install-LiveKitService.ps1`'i yeniden çalıştırın: medya kuralını `livekit.yaml`'da yazan portlara göre açar (adı portları
+taşır, ör. `LiveKit - media (UDP 7882-7897)`) ve başka portlar için kalmış medya kuralını kaldırır.
+
+**Medya düğümünün trafiği yön yön (M5).** İstemciden medya düğümüne: UDP 7882–7897 (`rtc.udp_port`), TCP 7881, TCP 443 (TURN/TLS),
 UDP 3478 ve UDP 30000–40000; istemci sinyalleşme için medya düğümüne değil Yankı'nın kendi adresine gider (vekil,
 `/media/{node}/`). Yankı `api` düğümünden medya düğümüne: TCP 7880 (sinyal vekili ve oda hizmeti). Medya düğümünden
 Yankı'ya: webhook isteği, `livekit.yaml`'daki `webhook.urls` adresine (Yankı'nın istemcilere açık adresi ve portu,

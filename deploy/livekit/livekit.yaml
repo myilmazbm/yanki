@@ -20,11 +20,13 @@
 port: 7880
 
 rtc:
-  # Media ports. One UDP port is enough: LiveKit multiplexes every peer connection on it.
-  # Whether production keeps one port or a range (udp_port: 50000-60000, one port per
-  # core and more, as the vendor recommends) is decided by the Spike A load measurement
-  # (docs/livekit-windows-spike.md, section 4); keep the firewall rule in step if it changes.
-  udp_port: 7882
+  # Media ports: a range, at least as many ports as the node has processors (the vendor's
+  # advice). LiveKit opens one UDP mux per processor, from the start of the range up to its
+  # end, and spreads the peer connections over them; ports beyond the processor count stay
+  # unused. With one port (udp_port: 7882) the same meeting cost the Windows node about three
+  # times the CPU in the laboratory measurement (docs/livekit-windows-spike.md 1.11, section 4,
+  # provisional). Install-LiveKitService.ps1 opens exactly the ports written here.
+  udp_port: "7882-7897"
   # TCP fallback for clients whose network blocks UDP but allows outbound TCP.
   tcp_port: 7881
   # On-prem: never probe a STUN service for a public address. The node advertises the
