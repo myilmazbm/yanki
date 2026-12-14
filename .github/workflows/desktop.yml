@@ -230,6 +230,18 @@ jobs:
           DESKTOP_REAL_FOCUS: '1'
         run: node harness/main.ts presence draftquit sessionend updatewait focus
 
+      # The shell's media rules (M5): camera and microphone granted to the pinned origin without a question and never
+      # saved, a saved answer cleared at start, every frame refused, a screen capture from a frame cancelled. They need
+      # no node. First runs on a runner: the step may fail without failing the job until it has been seen green here
+      # (the lead reads its outcome in the log and then removes continue-on-error).
+      - name: The shell's media rules
+        if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
+        continue-on-error: true
+        working-directory: clients/apps/desktop
+        env:
+          DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
+        run: node harness/main.ts media-grant media-saved media-frames media-capture
+
       # The product binary (no test feature), packaged unsigned, then checked without installing: the database read
       # only, ICE validation, the payload (the binary is the product build, the Rust standard library's notices are in
       # it) and the policy templates. Test-DesktopMsi.ps1 ends with exit 1 on any failed check: its own step.

@@ -323,6 +323,9 @@ pub fn show_window(app: &AppHandle, cause: ShowCause) {
         return;
     };
     trace_focus(app, "before-show");
+    if !test_show_allowed(&window, "show", shell.maximize_on_show.load(Ordering::Relaxed)) {
+        return;
+    }
     let maximize = shell.maximize_on_show.swap(false, Ordering::Relaxed);
     let minimized = window.is_minimized().unwrap_or(false);
     let mut maximized = false;
@@ -403,9 +406,65 @@ pub fn show_without_activation(window: &WebviewWindow) -> bool {
         if IsWindowVisible(hwnd).as_bool() {
             return false;
         }
+        if !test_show_allowed(window, "show-no-activate", false) {
+            return false;
+        }
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
     true
+}
+
+/// Test runs with `--test-offscreen-only` (the harness gives it on a machine that is not a desktop of its own): a show
+/// goes on only if the window lies off every monitor and is not about to be maximized onto one; otherwise it is refused
+/// and the log says so (`window.show-refused`, which stops the harness). Nothing of it is in the product build.
+#[cfg(feature = "test-run")]
+pub fn test_show_allowed(window: &WebviewWindow, what: &str, maximize: bool) -> bool {
+    let shell = window.app_handle().state::<Shell>();
+    if !shell.config.test_offscreen_only {
+        return true;
+    }
+    let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) else {
+        shell.log.event("window.show-refused", json!({ "what": what, "reason": "no-bounds" }));
+        return false;
+    };
+    let monitors: Vec<(i32, i32, u32, u32)> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| (m.position().x, m.position().y, m.size().width, m.size().height))
+        .collect();
+    let rect = (pos.x, pos.y, size.width, size.height);
+    let reason = if monitors.is_empty() {
+        Some("no-monitors")
+    } else if maximize {
+        Some("maximized")
+    } else if monitors.iter().any(|m| overlaps(rect, *m)) {
+        Some("on-screen")
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        shell.log.event(
+            "window.show-refused",
+            json!({ "what": what, "reason": reason, "x": rect.0, "y": rect.1, "w": rect.2, "h": rect.3 }),
+        );
+        return false;
+    }
+    true
+}
+
+#[cfg(not(feature = "test-run"))]
+#[inline(always)]
+pub fn test_show_allowed(_window: &WebviewWindow, _what: &str, _maximize: bool) -> bool {
+    true
+}
+
+/// Whether two rectangles (x, y, width, height) share any pixel.
+#[cfg(any(test, feature = "test-run"))]
+pub fn overlaps(a: (i32, i32, u32, u32), b: (i32, i32, u32, u32)) -> bool {
+    let (ax, ay, aw, ah) = (a.0 as i64, a.1 as i64, a.2 as i64, a.3 as i64);
+    let (bx, by, bw, bh) = (b.0 as i64, b.1 as i64, b.2 as i64, b.3 as i64);
+    ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
 }
 
 /// Hides the window: itself first (a window shown by `show_without_activation` is hidden in tao's eyes, and tao's
@@ -767,6 +826,16 @@ mod tests {
         // Never more than a second, whatever a test run asks: Windows allows five for each message.
         assert_eq!(session_grace_ms(60_000, 0), SESSION_GRACE_MAX_MS);
         const { assert!(LEAVE_GRACE_MS <= SESSION_GRACE_MAX_MS && SESSION_GRACE_MAX_MS * 5 <= 5_000) };
+    }
+
+    #[test]
+    fn a_window_off_every_monitor_does_not_overlap_one() {
+        let screen = (0, 0, 2560, 1440);
+        assert!(overlaps((120, 140, 900, 640), screen));
+        assert!(overlaps((-899, 0, 900, 640), screen), "one column on screen");
+        assert!(!overlaps((-900, 0, 900, 640), screen));
+        assert!(!overlaps((20000, 20000, 1200, 800), screen));
+        assert!(!overlaps((2560, 0, 100, 100), screen));
     }
 
     #[test]

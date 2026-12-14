@@ -3195,6 +3195,31 @@ kitaplık açarsa kapatılacak). Yönetici dışarı gideni Windows'un tanılama
 bağlantılar yalnız başarısız olur; dökümlerin gönderildiği adresleri kurumun proxy'si ya da güvenlik duvarında engellemek de
 uygulamayı etkilemez.
 
+**Kamera, mikrofon ve ekran paylaşımı (M5).** Uygulama kamerayı ve mikrofonu yalnız kurumun kendi Yankı sunucusuna
+(sabitlenen köken, yukarıda "Köken ve köprü") ve yalnız sayfanın kendisine, kullanıcıya her seferinde sormadan verir; her
+verilişte loguna bir `permission` satırı yazar (aygıt ve köken; kişi yazılmaz). Başka bir kökenin sayfası (kimlik
+sağlayıcısınınki dahil) ve bir sayfanın içindeki hiçbir çerçeve (sunucunun kendi kökeninden olsa da) kamera ve mikrofon
+alamaz. Yanıt WebView2 profiline kaydedilmez; eski bir sürümün ya da WebView2'nin kendi sorusunun profile bıraktığı kamera ve
+mikrofon yanıtları her açılışta, ilk sayfadan önce silinir (`permission.saved`, `permission.cleared`). Silme bitmedikçe,
+başarısız olduysa (`permission.clear-failed`) ya da yanıtın kaydedilmeyeceği sağlanamıyorsa kamera ve mikrofon verilmez
+(sorulmaz da; `permission` satırında `reason: uncleared` ya da `unsaved`). İlke: `SOFTWARE\Policies\Yanki\Desktop` altında
+`AutoGrantCameraMicrophone` (REG_DWORD; bilgisayar için `HKLM`'de ya da kullanıcı için `HKCU`'da, bilgisayarınki önce gelir;
+ADMX'te "Kamera ve mikrofonu Yankı sunucusuna sormadan ver"): **yok** ya da **`1`** = sormadan verilir; **`0`** = istek
+WebView2'nin kendi sorusuna bırakılır ve profilde kalan yanıt sonraki açılışta silinir (açılıştan sonraki ilk istek yeniden
+sorulur; WebView2'nin kişinin yanıtını aynı oturum için saklayıp saklamadığı henüz doğrulanmadı, CI yoklamasının `ask`
+adımı gösterecek). Başka bir sayı ya da REG_DWORD olmayan bir değer yok sayılır, sıradaki yere bakılır ve logda görünür
+(`policy.media-invalid`); okunan değer `policy.media` satırındadır; uygulama açılışta okur. Ekran paylaşımı yalnız
+sunucunun sayfasından başlar; başka bir kökenden ya da bir çerçeveden gelen istek seçici açılmadan iptal edilir
+(`capture.starting`); paylaşılacak ekranı ya da pencereyi kullanıcı WebView2'nin kendi seçicisinde seçer. Bu kurallar
+WebView2 çalışma ortamının **130.0.2903.40 ya da yenisini** ister (en yeni gereken arabirim ekran paylaşımının başlangıç
+olayı, `ICoreWebView2_27`, SDK 1.0.2903.40). Daha eski bir ortamda uygulama açılışta `media.runtime-too-old` satırını
+(eksik arabirimlerle) yazar; kamera ve mikrofon o zaman verilmez, ama ekran paylaşımının başlangıcı izlenemez ve bir
+çerçeveden gelen istek de seçiciye ulaşır. Sabit sürümlü (fixed-version) ya da güncellemesi bekletilen bir çalışma ortamı
+dağıtan kurum bu sürümü gözetir. Windows'un kamera ve mikrofon için kendi gizlilik ayarı ("Masaüstü uygulamalarının
+kameranıza erişmesine izin verin" ve mikrofon için aynısı) uygulamaya da uygulanır: kapalıysa ilke ne derse desin aygıt
+açılmaz. Kullanıcı o zaman uygulamada kameranın ya da mikrofonun açılamadığını ve Windows'un gizlilik ayarına bakması
+gerektiğini okur.
+
 **Pencere görülüyor mu.** Uygulama bir mesajı ancak kişi pencereyi görüp kullanabiliyorsa okundu sayar: pencere açık,
 küçültülmemiş ve öndeki pencere, oturum kilitli değil ve bağlı (uzak masaüstü oturumu koptuysa değil). Pencere tepside,
 küçültülmüş ya da başka bir pencerenin arkasındayken gelen mesaj okunmamış kalır, tepsi sayacı artar ve bildirim çıkar;

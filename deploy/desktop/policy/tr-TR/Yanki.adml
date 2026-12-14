@@ -4,10 +4,11 @@
                            revision="1.0" schemaVersion="1.0"
                            xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <displayName>Yankı masaüstü uygulaması</displayName>
-  <description>Yankı masaüstü uygulamasının makine ilkeleri.</description>
+  <description>Yankı masaüstü uygulamasının ilkeleri.</description>
   <resources>
     <stringTable>
       <string id="SUPPORTED_YankiDesktop">Yankı masaüstü uygulaması (M4) ve sonrası</string>
+      <string id="SUPPORTED_YankiDesktopM5">Yankı masaüstü uygulaması (M5) ve sonrası</string>
       <string id="Category_Yanki">Yankı</string>
       <string id="Category_YankiDesktop">Masaüstü uygulaması</string>
 
@@ -41,6 +42,17 @@ Etkin: yapılandırılmamış gibi, ama hatırlanan sonuç yok sayılır: her a�
 Devre dışı: her zaman WebView2'nin kendi çözümleyicisi kullanılır; hiçbir şey denenmez ve hatırlanmaz. Ağınızda WinHTTP ile proxy çözümlemesi çalışmıyorsa bunu seçin.
 
 Uygulama değeri açılırken okur.</string>
+
+      <string id="AutoGrantCameraMicrophone">Kamera ve mikrofonu Yankı sunucusuna sormadan ver</string>
+      <string id="AutoGrantCameraMicrophone_Help">Uygulamanın kamerayı ve mikrofonu kurumunuzun kendi Yankı sunucusuna (adresinde doğruladığı sunucuya) kullanıcıya her seferinde sormadan, öteki toplantı uygulamaları gibi verip vermeyeceği. Her verilişte loguna bir satır yazar. Pencerenin gösterdiği başka bir site (örneğin kimlik sağlayıcısının oturum açma sayfası) ve bir sayfanın içindeki hiçbir çerçeve bunları hiçbir zaman almaz; bu ilke bunu değiştirmez.
+
+Etkin ya da yapılandırılmamış: sormadan verilir.
+
+Devre dışı: istek WebView2'nin kendi sorusuna bırakılır. Uygulama profilinde kalmış kamera ve mikrofon yanıtlarını her açılışta siler; bu yüzden açılıştan sonraki ilk istek yeniden sorulur. Aynı oturumdaki sonraki bir isteğin yeniden sorulup sorulmayacağı WebView2'nin kullanıcının yanıtını saklayıp saklamadığına bağlıdır; bu henüz doğrulanmadı.
+
+Windows'un kamera ve mikrofon için kendi gizlilik ayarları ("Masaüstü uygulamalarının kameranıza erişmesine izin verin" ve mikrofon için aynısı) uygulamaya da uygulanır: kapalıysa bu ilke ne derse desin aygıt açılmaz; uygulama kullanıcıya kameranın ya da mikrofonun açılamadığını ve Windows'un gizlilik ayarlarına bakılması gerektiğini söyler.
+
+Bilgisayar ya da kullanıcı için ayarlanabilir; bilgisayarın değeri önce gelir. Uygulama değeri açılırken okur.</string>
     </stringTable>
     <presentationTable>
       <presentation id="ServerUrl">

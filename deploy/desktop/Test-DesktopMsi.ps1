@@ -559,8 +559,9 @@ try {
             if ($_.HasAttribute('valueName')) { $_.valueName }
             Select-Xml -Xml $_ -XPath './/p:elements/*' -Namespace $ns | ForEach-Object { $_.Node.valueName }
         } | Sort-Object)
-    Assert-True (($valueNames -join ',') -eq 'AuthServerAllowlist,ServerUrl,UseSystemProxyResolver') "the ADMX defines ServerUrl, AuthServerAllowlist, UseSystemProxyResolver (actual: $($valueNames -join ', '))"
-    Assert-True (@($policies | Where-Object { $_.key -ne 'SOFTWARE\Policies\Yanki\Desktop' -or $_.class -ne 'Machine' }).Count -eq 0) 'every policy is a machine policy under SOFTWARE\Policies\Yanki\Desktop'
+    Assert-True (($valueNames -join ',') -eq 'AuthServerAllowlist,AutoGrantCameraMicrophone,ServerUrl,UseSystemProxyResolver') "the ADMX defines ServerUrl, AuthServerAllowlist, UseSystemProxyResolver, AutoGrantCameraMicrophone (actual: $($valueNames -join ', '))"
+    # AutoGrantCameraMicrophone alone may also be set for a user (the application reads the machine's value first).
+    Assert-True (@($policies | Where-Object { $_.key -ne 'SOFTWARE\Policies\Yanki\Desktop' -or $_.class -ne $(if ($_.name -eq 'AutoGrantCameraMicrophone') { 'Both' } else { 'Machine' }) }).Count -eq 0) 'every policy is under SOFTWARE\Policies\Yanki\Desktop, a machine policy but AutoGrantCameraMicrophone (machine or user)'
     $resolver = @($policies | Where-Object { $_.name -eq 'UseSystemProxyResolver' })
     Assert-True ($resolver.Count -eq 1 -and $resolver[0].enabledValue.decimal.value -eq '1' -and $resolver[0].disabledValue.decimal.value -eq '0') 'UseSystemProxyResolver: enabled 1, disabled 0 (REG_DWORD)'
     $stringRefs = @([regex]::Matches($admx.OuterXml, '\$\(string\.([A-Za-z0-9_]+)\)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)

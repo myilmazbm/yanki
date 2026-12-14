@@ -3,15 +3,26 @@
 // on processors 0-23 (cmd /c start /b /wait /affinity FFFFFF ...). Each scenario writes
 // <DESKTOP_OUT>/results/<scenario>.json; every shell is asked to quit, the node is stopped and its LocalDB instance
 // and folders are removed. The web end-to-end rig's work folder (YANKIE2E_WORK) defaults to <DESKTOP_OUT>/e2e-work.
-// A run that names a product flow or the cut flow (flows.ts, cut.ts) gets the test node (rig.ts) for all its scenarios.
+// A run that names a product flow or the cut flow (flows.ts, cut.ts) gets the test node (rig.ts) for all its scenarios;
+// a run that names only scenarios without a node (the media scenarios, media.ts) starts none.
 import './ts-resolve.ts';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dir, outRoot, shellExe } from './lib.ts';
+import type { Rig } from './rig.ts';
 
 const out = outRoot();
+
+/** The rig of a run without a node: any use is a fault of the scenario's set (NO_NODE). */
+function noRig(): Rig {
+  return new Proxy({} as Rig, {
+    get() {
+      throw new Error('this run started no node (NO_NODE): the scenario must not use the rig');
+    },
+  });
+}
 process.env.YANKIE2E_WORK ??= join(out, 'e2e-work');
-const { scenarios, NO_SHELL, TEST_NODE } = await import('./scenarios.ts');
+const { scenarios, NO_SHELL, NO_NODE, TEST_NODE } = await import('./scenarios.ts');
 const { startRig } = await import('./rig.ts');
 
 const names = process.argv.slice(2);
@@ -28,7 +39,10 @@ mkdirSync(join(out, 'results'), { recursive: true });
 const log = (line: string) => {
   console.info(line);
 };
-const rig = await startRig(log, { node: names.some((n) => TEST_NODE.has(n)) ? 'test' : 'product' });
+const needsNode = names.some((n) => !NO_NODE.has(n));
+const rig = needsNode
+  ? await startRig(log, { node: names.some((n) => TEST_NODE.has(n)) ? 'test' : 'product' })
+  : null;
 let failed = 0;
 try {
   for (const name of names) {
@@ -38,14 +52,14 @@ try {
     const result: Record<string, unknown> = {
       scenario: name,
       started: new Date(started).toISOString(),
-      node: rig.node,
-      nodeRuntime: rig.nodeRuntime,
+      node: rig?.node ?? 'none',
+      nodeRuntime: rig?.nodeRuntime ?? null,
     };
     try {
       Object.assign(
         result,
         await scenario({
-          rig,
+          rig: rig ?? noRig(),
           out: dir(name),
           log: (l) => {
             log(`[${name}] ${l}`);
@@ -66,6 +80,6 @@ try {
     );
   }
 } finally {
-  await rig.stop();
+  await rig?.stop();
 }
 process.exit(failed > 0 ? 1 : 0);

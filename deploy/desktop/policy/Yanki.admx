@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Group Policy template of the Yanki desktop application (docs/operations.md, section 17). Machine policies only,
-  under HKLM\SOFTWARE\Policies\Yanki\Desktop; the application reads them at start and never writes them, and the
-  installer never writes this key. Copy Yanki.admx and the language folders (en-US, tr-TR) into the central store
-  (\\<domain>\SYSVOL\<domain>\Policies\PolicyDefinitions) or into %SystemRoot%\PolicyDefinitions.
+  Group Policy template of the Yanki desktop application (docs/operations.md, sections 16 and 17). Machine policies
+  under HKLM\SOFTWARE\Policies\Yanki\Desktop; AutoGrantCameraMicrophone may also be set for a user, under
+  HKCU\SOFTWARE\Policies\Yanki\Desktop (the machine's value comes first). The application reads them at start and never
+  writes them, and the installer never writes this key. Copy Yanki.admx and the language folders (en-US, tr-TR) into the
+  central store (\\<domain>\SYSVOL\<domain>\Policies\PolicyDefinitions) or into %SystemRoot%\PolicyDefinitions.
 -->
 <policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -16,6 +17,7 @@
   <supportedOn>
     <definitions>
       <definition name="SUPPORTED_YankiDesktop" displayName="$(string.SUPPORTED_YankiDesktop)" />
+      <definition name="SUPPORTED_YankiDesktopM5" displayName="$(string.SUPPORTED_YankiDesktopM5)" />
     </definitions>
   </supportedOn>
   <categories>
@@ -53,6 +55,19 @@
             key="SOFTWARE\Policies\Yanki\Desktop" valueName="UseSystemProxyResolver">
       <parentCategory ref="YankiDesktop" />
       <supportedOn ref="SUPPORTED_YankiDesktop" />
+      <enabledValue>
+        <decimal value="1" />
+      </enabledValue>
+      <disabledValue>
+        <decimal value="0" />
+      </disabledValue>
+    </policy>
+    <!-- REG_DWORD AutoGrantCameraMicrophone, for the computer or a user (the computer's value comes first). Enabled: 1; Disabled: 0 (left to WebView2's own question; an answer left in the profile is cleared at the next start); not configured: absent (the application's default: given to the organization's own server without a question). -->
+    <policy name="AutoGrantCameraMicrophone" class="Both"
+            displayName="$(string.AutoGrantCameraMicrophone)" explainText="$(string.AutoGrantCameraMicrophone_Help)"
+            key="SOFTWARE\Policies\Yanki\Desktop" valueName="AutoGrantCameraMicrophone">
+      <parentCategory ref="YankiDesktop" />
+      <supportedOn ref="SUPPORTED_YankiDesktopM5" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>

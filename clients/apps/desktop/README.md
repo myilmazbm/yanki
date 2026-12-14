@@ -24,7 +24,8 @@ sürüm 1), `address.rs` (adres kaynakları ve sırası), `policy.rs` (tarayıc�
 pencere konumu, düzenli çıkış), `presence.rs` (kişinin pencereyi görüp kullanıp kullanamadığı, aşağıda), `restart.rs`
 (bir kurulum kapattıktan sonra geri gelme, "Çıkış" altında), `downloads.rs`,
 `links.rs` (`yanki://`), `autostart.rs`, `registry.rs`, `update.rs` ve `update/` (güncelleyici, aşağıda), `i18n.rs`, `log.rs`,
-`config.rs`, `shell.rs`.
+`config.rs`, `shell.rs`, `media.rs` (kamera, mikrofon ve ekran yakalama kararları, ilke; aşağıda), `test_ring.rs` (yalnız
+sınama derlemesinde: CI yoklamasının zil bildirimi).
 
 ## Köprü (sürüm 1)
 
@@ -284,7 +285,8 @@ yalnız 127.0.0.1, Windows ile oturum açma kapalı). Düğümün önünde bir "
 `PublicUrl`'i odur: kapanabilir, bir misafir ağı sayfası döndürebilir, ilk ziyareti bir kimlik sağlayıcısına yollayabilir,
 `/api/v1/ping`'i geciktirip değiştirebilir. Kabuğun test derlemesi `--test-*` anahtarlarıyla çalışır (`config.rs`): veri klasörü
 `DESKTOP_OUT` altındadır, kayıt defteri bellektedir, bildirim, sistem tarayıcısı ve indirme sorusu açılmaz, loga yazılır;
-pencere gizlidir (`basics`'in ikinci yarısı birkaç saniye görünür: güncelleyicinin yeniden başlatması olarak, odak almadan). Her kabuk `--quit` ile kapatılır, düğüm,
+pencere gizlidir (`basics`'in ikinci yarısı birkaç saniye görünür: güncelleyicinin yeniden başlatması olarak, odak almadan;
+kendi masaüstü olmayan makinede düzenek onu başlatmaz, aşağıda "Kamera, mikrofon ve ekran paylaşımı", "Düzenek"). Her kabuk `--quit` ile kapatılır, düğüm,
 LocalDB örneği ve klasörleri silinir. Sonuç: `<DESKTOP_OUT>/results/<senaryo>.json`.
 
 | Senaryo        | Gösterdiği                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -584,6 +586,73 @@ ve kullanıcının tepsi menüsünden yeniden denemesi, 1618'den sonraki bekleme
   `<out>/updatereal/cases.json`'a yazılır, `harness/summary.ts` işin özetine çevirir. Girdiler `updateReal`'in başında
   yazılıdır (üç MSI, iki sürüm, güvenilen açık anahtar ve anahtarın sertifika parmak izi). Bu makinede koşturulmaz;
   başarısız paketin imzasız kopyası (`makeFailingCopy`) bu makinede bir MSI üzerinde denenebilir.
+
+## Kamera, mikrofon ve ekran paylaşımı (`media.rs`, M5)
+
+`docs/m5-plan.md` K6 ve T14 (a), (b); dayandığı ön çalışma `docs/spike-shell-media.md`. Kararlar `media.rs`'te saf ve
+birim testlidir; `webview.rs` WebView2 olaylarını okur ve uygular. İşletim tarafı: `docs/operations.md` 16.
+
+- **Kamera ve mikrofon.** Web görünümünün `PermissionRequested`'i bir çerçevenin isteğini **sayfanın** kökeniyle bildirir
+  (gözlendi), bu yüzden kabuk her çerçeveye (`ICoreWebView2_4::FrameCreated`) kendi işleyicisini koyar ve kamera ile
+  mikrofonu çerçevenin kendi olayında (`ICoreWebView2Frame3`; çerçevenin bütün torunlarını da kapsar) kökene bakmadan
+  reddeder ve `Handled` der: web görünümünün olayı onu hiç görmez. Web görünümünün olayına böylece yalnız ana çerçevenin
+  isteği gelir: sabitlenen kökendeyse ilke açıkken sorusuz verilir (`answer: grant`), kapalıyken WebView2'nin kendi sorusuna
+  bırakılır (`ask`), başka kökende reddedilir (`deny`, `reason: origin`). Bir çerçeveye işleyici konamadıysa o web görünümü
+  kamera ve mikrofonu kimseye vermez (`frames-unguarded`). Hiçbir yanıt profile kaydedilmez (`SavesInProfile(false)`; her
+  karar bir `permission` satırı: aygıt, düzey, yanıt, neden, köken). Profilde kalmış kamera ve mikrofon yanıtları her
+  açılışta silinir ve ilk gezinme bunu bekler (en çok 2 sn; `permission.saved`, `permission.cleared`,
+  `permission.clear-timeout`): kaydedilmiş bir "izin ver" varken olay hiç gelmez ve ilke de log da atlanır. İki güvence de
+  kapalı başarısız olur: silme bitene dek (2 sn'yi aşarsa gezinme sürer, kamera ve mikrofon silme bitince açılır) ve silme
+  başarısız olduysa ya da desteklenmiyorsa o web görünümü için kalıcı olarak (`permission.clear-failed`) kamera ve mikrofon
+  reddedilir (`reason: uncleared`); `SavesInProfile(false)` kurulamazsa da (`unsaved`). Silmenin kuşağı (`CLEAR_GEN`)
+  vardır: bir geri dönüş yeniden kurulumunda eski web görünümünün zamanlayıcısı ya da geç tamamlanan silmesi yenisinin
+  kapısını açmaz. İlke kapalıyken WebView2'nin kendi sorusuna verilen yanıtın aynı oturumda saklanıp saklanmadığı
+  doğrulanmadı: yoklamanın `ask` adımı gösterir.
+- **En düşük çalışma ortamı.** Kurallar WebView2 130.0.2903.40'ı ister (`ICoreWebView2_27`, SDK 1.0.2903.40; `Frame3`,
+  `Profile4`, `PermissionRequestedEventArgs3` daha eskidir). Eksikse açılışta `media.runtime-too-old` satırı
+  (`severity: warning`, eksik arabirimler) yazılır; kamera ve mikrofon kapalı başarısız olur, ekran yakalamanın başlangıcı
+  ise izlenemez (`capture.unsupported`) ve bir çerçeveninki de seçiciye ulaşır (katı kural liderin kararıdır).
+- **İlke.** `AutoGrantCameraMicrophone` (REG_DWORD, `SOFTWARE\Policies\Yanki\Desktop`, önce HKLM sonra HKCU): yok ya da 1
+  açık, 0 kapalı; başka sayı ya da tür yok sayılır ve `policy.media-invalid` yazılır; okunan `policy.media`. Kabuğun
+  ilkeleri arasında kullanıcı kovanından da okunan tek değerdir (görevin sözü: "makine önce, sonra kullanıcı").
+- **Ekran yakalama.** `ICoreWebView2_27::ScreenCaptureStarting`; `OriginalSourceFrameInfo` isteyen çerçevenin kendi türünü
+  ve kökenini verir. Sabitlenen kökenin ana çerçevesi dışındaki her istek seçiciden önce iptal edilir (sayfa
+  `NotAllowedError` görür); ana çerçeveninki WebView2'nin kendi seçicisine geçer. `capture.starting` satırı.
+- **Sınama derlemesi.** `--test-media-policy <n>` (ilke değeri, bellekteki kayıt defterinde), `--test-media-saved-allow`
+  (eski bir sürümün kaydı: açılışta silmek yerine yapılandırılan kökene kamera ve mikrofon "izin ver" yazılır),
+  `--test-capture-picker` (ana çerçevenin yakalaması seçiciye geçer; **yoksa** sınama derlemesi kararı yazar ve olayda
+  durdurur, `held: true`: bu makinede seçici hiç açılmaz), `--test-title <ad>`, `--test-real-toast`, `--test-ring <çağrı>` /
+  `--test-ring-end <çağrı>` (ikinci başlatma; `test_ring.rs`, yalnız yoklama için: zil bildirimi iki düğmeyle, basış
+  `ring.action` satırı ve bağımsız değişkenleriyle; anahtar yoksa bildirim kaydedilir, `seam.ring`). `--test-browser-arg`
+  `--ad` ya da `--ad=değer` alır; değerde boşluk varsa kabuk onu tırnaklar (`--ad="a b"`, sondaki ters bölüler ikilenir),
+  tırnak ya da denetim karakteri taşıyan değer ve `--use-fake-ui-for-media-stream` (izin işleyicisini atlar) verilmez
+  (`test.browser-arg-refused`). İlk başlatmanın `--test-bounds`'u artık uygulanır (pencere kurulur kurulmaz, hiçbir
+  gösterimden önce; önceden yalnız ikinci başlatmanınki okunuyordu ve bir ön çalışma koşusunda pencere ekranda göründü).
+  `--test-offscreen-only`: pencereyi bir monitörle kesişen ya da bir monitöre büyütülecek her gösterim reddedilir
+  (`window.show-refused`).
+- **Düzenek.** `harness/lib.ts` kendi masaüstü olmayan makinede (`DESKTOP_REAL_FOCUS=1` ya da GitHub'ın barındırdığı koşucu
+  değilse) her kabuğa `--test-offscreen-only` verir, ilk başlatmada `--test-bounds` taşımayan görünür bir başlatmayı ve
+  `--use-fake-ui-for-media-stream` geçen her başlatmayı başlatmadan reddeder, `window.show-refused` satırında koşuyu durdurur.
+  Bu yüzden `basics`'in ikinci yarısı (eski yerinde görünür pencere) bu makinede düzeneğin reddiyle düşer; `basics`'in
+  yalnız koşucuda koşan bir senaryo sayılması (ve `focus` gibi burada sonucuna not düşerek atlanması) liderin kararını
+  bekler: o zamana dek buradaki bir `basics` düşüşü bir gerileme değil, bu reddir.
+- **Senaryolar** (`harness/media.ts`, düğümsüz: iki loopback kökeni `harness/probe/servers.ts`, sayfa `probe/page.ts`; gizli,
+  sessiz, yalnız sahte aygıt; çalışma klasörleri `DESKTOP_OUT`'un hemen altında `mg`, `ms`, `mf`, `mc`):
+  `media-grant` (ana çerçeveye sorusuz, kaydedilmeden; aynı profille ilke kapalı ikinci açılışta işleyiciye yeniden sorulur
+  ve soruya bırakır), `media-saved` (eski sürümün kaydı varken kamera işleyicisiz verilir; sonraki açılış kaydı ilk gezinmeden
+  önce siler ve işleyici yeniden sorulur), `media-frames` (aynı kökenden çerçeve, başka kökenden çerçeve, aynı kökenden
+  çerçevenin içindeki başka kökenden çerçeve: üçü de çerçeve olayında reddedilir ve web görünümünün işleyicisine ulaşmaz;
+  yönlendirmeyle varılan başka kökenin sayfası kökenden reddedilir), `media-capture` (iki çerçeveden iptal, ana çerçeveden
+  seçicinin başlangıcına kadar; yoklamanın zil anahtarları kayıtlı kipte). Bir koşu: `node harness/main.ts media-grant
+media-saved media-frames media-capture` (düğüm başlatılmaz, ~20 sn).
+- **CI yoklaması** (`harness/probe/media-probe.ts`, `uia.ps1`, `.github/workflows/desktop-media-probe.yml`): elle başlatılır,
+  her adımı başarısız olabilir, iş yeşil biter, hiçbir şey yüklemez, sır okumaz; iki betik GitHub'ın barındırdığı koşucu
+  dışında hiçbir şey yapmaz. `facts`, `ring` (üç kayıtla gerçek zil, "Probe Answer"a UI Automation ile basış, basışın
+  çalışan sürece bağımsız değişkenleriyle ulaşıp ulaşmadığı, pencerenin ön planı alıp almadığı, geri çekme; sonra ikinci
+  bir zilde "Probe Decline"a basış, `decline-reached-shell`), `picker` (seçicinin sekmeleri, girdileri, ses seçeneği;
+  kabuğun kendi penceresi seçilip paylaşılır; aynısı `--auto-select-desktop-capture-source` ile kişisiz), `ask` (ilke
+  kapalı: WebView2'nin kendi sorusuna "Allow" basılır, kamera yeniden istenir; `ask.answer-kept-for-session` yanıtın
+  oturum boyunca saklanıp saklanmadığını söyler).
 
 ## Bilinen ve kabul edilenler
 

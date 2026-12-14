@@ -4,10 +4,11 @@
                            revision="1.0" schemaVersion="1.0"
                            xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <displayName>Yanki desktop application</displayName>
-  <description>Machine policies of the Yanki desktop application.</description>
+  <description>Policies of the Yanki desktop application.</description>
   <resources>
     <stringTable>
       <string id="SUPPORTED_YankiDesktop">Yanki desktop application (M4) and later</string>
+      <string id="SUPPORTED_YankiDesktopM5">Yanki desktop application (M5) and later</string>
       <string id="Category_Yanki">Yanki</string>
       <string id="Category_YankiDesktop">Desktop application</string>
 
@@ -41,6 +42,17 @@ Enabled: as not configured, but the remembered result is ignored: every start tr
 Disabled: WebView2's own resolver is used, always; nothing is tried or remembered. Choose this if proxy resolution through WinHTTP does not work in your network.
 
 The application reads the value when it starts.</string>
+
+      <string id="AutoGrantCameraMicrophone">Give the camera and microphone to the Yanki server without asking</string>
+      <string id="AutoGrantCameraMicrophone_Help">Whether the application gives the camera and the microphone to your organization's own Yanki server (the server it confirmed at its address) without asking the user each time, as other meeting applications do. Each time it gives them, it writes a line in its log. Any other site the window shows (for example the identity provider's sign-in page) and any frame inside a page never get them; this policy does not change that.
+
+Enabled or not configured: given without a question.
+
+Disabled: the request is left to WebView2's own question. The application clears any camera or microphone answer left in its profile at every start, so the first request after a start asks again; whether a later request in the same session asks again depends on whether WebView2 keeps the user's answer, which has not been verified yet.
+
+Windows' own privacy settings for the camera and the microphone ("Let desktop apps access your camera", and the same for the microphone) still apply to the application: where they are off, the device does not open whatever this policy says, and the application tells the user that the camera or microphone could not be opened and to check the Windows privacy settings.
+
+Can be set for the computer or for a user; the computer's value comes first. The application reads the value when it starts.</string>
     </stringTable>
     <presentationTable>
       <presentation id="ServerUrl">

@@ -1,0 +1,89 @@
+# The desktop media probe (docs/spike-shell-media.md, part B): what the development machine cannot show without a
+# person's screen. On a throw-away GitHub-hosted Windows runner, started by hand only: whether the session is
+# interactive and toasts are on; a real ring toast from the shell's test build under three registrations (none, a
+# Start-menu shortcut, an AppUserModelId key; each made for the run and removed after it), its "Answer" pressed through
+# UI Automation and whether the press reached the running shell with its arguments; WebView2's screen picker read
+# through UI Automation, the shell's own window chosen, and whether frames and audio arrive; the same chosen by
+# Chromium's switch without a person.
+#
+# Facts go to the job's log as "PROBE <name>: <value>" lines. Nothing is uploaded, no secret is read, every step may
+# fail and the job ends green whatever the probe finds (a failed run mails the repository's owner). Both probe scripts
+# refuse to do anything outside a GitHub-hosted runner.
+
+name: Desktop media probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-media-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: desktop media probe (windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+        continue-on-error: true
+
+      - name: Rust toolchain (pinned)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+
+      - name: Build the shell's test build
+        id: build
+        continue-on-error: true
+        timeout-minutes: 25
+        working-directory: clients/apps/desktop/src-tauri
+        run: cargo build --locked --release --features test-run --target-dir target/test-run
+
+      - uses: pnpm/action-setup@v6
+        continue-on-error: true
+        with:
+          package_json_file: clients/package.json
+
+      - uses: actions/setup-node@v7
+        continue-on-error: true
+        with:
+          node-version: 24
+
+      - name: Install the clients
+        id: install
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: clients
+        run: pnpm install --frozen-lockfile
+
+      - name: WebView2 runtime of the runner
+        continue-on-error: true
+        timeout-minutes: 5
+        run: ./deploy/desktop/Confirm-WebView2Runtime.ps1 -InstallIfMissing
+
+      - name: Probe
+        if: steps.build.outcome == 'success' && steps.install.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 15
+        working-directory: clients/apps/desktop
+        env:
+          PROBE_OUT: ${{ runner.temp }}/media-probe
+        run: node harness/probe/media-probe.ts facts ring picker ask
+
+      - name: Remove the probe's registration (whatever happened)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 2
+        working-directory: clients/apps/desktop
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File harness/probe/uia.ps1 -Mode unregister
