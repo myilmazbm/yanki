@@ -10,7 +10,7 @@ namespace Yanki.Push.Sender;
 /// M5 (T15 c): Voluntary Application Server Identification (RFC 8292). The <c>Authorization</c> value
 /// <c>vapid t=&lt;JWT&gt;, k=&lt;public key&gt;</c>: a JWT signed with ES256 (ECDSA on P-256 over SHA-256, the signature as
 /// r || s), whose <c>aud</c> is the push resource's origin, <c>exp</c> at most 24 hours ahead, and <c>sub</c> the
-/// server's public address when one is configured. Made on the inner node with the key from the key ring; never logged
+/// organisation's contact (<c>Yanki:Push:Subject</c>, P23; never the server's own address). Made on the inner node with the key from the key ring; never logged
 /// (the value is a credential for its lifetime).
 /// </summary>
 internal static class VapidToken

@@ -10,7 +10,7 @@ namespace Yanki.Push;
 
 /// <summary>
 /// <c>yanki doctor</c>'s <c>push</c> line (M5, T15, K4). With push off: OK, and nothing is sent out. With push on: an
-/// error when push cannot work on this node (no key, a key this node cannot read, no way out: neither the relay's client
+/// error when push cannot work on this node (no contact in <c>Yanki:Push:Subject</c>, no key, a key this node cannot read, no way out: neither the relay's client
 /// nor <c>Yanki:Push:DirectSend</c>); otherwise OK with the route and the allow-list's size. Contacts nothing outside the
 /// node (the relay's reachability is the relay's own line); never prints a key, an address or an allow-list entry.
 /// </summary>
@@ -39,6 +39,15 @@ public sealed class PushDoctorCheck(IOptions<PushOptions> options, PushTransport
         {
             return DoctorResult.Error(
                 "Push is on but not operable: no relay client is available on this node and Yanki:Push:DirectSend is off; clients are told push is off.",
+                details);
+        }
+
+        if (transports.Subject is null)
+        {
+            return DoctorResult.Error(
+                "Push is on but not operable: Yanki:Push:Subject is not set. Set it to a contact the push services may use, "
+                + "a 'mailto:' address (mailto:push-admin@corp.example) or an 'https:' address; the server's own address is never sent in its place. "
+                + "Until then nothing is sent and clients are told push is off.",
                 details);
         }
 

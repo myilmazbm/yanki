@@ -2502,8 +2502,15 @@ toplantıda satır yok ve sır yanlış) ayırt edilince bir şeyin varlığın�
   (yeni mesaj; `messageId`), `missed_call` (kişinin satırı `MISSED` bitti; `callId`) ya da `incoming_call` (`callId`). Ad,
   metin, başlık yoktur. Yük aboneliğin anahtarlarıyla `aes128gcm` olarak şifrelenir (RFC 8291) ve VAPID ile imzalanır (RFC 8292);
   ikisi de iç düğümde yapılır. Başlıklar: `TTL` (gelen aramada çalmanın kalan saniyesi, ötekilerde 86.400), `Urgency` (gelen aramada
-  `high`, ötekilerde `normal`), `Topic` (mesaj ve cevapsız aramada konuşmanın, gelen aramada aramanın kimliğinin tiresiz 32 onaltılık
-  hanesi: aynı konudaki teslim edilmemiş eski push'un yerini alır).
+  `high`, ötekilerde `normal`), `Topic` (aynı abonelikte aynı konudaki teslim edilmemiş eski push'un yerini alır). Push hizmetine
+  bizden kimlik gitmez (M5, P23 ve P24): `Topic` aboneliğe özgü anahtarlı bir özettir,
+  `base64url(HMAC-SHA-256(K, UTF-8(endpoint) || 0x00 || id))`'nin ilk 32 karakteri; `K = HKDF-SHA-256(IKM = sunucunun 32 baytlık VAPID
+  gizli anahtarı, salt = boş, info = "yanki/web-push/topic/v1", L = 32)`, `endpoint` aboneliğin kayıtlı adresi, `id` mesaj ve cevapsız
+  aramada konuşmanın, gelen aramada aramanın kimliğinin ağ sırasındaki (RFC 9562) 16 baytı. Abonelikler arasında hiçbir değer eşleşmez;
+  anahtar değişince bütün konular değişir. İstemci konuyu okumaz ve ondan bir şey çıkarmaz. Şifrelemeden önce yük, sınırlayıcı `0x02`
+  ve sıfır dolgusuyla (RFC 8188 §2) 256 bayta tamamlanır: gövde her türde 358 bayttır; tarayıcı dolguyu kendisi atar. İmzanın `sub`
+  alanı `Yanki:Push:Subject` ayarıdır (`mailto:` ya da `https:`); sunucunun kendi adresi değildir; ayar yokken push gönderilmez ve
+  `webPushPublicKey` duyurulmaz.
 - **Bildirimin içeriği** (T15 d). `POST /api/v1/push/notification`, gövde push'un alanları `{"kind", "conversationId", "messageId"?,
   "callId"?}` → `200 {"conversationType", "conversationTitle"?, "senderName"?, "text"?, "attachmentCount"?}`: konuşmanın türü, grubun
   ya da kanalın başlığı (DM, başlıksız grup ve Genel kanalda yok), gönderenin ya da arayanın görünen adı, mesajın metni (en çok 200
@@ -2925,4 +2932,4 @@ yükselişi de yalnız sabit değişikliğidir. Yapının düzeyindeki ve altın
 | `m5_meeting_link_join` | bağlantılı toplantı: sır yalnız içeridekine döner; doğru sırla katılım, yanlış sırla `404` | `m5-meetings` |
 | `m5_meeting_webinar_viewer` | webinar'da katılanın rolü `viewer` (belirtecin izinleri `m5-livekit`'in testindedir) | `m5-meetings` |
 | `m5_meeting_remove` | sahip çıkarır: çıkarılana `REMOVED` ipucu, katılım ve `locate` `403 call_removed` | `m5-meetings` |
-| `m5_push_subscription_revoke` | cihaz kaydı, abonelik `201`, aynı adres `200`; oturum iptali (`revoke-session`); aynı adres öteki oturumdan yeniden `201` (eski satır silinmiş) | `m5-push-core` |
+| `m5_push_subscription_revoke` | cihaz kaydı, abonelik `201`, aynı adres `200`; çıkış (`POST /api/v1/auth/signout`) ve oturum `401`; aynı adres öteki oturumdan yeniden `201` (eski satır silinmiş) | `m5-push-core` |

@@ -50,6 +50,12 @@ public sealed class PushTransportResolver(IOptions<PushOptions> options, IServic
         }
     }
 
+    /// <summary>
+    /// The VAPID contact (P23): <c>Yanki:Push:Subject</c> when it is usable, else null, and push is then not operable (the
+    /// sender sends nothing, the key is not announced, doctor says what is missing). Never the server's own address.
+    /// </summary>
+    public string? Subject => PushOptions.IsSubject(options.Value.Subject) ? options.Value.Subject : null;
+
     /// <summary>The transport to send with, or null when push is off or no transport exists.</summary>
     public IPushTransport? Resolve() => Route switch
     {
@@ -62,8 +68,8 @@ public sealed class PushTransportResolver(IOptions<PushOptions> options, IServic
 /// <summary>
 /// M5 (T15 e): what this node tells clients about push, for the announcement at connection open (m5-calls writes
 /// <c>Welcome.limits.webPushPublicKey</c> from <see cref="GetAnnouncedPublicKeyAsync"/>): the server's public key only
-/// when push is on, a transport exists and a key was made; otherwise null, and a web client does not subscribe (and
-/// drops a subscription it has). Reads no secret.
+/// when push is on, a transport exists, the contact is set (<c>Yanki:Push:Subject</c>, P23) and a key was made; otherwise
+/// null, and a web client does not subscribe (and drops a subscription it has). Reads no secret.
 /// </summary>
 public sealed class PushAvailability(PushTransportResolver transports, IWebPushKeyStore keys)
 {
@@ -77,7 +83,7 @@ public sealed class PushAvailability(PushTransportResolver transports, IWebPushK
     public async ValueTask<byte[]?> GetAnnouncedPublicKeyAsync(CancellationToken cancellationToken)
     {
         PushRoute route = transports.Route;
-        if (route is PushRoute.Off or PushRoute.None)
+        if (route is PushRoute.Off or PushRoute.None || transports.Subject is null)
         {
             return null;
         }

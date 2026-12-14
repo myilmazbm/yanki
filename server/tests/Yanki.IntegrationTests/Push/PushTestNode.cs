@@ -62,6 +62,7 @@ internal sealed class PushTestNode : IAsyncDisposable
                 $"Yanki:Search:IndexDirectory={Path.Combine(directory, "search")}",
                 $"Yanki:Push:Enabled={(pushOn ? "true" : "false")}",
                 $"Yanki:Push:AllowedHosts:0={AllowedHost}",
+                "Yanki:Push:Subject=mailto:push-admin@corp.example",
                 "Yanki:Push:Relay:Url=https://relay.corp.example:9445",
                 $"Yanki:Push:Relay:AllowedThumbprints:0={new string('A', 40)}",
             ],
