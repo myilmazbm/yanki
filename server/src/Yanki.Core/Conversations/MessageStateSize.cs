@@ -34,8 +34,10 @@ namespace Yanki.Core.Conversations;
 /// <c>ISNULL(DATALENGTH(body), 0) / 2 + ISNULL(DATALENGTH(metadata), 0) / 2</c>. The write is refused
 /// (<c>TooLarge</c>, no rev spent) when <c>units &gt; MaxTextUnits</c>. Nothing else is measured in SQL.</para>
 /// <para><b>M5 (T10), a call message.</b> Its card takes <see cref="CallCardUnits"/> of the same bound, a constant term
-/// (<see cref="CallCardBytes"/>); the message has no body, metadata or attachments, so a reaction on it always fits at the
-/// defaults.</para>
+/// (<see cref="CallCardBytes"/>); on the wire the message has no body, metadata or attachments, so a reaction on it always
+/// fits at the defaults. The card is stored in the message's <c>metadata</c> column (<see cref="Calls.CallCardForm"/>),
+/// whose shortest text is at least <see cref="CallCardUnits"/> units: the SQL side's "body units + metadata units"
+/// therefore already counts the card's term, with no change to the batches.</para>
 /// <para>The bound is an upper bound, not an exact encoding: a state it refuses could in a rare case have fit. With the
 /// defaults (body 4,000 units, metadata 4,096 bytes, 20 mentions, 20 emojis, 64 KiB frames) no state reaches it; only a
 /// raised metadata limit or a lowered frame limit can (M4: with ten attachments at their worst the bound still holds
