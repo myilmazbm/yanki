@@ -1,7 +1,8 @@
 // A meeting's link (features/calls/meeting/route.ts, link/link.tsx): the route keeps the secret out
 // of every request (it leaves the link in the tab and goes on before the sign-in guard); a link
 // that cannot be joined is said in a sentence (a wrong secret and no meeting read the same); a
-// link joined opens the call window; a person in another call is asked first; /meet creates.
+// link joined opens the call window; a person in another call is asked first; /meet creates; a
+// link left later (a message's link, the new-chat page) is opened at once.
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createFakeCallsClient } from '@yanki/core/testing/calls';
@@ -12,13 +13,13 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   createProblem,
   linkProblem,
-  MeetingLinkHost,
+  MeetingLinks,
   parseMeetingLink,
 } from '../../src/features/calls/meeting/link/link.tsx';
 import type { MeetingTranslate } from '../../src/features/calls/meeting/link/link.tsx';
 import type en from '../../src/features/calls/meeting/link/i18n.en.ts';
 import { MEETING_LINK_KEY, meetingLinkRoute } from '../../src/features/calls/meeting/route.ts';
-import { LINK_KEY } from '../../src/features/calls/root.tsx';
+import { leaveMeetingLink } from '../../src/platform/meetingLink.ts';
 import { registerCallWindow } from '../../src/features/calls/window.tsx';
 import { FakeChat, providers } from '../timeline/chat.tsx';
 
@@ -27,19 +28,13 @@ const SECRET = 'q2V0LXNlY3JldC1vZi1hLXRlc3QtbWVldGluZy1saW5rLTA';
 
 let calls: FakeCallsClient;
 let chat: FakeChat;
-let done: number;
 
 function open(href: string): void {
   window.sessionStorage.setItem(MEETING_LINK_KEY, href);
   const Providers = providers(chat);
   render(
     <Providers>
-      <MeetingLinkHost
-        calls={calls}
-        onDone={() => {
-          done += 1;
-        }}
-      />
+      <MeetingLinks calls={calls} />
     </Providers>,
   );
 }
@@ -48,17 +43,12 @@ beforeEach(() => {
   setLocalePreference('en');
   chat = new FakeChat();
   calls = createFakeCallsClient();
-  done = 0;
   registerCallWindow(() => null);
 });
 
 afterEach(() => {
   cleanup();
   window.sessionStorage.clear();
-});
-
-test('the route, the calls chunk and the link chunk use one key', () => {
-  expect(LINK_KEY).toBe(MEETING_LINK_KEY);
 });
 
 test('the route leaves the link (secret included) in the tab and goes on to /chat', () => {
@@ -120,7 +110,7 @@ describe('opening a link', () => {
   test('joined with its secret: the window takes the call; the link is taken once', async () => {
     open(`/meet/${CALL}#${SECRET}`);
     await waitFor(() => {
-      expect(done).toBe(1);
+      expect(screen.queryByRole('dialog')).toBeNull();
     });
     expect(calls.requests.filter((r) => r.method === 'join').map((r) => r.args)).toEqual([
       [CALL, { secret: SECRET }],
@@ -139,7 +129,7 @@ describe('opening a link', () => {
     calls.refuseNext('join', problem);
     open(`/meet/${CALL}#wrong`);
     expect((await screen.findByRole('alert')).textContent).toBe(sentence);
-    expect(done).toBe(0);
+    expect(screen.queryByRole('dialog')).not.toBeNull();
   });
 
   test('a link that is not a meeting reads as a wrong one, and nothing is asked', async () => {
@@ -159,7 +149,7 @@ describe('opening a link', () => {
     expect(calls.requests.some((r) => r.method === 'join')).toBe(false);
     await userEvent.click(screen.getByRole('button', { name: 'Leave and join' }));
     await waitFor(() => {
-      expect(done).toBe(1);
+      expect(screen.queryByRole('dialog')).toBeNull();
     });
   });
 
@@ -173,7 +163,7 @@ describe('opening a link', () => {
     expect(calls.requests.filter((r) => r.method === 'createMeeting').map((r) => r.args)).toEqual([
       [{ title: 'All hands', webinar: true }],
     ]);
-    expect(done).toBe(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   test('/meet in another call: asked before the meeting is started', async () => {
@@ -188,6 +178,30 @@ describe('opening a link', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Leave and start' }));
     });
     expect(calls.requests.filter((r) => r.method === 'createMeeting')).toHaveLength(1);
-    expect(done).toBe(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  test('a link left later (a message, the new-chat page) is opened at once, each once', async () => {
+    const Providers = providers(chat);
+    render(
+      <Providers>
+        <MeetingLinks calls={calls} />
+      </Providers>,
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => {
+      leaveMeetingLink(`/meet/${CALL}#${SECRET}`);
+    });
+    await waitFor(() => {
+      expect(calls.requests.filter((r) => r.method === 'join').map((r) => r.args)).toEqual([
+        [CALL, { secret: SECRET }],
+      ]);
+    });
+    expect(window.sessionStorage.getItem(MEETING_LINK_KEY)).toBeNull();
+    act(() => {
+      leaveMeetingLink('/meet');
+    });
+    expect(await screen.findByRole('dialog', { name: 'New meeting' })).toBeTruthy();
+    expect(calls.requests.filter((r) => r.method === 'join')).toHaveLength(1);
   });
 });

@@ -120,3 +120,44 @@ test('a group retried after a lost answer keeps its idempotency key', async () =
   expect(first?.members).toEqual([OTHER, THIRD]);
   expect(first?.title).toBe('Proje');
 });
+
+test('"start a meeting" is there only where calls are announced, and opens the create form in place', async () => {
+  const user = userEvent.setup();
+  const chat = new FakeChat();
+  type Welcome = NonNullable<typeof chat.welcome>;
+  // Level 5 without a media node: not announced, as the conversation header's call button.
+  chat.welcome = { featureLevel: 5, limits: { callsEnabled: false } } as Welcome;
+  chat.publish({ featureLevel: 5 });
+  const router = renderPage(chat);
+  await screen.findByRole('combobox', { name: t('searchLabel') });
+  expect(screen.queryByRole('button', { name: t('startMeeting') })).toBeNull();
+
+  // Announced (a new Welcome; the store re-renders the page).
+  chat.welcome = { featureLevel: 5, limits: { callsEnabled: true } } as Welcome;
+  act(() => {
+    chat.publish({ connection: 'reconnecting' });
+  });
+  act(() => {
+    chat.publish({ connection: 'open' });
+  });
+  const left: string[] = [];
+  const note = (): void => {
+    left.push(window.sessionStorage.getItem('yanki.meet') ?? '');
+  };
+  addEventListener('yanki.meet', note);
+  try {
+    await screen.findByRole('button', { name: t('startMeeting') });
+    // Reconnecting (no Welcome known): the last answer stays, as the header's call button keeps it.
+    chat.welcome = null;
+    act(() => {
+      chat.publish({ connection: 'reconnecting' });
+    });
+    await user.click(screen.getByRole('button', { name: t('startMeeting') }));
+  } finally {
+    removeEventListener('yanki.meet', note);
+    window.sessionStorage.clear();
+  }
+  // Left for the calls chunk, which opens the create form; the address stays.
+  expect(left).toEqual(['/meet']);
+  expect(router.state.location.pathname).toBe('/chat/new');
+});

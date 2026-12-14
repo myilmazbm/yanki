@@ -118,5 +118,10 @@ export const PEOPLE_OUTDATED_TAB = {
   handOver: 84,
 } as const;
 
-// 84 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 85): a new flow raises
+/** A meeting's link where meetings do not exist (B21, P43 d): the person who opens it. */
+export const PEOPLE_MEETING = {
+  unavailable: 85,
+} as const;
+
+// 85 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 86): a new flow raises
 // `RIG_USERS` for its people instead of reusing an ordinal of another flow.

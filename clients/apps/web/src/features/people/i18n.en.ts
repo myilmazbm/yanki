@@ -5,6 +5,7 @@ import type tr from './i18n.tr.ts';
 export default {
   title: 'New chat',
   back: 'Back to the chats',
+  startMeeting: 'Start a meeting',
   searchLabel: 'Search people',
   searchHint: 'Type the beginning of a name or a user name.',
   results: 'People found',

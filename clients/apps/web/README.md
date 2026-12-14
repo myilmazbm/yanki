@@ -201,8 +201,9 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
 
 Tarayıcının ilk ekrandan önce indirdiği: giriş betiği, `index.html`'in `modulepreload` ettiği parçalar ve stil dosyası
 (`scripts/measure-size.mjs`). **243,38 / 250 kB**, 4 dosya: uygulamanın betiği, kütüphanelerin betiği, rolldown'ın 0,4 kB'lık
-yardımcısı ve stil dosyası (`m5-web-diet`, 2026-12-14, `clients/`'tan `pnpm size --force`; öncesi 249,81, 13 dosya). Sınır
-yükseltilmez: ilk yüke bir şey ekleyen önce yer açar.
+yardımcısı ve stil dosyası (`m5-web-diet`, 2026-12-14, `clients/`'tan `pnpm size --force`; öncesi 249,81, 13 dosya). Toplantı
+bağlantısının yolu ve toplantıya giriş yollarıyla (`m5-web-meeting`, `m5-web-meeting-entry`) aynı gün **243,67 kB** oldu;
+aşağıdaki döküm `m5-web-diet`'in ölçümüdür. Sınır yükseltilmez: ilk yüke bir şey ekleyen önce yer açar.
 
 - **İlk yük iki betiktir** (`vite.config.ts`, `codeSplitting`): girişin statik içe aktarmalarla ulaştığı her modül
   (rolldown'ın `$initial` etiketi) girişin parçasına, bunlardan `node_modules`'tekiler `vendor` parçasına girer. Rolldown kendi
