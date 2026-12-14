@@ -560,7 +560,8 @@ Kaldırarak kanıt, her biri on katılım, sunucu ve ağ yukarıdaki gibi:
   incelenmedi ve TURN'ün üç saniyesiyle ilgisi yok (TURN yolundaki olağan ad çözümü 2 ms).
 
 **4. Laboratuvarın dışında ne demek.** Neden LiveKit'te değil, **Chromium'un davranışındadır** ve TURN adı `.local` ile
-biten her kurulumda Edge'i ve Chrome'u etkiler (masaüstü uygulamasının WebView2'si aynı motordur; o ayrıca denenmedi).
+biten her kurulumda Edge'i etkiler (ölçüldü); Chrome ve masaüstü uygulamasının WebView2'si aynı Chromium kodunu taşır,
+ama ikisi de denenmedi: onlar için bu bir çıkarımdır.
 Yalnız TURN/TLS'e düşen istemcide görünür: UDP ya da 7881 açıkken bağlantı o adayı beklemez. Bu laboratuvara özgü olan,
 etki alanının `.local` ile bitmesidir; etki alanı `.local` ile biten bir şirkette medya düğümüne o etki alanında bir ad
 vermek ilk akla gelen yoldur ve aynı üç saniyeyi getirir. Kaç şirketin böyle olduğunu bu laboratuvar söylemez. Yöneticinin yapacağı (`docs/operations.md`'ye yazıldı): `turn.domain` `.local` ile bitmeyen bir DNS

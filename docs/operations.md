@@ -152,8 +152,8 @@ yoludur; o yüzden sertifikası istemcilerin güvendiği bir yetkiliden olmalıd
 
 - **Ad**: `livekit.yaml`'daki `turn.domain` (ör. `media-01.yanki.corp`); bu ad medya düğümünün adresine (`rtc.node_ip`)
   çözülmeli ve sertifikanın SAN'ında bulunmalıdır. Medya düğümü başına bir ad ve bir sertifika.
-- **Ad `.local` ile bitmemeli**: Chromium tabanlı istemciler (Edge, Chrome; masaüstü uygulamasının WebView2'si aynı
-  motordur) TURN sunucusunun `.local` ile biten adını önce yalnız çok noktaya yayın DNS'iyle (mDNS) çözmeye çalışır,
+- **Ad `.local` ile bitmemeli**: Chromium tabanlı istemciler (Edge'de ölçüldü; Chrome ve masaüstü uygulamasının
+  WebView2'si denenmedi, davranışı getiren Chromium kodunu paylaşırlar) TURN sunucusunun `.local` ile biten adını önce yalnız çok noktaya yayın DNS'iyle (mDNS) çözmeye çalışır,
   üç saniye bekler, ancak ondan sonra olağan DNS'le bağlanır: TURN/TLS'e düşen her katılım ~3 sn uzar (laboratuvarda
   3,1–3,2 sn; ad değişince 0,16–0,26 sn; `docs/livekit-windows-spike.md` §1.10). Etki alanı `.local` olan bir kurumda
   `turn.domain` için `.local` ile bitmeyen bir DNS bölgesinde, `rtc.node_ip`'e çözülen bir ad açın ve sertifikayı o
