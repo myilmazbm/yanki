@@ -1,5 +1,5 @@
 // The calls chunk on the screen (features/calls): the ring's box from the entry, Answer through the
-// entry into the call window's stand-in, each refusal said in a sentence, the key that reaches the
+// entry into the call window, each refusal said in a sentence, the key that reaches the
 // box past an open modal dialog, and the entry's end (a leave first on a sign-out or a hand-over).
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -14,6 +14,8 @@ import { CallsRoot } from '../../src/features/calls/root.tsx';
 import { showNotice } from '../../src/features/calls/ring/notices.ts';
 import type { RingEnvironment } from '../../src/features/calls/ring/RingLayer.tsx';
 import { startCalls, stopCalls } from '../../src/features/calls/session.ts';
+import { registerCallWindow } from '../../src/features/calls/window.tsx';
+import { TestCallWindow } from './testWindow.tsx';
 import type { DesktopRingRequest } from '../../src/platform/desktopCall.ts';
 import type { AppServices } from '../../src/platform/services.tsx';
 import { Button, Dialog } from '../../src/ui/index.ts';
@@ -40,6 +42,7 @@ let chat: FakeChat;
 
 beforeEach(() => {
   setLocalePreference('en');
+  registerCallWindow(TestCallWindow);
   chat = new FakeChat();
   chat.directory.remember([{ id: CALLER, displayName: 'Ayşe Yılmaz', active: true }]);
   calls = createFakeCallsClient();
@@ -70,7 +73,7 @@ function renderCalls(extra?: React.ReactNode, ring: RingEnvironment = environmen
 }
 
 describe('the ring on the screen', () => {
-  test('a box from the entry; Answer through it; the call window (stand-in) takes the focus; Leave', async () => {
+  test('a box from the entry; Answer through it; the call window takes the focus; Leave', async () => {
     renderCalls();
     act(() => {
       calls.ring({ id: CALL, conversationId: CONVERSATION, startedBy: CALLER });

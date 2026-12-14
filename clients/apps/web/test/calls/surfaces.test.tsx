@@ -16,6 +16,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import { CallsRoot } from '../../src/features/calls/root.tsx';
 import type { RingEnvironment } from '../../src/features/calls/ring/RingLayer.tsx';
 import { startCalls, stopCalls } from '../../src/features/calls/session.ts';
+import { registerCallWindow } from '../../src/features/calls/window.tsx';
+import { TestCallWindow } from './testWindow.tsx';
 import { CallSlot, registerCallSlot } from '../../src/features/calls/slots.tsx';
 import {
   MEMBERS_RETRY_MS,
@@ -102,6 +104,7 @@ function renderColumn(
 
 beforeEach(() => {
   setLocalePreference('en');
+  registerCallWindow(TestCallWindow);
   chat = new FakeChat();
 });
 
@@ -185,7 +188,7 @@ describe('starting', () => {
     expect(starts).toHaveBeenCalledWith(CONVERSATION, 'ring');
     expect(button.getAttribute('aria-disabled')).toBe('true');
     release();
-    // The call window (its stand-in) is opened: its control takes the focus.
+    // The call window is opened: its control takes the focus.
     const leave = await screen.findByRole('button', { name: 'Leave' });
     await waitFor(() => {
       expect(document.activeElement).toBe(leave);

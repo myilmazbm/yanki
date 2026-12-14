@@ -30,8 +30,6 @@ export default {
   problemFailed: 'The call could not be answered. Try again.',
   declineFailed: 'The call could not be declined; it may keep ringing on your other devices.',
 
-  standInBody: 'You are in the call. Audio and video are not in this version yet.',
-  standInLeave: 'Leave',
   outEnded: 'The call has ended.',
   outElsewhere: 'The call continues on another of your devices.',
   outRemoved: 'You were removed from the call.',
