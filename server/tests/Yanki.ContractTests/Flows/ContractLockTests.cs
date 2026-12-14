@@ -34,6 +34,50 @@ public sealed class ContractLockTests(ITestOutputHelper output)
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
 
+    /// <summary>
+    /// M5's flows (docs/protocol.md "M5 ekleri", the flow table), in <c>api/fixtures/chat</c> since m5-integration and
+    /// run by both runners, deliberately not frozen yet: the level is still 4, and <c>m5-level5</c> freezes them in its own
+    /// commit when it raises it (T16). That package's raise turns <see cref="The_M5_flows_are_deliberately_not_frozen_yet"/>
+    /// red on purpose: it freezes the flows with the two switches and removes this list and the test.
+    /// </summary>
+    private static readonly Dictionary<string, string> NotFrozenYet = new(StringComparer.Ordinal)
+    {
+        ["m5_call_cancel"] = M5NotFrozen,
+        ["m5_call_card_history"] = M5NotFrozen,
+        ["m5_call_decline"] = M5NotFrozen,
+        ["m5_call_group_ring"] = M5NotFrozen,
+        ["m5_call_live_in_conversation"] = M5NotFrozen,
+        ["m5_call_not_member"] = M5NotFrozen,
+        ["m5_call_reconnect_ringing"] = M5NotFrozen,
+        ["m5_call_ring_accept"] = M5NotFrozen,
+        ["m5_call_ring_timeout"] = M5NotFrozen,
+        ["m5_meeting_link_join"] = M5NotFrozen,
+        ["m5_meeting_remove"] = M5NotFrozen,
+        ["m5_meeting_webinar_viewer"] = M5NotFrozen,
+        ["m5_push_subscription_revoke"] = M5NotFrozen,
+    };
+
+    private const string M5NotFrozen = "level 5 flow: frozen by m5-level5 with the level's raise (T16), not before";
+
+    [Fact]
+    public void The_M5_flows_are_deliberately_not_frozen_yet()
+    {
+        string fixturesRoot = Path.Combine(RepositoryRoot, "api", "fixtures");
+        string chat = Path.Combine(fixturesRoot, "chat");
+        List<string> m5 = [.. Directory.EnumerateFiles(chat, "m5_*.json").Select(Path.GetFileNameWithoutExtension).OfType<string>().Order(StringComparer.Ordinal)];
+        Assert.Equal(NotFrozenYet.Keys.Order(StringComparer.Ordinal), m5);
+
+        IReadOnlyList<string> frozen = ContractLock.FrozenFlowNames(RepositoryRoot);
+        foreach (string name in m5)
+        {
+            string path = $"api/fixtures/chat/{name}.json";
+            Assert.DoesNotContain(name, frozen);
+            Assert.True(
+                ContractLock.IsOutsideAboveBuildLevel(RepositoryRoot, path),
+                $"{path}: the build's level reached the flow's ({NotFrozenYet[name]}): freeze it and remove it from this list");
+        }
+    }
+
     private static bool IsSet(string variable) =>
         string.Equals(Environment.GetEnvironmentVariable(variable), "1", StringComparison.Ordinal);
 
