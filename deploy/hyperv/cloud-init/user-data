@@ -6,6 +6,11 @@
 # routine operation; it is rebuilt rather than patched by hand.
 #
 # New-MediaAppliance.ps1 substitutes the __PLACEHOLDER__ values before building the seed.
+#
+# FROZEN since 2026-12-14 (M5), incomplete and stale: it lacks the TURN relay range and its
+# firewall rule (relayed media would not flow), TURN/TLS is on 5349 instead of 443, and it is
+# not in step with deploy/livekit/livekit.yaml. Completed only if the owner decides so after a
+# failed Spike A (docs/livekit-windows-spike.md, section 5).
 
 hostname: __HOSTNAME__
 fqdn: __FQDN__

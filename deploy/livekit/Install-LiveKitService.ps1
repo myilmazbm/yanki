@@ -9,8 +9,9 @@
 
     Steps:
       1. WinSW: an existing InstallDir\livekit-service.exe is hashed against the pinned
-         SHA-256 on every run and refused on a mismatch. Otherwise WinSW-x64.exe is
-         downloaded from its official release (or taken from the %TEMP% cache), copied to
+         SHA-256 on every run and refused on a mismatch. Otherwise WinSW-x64.exe is taken
+         from -SourceDir, or downloaded from its official release (or taken from the %TEMP%
+         cache) when -SourceDir is not given, copied to
          a temporary name inside InstallDir, hashed there and only then renamed to
          livekit-service.exe (WinSW reads the .xml with the same base name). WinSW
          publishes no checksums file and the binary is unsigned, so its SHA-256 is pinned
@@ -31,7 +32,9 @@
             UDP 30000-40000 TURN relay allocations (turn.relay_range_* in livekit.yaml)
             TCP 7881  media over TCP for UDP-blocked clients
             TCP 7880  signalling (reverse-proxied by yanki.exe; scope it to the API nodes)
-            TCP 5349  TURN over TLS
+            TCP 443   TURN over TLS (turn.tls_port; LiveKit advertises 443 to clients)
+         The rule "LiveKit - TURN over TLS (TCP 5349)" that earlier versions of this script
+         created is removed.
       6. `livekit-service.exe install`. An existing registration is re-created: the old
          service is stopped (see "Stopping" below), the entries this script added for a
          previous service account are removed, then uninstall + install;
@@ -127,6 +130,14 @@
     is pinned in this script (see $WinSwSha256). Changing the version without updating that
     hash is refused.
 
+.PARAMETER SourceDir
+    Folder that holds WinSW-x64.exe (the file name of the WinSW release asset), for a node
+    without internet access: nothing is downloaded. The file is hashed against the pinned
+    SHA-256 before anything is changed and again as the copy that is installed; on a
+    mismatch it is left as it is (do not use it) and nothing is installed. Only read when
+    InstallDir\livekit-service.exe does not exist yet. The same folder can hold the LiveKit
+    archive for Get-LiveKit.ps1 -SourceDir.
+
 .PARAMETER WinSwSha256
     Expected SHA-256 of WinSW-x64.exe. Override only when you have independently verified a
     different release; the default covers 2.12.0. An installed livekit-service.exe must
@@ -172,7 +183,7 @@
     the end as not previewed.
     Order on a new node: Get-LiveKit.ps1; this script with -NoStart, which copies the
     template to <InstallDir>\livekit.yaml; fill in that copy (node_ip, turn.domain,
-    certificate paths, keys); run this script again without -NoStart, which grants the
+    certificate paths, keys, the webhook address); run this script again without -NoStart, which grants the
     service account read on the TURN files the copy names and starts the service. Never
     fill in deploy\livekit\livekit.yaml in the repository checkout.
 #>
@@ -186,6 +197,7 @@ param(
     [string] $ServiceAccount = 'LocalSystem',
     [string] $WinSwVersion = '2.12.0',
     [string] $WinSwSha256 = '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da',
+    [string] $SourceDir,
     [string[]] $SignalRemoteAddress = @('LocalSubnet'),
     [ValidateSet('Any', 'Domain', 'Private', 'Public', 'Domain,Private')]
     [string] $FirewallProfile = 'Domain',
@@ -240,6 +252,9 @@ $AdminsSid = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+# Rules of earlier versions of this script that no port uses any more (removed from the
+# LiveKit group on every run).
+$RetiredRuleNames = @('LiveKit - TURN over TLS (TCP 5349)')
 $Ports = @(
     @{ Name = 'LiveKit - media (UDP 7882)'; Protocol = 'UDP'; Port = 7882; Remote = @('Any')
        Description = 'SRTP/ICE media between clients and the SFU.' }
@@ -249,8 +264,8 @@ $Ports = @(
        Description = 'Per-allocation relay ports; must match turn.relay_range_* in livekit.yaml. Without this TURN negotiates but no media flows.' }
     @{ Name = 'LiveKit - media over TCP (TCP 7881)'; Protocol = 'TCP'; Port = 7881; Remote = @('Any')
        Description = 'Media fallback for clients whose network blocks UDP.' }
-    @{ Name = 'LiveKit - TURN over TLS (TCP 5349)'; Protocol = 'TCP'; Port = 5349; Remote = @('Any')
-       Description = 'TURN over TLS, the last-resort path through strict proxies.' }
+    @{ Name = 'LiveKit - TURN over TLS (TCP 443)'; Protocol = 'TCP'; Port = 443; Remote = @('Any')
+       Description = 'TURN over TLS (turn.tls_port), the path of clients that can only reach TCP 443. LiveKit always advertises port 443.' }
     @{ Name = 'LiveKit - signalling (TCP 7880)'; Protocol = 'TCP'; Port = 7880; Remote = $SignalRemoteAddress
        Description = 'WebSocket signalling; reverse-proxied by yanki.exe under /media/{node}/rtc.' }
 )
@@ -882,6 +897,22 @@ if (-not (Test-Path -LiteralPath $ServerExe) -and -not $WhatIfPreference) {
     throw "livekit-server.exe not found in $InstallDir. Run Get-LiveKit.ps1 first."
 }
 
+# An offline WinSW is checked before anything changes (also under -WhatIf); step 1 hashes
+# the copy it installs once more.
+$WinSwSource = $null
+if ($SourceDir -and -not (Test-Path -LiteralPath $WrapperExe)) {
+    $WinSwSource = Join-Path (ConvertTo-NormalPath $SourceDir) 'WinSW-x64.exe'
+    if (-not (Test-Path -LiteralPath $WinSwSource -PathType Leaf)) {
+        throw "WinSW-x64.exe not found in $SourceDir (-SourceDir). Put the WinSW-x64.exe of WinSW $WinSwVersion there, or leave -SourceDir out to download it."
+    }
+    $actual = Get-Sha256 -Path $WinSwSource
+    if ($actual -ne $WinSwSha256.ToLowerInvariant()) {
+        throw ("SHA-256 mismatch for $WinSwSource (WinSW ${WinSwVersion}): expected $WinSwSha256, got $actual. " +
+            'The file was left as it is; do not use it. Nothing was changed.')
+    }
+    Write-Host "source   $WinSwSource (SHA-256 verified)"
+}
+
 # --- 1. WinSW ------------------------------------------------------------------------
 
 # WinSW ships no checksums file and WinSW-x64.exe is not Authenticode signed, so the only
@@ -897,14 +928,21 @@ if (Test-Path -LiteralPath $WrapperExe) {
     }
     Write-Host "present  $WrapperExe (SHA-256 verified)"
 }
-elseif ($PSCmdlet.ShouldProcess($WrapperExe, "Download WinSW $WinSwVersion")) {
+elseif ($PSCmdlet.ShouldProcess($WrapperExe, $(if ($WinSwSource) { "Copy WinSW $WinSwVersion from $WinSwSource" } else { "Download WinSW $WinSwVersion" }))) {
     if (-not (Test-Path -LiteralPath $InstallDir)) {
         New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     }
-    # The download is cached like Get-LiveKit.ps1 does.
-    $cached = Join-Path $WinSwCache "WinSW-x64-$WinSwVersion.exe"
-    $verb = 'cached  '
-    if (-not (Test-Path -LiteralPath $cached)) {
+    # Offline from -SourceDir (only read, never written), otherwise the download is cached
+    # like Get-LiveKit.ps1 does.
+    if ($WinSwSource) {
+        $cached = $WinSwSource
+        $verb = 'copied  '
+    }
+    else {
+        $cached = Join-Path $WinSwCache "WinSW-x64-$WinSwVersion.exe"
+        $verb = 'cached  '
+    }
+    if (-not $WinSwSource -and -not (Test-Path -LiteralPath $cached)) {
         New-Item -ItemType Directory -Path $WinSwCache -Force | Out-Null
         $url = "https://github.com/winsw/winsw/releases/download/v$WinSwVersion/WinSW-x64.exe"
         Invoke-WebRequest -Uri $url -OutFile $cached -UseBasicParsing -Headers @{ 'User-Agent' = 'yanki-deploy' }
@@ -916,9 +954,13 @@ elseif ($PSCmdlet.ShouldProcess($WrapperExe, "Download WinSW $WinSwVersion")) {
     Copy-Item -LiteralPath $cached -Destination $staged -Force
     $actual = Get-Sha256 -Path $staged
     if ($actual -ne $WinSwSha256.ToLowerInvariant()) {
-        Remove-Item -LiteralPath $staged, $cached -Force -ErrorAction SilentlyContinue
-        $left = @($staged, $cached | Where-Object { Test-Path -LiteralPath $_ })
-        $state = if ($left) { "Could not delete $($left -join ' and ') (in use?); delete by hand. " } else { 'The staged copy and the cached file were deleted. ' }
+        # A -SourceDir file is the operator's and stays; a cached download is deleted.
+        $delete = @($staged) + @(if (-not $WinSwSource) { $cached })
+        Remove-Item -LiteralPath $delete -Force -ErrorAction SilentlyContinue
+        $left = @($delete | Where-Object { Test-Path -LiteralPath $_ })
+        $state = if ($left) { "Could not delete $($left -join ' and ') (in use?); delete by hand. " }
+        elseif ($WinSwSource) { "The staged copy was deleted; $WinSwSource was left as it is, do not use it. " }
+        else { 'The staged copy and the cached file were deleted. ' }
         throw ("SHA-256 mismatch for WinSW-x64.exe ${WinSwVersion}: expected $WinSwSha256, got $actual. " + $state +
             "$WrapperExe was not created.")
     }
@@ -973,7 +1015,7 @@ else {
     $configTemplate = Join-Path $PSScriptRoot 'livekit.yaml'
     if ($PSCmdlet.ShouldProcess($ConfigTarget, "Copy the template from $configTemplate")) {
         Copy-Item -LiteralPath $configTemplate -Destination $ConfigTarget
-        Write-Warning "livekit.yaml was copied from the template to $ConfigTarget. Fill in node_ip, turn.domain, the certificate paths and keys in that copy (not in the template in the repository), then run this script again."
+        Write-Warning "livekit.yaml was copied from the template to $ConfigTarget. Fill in node_ip, turn.domain, the certificate paths, keys and the webhook address in that copy (not in the template in the repository), then run this script again."
     }
 }
 
@@ -1076,6 +1118,15 @@ else {
         }
         catch {
             throw "Firewall rule '$($rule.Name)' could not be set: $($_.Exception.Message.Trim()) The LiveKit service was not stopped or re-created."
+        }
+    }
+    # A node installed by an earlier version of this script has rules that no port uses any more.
+    foreach ($name in $RetiredRuleNames) {
+        foreach ($old in @(Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Where-Object { $_.Group -eq $FirewallGroup })) {
+            if ($PSCmdlet.ShouldProcess($name, 'Remove retired inbound rule')) {
+                Remove-NetFirewallRule -Name $old.Name -ErrorAction Stop
+                Write-Host "removed  $name (retired: TURN/TLS listens on 443)"
+            }
         }
     }
     Test-FirewallProfileInUse

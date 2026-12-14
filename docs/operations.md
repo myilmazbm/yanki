@@ -147,6 +147,24 @@ ve bunlar dosya olarak durur; LiveKit servis hesabı ikisini de okuyabilmelidir
 bölüm 4.2 "Medya düğümü"). TLS'i yük dengeleyici
 sonlandırıyorsa `external_tls: true` kullanın ve dosyaları hiç oluşturmayın.
 
+**TURN/TLS sertifikası (M5).** TURN/TLS, UDP'si ve 7881'i kapalı (yalnız TCP 443'e çıkabilen) istemcinin tek
+yoludur; o yüzden sertifikası istemcilerin güvendiği bir yetkiliden olmalıdır:
+
+- **Ad**: `livekit.yaml`'daki `turn.domain` (ör. `media-01.yanki.corp`); bu ad medya düğümünün adresine (`rtc.node_ip`)
+  çözülmeli ve sertifikanın SAN'ında bulunmalıdır. Medya düğümü başına bir ad ve bir sertifika.
+- **Yetkili**: şirketin sertifika yetkilisi (kurum içi istemciler için); kurum dışından katılım bir gün gerekirse
+  istemcilerin güvendiği genel bir yetkili. Edge sertifikayı Windows'un makine deposuna karşı denetler: laboratuvarda
+  istemcinin güvenmediği bir kökten gelen sertifikayla TURN/TLS adayı hiç oluşmadı (`701 Failed to establish
+  connection`) ve yalnız o yola izin verilen katılım başarısız oldu; kök güvenilenler arasına girince aynı katılım
+  TURN/TLS üzerinden kuruldu (`docs/livekit-windows-spike.md` §1.9).
+- **Dosya**: PEM; sertifika dosyası ara sertifikaları da taşır (önce sunucu sertifikası, sonra ara sertifikalar),
+  anahtar dosyası PKCS#8 ya da RSA PEM. Windows deposundan alınmaz: yetkiliden gelen PFX bir kez PEM'e çevrilir.
+- **Yenileme**: süresi dolan sertifika sessizce TURN/TLS yolunu kapatır (UDP'si açık istemciler etkilenmez). LiveKit
+  dosyaları yalnız başlarken okur: aynı adla yeni dosyaları koyun, `Install-LiveKitService.ps1`'i aynı
+  parametrelerle yeniden çalıştırın (servis hesabının okuma iznini yeni dosyalara verir ve servisi yeniden başlatır)
+  ya da izinler değişmediyse `Restart-Service LiveKit`. Yeniden başlatma o düğümdeki süren aramaları keser: mesai
+  dışında yapın. Bitiş tarihini sertifika yetkilisinin kendi araçlarıyla izleyin.
+
 ---
 
 ## 4. Kurulum
@@ -524,7 +542,11 @@ bekleyen göç yoksa hiçbir şey yapmaz).
 Medya düğümü:
 
 ```powershell
-.\deploy\livekit\Get-LiveKit.ps1          # varsayılan sürüm 1.13.11 (aşağıya bakın)
+.\deploy\livekit\Get-LiveKit.ps1          # varsayılan sürüm 1.14.0 (aşağıya bakın)
+# İnternetsiz düğüm: arşivi ve WinSW-x64.exe'yi başka makinede indirip bir klasöre koyun ve
+# iki betiğe de -SourceDir ile verin:
+#   .\deploy\livekit\Get-LiveKit.ps1 -SourceDir C:\Media\livekit-1.14.0
+#   .\deploy\livekit\Install-LiveKitService.ps1 -SourceDir C:\Media\livekit-1.14.0 ...
 # İlk çalıştırma şablonu C:\Program Files\LiveKit\livekit.yaml olarak kopyalar, servisi başlatmaz
 .\deploy\livekit\Install-LiveKitService.ps1 -SignalRemoteAddress 10.20.30.0/24 `
     -ServiceAccount 'NT AUTHORITY\NetworkService' -NoStart
@@ -534,9 +556,54 @@ Medya düğümü:
 ```
 
 `Get-LiveKit.ps1`'in varsayılan sürümü, `Test-LiveKitInstall.ps1`'in tam koşusunu geçen en
-yeni sürümdür (bugün 1.13.11; `docs/livekit-windows-spike.md` §1.3). Bir medya düğümü
+yeni sürümdür (bugün 1.14.0; `docs/livekit-windows-spike.md` §1.9). Arşivin SHA-256'sı hem sürümün
+`checksums.txt`'ine hem betikte sabitlenmiş değere karşı denetlenir; `-SourceDir` ile hiçbir şey indirilmez
+(sabitlenmemiş bir sürüm için `checksums.txt` de o klasörde olmalıdır). İnternetsiz düğümde WinSW de oradan gelir:
+`Install-LiveKitService.ps1 -SourceDir <klasör>` WinSW 2.12.0'ın `WinSW-x64.exe` dosyasını o klasörden alır, hiçbir
+şey indirmez ve dosyayı bir şey değiştirmeden önce (ve kurduğu kopyayı bir kez daha) betikte sabitlenmiş özetle
+denetler; uymazsa dosyaya dokunmadan durur. `-SourceDir`, `livekit-service.exe` henüz yokken, yani ilk kurulumda
+gerekir; sonraki çalıştırmalar kurulu dosyayı denetler. (Bu yol laboratuvarda koşulmadı; kabul koşusu WinSW'yi
+`%TEMP%\winsw-download\WinSW-x64-2.12.0.exe` önbelleğinden aldı, `-SourceDir` verilmeyince hâlâ işleyen yol.) Bir
+medya düğümü
 kazara sürüm değiştirmesin diye `-Version latest` hiçbir zaman varsayılan değildir; yalnızca
 açıkça istenir ve önce bir laboratuvar VM'inde kabul testinden geçirilmelidir.
+
+**Doldurulacak yer tutucular (M5).** `rtc.node_ip` (istemcilerin medya düğümüne ulaştığı adres),
+`turn.domain` (bu adrese çözülen ad; sertifikanın adı, bölüm 3), `turn.cert_file` ve `turn.key_file`,
+`turn.allow_restricted_peer_cidrs` (yalnız `node_ip`, `/32` ile: gömülü TURN özel adreslere aktarmayı
+varsayılan olarak reddeder; bu satır olmadan TURN üzerinden gelen hiçbir istemci medya alamaz, laboratuvarda
+görüldü), `keys` (bu düğümün API anahtar adı ve en az 32 karakterlik sırrı) ve `webhook` (`api_key` bu düğümün
+anahtar adı, `urls` Yankı'nın `/internal/livekit/webhook` adresi). Şablon ayrıca `token_revocation.enabled: true` taşır (aşağıda).
+
+**Medya düğümü Yankı ile aynı sunucudaysa.** TURN/TLS 443'te dinler; `yanki.exe` (ya da IIS) aynı sunucuda 443'ü
+tutuyorsa medya düğümüne ikinci bir adres verin, `rtc.node_ip` ve `turn.domain` o adresi göstersin ve
+`turn.bind_addresses` yalnız o adresi listelesin. Ayrı bir medya sunucusunda gerekmez.
+
+**Anahtarlar ve değişimi.** Her medya düğümünün kendi anahtar adı ve sırrı vardır; iki düğüm aynı adı taşımaz
+(Yankı bir webhook'un hangi düğümden geldiğini anahtarından anlar). Yankı bu çifti bir ayardan okumaz: çift küme için
+bir kez, `yanki` komut satırının medya düğümü anahtarı komutuyla (M5; adı ve kullanımı o komutla bu bölüme yazılır)
+korumalı anahtar halkasına konur ve her `api` düğümü bu düğümün belirteçlerini onunla üretir. `webhook.api_key` bu
+düğümün anahtar adıdır; istekler onun sırrıyla imzalanır ve Yankı imzayı bu düğüm için tuttuğu anahtarla denetler.
+LiveKit `livekit.yaml`'ı yalnız başlarken okur. Bir düğümün anahtarını değiştirmek için, sırayla:
+1. Yeni çifti o düğümün `keys` bölümüne eskisinin yanına ekleyin ve servisi yeniden başlatın (LiveKit iki anahtarla
+   imzalanmış belirteci de kabul eder).
+2. Yeni çifti Yankı'da o düğüm için ayarlayın ve **bir dakika** bekleyin (her `api` düğümü anahtarı en çok 60 sn
+   bellekte tutar; bu sürede bazı düğümler eskiyle, bazıları yeniyle belirteç üretir, ikisi de kabul edilir).
+3. `webhook.api_key`'i yeni anahtar adına çevirip servisi yeniden başlatın.
+4. Eski çifti `keys`'ten silip servisi yeniden başlatın.
+İkinci adımdan üçüncü adımın yeniden başlatmasına kadar düğüm webhook'ları hâlâ eski anahtarla imzalar ve Yankı onları
+reddeder; reddedilen olay yaklaşık 15 sn denenip kaybolur (aşağıda "Webhook"). Her yeniden başlatma da o düğümdeki
+aramaları keser (aşağıda "Dolu bir düğümü durdurmak") ve bellekteki belirteç iptal listesini siler. Değişimi bu yüzden
+düğümde arama yokken yapın; o zaman 2. ve 3. adım arasında gönderilecek olay da yoktur. Arama sürerken yapılırsa
+kaybolan olayları Yankı yalnız oda hizmetiyle mutabakatında görür. Bağlı bir istemcinin belirtecini LiveKit kendisi
+yeniler ve yenisini katılımın anahtarıyla imzalar (LiveKit #5088; laboratuvarda 300 sn'de bir yeniledi): süren bir arama eski anahtarı kendiliğinden bırakmaz, eski
+çift ancak 4. adımın yeniden başlatmasıyla, o düğümdeki bağlantılarla birlikte biter.
+
+**Çıkarılan katılımcı (LiveKit 1.14.0).** `token_revocation.enabled: true` iken oda hizmetinin
+`RemoveParticipant` çağrısı o kişinin o odadaki eski belirteçlerini geçersiz kılar (`401 invalid token: revoked`).
+İki sınırı vardır: çağrı `revoke_token_ts` taşımazsa, çıkarmadan önceki son 60 saniyede üretilen belirteçler
+geçerli kalır (LiveKit saat kayması payı); liste düğümün belleğindedir ve servis yeniden başlayınca kaybolur.
+Yankı bu yüzden çıkarılanı kendisi de dışarıda tutar.
 
 Doldurulan dosya, betiğin `InstallDir`'e kopyaladığı `livekit.yaml`'dır; depodaki
 `deploy/livekit/livekit.yaml` şablondur ve **hiçbir zaman doldurulmaz** (gerçek anahtar çifti
@@ -550,8 +617,9 @@ başlatma, `livekit-server.exe` yüksek öncelikte. Betik idempotent'tir; ikinci
 servisi yeniden oluşturur ve kuralları günceller.
 
 **Durdurma.** WinSW LiveKit'e Ctrl+C gönderir; LiveKit kendi logunda
-`exit requested, shutting down` yazar, oturumları boşaltır ve 0 koduyla çıkar; WinSW onu ancak
-30 sn sonra öldürür. Bunun için `livekit.xml`'de `stopparentprocessfirst` **true** olmalıdır
+`exit requested, shutting down` yazar. Boş bir düğümde hemen 0 koduyla çıkar; bağlı katılımcı varken
+`stoptimeout`'a (30 sn) kadar onların ayrılmasını bekler ve WinSW onu öldürür (aşağıda "Dolu bir düğümü
+durdurmak"). Bunun için `livekit.xml`'de `stopparentprocessfirst` **true** olmalıdır
 (WinSW'nin varsayılanı). Sıra önemlidir: `livekit-server.exe`'nin bir alt süreci vardır,
 konsolunun `conhost.exe`'si. false iken WinSW önce onu öldürür, Ctrl+C artık LiveKit'e
 ulaşamaz ("Failed to attach to console") ve LiveKit boşaltma olmadan hemen öldürülür (çıkış
@@ -568,6 +636,12 @@ süreç tutuyorsa) çalıştırmayı bitirmez, başlatılamayan bir program (eng
 alınmış) bitirir.
 Elle yapılan bir `Stop-Service LiveKit` sonrasında servis nadiren 5 sn sonra kendiliğinden
 geri gelir: yeniden durdurun.
+**Dolu bir düğümü durdurmak (1.14.0, laboratuvar).** LiveKit Ctrl+C'yi alınca bağlı katılımcıları çıkarmaz,
+onların kendiliğinden ayrılmasını bekler (logunda beş saniyede bir `waiting for participants to exit`); WinSW onu
+`stoptimeout` (30 sn) dolunca öldürür. Bağlı tek katılımcıyla `Stop-Service` 30,1 sn sürdü, katılımcıya ayrılma
+nedeni gitmedi ve o odanın `participant_left` ve `room_finished` webhook'ları hiç gönderilmedi. Düğümü bakıma
+alırken önce aramaların bitmesini bekleyin; webhook gelmediği için böyle kesilen aramaları Yankı ancak oda hizmetiyle
+yaptığı mutabakatla görür.
 
 `Install-LiveKitService.ps1` ve `Test-LiveKitInstall.ps1` yalnızca **Windows PowerShell 5.1**
 (Desktop sürümü) ile çalışır; ACL kodu yalnızca .NET Framework'te olan
@@ -646,8 +720,17 @@ portları tutmaya devam eder; betik servisi durdurduğu/kaldırdığı her yolda
 `-Remove` servisi ve "LiveKit" güvenlik duvarı grubunu kaldırır; `InstallDir` ve log
 klasöründeki dosyalar ve dosya izinleri kalır.
 
-`livekit.yaml` şablonunda webhook bloğu M5'e kadar yorum satırıdır (uç nokta henüz yok;
-açık kalırsa her oda olayı `failed to send webhook` uyarısı ve yeniden deneme üretir).
+**Webhook (M5).** Şablonda webhook bloğu açıktır. LiveKit her olayı (oda açıldı ve bitti, katılımcı katıldı ve
+ayrıldı, iz yayımlandı ve kaldırıldı) `webhook.urls` adresine POST eder; bir istek 10 sn içinde yanıt almazsa ya da
+bağlantı kurulamazsa aynı olay 1, 2, 4 ve 8 sn arayla dört kez daha denenir, sonra bırakılır. Bir odanın olayları
+sırayla gönderilir: biri denenirken arkasındakiler bekler ve 30 sn'den uzun bekleyen olay gönderilmeden atılır
+(`dropped webhook ... "reason":"age"`). Uç bağlantıyı reddediyorsa bir olay yaklaşık 15 sn, yanıt vermiyorsa
+yaklaşık 65 sn denenir; o sürede ulaşılamazsa olay ve o odanın arkada bekleyen olayları kaybolur ve uç geri
+gelince yeniden gönderilmez. Bir olay birden çok kez gelebilir (yanıtı geciken uca aynı olay kimliği beş kez geldi):
+uç olay kimliğine (`id`) göre yinelemeyi tanımalıdır. Katılım bundan etkilenmez. Laboratuvarda görülenler `docs/livekit-windows-spike.md`
+§1.9'dadır. Uç henüz yokken (Yankı M5'ten önceki bir sürümdeyken) LiveKit her olay için `failed to send webhook`
+uyarısı yazar; zararsızdır. **Webhook gövdesi odanın TURN parolasını taşır** (`room.turnPassword`): gövde günlüğe
+yazılmaz.
 
 **Kabul testi.** `deploy\livekit\Test-LiveKitInstall.ps1` bir medya düğümünün kurulumunu
 baştan sona sınar; servis kurup kaldırdığı için yalnızca atılabilir bir VM'de çalıştırın:
@@ -656,6 +739,8 @@ baştan sona sınar; servis kurup kaldırdığı için yalnızca atılabilir bir
 .\deploy\livekit\Test-LiveKitInstall.ps1 -AcknowledgeServiceInstall `
     -NodeIp 10.20.30.41 -TurnDomain media-01.yanki.corp `
     -CertFile C:\certs\turn-cert.pem -KeyFile C:\certs\turn-key.pem
+# İnternetsiz VM: -SourceDir <arşivin klasörü> (yalnız Get-LiveKit.ps1'e geçer);
+# WinSW ve lk önceden %TEMP% önbelleklerine konur
 ```
 
 Şablonun doldurulmuş bir kopyasını `InstallDir`'e kendisi yazar (şablona dokunmaz), API sırrını
@@ -675,8 +760,10 @@ NetworkService'e geçiş ve 45 sn sonra aynı süreçle ayakta olması (7031 yok
 ardından LocalSystem'e dönüş (NETWORK SERVICE için hiçbir girdi kalmaz); `-Remove`. Kurulum
 betiğinin çalışan düğümü durdurduğu dört yerin hepsinde (ikinci kurulum, iki hesap değişikliği,
 `-Remove`) LiveKit'in Ctrl+C almış olması denetlenir. Her adımda bir PASS/FAIL satırı basar, ilk başarısız adımda durur ve 1 ile çıkar.
-2026-11-25'te bir laboratuvar VM'inde (Windows Server 2025) bu haliyle LiveKit 1.13.6 ve
-1.13.11 ile tüm denetimler geçti (`docs/livekit-windows-spike.md` §1.5).
+LocalSystem kurulumundan önce eski betiklerin açtığı `LiveKit - TURN over TLS (TCP 5349)` kuralını koyar ve kurulumun
+onu kaldırmasını bekler; TCP 443'ün LiveKit tarafından dinlendiğini denetler.
+2026-11-25'te bir laboratuvar VM'inde (Windows Server 2025) LiveKit 1.13.6 ve 1.13.11 ile, 2026-12-14'te bugünkü
+haliyle LiveKit 1.14.0 ile tüm denetimler geçti (`docs/livekit-windows-spike.md` §1.5 ve §1.9).
 
 `Invoke-LiveKitLoadTest.ps1` odayı kendisi oluşturur (`room.auto_create: false`) ve
 sonra siler; anahtar ve sır `lk`'ya yalnızca ortam değişkenleriyle (`LIVEKIT_URL`,
@@ -703,12 +790,21 @@ katılımcı bağlar, ardından `--duration` kadar bekler).
 | 8443 | TCP | Yankı düğümü | İstemciler / yük dengeleyici |
 | 8080 | TCP | Yankı düğümü | Yalnızca TLS'i yük dengeleyici sonlandırıyorsa (`-EnableHttp`) |
 | 9443 | TCP | Yankı `api` düğümü | Mesh (M2, `Yanki:Cluster:Enabled`): yalnızca diğer `api` düğümleri, karşılıklı TLS (`Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress`); tek bir adreste dinlemesi için `Yanki:Cluster:MeshListenAddress` (bölüm 4.2) |
-| 7880 | TCP | LiveKit | Yalnızca Yankı `api` düğümleri |
-| 7881 | TCP | LiveKit | İstemciler (UDP engelliyse) |
-| 7882 | UDP | LiveKit | İstemciler |
+| 7880 | TCP | LiveKit | Yalnızca Yankı `api` düğümleri (sinyal vekili ve oda hizmeti çağrıları) |
+| 7881 | TCP | LiveKit | İstemciler (UDP engelliyse ICE/TCP) |
+| 7882 | UDP | LiveKit | İstemciler (birincil medya) |
 | 3478 | UDP | LiveKit | İstemciler (TURN) |
-| 5349 | TCP | LiveKit | İstemciler (TURN/TLS) |
+| 443 | TCP | LiveKit (TURN/TLS) | İstemciler (yalnız TCP 443'e çıkabilen ağlar). Medya düğümünün kendi adresinde; aynı sunucuda `yanki.exe` ya da IIS 443'ü tutuyorsa ikinci adreste |
 | 30000–40000 | UDP | LiveKit | İstemciler (TURN aktarım tahsisleri) |
+
+**Medya düğümünün trafiği yön yön (M5).** İstemciden medya düğümüne: UDP 7882, TCP 7881, TCP 443 (TURN/TLS),
+UDP 3478 ve UDP 30000–40000; istemci sinyalleşme için medya düğümüne değil Yankı'nın kendi adresine gider (vekil,
+`/media/{node}/`). Yankı `api` düğümünden medya düğümüne: TCP 7880 (sinyal vekili ve oda hizmeti). Medya düğümünden
+Yankı'ya: webhook isteği, `livekit.yaml`'daki `webhook.urls` adresine (Yankı'nın istemcilere açık adresi ve portu,
+yük dengeleyiciden geçebilir; TLS ise medya düğümü o sertifikaya güvenmelidir). LiveKit TURN/TLS için istemcilere
+her zaman `turns:<turn.domain>:443` adresini verir: `tls_port` 443 değilse (ve önünde 443'ü ona ileten bir yük
+dengeleyici yoksa) bu yol hiç çalışmaz. 5349'u açan eski kural (`LiveKit - TURN over TLS (TCP 5349)`)
+`Install-LiveKitService.ps1`'in her çalıştırmasında kaldırılır.
 
 **Dinleme portlarını seçerken (M4).** Yankı düğümünün dinlediği portlar istemci adresleri (`Yanki:Server:Urls`, komut
 satırında `--urls`; her rolde açılır, `/healthz` ve `/readyz` de oradadır) ve `api`/`search` düğümünde mesh portudur
@@ -1307,6 +1403,8 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | (M3) Aramada yeni mesajlar çıkmıyor ya da arama 503 dönüyor | Hiçbir `search` düğümü hazır değil: kapalı, ilk indeksini kuruyor, SQL'e ulaşamıyor ya da saklama süresinin gerisinde kalıp yeniden kuruyor | `yanki search status` (hazır mı, imleçler, gecikme, son yeniden kurma); `search` düğümünde `doctor` (`search-index`, `search-retention`); düğüm logunda olaylar 3600–3615 (3602 saklama süresi, 3606 başarısız yeniden kurma, 3608 SQL'e ulaşılamadı) |
 | (M3) Silinen bir mesaj aramada hâlâ çıkıyor | Düğüm SQL'e ulaşamıyor (30 sn sonra hazır olmaktan çıkar) ya da beslemesi geride | `yanki search status` (değişiklik imleci ilerliyor mu, gecikme); düğüm logunda 3608 |
 | Toplantıda bağlanıyor ama ses/görüntü yok | TURN aktarım aralığı (30000–40000/UDP) kapalı; ya da `node_ip` yanlış | `Get-NetFirewallRule -Group LiveKit`; `livekit.yaml` içinde `rtc.node_ip` |
+| Yalnız TURN'den geçebilen istemciler (UDP'si ve 7881'i kapalı) katılamıyor, ötekiler katılıyor | `turn.allow_restricted_peer_cidrs` `node_ip`'i listelemiyor (TURN özel adrese aktarmayı reddeder); ya da TURN/TLS sertifikasına istemci güvenmiyor, süresi dolmuş ya da adı `turn.domain` değil; ya da 443 başka bir programda | `livekit.yaml`'ın `turn` bölümü; istemciden `Test-NetConnection <turn.domain> -Port 443` ve tarayıcıda sertifikanın zinciri; düğümde `Get-NetTCPConnection -LocalPort 443 -State Listen` |
+| LiveKit servisi başlamıyor ve aynı sunucuda IIS ya da `yanki.exe` var (sebep `livekit-service.out.log`'un son satırında) | Aynı sunucuda IIS ya da `yanki.exe` 443'ü tutuyor | Medya için ikinci adres: `turn.bind_addresses` ve `rtc.node_ip` (bölüm 4.2) |
 | Toplantıya hiç katılınamıyor | 7880 proxy'si veya LiveKit servisi kapalı | `Get-Service LiveKit`, `%ProgramData%\Yanki\logs\livekit\livekit-service.err.log` |
 | LiveKit servisi birkaç saniyede bir yeniden başlıyor (System günlüğünde 7031) | Servis hesabı log dosyalarına yazamıyor (Application günlüğünde `.NET Runtime`, `UnauthorizedAccessException` … `livekit-service.err.log`); ya da LiveKit 1.13.10+ yapılandırmayı/TURN sertifikasını reddediyor | `Install-LiveKitService.ps1`'i aynı `-ServiceAccount` ile yeniden çalıştırın (izinleri yeniden verir); sebep `livekit-service.out.log`'un son satırında |
 | `Stop-Service LiveKit`'ten ~5 sn sonra servis yeniden Running (System günlüğünde 7031/7034) | WinSW 2.12.0 LiveKit çıktıktan hemen sonra nadiren "The handle is invalid" ile çöker (`livekit-service.wrapper.log`); SCM bunu hata sayıp yeniden başlatır | Servisi yeniden durdurun. Kurulum betiğinin kendi durdurmaları bu durumu kendileri ele alır |
