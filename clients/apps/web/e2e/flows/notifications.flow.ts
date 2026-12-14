@@ -71,6 +71,20 @@ test('title counter and notification; a muted conversation stays quiet', async (
   await expect(row).toContainText(t.sidebar('muted'));
   await expect(page).toHaveTitle(product.product);
   expect(shown).toHaveLength(count);
+
+  // Web push (M5, P21): this node announces no key (push is off by default), so with
+  // notifications on nothing of push enters the browser and the settings say so; the worker's
+  // file is served at the root, revalidated, under the application's policy.
+  await page.goto('/settings');
+  await expect(page.getByText(t.settingsPage('pushNotOffered'))).toBeVisible();
+  expect(
+    await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length),
+  ).toBe(0);
+  const worker = await page.request.get('/sw.js');
+  expect(worker.status()).toBe(200);
+  expect(worker.headers()['content-type']).toContain('text/javascript');
+  expect(worker.headers()['cache-control']).toBe('no-cache');
+  expect(worker.headers()['content-security-policy']).toContain("worker-src 'self'");
 });
 
 test('the first message of a new conversation is notified with its names', async ({
