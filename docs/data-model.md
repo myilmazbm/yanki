@@ -639,11 +639,16 @@ FROM call_participants AS p JOIN calls AS c ON c.id = p.call_id
 WHERE p.user_id = @me AND p.state IN (1, 2) AND c.state < 2
 UNION ALL
 SELECT c.id, c.conversation_id, c.kind, c.state, c.version, c.started_by, c.started_at, c.ring_deadline, c.webinar,
-       NULL, NULL, NULL
+       p2.state, p2.role, p2.seat_request_id
 FROM conversation_members AS m JOIN calls AS c ON c.conversation_id = m.conversation_id AND c.state < 2
-WHERE m.user_id = @me
-  AND NOT EXISTS (SELECT 1 FROM call_participants AS p2 WHERE p2.call_id = c.id AND p2.user_id = @me AND p2.state IN (1, 2));
+LEFT JOIN call_participants AS p2 ON p2.call_id = c.id AND p2.user_id = @me
+WHERE m.user_id = @me AND (p2.state IS NULL OR p2.state NOT IN (1, 2));
 ```
+
+İkinci kol kişinin çalmayan ve oturmayan satırını da taşır (`DECLINED`, `MISSED`, `LEFT`, `REMOVED`): protokol `seat`'i yalnız satır
+yokken yazmaz; ipucunu kaçıran bir cihaz kişinin başka bir cihazda reddettiğini ya da ayrıldığını listeden öğrenir (istemci kuralı 6).
+Bu satır anahtarın (`PK_call_participants (call_id, user_id)`) bir aramasıyla okunur; ilk biçimin `NOT EXISTS`'i kişinin canlı
+satırını `IX_call_participants_live_user`'da arıyordu (`m5-calls`'un düzeltmesi, 2026-12-14).
 
 Plan (LocalDB'de derlenen): birinci kol `IX_call_participants_live_user` araması ve `PK_calls` araması; ikinci kol
 `IX_conversation_members_user_id` araması, her üyelik için `UX_calls_live_conversation`'da bir arama, bulunan canlı arama için
