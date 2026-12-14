@@ -2332,7 +2332,7 @@ hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 
 | Uç | Gövde → yanıt | Sıra (ilk başarısız adımın yanıtı döner) |
 |---|---|---|
-| `POST /api/v1/conversations/{id}/calls` | `{"requestId", "mode": "ring" \| "meeting", "webinar"?}` → `201` yeni arama; `200` canlı arama ya da tekrar | biçim (`requestId` yok ya da UUID değil, `mode` yok, `webinar` `ring` ile) → `400`; üye değil ya da konuşma yok → `404`; arşivli konuşma → `403`; düğümde medya yapılandırılmamış → `503 media_unavailable`; aynı `(başlatan, requestId)` → `200` o aramanın güncel hâli ve aynı koltuk için yeni çift (arama bittiyse `409 call_ended`); konuşmada canlı arama var → `200`: çağıran o aramada çalıyorsa kabul, değilse katılım (kabulün ve katılımın kendi adımlarıyla: `403 call_removed`, `422 call_full`, `503`); `ring` ama konuşma kanal ya da üye sayısı `ringMaxMembers`'ı aşan grup → `422 ring_not_allowed`; başlatma kovası → `429`; sağlıklı medya düğümü yok → `503 media_unavailable` (hiçbir şey yazılmaz); oluşturma, sonra odanın yerleştirilmesi, sonra duyuru → `201` (`ring`: DM'de `DIRECT`, grupta `GROUP`; `meeting`: `MEETING`, başlatan `host`); oda yerleştirilemezse → `503 media_unavailable` (P20): arama satırı kalır ve `FAILED` biter, ama kimseye duyurulmamıştır (ne çaldı ne listede göründü), kartı yoktur ve bitişi yalnız konuşma ipucuyla gider; aynı `requestId`'nin tekrarı o aramanın `409 call_ended`'ını alır, yeni bir başlatma hemen çalışır |
+| `POST /api/v1/conversations/{id}/calls` | `{"requestId", "mode": "ring" \| "meeting", "webinar"?}` → `201` yeni arama; `200` canlı arama ya da tekrar | biçim (`requestId` yok ya da UUID değil, `mode` yok, `webinar` `ring` ile) → `400`; üye değil ya da konuşma yok → `404`; arşivli konuşma → `403`; düğümde medya yapılandırılmamış → `503 media_unavailable`; aynı `(başlatan, requestId)` → `200` o aramanın güncel hâli ve aynı koltuk için yeni çift (arama bittiyse `409 call_ended`); konuşmada canlı arama var → `200`: çağıran o aramada çalıyorsa kabul, değilse katılım (kabulün ve katılımın kendi adımlarıyla: `403 call_removed`, `422 call_full`, `503`); `ring` ama konuşma kanal ya da üye sayısı `ringMaxMembers`'ı aşan grup → `422 ring_not_allowed`; başlatma kovası → `429`; sağlıklı medya düğümü yok → `503 media_unavailable` (hiçbir şey yazılmaz); oluşturma, sonra odanın yerleştirilmesi, sonra duyuru → `201` (`ring`: DM'de `DIRECT`, grupta `GROUP`; `meeting`: `MEETING`, başlatan `host`); oda yerleştirilemezse → `503 media_unavailable` (P20): arama satırı kalır ve `FAILED` biter, ama kimseye duyurulmamıştır (ne çaldı ne listede göründü), kartı yoktur, satırlarının `MISSED`'i cevapsız arama değildir ve bitişi yalnız konuşma ipucuyla gider; aynı `requestId`'nin tekrarı o aramanın `409 call_ended`'ını alır, yeni bir başlatma hemen çalışır |
 | `POST /api/v1/meetings` | `{"requestId", "title"?, "webinar"?}` → `201`; tekrar `200` | biçim (`title` dizge değil ya da boş) → `400`; `title` grup başlığı sınırını aşar → `422 limit_exceeded`; medya yapılandırılmamış → `503 media_unavailable`; aynı anahtar → `200` (bittiyse `409 call_ended`); başlatma kovası → `429`; sağlıklı düğüm yok → `503 media_unavailable`; oluşturma (`MEETING`, konuşmasız, `ACTIVE`, yeni sır, oluşturan `host`) |
 | `GET /api/v1/calls` | → `200 {"calls", "serverTime"}` | — |
 | `GET /api/v1/calls/{id}` | → `200 {"call", "serverTime"}` (`participants` ile) | göremeyen → `404` |
@@ -2354,8 +2354,10 @@ hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 - **Yerleşmemiş arama** (P20). Odası bir medya düğümüne yerleşmemiş aramayı hiçbir şey duyurmaz (ipucu, liste, yeniden duyuru,
   onarım); başlatmanın isteği oluşturma ile yerleştirme arasında ölürse arama böyle kalır. Ona ilk gelen başlatma tekrarı,
   konuşmadaki başlatma ya da kabul odayı yerleştirir ve aramayı duyurur (oluşan aramanın ipuçları), sonra kendi adımlarını işler;
-  hiçbir düğüm odayı almazsa arama başlatmanın 503 satırındaki gibi `FAILED` biter. Kimse gelmezse onu neyin bitireceği
-  (çalan aramada çalma bitişi, toplantıda ne) liderin açık kararıdır (`docs/m5-plan.md` P20); nasıl biterse bitsin kartı yoktur.
+  hiçbir düğüm odayı almazsa arama başlatmanın 503 satırındaki gibi `FAILED` biter. Kimse gelmezse çalan aramayı çalma bitişi
+  her arama gibi bitirir (yeniden duyurulmadan); çalma süresi olmayan aramayı (toplantı) sunucu, yerleşimsiz bir dakikadan sonra
+  `FAILED` bitirir. Nasıl biterse bitsin duyurulmamıştır: bitişi yalnız konuşma ipucuyla gider, kartı ve push'u yoktur, satırlarının
+  `MISSED`'i cevapsız arama değildir.
 
 ### Durum makinesi ve yarışlar (T3)
 
@@ -2426,8 +2428,9 @@ aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
 
 - Konuşmaya bağlı bir arama bittiğinde (hangi sonuçla olursa olsun; yalnız hiç duyurulmamış, odası yerleşmemiş arama hariç: "Arama
   uçları", yerleşmemiş arama) sunucu o konuşmaya türü `MESSAGE_KIND_CALL` olan **tek** bir mesaj yazar. Göndereni aramayı başlatandır (arayan ya da toplantıyı başlatan); kart üyelik kanıtı istemeyen ayrı bir yazma
-  girişiyle yazılır (başlatan o arada konuşmadan ayrılmış olabilir); arama başına bir kez yazıldığını başlatan ile arama kimliğinden
-  türetilen anahtar sağlar. Telde mesajın gövdesi, `metadata`'sı ve eki yoktur; `call` (`CallCard`) taşır: `callId`, `kind`,
+  girişiyle yazılır (başlatan o arada konuşmadan ayrılmış olabilir). Kartı tek yapan, kartın mesajının aramanın kaydına aynı
+  işlemde yazılmasıdır; mesajın anahtarı (`clientMsgId`) başlatan ile arama kimliğinden türetilen anahtardır, başlatanın istemcisi o
+  anahtarı önce kendi bir mesajı için kullandıysa yeni bir anahtardır. Telde mesajın gövdesi, `metadata`'sı ve eki yoktur; `call` (`CallCard`) taşır: `callId`, `kind`,
   `outcome`, `startedAt`, `durationSeconds` (sürmüş olduğu saniye; hiç sürmediyse yok). Kimlerin katıldığı kartta yoktur. Kart mesaj
   satırının kendisinde saklanır (`docs/data-model.md` "Arama kartının saklanması"): geçmiş, değişiklikler, oynatma ve eşitleme onu
   birleştirme olmadan, var olan okumalarıyla taşır.
@@ -2442,7 +2445,7 @@ aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
 - **Cevapsız arama kişinindir.** Bir kişi için cevapsız arama, o kişinin aramadaki satırının `MISSED` bitmesidir: çaldırıldı,
   yanıtlamadı ve bitişten önce reddetmedi; çalması bitişte doldu ya da arama o çalarken bitti (arayan vazgeçti, son oturan
   ayrıldı). Bitişten önce reddeden, yanıtlayan ve hiç çaldırılmamış üye (örneğin aramadan sonra konuşmaya katılan) için cevapsız
-  arama yoktur. Bitişte ya da sonra gelen ret satırı değiştirmez ("Ret ile çalma bitişi"). Açık istemci bunu
+  arama yoktur; odası hiç yerleşmemiş (kimseye duyurulmamış) aramada da yoktur ("Arama uçları", yerleşmemiş arama). Bitişte ya da sonra gelen ret satırı değiştirmez ("Ret ile çalma bitişi"). Açık istemci bunu
   kişinin kendi bağlantılarına giden ipucundan (`ownState` `MISSED`) ya da okumadan öğrenir; push kuralının cevapsız araması da bu
   satırdan doğar ("Push kuralı (T15 a)"). Ayrı bir cevapsız arama sayacı yoktur: kart, öteki her mesaj gibi okunmamış bir mesajdır.
   Kartın metni aramayı anlatır (şu kadar sürdü; kimse yanıtlamadı; arayan vazgeçti), okuyanı değil: kart kişiye özgü alan
@@ -2549,8 +2552,8 @@ için iş yapılmaz. M6'nın beş saniyelik hedefi tasarımı yönetir (mesajın
 |---|---|---|
 | DM ya da grupta yeni mesaj (yanıt ve dosya mesajı dahil, arama kartı hariç) | her üye | `muted` değil; `notifyLevel` `all`, ya da `mentions` ve kişi anılmış (`mentions.userIds`) ya da herkese seslenilmiş |
 | kanalda yeni mesaj | anılan her üye; herkese seslenmede `notifyLevel`'ı `all` olan her üye | `muted` değil, `notifyLevel` `none` değil |
-| cevapsız arama | satırı `MISSED` biten her katılımcı (arama geçişlerinden; "Arama kartı ve konuşmada süren arama"): bitişten önce reddeden, yanıtlayan ve çaldırılmamış kimse | `muted` değil, `notifyLevel` `none` değil |
-| gelen arama | satırı `RINGING` olan her katılımcı | yok: zil arama kuralıdır, sessize alma ve bildirim düzeyi onu durdurmaz (K8) |
+| cevapsız arama | satırı `MISSED` biten her katılımcı (arama geçişlerinden; "Arama kartı ve konuşmada süren arama"): bitişten önce reddeden, yanıtlayan ve çaldırılmamış kimse; odası hiç yerleşmemiş aramada kimse | `muted` değil, `notifyLevel` `none` değil |
+| gelen arama | satırı `RINGING` olan her katılımcı; odası yerleşmemiş aramada kimse (henüz duyurulmamıştır) | yok: zil arama kuralıdır, sessize alma ve bildirim düzeyi onu durdurmaz (K8) |
 
 Cihaz başına (plan-v1 §3.10):
 
