@@ -460,6 +460,128 @@ hem `checksums.txt`'e hem sabitlenmiş değere uydu; ikinci koşu önbelleği ku
 eklenince betik `SHA-256 mismatch` ile durdu ve arşivi sildi. `Install-LiveKitService.ps1 -SourceDir` (WinSW'yi
 klasörden alan yol, bu turdan sonra eklendi) yalnız `-WhatIf` ile denendi.
 
+### 1.10 Dokuzuncu tur: TURN/TLS katılımındaki üç saniye (2026-12-14)
+
+**Bu bir teşhistir, ölçüm değildir** (7. çıkış satırının kayıtlı ölçümü `m5-lab`'ındır). Soru: §1.9'da TURN/TLS ile her
+katılımda aktarma adayından önce geçen sabit ~3,06 sn nereden geliyor.
+
+**Koşullar ve adlı sapmalar.** §1.9'un laboratuvarı: medya düğümü 2 vCPU / 4 GB Windows Server 2025 VM'i, istemci ayrı bir
+Windows Server 2025 VM'i (4 vCPU / 6 GB, ekranında kimse yok); Edge 159.0.4402.55 başsız, sahte kamera ve mikrofonla,
+oturum 0'da PowerShell Direct ile sürüldü; sayfa `livekit-client` 2.26.3'ün etrafında birkaç satır, istemcinin
+loopback'inden sunuldu. Her seri yeni profilli **tek bir** Edge sürecinde art arda on katılımdır (katılımlar arası 1,5 sn);
+"katılım süresi" `room.connect()`'in sürdüğü zamandır, aday anları sayfanın `icecandidate` olaylarından ve seçilen yol
+`getStats()`'tan okundu. Sinyalleşme vekilsiz, düğümün 7880'ine IP adresiyle gitti. LiveKit 1.14.0 depodaki betiklerle,
+internetsiz düğüm gibi kuruldu (aşağıda); şablon doldurulurken **webhook bloğu çıkarıldı** (bu tur webhook'a bakmadı).
+TURN sertifikası koşunun kendi sınama kökünden (kökün özel anahtarı diske hiç yazılmadı), kök yalnız koşu süresince
+istemcinin makine deposundaydı. Kısıtlı ağ §1.9'daki gibi istemcide iki giden `Yanki lab:` kuralıdır (Edge'den düğüme
+bütün UDP ve TCP 7881). **Laboratuvarın etki alanı `.local` ile bitiyor**; `turn.domain` düğümün o etki alanındaki adıydı.
+Makineler geliştirme makinesinin üstündedir ve koşu sırasında orada başka bir paketin test koşusu sürüyordu: milisaniyeler
+tanısaldır, satır kapatmaz.
+
+**`Install-LiveKitService.ps1 -SourceDir` (ilk gerçek koşu).** Klasöre `docs/operations.md`'nin söylediği üç dosya
+kondu (arşiv, `checksums.txt`, `WinSW-x64.exe`); `%TEMP%`'teki önbelleklerin hiçbiri yoktu. `Get-LiveKit.ps1 -SourceDir`
+arşivi iki özete karşı denetleyip kurdu; `Install-LiveKitService.ps1 -SourceDir ... -NoStart` `source ... (SHA-256
+verified)` ve `copied WinSW-x64.exe 2.12.0 (17.4 MB), SHA-256 verified` yazdı, şablonu kopyaladı, altı kuralı ve servisi
+kurdu, başlatmadı; doldurulan kopyayla ikinci çalıştırma kurulu WinSW'yi denetledi (`present ... (SHA-256 verified)`) ve
+servisi başlattı. Hiçbir şey indirilmedi (`winsw-download` önbelleği hiç oluşmadı). Kılavuzun anlattığı gibi işledi.
+Bir not: `Get-LiveKit.ps1` `-SourceDir` ile de arşivi `%TEMP%\livekit-download\extract-1.14.0`'a açar ve orada bırakır
+(betiğin `-DownloadDir`'i; yanlış değil, yalnız yer kaplar).
+
+**1. Yeniden üretim (on katılım her biri).**
+
+| Seri | Katılım: en kısa / ortanca / en uzun | Aktarma adayı (katılımın başından) | Seçilen yol |
+|---|---|---|---|
+| Kısıtsız (UDP) | 63 / 67 / 105 ms | — | yerel `host` UDP → düğüm `host` UDP |
+| UDP ve 7881 kapalı | 3101 / 3159 / 3223 ms | 3076–3140 ms | `relay`, `relayProtocol: tls`, `turns:<ad>:443` |
+| Aynısı, aktarma zorlanmış (`iceTransportPolicy: relay`) | 3092 / 3113 / 3147 ms | 3074–3123 ms | aynı |
+
+Gecikme her katılımda vardı, aynı tarayıcı sürecindeki onuncu katılımda da: bir kerelik bir önbellek değildir.
+
+**2. Bir yavaş katılımın zaman çizelgesi** (UDP ve 7881 kapalı, istemci VM'in saati; kaynaklar: sayfanın olayları,
+Chromium'un `--log-net-log` net günlüğü, `--enable-logging --v=0 --vmodule=...` ile WebRTC günlüğü; düğümde Windows'un
+kendi `pktmon`'uyla TCP 443 ve UDP 3478 yakalaması ve LiveKit'in `debug`/`pion_level: debug` günlüğü, ikinci bir katılımda):
+
+| An | Adım | Nerede görüldü |
+|---|---|---|
+| 0 ms | Katılım başlar | sayfa |
+| +46 ms | Sinyalleşme yanıtı: ICE sunucuları `turn:<node_ip>:3478?transport=udp` ve `turns:<ad>:443?transport=tcp` | sayfa (`setConfiguration`) |
+| +55 ms | Yerel `host` UDP adayı | sayfa |
+| +115 ms | UDP TURN tahsis isteği düğümün IP'sine (kural yüzünden gitmiyor; 0,27, 0,78, 1,80 sn sonra yeniden) **ve "Starting TURN host lookup for `<ad>`:443"** | WebRTC günlüğü |
+| +178 ms | Yerel `host` TCP adayı; 7881'e ICE/TCP bağlantısını yerel güvenlik duvarı reddeder (`-138`) | sayfa, WebRTC günlüğü |
+| +3118 ms | **"Failed to resolve address for `<ad>.`, errorcode: -105"**: ad aramasından tam 3,003 sn sonra, sonuçsuz | ağ hizmetinin günlüğü |
+| +3117 ms | TURN soketi açılır; vekil kararı `DIRECT`, 0 ms | net günlüğü |
+| +3117→3119 ms | Aynı ad Windows'un çözücüsüyle (`HOST_RESOLVER_SYSTEM_TASK`) 2 ms'de düğümün adresine çözülür; yalnız A sorgusu (`ipv6_available: false`) | net günlüğü |
+| +3119 ms | TCP bağlantısı 443'e (<1 ms) | net günlüğü; ikinci katılımın düğümdeki yakalamasında da ilk SYN ad aramasının başarısızlığından ~3 ms sonra (iki makinenin ayrı saatleriyle), öncesinde 443'e ve 3478'e hiçbir paket yok |
+| +3120→3122 ms | TLS 1.3 el sıkışması; sertifika denetimi 1 ms (`is_issued_by_known_root: false`, ağdan iptal ya da yetkili getirme yok) | net günlüğü |
+| +3123 ms | TURN tahsisi (401, sonra başarı; gidiş-dönüş 0,3 ve 0,5 ms), izin, kanal | WebRTC günlüğü; düğümde pion `AllocateRequest`, `Listening on relay address` |
+| +3124 ms | Aktarma adayı | sayfa |
+| +3178 ms | ICE `connected`; katılım 3189 ms'de biter | sayfa |
+
+Üç saniyenin tamamı tek bir adımdadır: TURN sunucusunun adını çözmek. Ondan sonrası birkaç milisaniyedir.
+
+**3. Neden ve kanıtı.** Chromium tarayıcıdaki WebRTC'nin ad sorularını ağ hizmetinin P2P yöneticisine sorar; o, adın sonuna
+nokta ekler ve **ad `.local.` ile bitiyorsa çözümü yalnız çok noktaya yayın DNS'ine (mDNS) yaptırır**
+(`services/network/p2p/socket_manager.cc`, `DnsRequest::Resolve`: `HasLocalTld` ve `HostResolverSource::MULTICAST_DNS`;
+`enable_mdns` sayfa tarafında `WebRtcHideLocalIpsWithMdns` özelliğinden gelir, `third_party/blink/renderer/platform/p2p/
+host_address_request.cc`). Etki alanının DNS'inde kayıtlı bir ada mDNS'te kimse yanıt vermez; Chromium'un mDNS işlemi
+**3 sn'de** zaman aşımına uğrar (`net/dns/mdns_client.cc`: `kTransactionTimeout = base::Seconds(3)`). WebRTC'nin
+`TurnPort`'u TCP/TLS sunucusunun adı çözülemeyince soketi adla açar ("socket layer will resolve the hostname",
+`p2p/base/turn_port.cc`, `ResolveTurnAddress`); ağ hizmeti adı bu kez olağan DNS ile 2 ms'de çözer. Bu yüzden katılım
+başarılıdır ama her seferinde üç saniye geç. (Kaynaklar 2026-12-14'te chromium.googlesource.com ve
+webrtc.googlesource.com'un `main` dalından okundu; Edge 159'un kaynağı ayrıca okunmadı, davranış günlükte aynıdır.) UDP TURN
+etkilenmez: LiveKit onu istemciye IP adresiyle verir (`turn:<node_ip>:3478`).
+
+Kaldırarak kanıt, her biri on katılım, sunucu ve ağ yukarıdaki gibi:
+
+| Değişiklik | UDP ve 7881 kapalı | Aynısı, aktarma zorlanmış |
+|---|---|---|
+| Yok (yukarıdaki seriler) | 3101 / 3159 / 3223 ms | 3092 / 3113 / 3147 ms |
+| Yalnız tarayıcıya `--disable-features=WebRtcHideLocalIpsWithMdns` | 164 / 166 / 202 ms; aday 71–120 ms | 114 / 117 / 149 ms; aday 74–122 ms |
+| Yalnız LiveKit'te `turn.domain` = düğümün IP adresi (sertifikanın SAN'ında o adres de var; tarayıcıya dokunulmadı) | 165 / 166 / 260 ms; aday 71–182 ms | 114 / 116 / 154 ms; aday 71–118 ms |
+
+İki değişiklik de üç saniyeyi on katılımın onunda götürdü; seçilen yol hep `relay` / `tls` idi (IP'li seride
+`turns:<node_ip>:443`). Tek bir neden var; başka bir şey üç saniyeye katkı yapmıyor.
+
+**Ayıklananlar ve kanıtları.**
+- *Vekil ve otomatik vekil algılama*: istemci hesabının ayarında "ayarları otomatik algıla" açık (Internet Settings
+  bayrağı `0x09`; WinHTTP doğrudan), ama TURN soketinin vekil kararı net günlüğünde `DIRECT`, 0 ms; tarayıcıya
+  `--no-proxy-server` ile beş katılım: 3147 / 3163 / 3227 ms, değişmedi. Laboratuvar makinesinde ayar değiştirilmedi.
+- *Windows'un ad çözümü*: aynı ad Chromium'un sistem çözücüsüyle 2 ms'de, PowerShell'in TLS denemesinde (bağlantı dahil)
+  38–43 ms'de çözüldü.
+- *IPv6*: istemcide yalnız bağlantı-yerel IPv6 var; Chromium yalnız A sordu (`ipv6_available: false`).
+- *TCP ve TLS, sertifika denetimi*: bağlantı <1 ms, el sıkışması 2 ms, denetim 1 ms, ağdan getirme yok. Sınama
+  sertifikasında CRL ya da AIA adresi yoktur: şirket yetkilisinin bu adresleri taşıyan sertifikası denenmedi.
+- *LiveKit'in TURN'ü*: düğüme üç saniye boyunca 443'ten de 3478'den de hiçbir paket gelmedi (yakalama); ilk SYN'den
+  tahsisin yanıtına kadar ~4 ms.
+- *Genel STUN sunucuları ve öteki adaylar*: bu serilerde ICE sunucusu listesinde STUN yoktu (UDP TURN açık); kapalı UDP
+  TURN'ün yeniden denemeleri TLS bağlantı noktasını bekletmiyor (aday tahsisten 1 ms sonra geliyor). Genel STUN
+  sunucularının beklemesi yalnız UDP TURN açıkken (şablonun varsayılanı) ayıklandı: §1.9'un UDP TURN kapalı, STUN
+  sunucuları listede olan yapılandırması bu turda yeniden koşulmadı. Onun da aynı ad aramasıyla açıklandığı bir
+  çıkarımdır (aynı `.local` adı, aynı ~3,06 sn), gözlem değil.
+- §1.9'daki "Edge adla açılan sayfayı 5 sn'den geç yüklüyor" gözlemi başka bir yoldur (sayfa yükleme); bu turda
+  incelenmedi ve TURN'ün üç saniyesiyle ilgisi yok (TURN yolundaki olağan ad çözümü 2 ms).
+
+**4. Laboratuvarın dışında ne demek.** Neden LiveKit'te değil, **Chromium'un davranışındadır** ve TURN adı `.local` ile
+biten her kurulumda Edge'i etkiler (ölçüldü); Chrome ve masaüstü uygulamasının WebView2'si aynı Chromium kodunu taşır,
+ama ikisi de denenmedi: onlar için bu bir çıkarımdır.
+Yalnız TURN/TLS'e düşen istemcide görünür: UDP ya da 7881 açıkken bağlantı o adayı beklemez. Bu laboratuvara özgü olan,
+etki alanının `.local` ile bitmesidir; etki alanı `.local` ile biten bir şirkette medya düğümüne o etki alanında bir ad
+vermek ilk akla gelen yoldur ve aynı üç saniyeyi getirir. Kaç şirketin böyle olduğunu bu laboratuvar söylemez. Yöneticinin yapacağı (`docs/operations.md`'ye yazıldı): `turn.domain` `.local` ile bitmeyen bir DNS
+bölgesinde, `node_ip`'e çözülen bir ad olsun ve sertifika o adla alınsın; başka yol yoksa `turn.domain` düğümün IP adresi
+olabilir, o zaman sertifikanın SAN'ında o adres bulunmalıdır. Neden giderilince bu laboratuvarda TURN/TLS ile katılım
+ortanca 166 ms, en uzun 260 ms (IP'li seri, tarayıcıya dokunulmadan; on katılım); aynı istemcinin UDP ile katılımı ortanca
+67 ms, en uzun 105 ms. Sinyalleşme bu sayılarda vekilden geçmedi; 7. satırın ölçümü vekil ve adla `m5-lab`'ındır.
+Laboratuvarda DNS kaydı açılamadığı için `m5-lab` orada `turn.domain`'i IP adresi ve SAN'ında o adres olan sertifikayla
+kurmalıdır, yoksa aynı üç saniyeyi ölçer.
+
+**Laboratuvarda kalanlar.** Koşunun bütün izleri kaldırıldı ve denetlendi (`Yanki lab:` kuralları, LiveKit servisi,
+kuralları, klasörleri ve önbellekleri, çalışma klasörleri, iki sınama kökü, istemcideki araç klasörü, Chromium'un
+günlükleri ve yakalama dosyası; `pktmon` süzgeçleri koşudan önceki gibi boş). Aynı girişte, liderin 2026-12-14 kararıyla,
+M4'ün ilk paylaşım denemelerinin (2026-12-08 düğüm, 2026-12-09 SQL makinesi) iki makineye eklettiği üç "File Server Remote
+Management" kuralı kayıtla birebir uyduğu için kaldırıldı; aynı denemelerin paylaşım kurallarındaki öteki değişiklikleri
+kayıtla karşılaştırılamadı (kuralların adları kayıttan sonra, kaydı olmayan bir anda değişti) ve yerinde bırakıldı. Ham
+günlükler depo dışındadır.
+
 ---
 
 ## 2. Spike A kurulumu (gerçek donanım)
