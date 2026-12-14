@@ -36,8 +36,8 @@ internal sealed class CallConfiguration : IEntityTypeConfiguration<Call>
         // Call history inside a conversation, newest first.
         builder.HasIndex(x => new { x.ConversationId, x.StartedAt }).HasFilter("[conversation_id] IS NOT NULL");
 
-        // First migration: "ringing calls to recover after a node restart". Kept (M5 adds only); M5's scans use the
-        // narrower indexes below.
+        // First migration: the live calls. M5: every live call at once (the mesh repair's one read, T1 d; the
+        // reconciliation's calls that no node listing covers, T4).
         builder.HasIndex(x => x.State).HasFilter("[state] < 2");
 
         // T3: one live call per conversation, enforced here. A second start loses on this index whatever the order of

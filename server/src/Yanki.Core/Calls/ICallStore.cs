@@ -86,6 +86,15 @@ public interface ICallStore
     /// </summary>
     Task<IReadOnlyList<LiveCallOnNode>> ReadLiveCallsOnNodeAsync(string nodeName, DateTime now, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// T1 (d), T4: every live call with its participant rows, oldest first, at most <paramref name="max"/>
+    /// (<c>IX_calls_state</c>, the first migration's <c>state &lt; 2</c> index). The mesh repair reads it once when a link
+    /// returns and keeps the calls of the people it has connections for (one read per node, not one per person); the
+    /// reconciliation finds here the live calls no node listing covers (never placed, or placed on a node that is no
+    /// longer configured).
+    /// </summary>
+    Task<IReadOnlyList<CallSnapshot>> ReadLiveCallsAsync(int max, CancellationToken cancellationToken);
+
     /// <summary>T6: the number of seated participants per media node, over the live calls (placement on the least loaded).</summary>
     Task<IReadOnlyDictionary<string, int>> ReadNodeLoadsAsync(CancellationToken cancellationToken);
 
