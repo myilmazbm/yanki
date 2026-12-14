@@ -26,7 +26,7 @@
 //! - `desktop_ring { ring: { callId, title, body, answer, decline, video, remainingMs } }` → `{ owner, reason }`: who
 //!   rings this call, decided once by the shell: `page` (the window is in front and active, or Windows' notification
 //!   cannot be raised) or `shell` (Windows' incoming-call notification with the page's texts and two buttons). A repeat
-//!   for a call that still rings answers the first decision.
+//!   for a known call raises nothing and answers who rings now: `shell` only while its notification still rings.
 //! - `desktop_ring_end { callId, reason }` → `{ rang }`: the page ends a ring (answered, elsewhere, cancelled, time
 //!   over); the notification is withdrawn.
 //! - `desktop_set_in_call { callId }` (`null`: none): the call this device is in; the tray's Quit asks while there is

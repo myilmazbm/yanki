@@ -15,10 +15,13 @@
 //!
 //! **Several rings**: a ring is keyed by the call's id and numbered (`serial`); a notification's handlers carry both and
 //! act only while their ring is the current one for that id. The page ends a ring with `desktop_ring_end` (answered here
-//! or elsewhere, cancelled, time over): the ring is forgotten first, then its notification is withdrawn, so a late event
-//! of a withdrawn notification reaches nobody. A second ring of the same id while the first is known answers the first
-//! decision and raises nothing (the page cannot make it ring twice). A new document forgets every ring and withdraws its
-//! notifications (the page that asked is gone; the next one rings again if the call still rings), and so does quitting.
+//! or elsewhere, cancelled, time over): the ring is forgotten first, then its notification is withdrawn (also one that
+//! no longer rings: dismissed or pressed, it may sit in the notification centre), so a late event of a withdrawn
+//! notification reaches nobody. A second ring of the same id while the first is known raises nothing (the page cannot
+//! make it ring twice) and answers who rings now: `shell` only while the shell's notification still rings, `page` once
+//! it was not shown, dismissed or pressed (the page was told which), so a repeat never answers `shell` over a silence.
+//! A new document forgets every ring and withdraws its notifications (the page that asked is gone; the next one rings
+//! again if the call still rings), and so does quitting.
 //!
 //! **The call**: the page reports the call this device is in (`desktop_set_in_call`). With a call, the tray's Quit asks
 //! once ("you are in a call; leave it and quit?") and quits only on yes; a second start's `--quit`, the updater's restart,
@@ -191,9 +194,31 @@ pub fn decide(active: bool, raise: impl FnOnce() -> Result<(), RaiseFailure>) ->
 
 struct Entry {
     serial: u64,
+    /// The decision at the start of the ring: `Shell` means a notification was raised (it may sit in the notification
+    /// centre after a dismissal: it is withdrawn when the ring ends).
     owner: Owner,
     /// The shell's notification still rings (not pressed, dismissed, failed or withdrawn).
     live: bool,
+}
+
+impl Entry {
+    /// Who rings now: the shell only while its notification still rings; once it was pressed, dismissed or not shown
+    /// (the page was told which), nothing of the shell's rings and a repeat says so.
+    fn rings_now(&self) -> Owner {
+        if self.owner == Owner::Shell && self.live {
+            Owner::Shell
+        } else {
+            Owner::Page
+        }
+    }
+}
+
+/// A ring the page ended or that was forgotten: whether its notification still rang, and whether one was raised at all
+/// (then it is withdrawn, live or not).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Gone {
+    rang: bool,
+    raised: bool,
 }
 
 #[derive(Default)]
@@ -220,24 +245,28 @@ impl Calls {
         f(&mut s)
     }
 
-    /// The decision of a ring still known for `id`.
+    /// Who rings a call still known for `id`, now (`Entry::rings_now`).
     fn known(&self, id: &str) -> Option<Owner> {
-        self.with(|s| s.rings.get(id).map(|e| e.owner))
+        self.with(|s| s.rings.get(id).map(Entry::rings_now))
     }
 
-    /// A new ring for `id`, ringing in the shell until said otherwise: its serial. `None`: too many rings ring at once.
-    fn add(&self, id: &str) -> Option<u64> {
+    /// A new ring for `id`, ringing in the shell until said otherwise: its serial, and the id of an older ring that made
+    /// room and whose raised notification is to be withdrawn. `None`: too many rings ring at once.
+    fn add(&self, id: &str) -> Option<(u64, Option<String>)> {
         self.with(|s| {
+            let mut evicted = None;
             if s.rings.len() >= MAX_RINGS {
                 // The oldest ring that no longer rings makes room; a page that ends its rings never gets here.
                 let oldest =
-                    s.rings.iter().filter(|(_, e)| !e.live).min_by_key(|(_, e)| e.serial).map(|(k, _)| k.clone());
-                s.rings.remove(&oldest?);
+                    s.rings.iter().filter(|(_, e)| !e.live).min_by_key(|(_, e)| e.serial).map(|(k, _)| k.clone())?;
+                if s.rings.remove(&oldest).is_some_and(|e| e.owner == Owner::Shell) {
+                    evicted = Some(oldest);
+                }
             }
             s.next += 1;
             let serial = s.next;
             s.rings.insert(id.to_string(), Entry { serial, owner: Owner::Shell, live: true });
-            Some(serial)
+            Some((serial, evicted))
         })
     }
 
@@ -263,14 +292,16 @@ impl Calls {
         })
     }
 
-    /// Forgets the ring of `id`: whether its notification still rang.
-    fn forget(&self, id: &str) -> Option<bool> {
-        self.with(|s| s.rings.remove(id).map(|e| e.live))
+    /// Forgets the ring of `id`.
+    fn forget(&self, id: &str) -> Option<Gone> {
+        self.with(|s| {
+            s.rings.remove(id).map(|e| Gone { rang: e.rings_now() == Owner::Shell, raised: e.owner == Owner::Shell })
+        })
     }
 
-    /// Forgets every ring: the ids whose notification still rang.
+    /// Forgets every ring: the ids whose notification was raised (ringing or not: it may sit in the notification centre).
     fn forget_all(&self) -> Vec<String> {
-        self.with(|s| s.rings.drain().filter(|(_, e)| e.live).map(|(k, _)| k).collect())
+        self.with(|s| s.rings.drain().filter(|(_, e)| e.owner == Owner::Shell).map(|(k, _)| k).collect())
     }
 
     /// The call this device is in, as the page reported it.
@@ -341,7 +372,8 @@ pub fn request(
 #[derive(Debug, Serialize)]
 pub struct Answer {
     pub owner: Owner,
-    /// `active`, `raised`, `repeat` (this call already rings: the first decision), or why Windows will not show it
+    /// `active`, `raised`, `repeat` (this call is known: `shell` only while its notification still rings), or why Windows
+    /// will not show it
     /// (`failed`, `disabled-for-application`, `disabled-for-user`, `disabled-by-group-policy`, `disabled-by-manifest`,
     /// `unknown`), or `busy` (too many rings at once).
     pub reason: &'static str,
@@ -362,7 +394,10 @@ pub fn start(app: &AppHandle, req: Request) -> Answer {
     // page takes is known too, so that a repeat answers the same decision.
     let (owner, reason) = match shell.calls.add(&id) {
         None => (Owner::Page, "busy"),
-        Some(serial) => {
+        Some((serial, evicted)) => {
+            if let Some(old) = evicted {
+                shell.ringer.withdraw(&old);
+            }
             let decision = decide(active, || {
                 let a = app.clone();
                 let event_id = id.clone();
@@ -382,20 +417,21 @@ pub fn start(app: &AppHandle, req: Request) -> Answer {
     Answer { owner, reason }
 }
 
-/// The page ends a ring (`reason`: why, for the log only): forgotten, then its notification withdrawn. Whether the
-/// shell's notification still rang.
+/// The page ends a ring (`reason`: why, for the log only): forgotten, then its notification withdrawn, whether it still
+/// rang or not (one dismissed or pressed may sit in the notification centre with live buttons; a removal of nothing is
+/// harmless). Whether the shell's notification still rang.
 pub fn end(app: &AppHandle, id: &str, reason: &str) -> bool {
     let shell = app.state::<Shell>();
     let known = shell.calls.forget(id);
-    let rang = known == Some(true);
-    if rang {
+    let rang = known.is_some_and(|g| g.rang);
+    if known.is_some_and(|g| g.raised) {
         shell.ringer.withdraw(id);
     }
     shell.log.event("ring.ended", json!({ "callId": id, "known": known.is_some(), "rang": rang, "reason": reason }));
     rang
 }
 
-/// Every ring's notification is withdrawn (a new document, quitting).
+/// Every raised ring's notification is withdrawn, ringing or not (a new document, quitting).
 fn withdraw_all(app: &AppHandle, why: &str) {
     let shell = app.state::<Shell>();
     let ids = shell.calls.forget_all();
@@ -623,25 +659,47 @@ mod tests {
     #[test]
     fn a_late_event_of_an_ended_ring_reaches_nobody() {
         let calls = Calls::default();
-        let first = calls.add("c-1").unwrap();
+        let add = |id: &str| calls.add(id).unwrap().0;
+        let first = add("c-1");
         assert_eq!(calls.known("c-1"), Some(Owner::Shell));
         // Answered elsewhere: forgotten, then withdrawn; Windows' late "hidden" finds no current ring.
-        assert_eq!(calls.forget("c-1"), Some(true));
+        assert_eq!(calls.forget("c-1"), Some(Gone { rang: true, raised: true }));
         assert!(!calls.stop("c-1", first));
         // The same call rung again: the first ring's late event does not stop the second.
-        let second = calls.add("c-1").unwrap();
+        let second = add("c-1");
         assert!(!calls.stop("c-1", first));
         assert!(calls.stop("c-1", second));
         assert!(!calls.stop("c-1", second), "one event per ring");
         // Two calls apart: ending one leaves the other ringing.
-        let other = calls.add("c-2").unwrap();
+        let other = add("c-2");
         calls.forget("c-1");
         assert!(calls.stop("c-2", other));
         // A ring that went to the page has no notification to withdraw.
-        let third = calls.add("c-3").unwrap();
+        let third = add("c-3");
         calls.to_page("c-3", third);
         assert_eq!(calls.known("c-3"), Some(Owner::Page));
-        assert_eq!(calls.forget("c-3"), Some(false));
+        assert_eq!(calls.forget("c-3"), Some(Gone { rang: false, raised: false }));
+    }
+
+    #[test]
+    fn a_notification_that_stopped_ringing_hands_a_repeat_to_the_page_and_is_still_withdrawn() {
+        let calls = Calls::default();
+        // Windows did not show it (or the person dismissed it): nothing of the shell's rings, so a repeat (a page that
+        // reads its ringing calls again) is told to ring itself, never "shell" over a silence.
+        let serial = calls.add("c-1").unwrap().0;
+        assert!(calls.stop("c-1", serial));
+        assert_eq!(calls.known("c-1"), Some(Owner::Page));
+        // The page ends it: the raised notification is withdrawn although it no longer rang (it may sit in the
+        // notification centre with live buttons), and so is every raised one on leaving.
+        assert_eq!(calls.forget("c-1"), Some(Gone { rang: false, raised: true }));
+        let serial = calls.add("c-2").unwrap().0;
+        calls.stop("c-2", serial);
+        let page = calls.add("c-3").unwrap().0;
+        calls.to_page("c-3", page);
+        calls.add("c-4").unwrap();
+        let mut raised = calls.forget_all();
+        raised.sort();
+        assert_eq!(raised, ["c-2", "c-4"]);
     }
 
     #[test]
@@ -653,7 +711,8 @@ mod tests {
         assert!(calls.add("c-x").is_none(), "every ring still rings");
         let s = calls.with(|s| s.rings["c-3"].serial);
         calls.stop("c-3", s);
-        assert!(calls.add("c-x").is_some());
+        // The ring that made room had a notification: it is withdrawn.
+        assert_eq!(calls.add("c-x").map(|a| a.1), Some(Some("c-3".to_string())));
         assert!(calls.known("c-3").is_none());
     }
 

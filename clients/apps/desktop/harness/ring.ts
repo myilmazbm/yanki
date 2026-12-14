@@ -86,7 +86,7 @@ export const ringScenarios: Record<string, Scenario> = {
    * The window hidden: the shell rings (its notification has the page's texts, two buttons and the call's id) and tells
    * the page so; Answer shows the window as the person's act and tells the page; Decline only tells it; a ring answered
    * elsewhere is withdrawn and its late event reaches nobody; a dismissal and a notification Windows did not show are
-   * told to the page; two calls are kept apart; a repeat answers the first decision and rings nothing more; version 1's
+   * told to the page; two calls are kept apart; a repeat rings nothing more and answers who rings now; version 1's
    * commands answer as before.
    */
   async ring(ctx) {
@@ -216,7 +216,19 @@ export const ringScenarios: Record<string, Scenario> = {
         await ring(run, 6);
         await run.shell.second(['--test-toast-not-shown', callId(6)]);
         await waitHeard(run, 6, 'not-shown');
+        // A repeat (a page that reads its ringing calls again) is told to ring itself, not "shell" over a silence.
+        const afterNotShown = await ring(run, 6);
+        expect(
+          afterNotShown.owner === 'page' && afterNotShown.reason === 'repeat',
+          `repeat after not-shown: ${JSON.stringify(afterNotShown)}`,
+        );
+        since = Date.now();
         await ringEnd(run, 6, 'ended');
+        // Its notification is withdrawn although it no longer rang.
+        await run.shell.waitFor(
+          'seam.ring-withdraw',
+          (e) => e.t >= since && e.tag === callId(6),
+        );
 
         // 6. Refused requests.
         const bad = await invoke(run, 'desktop_ring', {

@@ -676,7 +676,9 @@ media-saved media-frames media-capture` (düğüm başlatılmaz, ~20 sn).
   `scenario="incomingCall"`, sayfanın metinleri (iki satır, iki düğme), Windows'un döngülü arama sesi, ikisi de ön plan
   etkinleştirmesi olan Yanıtla ve Reddet; etiket çağrının kimliği, grup `calls`, sona erme zilin kalan süresi artı 5 sn
   (kabuk ölse de Windows bildirimi kaldırır). Karar zil boyunca değişmez, ikisi birlikte çalmaz; aynı çağrı için ikinci
-  `desktop_ring` ilk kararı yanıtlar (`repeat`), ikinci bildirim kurmaz. Bildirimdeki her metin sayfanındır, kabuk kendi
+  `desktop_ring` ikinci bildirim kurmaz ve o an kimin çaldığını yanıtlar (`repeat`): kabuğun bildirimi hâlâ çalıyorsa
+  `shell`, gösterilmediyse, kapatıldıysa ya da basıldıysa `page` (sayfaya hangisi olduğu olayla söylenmişti); böylece
+  tekrar hiçbir zaman sessizliğin üstüne `shell` demez. Bildirimdeki her metin sayfanındır, kabuk kendi
   metnini eklemez ve hiçbirini loga yazmaz (`ring.decided`: çağrı kimliği, karar, neden, `video`, kalan süre).
 - **Basış.** Yanıtla ve bildirimin gövdesi kişinin eylemidir: pencere `ShowCause::PersonAct` ile gösterilir ve sayfaya
   `answer` / `open` denir; Reddet yalnız sayfaya söylenir, pencereye dokunulmaz. Kabuk zil için ön planı hiç istemez.
@@ -688,7 +690,8 @@ media-saved media-frames media-capture` (düğüm başlatılmaz, ~20 sn).
   çalıyor olabilir: sayfa karar verir), `not-shown` (`ToastNotification.Failed`: sayfa o andan sonra kendisi çalar),
   `leave` (aşağıda). Zilin süresi sayfanın ve sunucunundur; kabuk zili zamanlamaz.
 - **Geri çekme ve iki arama.** Sayfa zili `desktop_ring_end` ile bitirir (yanıtlandı, başka yerde yanıtlandı, iptal, süre
-  doldu): zil önce unutulur, sonra bildirimi `History.RemoveGroupedTagWithId` ile kaldırılır. Her zil çağrı kimliği ve bir
+  doldu): zil önce unutulur, sonra bildirimi `History.RemoveGroupedTagWithId` ile kaldırılır; artık çalmayan (kapatılmış
+  ya da basılmış, bildirim merkezinde düğmeleriyle duruyor olabilen) bildirim de. Her zil çağrı kimliği ve bir
   sıra numarasıyla tutulur; bildirimin olayları ikisini de taşır ve yalnız kendi zilleri güncelse sayfaya ulaşır: geri
   çekilmiş bir bildirimin geç olayı (`ring.event-stale`) ve aynı çağrının önceki zilininki kimseye gitmez; bir çağrının
   bitişi ötekinin bildirimine dokunmaz (K8'in sessiz ikinci araması zaten zil istemez). Yeni bir belge (yeniden yükleme)
@@ -710,7 +713,7 @@ media-saved media-frames media-capture` (düğüm başlatılmaz, ~20 sn).
 - **Senaryolar** (`harness/ring.ts`, düğümsüz, medya senaryolarının iki kökeni; çalışma klasörleri `rg`, `rf`, `rr`, `q1`–`q4`,
   `ru`): `ring` (gizli pencerede kabuk çalar, bildirimde sayfanın metinleri, iki düğme ve çağrının kimliği; Yanıtla
   pencereyi kişinin eylemi olarak gösterir ve sayfa duyar; Reddet pencereye dokunmaz; başka yerde yanıtlanan geri çekilir ve
-  geç olayı kimseye gitmez; iki arama ayrı; `timeout` ve `not-shown` sayfaya söylenir; tekrar ilk karar; hatalı istek
+  geç olayı kimseye gitmez; iki arama ayrı; `timeout` ve `not-shown` sayfaya söylenir; tekrar o an kimin çaldığını söyler; hatalı istek
   reddedilir; arayanın adı hiçbir log satırında yok), `ring-fail` (bildirim kurulamaz: sayfa çalar), `ring-front` (pencere
   önde ve etkin: sayfa çalar, bildirim yok; ekranda pencere ister, yalnız düzeneğin kendi masaüstünde, başka yerde not
   düşerek atlanır), `quit-call` (aramadayken tepsinin sorusu, iki yanıt; `--quit` ve oturumun bitişi sorusuz, sayfanın
