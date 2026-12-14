@@ -396,9 +396,9 @@ zaten vardı; istemci onu imlecinin altındaki her olay gibi işler: `seq` su i�
 `rev` kuralıyla aynıdır ya da yok sayılır ("İstemcinin imleçleri", "Olayları uygulama"). C'nin kapısı bağlantının
 `ReplayComplete`'inden önce açılır (başka konuşmaların oynatması sürebilir), bu yüzden tekrar `ReplayComplete`'ten önce de
 gelebilir. Sınırın üstündeki bir olay bu yoldan iki kez teslim edilmez: kapı kapalıyken gelen tampondan bir kez çıkar, açıldıktan
-sonra gelen bir kez geçer. Protokol bu tekrarın gelebileceği süreyi sınırlamaz. Plandaki `ResyncRequired` ya da tampon taşmasıyla
-açılan kapının sınırı yoktur ve o konuşma için bu kural işlemez: canlı olayları istemcinin HTTP okumasıyla örtüşebilir, istemci
-tekrara dayanıklıdır ("Abonelik ve teslim").
+sonra gelen bir kez geçer. Protokol bu tekrarın gelebileceği süreyi sınırlamaz. C'yi adlandıran (ya da `full` taşıyan) bir
+`ResyncRequired`'la açılan kapının sınırı yoktur ve o konuşma için bu kural işlemez: canlı olayları istemcinin HTTP okumasıyla
+örtüşebilir, istemci tekrara dayanıklıdır ("Abonelik ve teslim").
 
 **Akış denetimi.** Oynatma sayfa sayfa okur ve çıkış kuyruğunun en çok yarısını doldurur, kuyruk boşaldıkça devam eder;
 kuyruğu kendi çerçeveleriyle "kuyruk dolunca hepsini at" yoluna (`ResyncRequired{full}`) sürüklemez (aynı anda canlı çerçeveler
