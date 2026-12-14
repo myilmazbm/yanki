@@ -177,15 +177,38 @@ public sealed class PushEndpointTests(YankiDatabaseFixture fixture) : IClassFixt
         Assert.True(Everyone(called));
         Assert.Empty(Names(called));
 
-        // Edited after the push: the names follow the text as it is now; deleted: neither text nor names nor flag.
+        // A file without a caption whose stored list calls everyone: no text, so no flag either (the statement passes the
+        // bit for kind 2; the empty caption is what withholds it).
+        byte[] everyoneKey = Yanki.Data.Modeling.MessageIdStorage.ToBytes(everyone);
+        await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET kind = 2, body = N'' WHERE id = @id;", ct, new SqlParameter("@id", everyoneKey));
+        JsonElement file = await ReadAsync(everyone);
+        Assert.False(file.TryGetProperty("text", out _));
+        Assert.False(file.TryGetProperty("mentionsEveryone", out _));
+
+        // Edited after the push: the names follow the text as it is now, and the names and the flag follow the stored list
+        // as it is now; deleted: neither text nor names nor flag.
         byte[] key = Yanki.Data.Modeling.MessageIdStorage.ToBytes(several);
         await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET body = @b WHERE id = @id;", ct, new SqlParameter("@b", $"only <@{dave:D}>"), new SqlParameter("@id", key));
         Assert.Equal([Named(dave, 3)], Names(await ReadAsync(several)));
+        byte[] carolAndEveryone = [0x01, .. carol.ToByteArray()];
+        await PushTestNode.ExecuteAsync(
+            fixture,
+            "UPDATE messages SET body = @b, mentions = @m WHERE id = @id;",
+            ct,
+            new SqlParameter("@b", $"<@{dave:D}> <@{carol:D}> <@everyone>"),
+            new SqlParameter("@m", carolAndEveryone),
+            new SqlParameter("@id", key));
+        JsonElement relisted = await ReadAsync(several);
+        Assert.Equal([Named(carol, 2)], Names(relisted));
+        Assert.True(Everyone(relisted));
+        await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET mentions = NULL WHERE id = @id;", ct, new SqlParameter("@id", key));
+        JsonElement unlisted = await ReadAsync(several);
+        Assert.Empty(Names(unlisted));
+        Assert.False(unlisted.TryGetProperty("mentionsEveryone", out _));
         await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET deleted_at = SYSUTCDATETIME() WHERE id = @id;", ct, new SqlParameter("@id", key));
         JsonElement deleted = await ReadAsync(several);
         Assert.False(deleted.TryGetProperty("text", out _));
         Assert.Empty(Names(deleted));
-        byte[] everyoneKey = Yanki.Data.Modeling.MessageIdStorage.ToBytes(everyone);
         await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET deleted_at = SYSUTCDATETIME() WHERE id = @id;", ct, new SqlParameter("@id", everyoneKey));
         Assert.False((await ReadAsync(everyone)).TryGetProperty("mentionsEveryone", out _));
 
