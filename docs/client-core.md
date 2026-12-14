@@ -1003,7 +1003,11 @@ kullanır). Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnde
     sorar ve dönen ilk çifti **adresine bakmadan** kapıya verir (bir bildirime tek çift: art arda gelen iki bildirim de
     tek soru ve tek çifttir); çift verilene ya da aramanın durumu kişinin dışarıda olduğunu söyleyene dek (`409
     call_ended`, `409 seat_moved`, `403 call_removed`, `404` ya da ipucu) üç saniyede bir sormayı sürdürür; `503
-    media_unavailable` ve `429` aramanın sonu değildir. Soru hemen gider ama bir öncekinden en az bir saniye sonra:
+    media_unavailable` ve `429` aramanın sonu değildir. Geri çevrilen soru (`503`, `429`, yanıt yok, başka `5xx`)
+    geri çekilmeyle yinelenir: 3 sn, her seferinde iki katı, en çok 30 sn, her bekleme ±%20 sapmalı (medyası aynı anda
+    giden istemciler adım adım sormasın); ilk yanıtla aralık yeniden üç saniyedir. Bu kural `lost` ve `reconnecting`
+    sırasındaki sorular için de geçerlidir; geri çekilmeyi bekleyen soruyu yeni bir `gone` öne almaz.
+    Soru hemen gider ama bir öncekinden en az bir saniye sonra:
     geri almadan sonraki iki saniye boyunca reddedilen belirteç saniyede bir yeniden istenir; bir `gone`'un ardından
     verilen çiftin bağlantısı art arda üç kez beş saniye içinde giderse sorular üç saniyelik olağan aralığa döner.
   - `closed`: bu cihaz dışarıda (aynı kimlikle başka bir cihaz odaya girdi: koltuk taşındı). Arama okunur; okuma
@@ -1012,8 +1016,8 @@ kullanır). Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnde
 
   Bir çift başka bir kapıya verilmişken bağlanan kapı (aynı arama için yeniden açılan pencere) yeni bir çift alır.
   Belirteç saklanmaz ve günlüğe yazılmaz: kapıya hemen verilir; kapı bağlanmadan gelen çift en çok 20 sn tutulur,
-  sonra belleğden atılır; kapı sonradan bağlanınca, bir çift kapıya verilene dek `locate` (başarısızsa üç saniyede bir)
-  sorulur.
+  sonra belleğden atılır; kapı sonradan bağlanınca, bir çift kapıya verilene dek `locate` (başarısızsa yukarıdaki
+  geri çekilmeyle) sorulur.
 - **Bu cihazın araması** (`current`). `via` koltuğun nasıl alındığıdır: `ring` (kişi "ara" ile başlattı), `answer`
   (zili yanıtladı), `join` (süren aramaya katıldı ya da koltuğu buraya getirdi), `meeting` (toplantı başlattı ya da açtı);
   çalan arama (`ring`, `answer`) hemen bağlanır, katılmadan önceki denetim ötekiler içindir (P40 c). `beganAt`, aramanın

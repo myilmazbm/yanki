@@ -500,18 +500,19 @@ describe('a connection gone while the seat stays (P40 a): a new pair, whatever i
     expect(callee.port.connects).toHaveLength(2);
   });
 
-  it('no healthy media node (503) is not the end: asked again until a node is back', async () => {
+  it('no healthy media node (503) is not the end: asked again, with backoff, until a node is back', async () => {
     const w = createWorld();
     const { callee } = await answered(w);
     for (const node of ['media-1', 'media-2']) w.server.reference.calls.setNodeHealthy(node, false);
     callee.calls.mediaSignal('gone');
-    await step(w, 10_000);
-    expect(locates(callee)).toBe(4); // at 0, 3, 6 and 9 s
+    // At 0 s, then after 3, 6, 12 and 24 s, each ±20 %: the fifth by 54 s, the sixth not before 60.
+    await step(w, 55_000);
+    expect(locates(callee)).toBe(5);
     expect(callee.port.connects).toHaveLength(1);
     expect(callee.calls.getState().current).toMatchObject({ locating: true });
     expect(callee.calls.getState().current?.out).toBeUndefined();
     w.server.reference.calls.setNodeHealthy('media-2', true);
-    await step(w, 3_000);
+    await step(w, 36_000);
     expect(callee.port.connects.at(-1)).toContain('/media-2/');
     expect(callee.calls.getState().current).toMatchObject({ locating: false });
   });

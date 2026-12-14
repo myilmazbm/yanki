@@ -98,6 +98,12 @@ export const CALLS_FEATURE_LEVEL = FEATURE_LEVEL_M5;
 export const LOCATE_AFTER_MS = 2_000;
 /** T6: while the signal stays lost (or the library reconnects), the entry asks again this often. */
 export const LOCATE_REPEAT_MS = 3_000;
+/**
+ * A locate refused for now (`503 media_unavailable`, `429`, no answer, another 5xx) is asked again
+ * with backoff ("Hata kodları": `locate` "geri çekilmeyle yinelenir"): `LOCATE_REPEAT_MS`, doubling,
+ * up to this, each wait ±20 %; the pace returns to `LOCATE_REPEAT_MS` with the next answer.
+ */
+const LOCATE_BACKOFF_MAX_MS = 30_000;
 /** "Arama ipucu" rule 6: the read after `ResyncRequired` waits uniformly in `[0, this]`. */
 const RESYNC_JITTER_MS = 1_000;
 /** A request without an answer, or answered 5xx, is sent again with the same id this many times. */
@@ -309,6 +315,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   /** When the last locate was sent (monotonic), and the failed joins in a row since. */
   let lastLocate: number | undefined;
   let quickGones = 0;
+  /** Locates refused in a row (the backoff's step); 0 after an answer. */
+  let locateFailures = 0;
   let signalLost = false;
   let reconnecting = false;
   let locating = false;
@@ -1054,6 +1062,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     placedAt = undefined;
     placedPort = null;
     quickGones = 0;
+    locateFailures = 0;
     signalLost = false;
     reconnecting = false;
     locateTimer.clear();
@@ -1091,6 +1100,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       return;
     }
     if (answer.status === 200) {
+      locateFailures = 0;
       settle(answer);
       const media = answer.body?.media;
       if (
@@ -1104,15 +1114,23 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
         place({ url: media.url, token: media.token });
       }
     } else {
-      // 503 (no media node now) and 429 are not the end: asked again below.
+      // 503 (no media node now) and 429 are not the end: asked again below, with backoff.
       const problem = problemOf(answer);
       if (problem === 'answered-elsewhere') out('elsewhere');
       else if (problem === 'removed') out('removed');
       else if (problem === 'ended' || problem === 'not-found') out('ended');
+      else locateFailures += 1;
     }
     if (current === cur && !gone(cur) && asking())
-      locateTimer.arm(LOCATE_REPEAT_MS, () => void locate());
+      locateTimer.arm(nextLocateIn(), () => void locate());
     changed();
+  }
+
+  /** T6's pace after an answer; after refusals in a row, the backoff (jittered: not in step). */
+  function nextLocateIn(): number {
+    if (locateFailures === 0) return LOCATE_REPEAT_MS;
+    const wait = Math.min(LOCATE_REPEAT_MS * 2 ** (locateFailures - 1), LOCATE_BACKOFF_MAX_MS);
+    return wait * (0.8 + random() * 0.4);
   }
 
   /**
@@ -1131,7 +1149,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     dropped = true;
     signalLost = false;
     reconnecting = false;
-    if (locating) return;
+    // A question in flight places its answer; one waiting out a backoff keeps its time.
+    if (locating || (locateFailures > 0 && locateTimer.armed)) return;
     const gap = quickGones >= GONE_QUICK_LIMIT ? LOCATE_REPEAT_MS : GONE_RETRY_MS;
     const wait = lastLocate === undefined ? 0 : lastLocate + gap - now;
     if (wait <= 0) void locate();
