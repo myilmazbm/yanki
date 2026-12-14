@@ -22,8 +22,9 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
 
 - Her düğüm, rolü ve mesh'i ne olursa olsun, `NodeHeartbeatIntervalMs`'de (varsayılan 5 sn) kendi satırını yazar: mesh'li
   `api` düğümünde mesh'in üyelik döngüsü (satırın canlılığı orada düğümün yayına katılmasına bağlıdır: ayrılan düğümün
-  satırı durur), öteki her düğümde (`Yanki:Cluster:Enabled` kapalı tek düğüm; mesh'le `search`, `worker`, `push-relay`
-  düğümü) `NodeRecordService`. Böylece admin panelinin düğüm listesi (`docs/admin-api.md`) mesh'siz kurulumda da her
+  satırı durur), öteki her düğümde (`Yanki:Cluster:Enabled` kapalı tek düğüm; mesh'le `search`, `worker` düğümü ve
+  başka rollerle birlikte `push-relay`) `NodeRecordService`. Tek rolü `push-relay` olan düğüm (M5, DMZ'deki aktarıcı)
+  SQL'e bağlanmaz ve satır yazmaz. Böylece admin panelinin düğüm listesi (`docs/admin-api.md`) mesh'siz kurulumda da her
   düğümü gösterir. `grpc_port` düğüm mesh dinleyicisini çalıştırıyorsa mesh portudur, yoksa `0` (dinleyen de arayan da
   yok: mesh yalnız `api` düğümlerini, arama istekleri yalnız `search` düğümlerini arar). Zarif duruşta satır silinir,
   öldürülen düğümünki canlılık penceresinden düşer. `last_seen_at` ve ilk kayıtta `started_at` **veritabanının saatiyle** (`SYSUTCDATETIME()`) yazılır. Canlılık sınırı da aynı ifadede veritabanı
@@ -53,6 +54,12 @@ bıraktığı boşluklarda verilen kararlar ve beklenen sınırlar yazılıdır.
   önce** aynı politikayla denetler; reddedilen akış `UNAUTHENTICATED` ile biter ve gönderdiği hiçbir şey okunmaz. Arayan
   taraf, aradığı peer'in sertifikasını TLS el sıkışmasında aynı politikayla denetler; ad uyuşmazlığı tek başına ret değildir
   (kimlik izin listesidir, adres değil).
+- **Push aktarıcısının kimliği (M5, T15 c) mesh'te hiçbir zaman kabul edilmez.** Düğümün kendi yapılandırmasında
+  aktarıcıyı tanıttığı kimlik (`Yanki:Push:Relay:AllowedThumbprints` / `AllowedSubjects`) politikaya ret listesi olarak
+  verilir ve izin listelerine bakılmadan reddedilir (`RelayIdentity`); iki listenin kesişmesini açılış da reddeder.
+  Aktarıcı bağlantısı aynı anlamda ama kendi listeleriyle denetlenir (`PushRelayPeerPolicies`: aktarıcı iç düğümleri
+  `AllowedClient*` ile, iç düğüm aktarıcıyı `AllowedThumbprints`/`AllowedSubjects` ile tanır); aktarıcı kapısı yalnız
+  aktarıcının çağrısını, mesh kapısı aktarıcının çağrısını hiç sunmaz. Bağlantıyı her zaman iç düğüm kurar.
 - Hiçbir çerçeve, `NodeHello` dahil, kimlik kanıtı değildir. Sertifika ve özne loglanmaz; ret bir Warning satırına kapalı
   kümeden bir nedenle ve sertifikanın parmak iziyle yazılır.
 - Düğümün sertifikası host'tan gelir: dinleyicinin sunduğu sertifikayı çözen aynı çözümleme onu mesh'e
