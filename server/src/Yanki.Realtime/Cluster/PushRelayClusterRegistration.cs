@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Hosting;
 using Yanki.Core.Push;
@@ -30,7 +31,14 @@ public static class PushRelayClusterRegistration
 
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<PushRelayPeerPolicies>();
-        services.TryAddSingleton<PushRelayClient>();
+        // A factory: the certificate provider is the host's (IMeshCertificateProvider); a host without it (the realtime
+        // module's own test hosts) never resolves the client, and the container's validation does not ask for it.
+        services.TryAddSingleton(static sp => new PushRelayClient(
+            sp.GetRequiredService<IOptions<PushOptions>>(),
+            sp.GetRequiredService<IMeshCertificateProvider>(),
+            sp.GetRequiredService<PushRelayPeerPolicies>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<PushRelayClient>>()));
         bool directSend = configuration.GetValue<bool>($"{PushOptions.SectionName}:{nameof(PushOptions.DirectSend)}");
         if (!directSend)
         {
