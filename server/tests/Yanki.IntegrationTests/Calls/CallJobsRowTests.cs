@@ -1,6 +1,8 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Yanki.Core.Calls;
+using Yanki.Core.Configuration;
 using Yanki.Core.Data;
 using Yanki.Core.Domain;
 using Yanki.Core.Hosting;
@@ -69,18 +71,47 @@ public sealed class CallJobsRowTests(YankiDatabaseFixture fixture) : IClassFixtu
         Assert.Contains(kit.Hints.Announced, a => a.CallId == call.CallId);
         Assert.True(waited <= CallJobsGate.CheckInterval + TimeSpan.FromSeconds(30 + CallRingPass.IntervalSeconds + 2), $"rung out after {waited}");
 
-        // Then they rest again: by the gate's next check the rows are gone, and they stay gone.
-        await TickAsync(chains, CallJobsGate.CheckInterval + TimeSpan.FromSeconds(1), ranAny: null);
+        // Then they rest again: the gate's next check, then the first check at which each row has been due for
+        // AbandonedAfter (the reconciliation's row is due up to 30 s after the last pass), and the rows stay gone.
+        TimeSpan restBound = CallJobsGate.CheckInterval * 2 + CallJobChain.AbandonedAfter + TimeSpan.FromSeconds(CallReconcilePass.IntervalSeconds + 1);
+        await TickAsync(chains, restBound, ranAny: null);
         Assert.Equal((0, 0), (await RowsAsync(CallRingPass.Type), await RowsAsync(CallReconcilePass.Type)));
         await TickAsync(chains, TimeSpan.FromMinutes(2), ranAny: false);
         Assert.Equal((0, 0), (await RowsAsync(CallRingPass.Type), await RowsAsync(CallReconcilePass.Type)));
     }
 
-    private static CallJobChain[] Chains(CallJobsKit kit, string nodeId)
+    [RequiresSqlServerFact]
+    public async Task A_resting_node_leaves_alone_the_rows_a_node_with_a_media_node_keeps()
+    {
+        // A rolling restart that adds a media node: one node already has it, the other does not yet and rests.
+        await using var kit = new CallJobsKit(fixture);
+        Assert.True(kit.Get<CallJobsGate>().MediaConfigured);
+        using var restingGate = new CallJobsGate(
+            Options.Create(new MediaOptions { Nodes = [] }), kit.Store, fixture.Clock, NullLogger<CallJobsGate>.Instance);
+        CallJobChain[] keeping = Chains(kit, "mixed-media");
+        CallJobChain[] resting = Chains(kit, "mixed-none", restingGate);
+
+        await TickAsync(keeping, TimeSpan.FromSeconds(CallReconcilePass.IntervalSeconds), ranAny: null);
+        string?[] rows = [await RowIdAsync(CallRingPass.Type), await RowIdAsync(CallReconcilePass.Type)];
+
+        // Three of the resting node's checks: it runs no pass, and each chain stays the one row the other node keeps (the
+        // reconciliation's row carries its ghost list from pass to pass).
+        await TickAsync([.. keeping, .. resting], TimeSpan.FromMinutes(3), ranAny: null);
+        string?[] after = [await RowIdAsync(CallRingPass.Type), await RowIdAsync(CallReconcilePass.Type)];
+        Assert.Equal(rows, after);
+        Assert.Equal((1, 1), (await RowsAsync(CallRingPass.Type), await RowsAsync(CallReconcilePass.Type)));
+        foreach (CallJobChain chain in resting)
+        {
+            fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.False(await chain.TickAsync(Ct), $"{chain.Pass.Name} ran a pass at rest");
+        }
+    }
+
+    private static CallJobChain[] Chains(CallJobsKit kit, string nodeId, CallJobsGate? gate = null)
     {
         IJobQueue jobs = kit.Get<IJobQueue>();
         CallJobsMetrics metrics = kit.Get<CallJobsMetrics>();
-        CallJobsGate gate = kit.Get<CallJobsGate>();
+        gate ??= kit.Get<CallJobsGate>();
         var node = new Node(nodeId);
         return
         [
@@ -110,6 +141,9 @@ public sealed class CallJobsRowTests(YankiDatabaseFixture fixture) : IClassFixtu
 
     private Task<int> RowsAsync(string type) =>
         fixture.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.jobs WHERE type = @t;", Ct, new SqlParameter("@t", type));
+
+    private Task<string?> RowIdAsync(string type) =>
+        fixture.ScalarAsync<string>("SELECT CONVERT(nvarchar(36), id) FROM dbo.jobs WHERE type = @t;", Ct, new SqlParameter("@t", type));
 
     private Task<int> ScalarAsync(string sql) =>
         fixture.ScalarAsync<int>(sql, Ct, new SqlParameter("@ring", CallRingPass.Type), new SqlParameter("@reconcile", CallReconcilePass.Type));

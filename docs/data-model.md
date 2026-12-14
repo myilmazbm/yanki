@@ -657,8 +657,11 @@ satırı ölü kutusuna atar (sonraki öneri zinciri yeniden başlatır). Kümed
 (anahtarla ekleme: satır varken hiçbir şey eklemez). **Medya düğümü yapılandırılmamış düğümde** (`Yanki:Media:Nodes` boş)
 zincirler dinlenir: geçiş, talep, öneri yoktur; düğüm dakikada bir çalan ya da canlı arama olup olmadığına bakar
 (`IX_calls_state`'te tek aramalık bir okuma) ve varsa zincirler o arama bitene kadar eskisi gibi koşar; yoksa her bakışta
-zincirin bayat talebini bırakır ve bekleyen satırını siler (`IJobQueue.RemovePendingAsync`, `UQ (dedupe_key)`'de tek arama):
-dinlenen kümede `jobs`'ta zincir satırı yoktur. Kuyruğa eklenen iki üye ekleme niteliğindedir; talep, tamamlama ve öteki
+zincirin bayat talebini bırakır ve bekleyen satırını, vadesi en az bir dakika geçmişse siler (`IJobQueue.RemovePendingAsync`,
+`UQ (dedupe_key)`'de tek arama, `run_at < @due_before` koşuluyla): zinciri hâlâ koşturan bir düğümün (medya düğümü
+yapılandırılmış, ya da daha yeni bakışında arama görmüş) satırı vadesinden birkaç saniye içinde talep edildiği için hiç o kadar
+gecikmez ve dinlenen düğüm onu elinden almaz (medya düğümü eklenen bir sıralı yeniden başlatmanın karışık yapılandırması);
+sahipsiz satır sonraki bakışlarda gider ve dinlenen kümede son aramadan birkaç dakika sonra `jobs`'ta zincir satırı yoktur. Kuyruğa eklenen iki üye ekleme niteliğindedir; talep, tamamlama ve öteki
 işlerin ifadeleri değişmedi. Yeni sütun ve indeks yoktur.
 
 Çalma geçişinin okuması (`SELECT TOP (@max) id, ring_deadline, version FROM calls WHERE state < 2 AND ring_deadline IS NOT

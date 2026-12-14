@@ -29,7 +29,8 @@ namespace Yanki.Server.CallJobs;
 /// that succeeded.</para>
 /// <para><b>At rest</b> (<see cref="CallJobsGate"/>: no media node configured and no call ringing or live) a node runs no
 /// pass, claims nothing and offers nothing; at each of the gate's checks it releases a stale claim of the type and deletes
-/// the chain's pending row, so a cluster at rest holds no row.</para>
+/// the chain's pending row once that row has been due for <see cref="AbandonedAfter"/> (a row another node still keeps
+/// is never that overdue), so a cluster at rest holds no row a few minutes after its last call.</para>
 /// <para><b>Take-over times</b> (the constants are each pass's): a node that dies between passes costs nothing (the next
 /// pass is a pending job any node claims when due); one that dies during a pass leaves it to another node after at most
 /// <see cref="CallJobPass.StaleClaim"/> + <see cref="CallJobPass.HousekeepingInterval"/> + <see cref="CallJobPass.PollInterval"/>.</para>
@@ -143,13 +144,23 @@ internal sealed class CallJobChain(
 
     /// <summary>
     /// The chain at rest holds no row: a claim of the type left by a node that died is released, then the pending row is
-    /// deleted. A row a live node is running is left to it; that node puts it back and deletes it at its own next check.
+    /// deleted once it has been due for <see cref="AbandonedAfter"/>. A row a live node is running is left to it, and so is
+    /// a pending row that is not that overdue: another node may still keep the chain (it has a media node configured, or
+    /// its gate saw a call this node's older check did not), and such a node claims a due row within a poll. A row nobody
+    /// keeps goes at a later check.
     /// </summary>
     public async Task RestAsync(CancellationToken cancellationToken)
     {
         await jobs.RequeueStaleAsync(pass.JobType, pass.StaleClaim, cancellationToken);
-        await jobs.RemovePendingAsync(pass.JobType, cancellationToken);
+        DateTimeOffset dueBefore = time.GetUtcNow() - AbandonedAfter;
+        await jobs.RemovePendingAsync(pass.JobType, dueBefore, cancellationToken);
     }
+
+    /// <summary>
+    /// How long a chain's pending row must have been due before a resting node deletes it: far beyond the polls and the
+    /// housekeeping of a node that keeps the chain (seconds), and beyond a clock skew between nodes of that order.
+    /// </summary>
+    internal static readonly TimeSpan AbandonedAfter = TimeSpan.FromMinutes(1);
 
     /// <summary>Runs the claimed pass within its budget, then puts the chain's row back for the next pass.</summary>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",

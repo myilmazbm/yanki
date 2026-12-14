@@ -127,10 +127,10 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
         """;
 
     // M5: a standing job at rest leaves no row. Seeks the filtered unique index on dedupe_key (state < 2), as
-    // CompletePending does, and touches only a pending row.
+    // CompletePending does, and touches only a pending row that is overdue (a row a live worker keeps is never long overdue).
     private const string RemovePendingSql = """
         SET NOCOUNT ON;
-        DELETE FROM dbo.jobs WHERE dedupe_key = @dedupe_key AND state = 0;
+        DELETE FROM dbo.jobs WHERE dedupe_key = @dedupe_key AND state = 0 AND run_at < @due_before;
         SELECT @@ROWCOUNT;
         """;
 
@@ -335,13 +335,14 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
     }
 
     /// <inheritdoc />
-    public async Task<bool> RemovePendingAsync(string dedupeKey, CancellationToken cancellationToken = default)
+    public async Task<bool> RemovePendingAsync(string dedupeKey, DateTimeOffset dueBefore, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dedupeKey);
 
         await using var connection = await connections.OpenAsync(cancellationToken);
         await using var command = connections.NewCommand(RemovePendingSql, connection);
         command.Parameters.Add("@dedupe_key", SqlDbType.NVarChar, 200).Value = dedupeKey;
+        SqlTime.AddTimestamp(command, "@due_before", dueBefore.UtcDateTime);
 
         var affected = await command.ExecuteScalarAsync(cancellationToken);
         return Convert.ToInt32(affected, CultureInfo.InvariantCulture) == 1;

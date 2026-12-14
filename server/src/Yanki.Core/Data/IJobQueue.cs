@@ -118,12 +118,16 @@ public interface IJobQueue
 
     /// <summary>
     /// Deletes the pending job that holds <paramref name="dedupeKey"/>, leaving no row behind: for a standing job that is
-    /// stopped while nothing needs it (M5's call chains at rest). A job claimed (running), finished or absent is left
-    /// alone. Returns true when a pending job was deleted.
+    /// stopped while nothing needs it (M5's call chains at rest). Only a job due before <paramref name="dueBefore"/> is
+    /// deleted: a standing job some worker still keeps is claimed within moments of being due and put back due later, so
+    /// its row is never long overdue, and a worker that decides nothing needs the job (from its own view, which may be
+    /// older or configured differently) cannot take the row from under one that does. A job claimed (running), finished,
+    /// due at or after <paramref name="dueBefore"/> or absent is left alone. Returns true when a pending job was deleted.
     /// </summary>
     /// <param name="dedupeKey">The single-flight key the job was written with.</param>
+    /// <param name="dueBefore">Only a job whose <c>run_at</c> is earlier than this is deleted.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    Task<bool> RemovePendingAsync(string dedupeKey, CancellationToken cancellationToken = default);
+    Task<bool> RemovePendingAsync(string dedupeKey, DateTimeOffset dueBefore, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Records a failed attempt. Reschedules with exponential backoff, or moves the job to

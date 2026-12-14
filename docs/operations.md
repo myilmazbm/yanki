@@ -4016,9 +4016,12 @@ dinlenir**: geçiş koşmaz, satır tutulmaz (dizin eşitleme gibi öteki işler
 canlı arama arar. Yapılandırma değişmeden önceden kalmış çalan ya da canlı bir arama varsa zincirler o arama bitene kadar koşar
 (5118): çalan arama süresi dolunca cevapsız biter; hiç yerleşmemiş, çalma süresi olmayan arama bir dakikada başarısız biter; artık yapılandırılmamış bir
 düğümdeki canlı aramayı mutabakat listeleyemez, o arama katılımcıların ayrılması ya da oturumlarının bitmesiyle biter. Sonra
-zincirler yine dinlenir ve satırları silinir (5117). `Yanki:Media:Nodes` her `Yanki:Media` ayarı gibi düğüm başlarken okunur:
+zincirler yine dinlenir ve satırları, vadeleri bir dakikayı geçince bir sonraki bakışta silinir (5117; son aramanın bitişinden en
+geç üç dakika sonra). Dinlenen düğüm, zinciri hâlâ koşturan bir düğümün satırına dokunmaz (o satırın vadesi hiç bir dakika
+gecikmez); medya düğümü eklenirken yeniden başlatılmış ve henüz başlatılmamış düğümler bu yüzden sıralı yeniden başlatma boyunca bir
+arada çalışabilir. `Yanki:Media:Nodes` her `Yanki:Media` ayarı gibi düğüm başlarken okunur:
 **medya düğümü eklemek ya da çıkarmak düğümün yeniden başlatılmasını ister**; aramalar, `Welcome`'daki duyuru ve bu zincirler
-yeni ayarı ancak o zaman görür. Kümedeki bütün `api` düğümlerinin `Yanki:Media:Nodes`'u aynı olmalıdır.
+yeni ayarı ancak o zaman görür. Kümedeki bütün `api` düğümlerinin `Yanki:Media:Nodes`'u (yeniden başlatma bitince) aynı olmalıdır.
 
 | Olay | Düzey | Ne zaman |
 |---|---|---|
