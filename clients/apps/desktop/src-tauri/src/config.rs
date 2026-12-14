@@ -67,6 +67,77 @@ pub struct Config {
     pub test_create_bound_ms: Option<u64>,
     /// A product build was given a `--test-*` switch before `--open-link`: the process exits at once.
     pub refused_test_switch: bool,
+    /// `--test-browser-arg` values that were not passed on, each with the reason (logged at the start).
+    #[cfg_attr(not(feature = "test-run"), allow(dead_code))]
+    pub refused_browser_args: Vec<&'static str>,
+    /// Every show of the window is refused unless the window lies off every monitor (`--test-offscreen-only`, which the
+    /// harness gives on a machine that is not a desktop of its own): a test window never appears on a person's screen.
+    #[cfg_attr(not(feature = "test-run"), allow(dead_code))]
+    pub test_offscreen_only: bool,
+    /// The media switches (m5-shell-media).
+    #[cfg_attr(not(feature = "test-run"), allow(dead_code))]
+    pub test_media: TestMedia,
+}
+
+/// The test build's switches for camera, microphone, screen capture and the CI probe's ring (README, "Kamera, mikrofon
+/// ve ekran paylaşımı"). Read only in a test build.
+#[cfg_attr(not(feature = "test-run"), allow(dead_code))]
+#[derive(Debug, Default, Clone)]
+pub struct TestMedia {
+    /// The policy value `AutoGrantCameraMicrophone` in the test run's in-memory registry (machine).
+    pub policy: Option<u32>,
+    /// An older build's saved answer: at the start, camera and microphone are saved as allowed for the configured
+    /// address's origin instead of the saved answers being cleared.
+    pub saved_allow: bool,
+    /// A capture the pinned main frame starts goes on to WebView2's picker. Without it a test build records that the
+    /// capture would have gone on and cancels it, so no picker opens (the CI probe alone gives it).
+    pub capture_picker: bool,
+    /// The window's title in place of the application's name (the probe picks the shell's window by it).
+    pub title: Option<String>,
+    /// The ring toast is shown by Windows instead of being recorded (the CI probe only).
+    pub real_toast: bool,
+    /// A second launch: raise the ring toast for this call id (`test_ring.rs`).
+    pub ring: Option<String>,
+    /// A second launch: withdraw the ring toast of this call id.
+    pub ring_end: Option<String>,
+}
+
+/// Chromium's fake media dialog switch: it grants camera and microphone without ever asking the shell's permission
+/// handler, so a run with it proves nothing about the handler (docs/spike-shell-media.md, 1). Never passed.
+#[cfg(any(test, feature = "test-run"))]
+pub const FAKE_UI_SWITCH: &str = "--use-fake-ui-for-media-stream";
+
+/// One Chromium switch for WebView2's argument string, from a `--test-browser-arg` value: `--name` or `--name=value`. The
+/// name is letters, digits and dashes; the value carries no quote and no control character. WebView2 splits its
+/// argument string by the Windows command-line rules, so a value with a space is quoted here (`--name="a b"`, trailing
+/// backslashes doubled so the closing quote stays a quote) and arrives whole; nothing in a value can become a second
+/// switch.
+#[cfg(any(test, feature = "test-run"))]
+pub fn browser_switch(arg: &str) -> Result<String, &'static str> {
+    let Some(rest) = arg.strip_prefix("--") else {
+        return Err("form");
+    };
+    let (name, value) = match rest.split_once('=') {
+        Some((n, v)) => (n, Some(v)),
+        None => (rest, None),
+    };
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err("name");
+    }
+    if arg == FAKE_UI_SWITCH || name == &FAKE_UI_SWITCH[2..] {
+        return Err("fake-ui");
+    }
+    let Some(value) = value else {
+        return Ok(arg.to_string());
+    };
+    if value.chars().any(|c| c == '"' || c.is_control()) {
+        return Err("value");
+    }
+    if !value.contains(' ') {
+        return Ok(arg.to_string());
+    }
+    let trailing = value.len() - value.trim_end_matches('\\').len();
+    Ok(format!("--{name}=\"{value}{}\"", "\\".repeat(trailing)))
 }
 
 /// The updater's test switches (test build only; each one is named in update.rs where it is read).
@@ -147,13 +218,18 @@ fn test_switch(c: &mut Config, a: &str, value: &mut impl FnMut() -> String) {
         "--test-debug-port" => c.test_args.debug_port = value().parse().ok(),
         "--test-proxy-server" => c.test_args.proxy_server = Some(value()),
         "--test-proxy-bypass" => c.test_args.proxy_bypass = Some(value()),
-        "--test-browser-arg" => {
-            let v = value();
-            // One switch per argument, nothing that could carry a second one.
-            if v.starts_with("--") && !v.contains(' ') && !v.contains('"') {
-                c.test_args.extra.push(v);
-            }
-        }
+        "--test-browser-arg" => match browser_switch(&value()) {
+            Ok(switch) => c.test_args.extra.push(switch),
+            Err(reason) => c.refused_browser_args.push(reason),
+        },
+        "--test-offscreen-only" => c.test_offscreen_only = true,
+        "--test-media-policy" => c.test_media.policy = value().parse().ok(),
+        "--test-media-saved-allow" => c.test_media.saved_allow = true,
+        "--test-capture-picker" => c.test_media.capture_picker = true,
+        "--test-title" => c.test_media.title = Some(value()),
+        "--test-real-toast" => c.test_media.real_toast = true,
+        "--test-ring" => c.test_media.ring = Some(value()),
+        "--test-ring-end" => c.test_media.ring_end = Some(value()),
         "--test-own-proxy-resolver" => c.test_args.own_proxy_resolver = true,
         "--test-stuck-pac" => c.test_args.stuck_pac = Some(value()),
         "--test-proxy-resolver-policy" => c.test_proxy_resolver_policy = value().parse().ok(),
@@ -230,5 +306,30 @@ mod tests {
         assert!(c.test && !c.refused_test_switch);
         assert_eq!(c.test_bounds, Some((1, 2, 300, 400)));
         assert!(c.test_args.extra.is_empty(), "a value carrying two switches is dropped");
+        assert_eq!(c.refused_browser_args, vec!["name"]);
+        let c = p(&["--test-browser-arg", FAKE_UI_SWITCH, "--test-browser-arg", "--mute-audio"]);
+        assert_eq!(c.test_args.extra, vec!["--mute-audio"]);
+        assert_eq!(c.refused_browser_args, vec!["fake-ui"]);
+    }
+
+    #[test]
+    fn a_browser_switch_with_a_space_in_its_value_arrives_whole() {
+        assert_eq!(browser_switch("--mute-audio"), Ok("--mute-audio".into()));
+        assert_eq!(browser_switch("--lang=tr"), Ok("--lang=tr".into()));
+        assert_eq!(
+            browser_switch(r"--use-file-for-fake-video-capture=C:\args dir\fake clip.y4m"),
+            Ok(r#"--use-file-for-fake-video-capture="C:\args dir\fake clip.y4m""#.into())
+        );
+        // A trailing backslash would otherwise escape the closing quote.
+        assert_eq!(browser_switch(r"--x=C:\a b\"), Ok(r#"--x="C:\a b\\""#.into()));
+        assert_eq!(
+            browser_switch("--auto-select-desktop-capture-source=Yanki probe share").unwrap().matches('"').count(),
+            2
+        );
+        for bad in ["mute-audio", "--", "--a b", "--a=\"b\"", "--a=b\"--c", "--a=b\n--c", "--a\"=b"] {
+            assert!(browser_switch(bad).is_err(), "{bad}");
+        }
+        assert_eq!(browser_switch(FAKE_UI_SWITCH), Err("fake-ui"));
+        assert_eq!(browser_switch("--use-fake-ui-for-media-stream=1"), Err("fake-ui"));
     }
 }

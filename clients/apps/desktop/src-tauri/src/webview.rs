@@ -22,6 +22,7 @@ use crate::downloads;
 use crate::i18n::fill;
 use crate::links;
 use crate::log::now_ms;
+use crate::media;
 use crate::origin::{self, classify_completion, Completion, NavDecision, NavRequest, PinOutcome, LOCAL_ORIGIN};
 use crate::resolver::{self, EngineAnswer, EventAction, Verdict, WindowsAnswer};
 use crate::seams::{Group, Notice};
@@ -67,7 +68,22 @@ thread_local! {
     static PENDING_NAV: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     /// The first web view's environment during a fall-back (its `BrowserProcessExited` brings the second).
     static OLD_ENV: RefCell<Option<ICoreWebView2Environment5>> = const { RefCell::new(None) };
+    /// Every frame of this web view has the shell's own permission handler (media.rs): set once `FrameCreated` is
+    /// registered, cleared for good when a frame's handler cannot be added. Without it no camera or microphone is given.
+    static FRAMES_GUARDED: Cell<bool> = const { Cell::new(false) };
+    /// The first navigation while the saved camera and microphone answers are cleared (`clear_saved_media`).
+    static CLEAR_GATE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
 }
+
+/// The policy `AutoGrantCameraMicrophone` as read when the window was built (media.rs).
+static MEDIA_AUTO_GRANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_media_auto_grant(grant: bool) {
+    MEDIA_AUTO_GRANT.store(grant, Ordering::Relaxed);
+}
+
+/// How long the first navigation waits for the saved camera and microphone answers to be cleared.
+const CLEAR_BOUND_MS: u64 = 2_000;
 
 pub(crate) fn core() -> Option<ICoreWebView2> {
     CORE.with(|c| c.borrow().clone())
@@ -107,15 +123,21 @@ pub fn install(app: &AppHandle, first: Option<Url>) {
             shell.log.event("webview.register-failed", json!({ "hresult": format!("{:#x}", e.code().0) }));
         }
         lifecycle(&app, &core);
-        match first {
-            // With the switch, the first navigation starts once the engine's network is watched (no event missed).
-            Some(url) if shell.resolver.phase() == resolver::Phase::Armed => {
-                let a = app.clone();
-                watch_network(&app, &core, move |core| navigate_now(&a, core, &url));
+        // The first navigation waits for the saved camera and microphone answers to be cleared (media.rs): a page that
+        // loaded before would find an older "allow" and never ask the shell.
+        let a = app.clone();
+        clear_saved_media(&app, &core, move |core| {
+            let shell = a.state::<Shell>();
+            match first {
+                // With the switch, the first navigation starts once the engine's network is watched (no event missed).
+                Some(url) if shell.resolver.phase() == resolver::Phase::Armed => {
+                    let b = a.clone();
+                    watch_network(&a, core, move |core| navigate_now(&b, core, &url));
+                }
+                Some(url) => navigate_now(&a, core, &url),
+                None => {}
             }
-            Some(url) => navigate_now(&app, &core, &url),
-            None => {}
-        }
+        });
     });
     if let Err(e) = result {
         app_log(&window.app_handle().clone(), "webview.with-failed", json!({ "error": e.to_string() }));
@@ -217,6 +239,40 @@ unsafe fn register(app: &AppHandle, core: &ICoreWebView2) -> windows::core::Resu
             )?;
         }
         Err(_) => app_log(app, "download.save-check-unsupported", json!({})),
+    }
+
+    // T14 (a): every frame's own permission event refuses camera and microphone (media.rs). Registered before the first
+    // navigation, so no frame exists yet; a frame whose handler cannot be added ends the automatic grant of this web view.
+    FRAMES_GUARDED.with(|g| g.set(false));
+    let a = app.clone();
+    let frames = core.cast::<ICoreWebView2_4>()?.add_FrameCreated(
+        &FrameCreatedEventHandler::create(Box::new(move |_, args| {
+            match args.map(|a| a.Frame()) {
+                Some(Ok(frame)) => guard_frame(&a, &frame),
+                _ => unguarded(&a, "frame"),
+            }
+            Ok(())
+        })),
+        &mut token,
+    );
+    match frames {
+        Ok(()) => FRAMES_GUARDED.with(|g| g.set(true)),
+        Err(e) => app_log(app, "permission.frames-unguarded", json!({ "hresult": format!("{:#x}", e.code().0) })),
+    }
+
+    // T14 (b): the start of a screen capture, before WebView2's picker.
+    match core.cast::<ICoreWebView2_27>() {
+        Ok(core27) => {
+            let a = app.clone();
+            core27.add_ScreenCaptureStarting(
+                &ScreenCaptureStartingEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    on_capture(&a, &args)
+                })),
+                &mut token,
+            )?;
+        }
+        Err(_) => app_log(app, "capture.unsupported", json!({})),
     }
     Ok(())
 }
@@ -684,6 +740,22 @@ pub fn open_path(app: &AppHandle, path: String) {
 
 // ---- permissions -----------------------------------------------------------------------------------------------------
 
+fn media_kind(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {
+    match kind {
+        COREWEBVIEW2_PERMISSION_KIND_CAMERA => Some("camera"),
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => Some("microphone"),
+        _ => None,
+    }
+}
+
+/// The answer is for this request only: WebView2 would otherwise save it in the profile, and the event would not come
+/// again (media.rs). False: the runtime cannot be told (the answer may be kept until the next start clears it).
+unsafe fn not_saved(args: &ICoreWebView2PermissionRequestedEventArgs) -> bool {
+    args.cast::<ICoreWebView2PermissionRequestedEventArgs3>().and_then(|a3| a3.SetSavesInProfile(false)).is_ok()
+}
+
+/// The web view's event. For a frame's request it reports the top-level document's origin, so camera and microphone
+/// reach it only from the main frame once every frame's own event is guarded (`guard_frame`).
 unsafe fn on_permission(
     app: &AppHandle,
     args: &ICoreWebView2PermissionRequestedEventArgs,
@@ -694,13 +766,262 @@ unsafe fn on_permission(
     args.PermissionKind(&mut kind)?;
     let origin = Url::parse(&uri).ok().and_then(|u| origin::origin_of(&u));
     let pinned = shell.pinned();
+    let on_pinned = origin.is_some() && origin == pinned;
+    if let Some(name) = media_kind(kind) {
+        let guarded = FRAMES_GUARDED.with(|g| g.get());
+        let (answer, reason) = media::media_answer(on_pinned, guarded, MEDIA_AUTO_GRANT.load(Ordering::Relaxed));
+        let not_saved = not_saved(args);
+        match answer {
+            media::MediaAnswer::Grant => args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?,
+            media::MediaAnswer::Deny => args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?,
+            // WebView2's own question, as in a browser; its answer is not kept either.
+            media::MediaAnswer::Ask => {}
+        }
+        shell.log.event(
+            "permission",
+            json!({ "device": name, "level": "webview", "answer": answer.name(), "reason": reason, "origin": origin,
+                    "notSaved": not_saved }),
+        );
+        return Ok(());
+    }
     // Notifications go through the bridge; nothing is granted to any other origin.
-    let deny = origin.is_none() || origin != pinned || kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS;
+    let deny = !on_pinned || kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS;
     if deny {
         args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
     }
     shell.log.event("permission", json!({ "kind": kind.0, "denied": deny, "origin": origin }));
     Ok(())
+}
+
+/// A frame of the main document (and, through its event, every frame inside it): camera and microphone are refused
+/// here, whatever the frame's origin, before the web view's event can see the request.
+unsafe fn guard_frame(app: &AppHandle, frame: &ICoreWebView2Frame) {
+    let Ok(f3) = frame.cast::<ICoreWebView2Frame3>() else {
+        unguarded(app, "frame3");
+        return;
+    };
+    let a = app.clone();
+    let mut token = 0i64;
+    let added = f3.add_PermissionRequested(
+        &FramePermissionRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            on_frame_permission(&a, &args)
+        })),
+        &mut token,
+    );
+    if added.is_err() {
+        unguarded(app, "add");
+    }
+}
+
+/// A frame whose requests the shell cannot see first: from now on this web view gives camera and microphone to nobody.
+fn unguarded(app: &AppHandle, reason: &str) {
+    FRAMES_GUARDED.with(|g| g.set(false));
+    app_log(app, "permission.frames-unguarded", json!({ "reason": reason }));
+}
+
+unsafe fn on_frame_permission(
+    app: &AppHandle,
+    args: &ICoreWebView2PermissionRequestedEventArgs2,
+) -> windows::core::Result<()> {
+    let mut kind = COREWEBVIEW2_PERMISSION_KIND(0);
+    args.PermissionKind(&mut kind)?;
+    let Some(name) = media_kind(kind) else {
+        // Anything else goes on to the web view's event, as before.
+        return Ok(());
+    };
+    let uri = read_str(|p| args.Uri(p));
+    let origin = Url::parse(&uri).ok().and_then(|u| origin::origin_of(&u));
+    let not_saved = not_saved(args);
+    args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+    // The web view's event is not raised for it any more (its origin there would be the page's).
+    args.SetHandled(true)?;
+    app_log(
+        app,
+        "permission",
+        json!({ "device": name, "level": "frame", "answer": "deny", "reason": "frame", "origin": origin,
+                "notSaved": not_saved }),
+    );
+    Ok(())
+}
+
+/// Clears the camera and microphone answers the profile holds (an older build, WebView2's own question), then runs
+/// `then` (the first navigation): once every clear completed, or after `CLEAR_BOUND_MS` whatever happened.
+unsafe fn clear_saved_media(app: &AppHandle, core: &ICoreWebView2, then: impl FnOnce(&ICoreWebView2) + 'static) {
+    let c = core.clone();
+    CLEAR_GATE.with(|g| *g.borrow_mut() = Some(Box::new(move || then(&c))));
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(CLEAR_BOUND_MS));
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || {
+            if CLEAR_GATE.with(|g| g.borrow().is_some()) {
+                app_log(&b, "permission.clear-timeout", json!({ "boundMs": CLEAR_BOUND_MS }));
+                open_clear_gate();
+            }
+        });
+    });
+    let profile =
+        core.cast::<ICoreWebView2_13>().and_then(|c| c.Profile()).and_then(|p| p.cast::<ICoreWebView2Profile4>());
+    let Ok(profile) = profile else {
+        app_log(app, "permission.clear-unsupported", json!({}));
+        open_clear_gate();
+        return;
+    };
+    if test_saved_allow(app, &profile) {
+        return;
+    }
+    let a = app.clone();
+    let p = profile.clone();
+    let listed = profile.GetNonDefaultPermissionSettings(&GetNonDefaultPermissionSettingsCompletedHandler::create(
+        Box::new(move |hr, list| {
+            let mut found = Vec::new();
+            if let (Ok(()), Some(list)) = (hr, list) {
+                let mut n = 0u32;
+                let _ = list.Count(&mut n);
+                for i in 0..n {
+                    let Ok(item) = list.GetValueAtIndex(i) else { continue };
+                    let mut kind = COREWEBVIEW2_PERMISSION_KIND(0);
+                    let _ = item.PermissionKind(&mut kind);
+                    if media_kind(kind).is_some() {
+                        found.push((kind, read_str(|p| item.PermissionOrigin(p))));
+                    }
+                }
+            }
+            app_log(&a, "permission.saved", json!({ "media": found.len() }));
+            if found.is_empty() {
+                open_clear_gate();
+                return Ok(());
+            }
+            let left = std::rc::Rc::new(Cell::new(found.len()));
+            for (kind, origin) in found {
+                let (b, n) = (a.clone(), left.clone());
+                let started = p.SetPermissionState(
+                    kind,
+                    &HSTRING::from(origin.as_str()),
+                    COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+                    &SetPermissionStateCompletedHandler::create(Box::new(move |hr| {
+                        app_log(&b, "permission.cleared", json!({ "device": media_kind(kind), "ok": hr.is_ok() }));
+                        n.set(n.get() - 1);
+                        if n.get() == 0 {
+                            open_clear_gate();
+                        }
+                        Ok(())
+                    })),
+                );
+                if started.is_err() {
+                    app_log(&a, "permission.cleared", json!({ "device": media_kind(kind), "ok": false }));
+                    left.set(left.get() - 1);
+                    if left.get() == 0 {
+                        open_clear_gate();
+                    }
+                }
+            }
+            Ok(())
+        }),
+    ));
+    if listed.is_err() {
+        app_log(app, "permission.saved", json!({ "error": "list" }));
+        open_clear_gate();
+    }
+}
+
+/// Starts what `clear_saved_media` held back, once.
+fn open_clear_gate() {
+    let go = CLEAR_GATE.with(|g| g.borrow_mut().take());
+    if let Some(go) = go {
+        go();
+    }
+}
+
+/// A test run's older build (`--test-media-saved-allow`): instead of clearing, camera and microphone are saved as
+/// allowed for the configured address's origin, as WebView2 saved a person's "allow" before m5-shell-media. True: the
+/// gate opens when that is done.
+#[cfg(feature = "test-run")]
+unsafe fn test_saved_allow(app: &AppHandle, profile: &ICoreWebView2Profile4) -> bool {
+    let shell = app.state::<Shell>();
+    if !shell.config.test_media.saved_allow {
+        return false;
+    }
+    let Some(origin) = shell.configured().and_then(|(a, _)| origin::origin_of(&a)) else {
+        open_clear_gate();
+        return true;
+    };
+    let left = std::rc::Rc::new(Cell::new(2usize));
+    for kind in [COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE] {
+        let (b, n) = (app.clone(), left.clone());
+        let started = profile.SetPermissionState(
+            kind,
+            &HSTRING::from(origin.as_str()),
+            COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+            &SetPermissionStateCompletedHandler::create(Box::new(move |hr| {
+                app_log(&b, "test.media-saved", json!({ "device": media_kind(kind), "ok": hr.is_ok() }));
+                n.set(n.get() - 1);
+                if n.get() == 0 {
+                    open_clear_gate();
+                }
+                Ok(())
+            })),
+        );
+        if started.is_err() {
+            left.set(left.get() - 1);
+        }
+    }
+    if left.get() == 0 {
+        open_clear_gate();
+    }
+    true
+}
+
+#[cfg(not(feature = "test-run"))]
+#[inline(always)]
+unsafe fn test_saved_allow(_app: &AppHandle, _profile: &ICoreWebView2Profile4) -> bool {
+    false
+}
+
+// ---- screen capture --------------------------------------------------------------------------------------------------
+
+/// T14 (b): a capture goes on to WebView2's picker only from the pinned origin's main frame; everything else is
+/// cancelled before the picker opens. `OriginalSourceFrameInfo` names the frame that asked (unlike the permission
+/// event), so the web view's one handler is enough.
+unsafe fn on_capture(app: &AppHandle, args: &ICoreWebView2ScreenCaptureStartingEventArgs) -> windows::core::Result<()> {
+    let shell = app.state::<Shell>();
+    let (source, kind) = match args.OriginalSourceFrameInfo() {
+        Ok(info) => {
+            let source = read_str(|p| info.Source(p));
+            let mut kind = COREWEBVIEW2_FRAME_KIND_UNKNOWN;
+            if let Ok(info2) = info.cast::<ICoreWebView2FrameInfo2>() {
+                let _ = info2.FrameKind(&mut kind);
+            }
+            (source, kind)
+        }
+        Err(_) => (String::new(), COREWEBVIEW2_FRAME_KIND_UNKNOWN),
+    };
+    let origin = Url::parse(&source).ok().and_then(|u| origin::origin_of(&u));
+    let main = kind == COREWEBVIEW2_FRAME_KIND_MAIN_FRAME;
+    let on_pinned = origin.is_some() && origin == shell.pinned();
+    let refusal = media::capture_refusal(main, on_pinned);
+    let held = refusal.is_none() && capture_held(&shell);
+    args.SetCancel(refusal.is_some() || held)?;
+    shell.log.event(
+        "capture.starting",
+        json!({ "frameKind": kind.0, "mainFrame": main, "origin": origin,
+                "decision": if refusal.is_some() { "cancel" } else { "proceed" }, "reason": refusal, "held": held }),
+    );
+    Ok(())
+}
+
+/// A test run stops a capture that would go on at the event (no picker opens on a person's machine), unless it was
+/// started with `--test-capture-picker` (the CI probe).
+#[cfg(feature = "test-run")]
+fn capture_held(shell: &Shell) -> bool {
+    shell.config.test && !shell.config.test_media.capture_picker
+}
+
+#[cfg(not(feature = "test-run"))]
+#[inline(always)]
+fn capture_held(_shell: &Shell) -> bool {
+    false
 }
 
 // ---- downloads -------------------------------------------------------------------------------------------------------

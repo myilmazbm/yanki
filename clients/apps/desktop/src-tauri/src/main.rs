@@ -13,6 +13,7 @@ mod i18n;
 mod instance;
 mod links;
 mod log;
+mod media;
 mod origin;
 mod policy;
 mod presence;
@@ -21,6 +22,8 @@ mod resolver;
 mod restart;
 mod seams;
 mod shell;
+#[cfg(feature = "test-run")]
+mod test_ring;
 mod ui;
 mod update;
 mod webview;
@@ -120,6 +123,19 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
         if let Some(what) = other.test_presence.as_deref() {
             test_presence(app, what);
         }
+        // The CI probe's ring, raised and withdrawn without a page command (test_ring.rs).
+        #[cfg(feature = "test-run")]
+        {
+            if let Some(id) = other.test_media.ring.as_deref() {
+                test_ring::ring(app, id);
+            }
+            if let Some(id) = other.test_media.ring_end.as_deref() {
+                test_ring::ring_end(app, id);
+            }
+            if other.test_media.ring.is_some() || other.test_media.ring_end.is_some() {
+                return;
+            }
+        }
         if other.test_bounds.is_some()
             || other.test_show
             || other.test_probe
@@ -158,9 +174,15 @@ fn test_presence(app: &AppHandle, what: &str) {
         // Minimized and restored without activation (the window never takes the focus in a test run).
         "minimize" | "restore" => {
             use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE};
-            if let Some(h) = app.get_webview_window(ui::WINDOW).and_then(|w| w.hwnd().ok()) {
-                let command = if what == "minimize" { SW_SHOWMINNOACTIVE } else { SW_SHOWNOACTIVATE };
-                let _ = unsafe { ShowWindow(windows::Win32::Foundation::HWND(h.0 as _), command) };
+            if let Some(w) = app.get_webview_window(ui::WINDOW) {
+                // A restore shows the window where it lies: off every monitor only, in an `--test-offscreen-only` run.
+                if what == "restore" && !ui::test_show_allowed(&w, "restore", false) {
+                    return;
+                }
+                if let Ok(h) = w.hwnd() {
+                    let command = if what == "minimize" { SW_SHOWMINNOACTIVE } else { SW_SHOWNOACTIVATE };
+                    let _ = unsafe { ShowWindow(windows::Win32::Foundation::HWND(h.0 as _), command) };
+                }
             }
         }
         // The end of the session (`session-query`, `session-end`, `session-called-off`), through the handler the
@@ -199,6 +221,17 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
     // as the last resort, when the one without it cannot be built.
     let system_resolver = shell.resolver.switch_for_build();
     let args = policy::browser_args(allowlist.as_deref(), system_resolver, &shell.config.test_args);
+    #[cfg(feature = "test-run")]
+    for reason in &shell.config.refused_browser_args {
+        shell.log.event("test.browser-arg-refused", json!({ "reason": reason }));
+    }
+    // K6: camera and microphone for the pinned origin without a question, unless the policy says otherwise.
+    let media = media::read_auto_grant(shell.registry.as_ref());
+    for (hive, reason) in &media.ignored {
+        shell.log.event("policy.media-invalid", json!({ "hive": hive, "reason": reason }));
+    }
+    shell.log.event("policy.media", json!({ "autoGrant": media.grant, "source": media.source }));
+    webview::set_media_auto_grant(media.grant);
 
     // The first page (the address, or the setup or unreachable page) is loaded by the shell itself once its
     // navigation handlers are in place (webview::install); until then the window holds a blank page. The local pages
@@ -206,8 +239,12 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
     // the shell did not navigate to itself (a blank window that was never shown).
     let initial = WebviewUrl::External("about:blank".parse().expect("about:blank"));
     let first = Some(webview::start_url(&shell));
+    let title = shell.strings.app_name;
+    // The CI probe picks the shell's own window in WebView2's picker by a title of its own (test build only).
+    #[cfg(feature = "test-run")]
+    let title = shell.config.test_media.title.as_deref().unwrap_or(title);
     let mut builder = WebviewWindowBuilder::new(app, WINDOW, initial)
-        .title(shell.strings.app_name)
+        .title(title)
         .inner_size(1200.0, 800.0)
         .min_inner_size(480.0, 360.0)
         .visible(false)
@@ -230,6 +267,16 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
     let window = builder.build()?;
     let _ = &window;
     ui::restore_window_state(&window);
+    // A first start's window position (test build): applied here, before anything can show the window. Until
+    // m5-shell-media only a second launch's `--test-bounds` was read, and a study run's window appeared on screen.
+    #[cfg(feature = "test-run")]
+    if let Some((x, y, w, h)) = shell.config.test_bounds {
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+        let _ = window.set_size(tauri::PhysicalSize::new(w, h));
+        // A saved maximized state would put the window back onto a monitor at its first show.
+        shell.maximize_on_show.store(false, std::sync::atomic::Ordering::Relaxed);
+        shell.log.event("test.bounds", json!({ "x": x, "y": y, "w": w, "h": h, "first": true }));
+    }
     webview::install(app, first);
     presence::install(app);
     shell.log.event(
@@ -353,6 +400,10 @@ fn main() {
         #[cfg(feature = "test-run")]
         if let Some(v) = config.test_proxy_resolver_policy {
             memory.set_dword(Hive::LocalMachine, address::POLICY_KEY, policy::PROXY_RESOLVER_POLICY_VALUE, v);
+        }
+        #[cfg(feature = "test-run")]
+        if let Some(v) = config.test_media.policy {
+            memory.set_dword(Hive::LocalMachine, address::POLICY_KEY, media::AUTO_GRANT_VALUE, v);
         }
         Box::new(memory)
     } else {
