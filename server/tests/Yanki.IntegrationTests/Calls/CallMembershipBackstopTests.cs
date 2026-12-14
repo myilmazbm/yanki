@@ -129,8 +129,10 @@ public sealed class CallMembershipBackstopTests(YankiDatabaseFixture fixture) : 
         Assert.Equal("invalid token: revoked", (await node.JoinAsync(again.RefreshedToken!)).Error);
         Assert.True((await node.JoinAsync(carolSeat.Token)).Joined);
 
-        // bob is added back and joins: a token issued for his new seat opens the room once the revocation's second has
-        // passed (a client retries, docs/protocol.md), and a pass leaves him there.
+        // bob is added back and joins: a token issued for his new seat opens the room once the revocation's window has
+        // passed, and a pass leaves him there. The loop stands in for a retry; docs/protocol.md's retry sentence names only
+        // a client dropped while its seat stayed JOINED (P28), not a fresh join refused within a revocation's window: that
+        // client rule is the lead's (m5-calls-shields review F3).
         await kit.ExecAsync(
             """
             INSERT INTO dbo.conversation_members (conversation_id, user_id, role, last_read_seq, visible_from_seq, mention_count, muted, notify_level, joined_at)
