@@ -1149,7 +1149,8 @@ sağlayıcısı) kanıtlandı. Beş koşu yapıldı:
 öğrenmesi). `http`: yeniden bağlanan her istemci `Welcome`'dan hemen sonra, gecikmesiz `GET /api/v1/calls` ister
 (`docs/protocol.md` "Arama ipucu (T1)" kural 6); süre öldürme anından yanıtın son baytına kadardır. `frame`: istemci yalnız sunucunun
 `Welcome`'dan sonra kendiliğinden gönderdiği ayrılmış `callList` çerçevesinin gelişini öldürme anından ölçer (kural 7; ürün bu
-çerçeveyi göndermez, yalnız ölçüm yapısı gönderir). Rapor `reconnect.callsMs` ve `reconnect.callsReadFailures`'ı taşır; yargılanmaz.
+çerçeveyi göndermez, yalnız ölçüm yapısı gönderir; o yapı izlenen bir dosya değildir: ürünün bir yapısına karşı `frame`
+kipi yalnız bekler ve her okumayı zaman aşımıyla sayar). Rapor `reconnect.callsMs` ve `reconnect.callsReadFailures`'ı taşır; yargılanmaz.
 200 dönmeyen okuma `reconnectCalls:<durum>` hata kodu olarak sayılır. Varsayılan `off`'tur ve öteki her kipin davranışı değişmez.
 
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)

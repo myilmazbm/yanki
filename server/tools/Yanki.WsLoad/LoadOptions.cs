@@ -87,7 +87,8 @@ internal sealed record LoadOptions
     /// M5 (m5-calls, T1's measurement): how a reconnecting client learns its ringing and live calls after <c>Welcome</c>:
     /// <c>off</c> (not at all), <c>http</c> (<c>GET /api/v1/calls</c> at once, docs/protocol.md "Arama ipucu" rule 6) or
     /// <c>frame</c> (the server sends the reserved <c>callList</c> frame right after <c>Welcome</c>; the client only times
-    /// its arrival). Reported under <c>reconnect.callsMs</c>, never judged.
+    /// its arrival; the product never sends that frame, so against a product build this mode only waits and times out:
+    /// it needs a measurement build, which is not tracked). Reported under <c>reconnect.callsMs</c>, never judged.
     /// </summary>
     public string CallsRead { get; init; } = "off";
 
@@ -215,7 +216,8 @@ internal sealed record LoadOptions
           --http-rate <req/s> [--http-history-share <x> (0.5)] [--http-before-share <x> (0.5)] [--http-distinct]
           --reconnect-at <t> [--reconnect-fraction <x> (0.333)]  abort that share of connections at steady + t
           --calls <off|http|frame> (off)   M5: after a reconnect's Welcome, read the calls (GET /api/v1/calls at once) or
-                                      time the server's callList frame; reported as reconnect.callsMs
+                                      time the server's callList frame (frame needs a measurement build that sends
+                                      it: the product never does); reported as reconnect.callsMs
           --reaction-rate <n/s> --edit-rate <n/s>   M3 rev traffic on the fan-out channel (needs --fanout-channel)
           --react-burst-at <t> [--react-burst-window <t> (10s)]  every member reacts to one message at steady + t
           --file-rate <n/s> [--file-bytes 262144] [--thumbnail-bytes 4096]   M4 file messages (upload, thumbnail, message),
