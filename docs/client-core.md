@@ -1015,8 +1015,9 @@ geçmiş satırı bulan her yazma (başlatma, kabul, katılım, `locate`, ret, i
 oturumun bitişi) önce bitişi uygular; bitişte ya da sonra gelen ret ve çalan satırdaki ayrılış satırı `MISSED` bulur ve
 hiçbir şeyi değiştirmez (P17). Okuma bitişi uygulamaz. LiveKit, arama istek kovası ve mutabakat modellenmez. Arayüz
 testleri için `@yanki/core/testing/calls` (`FakeCallsClient`): zil, biten zil, konuşmada süren arama, kaybedilen koltuk
-ve her ret sahnelenir; istekler kaydedilir. Sahtede zili süresi dolan ya da arayanın vazgeçtiği aramanın sonraki reddi
-bir şey değiştirmez, bugünkü durumu döner.
+ve her ret sahnelenir; istekler kaydedilir. Sahtede çalan satırdaki ayrılış ret gibi işler; zili süresi dolan ya da
+arayanın vazgeçtiği aramanın sonraki reddi ya da ayrılışı bir şey değiştirmez, bugünkü durumu döner. Aynı kimlikle yeniden
+sahnelenen arama yeniden canlıdır.
 
 ## `@yanki/hooks`: bellekte tutulan zaman çizelgesi pencereleri
 

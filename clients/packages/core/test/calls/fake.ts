@@ -227,31 +227,23 @@ export class FakeCallsClient implements CallsClient {
     return this.request('join', [callId, options], () => this.enter(callId));
   }
   decline(callId: string) {
-    return this.request('decline', [callId], () => {
-      // P17: a decline after the person's ring stopped (its time passed, the caller gave up)
-      // finds the row missed and changes nothing; it answers the present state.
-      const over = this.over.get(callId);
-      if (over !== undefined) return over;
-      const held = this.held.get(callId);
-      if (held?.me === 'missed') return held;
-      const call = held ?? this.staged(callId);
-      const declined = { ...call, ringing: false, silent: false, me: 'declined' as const };
-      // A group call goes on for the others (the banner offers "join"; the fake assumes another
-      // member still rings or answered); a 1:1 call ends with the decline.
-      const goesOn = call.kind === 'group' && call.state !== 'ended';
-      if (goesOn) this.put({ ...declined, canJoin: true });
-      else this.held.delete(callId);
-      this.changed();
-      return goesOn
-        ? { ...declined, canJoin: true }
-        : { ...declined, state: 'ended' as const, outcome: 'declined' as const, canJoin: false };
-    });
+    return this.request('decline', [callId], () => this.declined(callId));
   }
   cancel(callId: string) {
     return this.request('cancel', [callId], () => this.closed(callId, 'cancelled'));
   }
   leave(callId: string) {
-    return this.request('leave', [callId], () => this.closed(callId, 'completed'));
+    return this.request('leave', [callId], () => {
+      // The protocol's leave: on a ringing row it is a decline (the hang-up key declines a ringing
+      // call); on a row whose ring is over (missed, declined, or a call that ended) it changes
+      // nothing and answers the present state (P17).
+      const over = this.over.get(callId);
+      if (over !== undefined) return over;
+      const held = this.held.get(callId);
+      if (held?.me === 'ringing') return this.declined(callId);
+      if (held?.me === 'missed' || held?.me === 'declined') return held;
+      return this.closed(callId, 'completed');
+    });
   }
   end(callId: string) {
     return this.request('end', [callId], () => this.closed(callId, 'completed'));
@@ -318,6 +310,26 @@ export class FakeCallsClient implements CallsClient {
     return Promise.resolve({ ok: true, call: succeed() });
   }
 
+  private declined(callId: string): CallView {
+    // P17: a decline after the person's ring stopped (its time passed, the caller gave up)
+    // finds the row missed and changes nothing; it answers the present state.
+    const over = this.over.get(callId);
+    if (over !== undefined) return over;
+    const held = this.held.get(callId);
+    if (held?.me === 'missed') return held;
+    const call = held ?? this.staged(callId);
+    const declined = { ...call, ringing: false, silent: false, me: 'declined' as const };
+    // A group call goes on for the others (the banner offers "join"; the fake assumes another
+    // member still rings or answered); a 1:1 call ends with the decline.
+    const goesOn = call.kind === 'group' && call.state !== 'ended';
+    if (goesOn) this.put({ ...declined, canJoin: true });
+    else this.held.delete(callId);
+    this.changed();
+    return goesOn
+      ? { ...declined, canJoin: true }
+      : { ...declined, state: 'ended' as const, outcome: 'declined' as const, canJoin: false };
+  }
+
   private closed(callId: string, outcome: 'completed' | 'cancelled'): CallView {
     const call = {
       ...(this.held.get(callId) ?? this.staged(callId)),
@@ -355,6 +367,8 @@ export class FakeCallsClient implements CallsClient {
 
   private put(call: StagedCall): CallView {
     const view = this.complete(call);
+    // A call staged again (a test that reuses an id it ended) is live again: its ended view goes.
+    this.over.delete(view.id);
     this.held.set(view.id, view);
     this.changed();
     return view;
