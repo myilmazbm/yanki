@@ -23,7 +23,7 @@ namespace Yanki.IntegrationTests.Media;
 /// without a valid token that opens a connection upstream, a header that crosses, a token in a log line, a stop held by
 /// a proxied socket, a dead media node that leaves the client hanging.
 /// </summary>
-public sealed class MediaProxyTests : IAsyncLifetime
+public sealed class MediaProxyTests : IAsyncLifetime, IDisposable
 {
     private const string Node = "n1";
     private const string DeadNode = "n2";
@@ -33,12 +33,19 @@ public sealed class MediaProxyTests : IAsyncLifetime
     private readonly string _dataDirectory = Path.Combine(Path.GetTempPath(), "yanki-tests", "media-proxy-" + Guid.NewGuid().ToString("N"));
     private readonly string _secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private FakeMediaNode _media = null!;
+    private Socket _deadPortHolder = null!;
     private int _deadPort;
 
     public async Task InitializeAsync()
     {
         _media = await FakeMediaNode.StartAsync();
-        _deadPort = RoleHost.FreePort();
+
+        // The dead node's port stays bound, exclusively and without a listener, for the whole test: a connection to it is
+        // refused, and no listener of a test running beside this one can be given it (a port that was merely free a
+        // moment ago can be).
+        _deadPortHolder = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
+        _deadPortHolder.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        _deadPort = ((IPEndPoint)_deadPortHolder.LocalEndPoint!).Port;
         string webRoot = Path.Combine(_dataDirectory, "web");
         Directory.CreateDirectory(webRoot);
         await File.WriteAllTextAsync(Path.Combine(webRoot, "index.html"), "<!doctype html><title>app</title>");
@@ -49,6 +56,8 @@ public sealed class MediaProxyTests : IAsyncLifetime
         await _media.DisposeAsync();
         RoleHost.DeleteDataDirectory(_dataDirectory);
     }
+
+    public void Dispose() => _deadPortHolder?.Dispose();
 
     [Fact]
     public async Task A_websocket_crosses_the_proxy_both_ways_and_only_the_allowed_headers_cross_in_either_direction()
@@ -287,13 +296,28 @@ public sealed class MediaProxyTests : IAsyncLifetime
 
         Assert.True(clock.Elapsed < MediaSignalProxy.ConnectTimeout + TimeSpan.FromSeconds(2), $"answered after {clock.Elapsed}");
 
-        // The media node accepts, greets and goes away: the client's socket ends too.
+        // The media node accepts the TCP connection and resets it before its 101 is out: also 502, as fast.
+        clock.Restart();
+        using (var socket = new ClientWebSocket())
+        {
+            socket.Options.CollectHttpResponseDetails = true;
+            await Assert.ThrowsAnyAsync<WebSocketException>(() => socket.ConnectAsync(
+                new Uri(SocketAddress(node, Node, "rtc/v1", Token(DateTimeOffset.UtcNow.AddMinutes(2))) + "&die=0"),
+                CancellationToken.None));
+            Assert.Equal(HttpStatusCode.BadGateway, socket.HttpStatusCode);
+        }
+
+        Assert.True(clock.Elapsed < MediaSignalProxy.ConnectTimeout + TimeSpan.FromSeconds(2), $"answered after {clock.Elapsed}");
+
+        // The media node accepts, greets and, at the client's first frame, goes away (resets its connection): the client's
+        // socket ends too.
         using (var socket = new ClientWebSocket())
         {
             await socket.ConnectAsync(
                 new Uri(SocketAddress(node, Node, "rtc/v1", Token(DateTimeOffset.UtcNow.AddMinutes(2))) + "&die=1"),
                 CancellationToken.None);
-            // The greeting may or may not arrive before the end (the media node resets its connection); the end must.
+            Assert.Equal(FakeMediaNode.Greeting, await ReceiveTextAsync(socket));
+            await socket.SendAsync(Encoding.UTF8.GetBytes("ping"), WebSocketMessageType.Text, true, CancellationToken.None);
             await AssertClosedAsync(socket, TimeSpan.FromSeconds(5));
         }
     }

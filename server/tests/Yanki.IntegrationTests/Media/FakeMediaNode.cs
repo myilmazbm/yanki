@@ -15,8 +15,9 @@ namespace Yanki.IntegrationTests.Media;
 /// <summary>
 /// A stand-in for a LiveKit node's HTTP port on loopback: it counts every TCP connection it accepts, records every request
 /// (method, path, query, headers), answers the connection routes with a WebSocket that greets and echoes (or, with
-/// <c>die=1</c> in the query, greets and then aborts its connection), and the validation routes with a body and the
-/// headers a hostile node could send.
+/// <c>die=1</c> in the query, greets, waits for the client's first frame and then aborts its connection; with <c>die=0</c>,
+/// aborts its connection before the 101), and the
+/// validation routes with a body and the headers a hostile node could send.
 /// </summary>
 internal sealed class FakeMediaNode : IAsyncDisposable
 {
@@ -75,15 +76,27 @@ internal sealed class FakeMediaNode : IAsyncDisposable
 
         if (context.WebSockets.IsWebSocketRequest)
         {
-            using WebSocket socket = await context.WebSockets.AcceptWebSocketAsync();
-            await socket.SendAsync(Encoding.UTF8.GetBytes(Greeting), WebSocketMessageType.Text, true, context.RequestAborted);
-            if (request.Query["die"] == "1")
+            if (request.Query["die"] == "0")
             {
+                // A node that accepted the TCP connection and resets it before its 101 is out.
                 context.Abort();
                 return;
             }
 
+            using WebSocket socket = await context.WebSockets.AcceptWebSocketAsync();
+            await socket.SendAsync(Encoding.UTF8.GetBytes(Greeting), WebSocketMessageType.Text, true, context.RequestAborted);
             var buffer = new byte[4096];
+            if (request.Query["die"] == "1")
+            {
+                // An abort drops whatever Kestrel has not yet handed to the socket, the 101 included: aborting right after
+                // the greeting let a loaded machine reset the connection before the 101 left, and the proxy rightly
+                // answered 502 (a node that dies before its handshake is a failed connect). The node goes away only once
+                // the client's first frame has crossed: the client then has its 101 and the greeting, nothing is pending.
+                await socket.ReceiveAsync(buffer, context.RequestAborted);
+                context.Abort();
+                return;
+            }
+
             try
             {
                 while (true)
