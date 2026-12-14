@@ -74,6 +74,7 @@ public static class CallEndpoints
             .WithMetadata(new ChatRateLimitMetadata(ChatRateBucket.CallStart))
             .ChatProblemResponses(
                 StatusCodes.Status400BadRequest,
+                StatusCodes.Status409Conflict,
                 StatusCodes.Status422UnprocessableEntity,
                 StatusCodes.Status429TooManyRequests);
 
