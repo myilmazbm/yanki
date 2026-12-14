@@ -71,18 +71,24 @@ internal static class ConfigValidateCommand
         }
 
         _ = NodeRoles.TryParse(node.Roles, out var roles, out _);
+        var plan = app.Services.GetRequiredService<HostingPlan>();
+
+        // A relay-only node holds no push contact and no key by design: its Subject row says so instead of "(not set)".
+        const string subjectKey = PushOptions.SectionName + ":" + nameof(PushOptions.Subject);
+        var settings = ConfigurationReport.Rows(bound, app.Services)
+            .Select(row => plan.RelayOnly && row.Key == subjectKey ? (row.Key, "(not used on a relay-only node)") : row);
 
         // Every section the node binds (host and modules), as the node reads it; then the values derived from them.
         List<(string Key, string Value)> rows =
         [
             ("environment", app.Environment.EnvironmentName),
             ("content root", app.Environment.ContentRootPath),
-            .. ConfigurationReport.Rows(bound, app.Services),
+            .. settings,
             ("Yanki:Web:RootPath", app.Configuration[WebAppHosting.RootPathKey] ?? $"(not set; {WebAppHosting.DefaultRootPath} next to yanki.exe)"),
             ("roles (effective)", NodeRoles.Format(roles)),
             ("push relay (effective)", PushRelayHosting.Describe(
                 app.Services,
-                app.Services.GetRequiredService<HostingPlan>(),
+                plan,
                 app.Services.GetRequiredService<IOptions<PushOptions>>().Value)),
             ("log directory (expanded)", YankiLogging.ExpandDirectory(logging.Directory)),
         ];

@@ -175,7 +175,7 @@ internal static class PushRelayHosting
 
         string port = plan.RelayPort.ToString(CultureInfo.InvariantCulture);
         string relay = plan.RelayOnly
-            ? $"relay only: serves the push relay's call on port {port} and nothing else; no SQL connection, no cluster membership, no key ring"
+            ? $"relay only: serves the push relay's call on port {port} and nothing else; no SQL connection, no cluster membership, no key ring, no push contact (Yanki:Push:Subject) or push key"
             : plan.RelayListener
                 ? $"combined: an ordinary node that also serves the push relay's call on port {port}"
                 : (plan.Roles & NodeRole.PushRelay) == NodeRole.PushRelay
