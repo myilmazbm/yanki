@@ -3768,17 +3768,35 @@ içeriksizdir: yalnız tür ve kimlikler, abonelik anahtarlarıyla şifrelenmiş
 TTL mesajda ve cevapsız aramada bir gün, gelen aramada çalmanın kalan süresidir; gelen arama `Urgency: high`, ötekiler
 `normal`; aynı konuşmanın (gelen aramada aynı aramanın) teslim edilmemiş eski push'unun yerini yenisi alır. Push hizmetinin
 yanıtı: 2xx tamam; 404 ve 410 aboneliği siler; 429 ve 5xx en çok üç denemeyle sonra yeniden denenir; başka her yanıt sayılır ve
-bırakılır. Mesajın yazılmasından isteğin çıkışına gecikme tipik olarak bir iki saniyedir (bir saniyelik oturma payı dahil).
+bırakılır. Gelen arama push'u her denemeden (ilki ve her yeniden deneme) hemen önce kişinin satırını yeniden okur: satır artık
+çalmıyorsa (başka cihazda yanıtlandı, reddedildi, iptal edildi) gitmez ve `not_ringing` sayılır. Mesajın yazılmasından isteğin
+çıkışına gecikme tipik olarak bir iki saniyedir (bir saniyelik oturma payı dahil).
 
 **Sınırlar.** Kuralı koşturan düğüm durunca iş, imlecini taşıyarak başka bir `api` düğümüne geçer; düğüm ölürse öteki düğümler
 sahipsiz kalan işi yirmi saniye sonra serbest bırakır ve yeni sahip en çok son otuz saniyeyi yeniden okur (bir mesajın push'u
-iki kez gidebilir), on saniye bekleyen push'lar ise kaybolur. Bir oturumun bağlı olup olmadığı yalnız kuralın düğümünde kesin
-bilinir; başka bir düğüme bağlı oturum, kişinin öteki cihazı gibi on saniye bekler ve mesaj okunmamışsa yine push alır. Bir
-mesajın kaydı, kimliğinin zamanından bir saniyeden geç commit edilirse push almaz.
+iki kez gidebilir), on saniye bekleyen push'lar ise kaybolur. İş imleçle birlikte çalmakta olan ve zili bildirilmiş satırları da
+taşır: düzenli devirde (düğümün durması, sürüm yükseltme) yeni sahip bu satırları yeniden çaldırmaz ve cevapsız biterlerse
+bildirir. Düğüm ölür ya da sahipliği kaybederse iş en çok otuz saniye önceki yazımdan devralınır: o arada çalmaya başlamış
+satırların zili ikinci kez gidebilir, o arada başlayıp biten satırların cevapsız arama push'u gitmez.
+
+Bir oturumun bağlı olup olmadığı yalnız kuralın düğümünde kesin bilinir. Kümede birden çok `api` düğümü varken bu açık bir
+sınırdır (protokolün kuralı her düğümdeki bağlantıyı sayar; karar bekliyor): başka bir düğüme bağlı oturum, kişinin öteki
+cihazı gibi on saniye bekler ve mesaj okunmamışsa yine push alır; gelen arama ve cevapsız arama ise ona hemen gider (tarayıcı
+sekmesi açıkken ve WebSocket üzerinden çalarken de işletim sistemi bildirimi çıkabilir).
+
+Kimliği daha sonraki bir mesajdan önce okunup kaydı geç commit edilen mesaj (düğüm saatleri arasındaki kayma, uzun süren commit)
+ikinci bir okumayla bulunur: imlecin gerisi kimlikler üç saniye eskiyince yeniden okunur ve ilk okumanın görmediği mesaj o
+zaman push alır (`late` sayılır). Kimliğinin zamanından üç saniyeden geç commit edilen ya da sahip değişirken geciken mesaj push
+almaz.
 
 **Anahtar değişimi.** Yeni anahtar eski anahtarla yapılmış her aboneliği geçersiz kılar. `yanki push key generate` var olan bir
 anahtarı yalnız `--replace` ile değiştirir; değiştirince bütün abonelikleri siler (5508 yazılır) ve tarayıcılar yeni anahtar
 duyurulunca yeniden abone olur.
+
+**Push hizmetine giden kimlik.** İmzalı `Authorization` değerinin `sub` alanı, `Yanki:Server:PublicUrl` `https` ise onun
+kökenidir (ör. `https://chat.corp.example`), değilse yoktur: kökenin adı her push isteğiyle tarayıcı üreticisinin hizmetine
+gider. Apple'ın hizmetinin (`web.push.apple.com`, Safari) `sub` taşımayan değeri reddettiği bildirilmiştir; o durumda Safari'ye
+push gitmez ve yalnız `rejected` sayılır. Ayrı bir iletişim adresi ayarı henüz yoktur (karar bekliyor).
 
 **Kapatmak.** `Enabled` `false` ve düğümlerin yeniden başlatılması: kural durur, dışarıya istek gitmez, web istemcileri
 duyurulan anahtarı görmeyince tarayıcıdaki aboneliği bırakır. Sunucudaki abonelik satırları kalır ve kullanılmaz.
@@ -3792,5 +3810,5 @@ işlemez olması (5503, dakikada en çok bir), bırakılan push (5504, Debug), s
 oturum sonunda silinemeyen abonelik (5507), değişen anahtar (5508). Hiçbir satır, ölçü ya da hata metni abonelik adresi,
 anahtar, başlık değeri ya da kişi taşımaz. Ölçüler (`Yanki.Push` ölçeri): `yanki.push.attempts` (`kind`, `outcome`:
 `accepted`, `gone`, `retry`, `retry_exhausted`, `rejected`, `refused`, `expired`, `overflow`, `not_operable`,
-`bad_subscription`), `yanki.push.delay` (ms, `kind`), `yanki.push.rule.decisions` (`kind`, `decision`: `now`, `delayed`,
-`connected`, `read_meanwhile`, `session_ended`).
+`bad_subscription`, `not_ringing`), `yanki.push.delay` (ms, `kind`), `yanki.push.rule.decisions` (`kind`, `decision`: `now`,
+`delayed`, `connected`, `read_meanwhile`, `session_ended`; `late` cihaz değil, ikinci okumanın bulduğu mesajı sayar).
