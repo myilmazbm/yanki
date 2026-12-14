@@ -1301,8 +1301,14 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
         const pair = waiting;
         waiting = null;
         place(pair);
-      } else if (placedPort !== null && placedPort !== next && current?.out === undefined) {
-        // The pair went to an earlier port (a window mounted again): this one gets a fresh pair.
+      } else if (
+        placedPort !== null &&
+        placedPort !== next &&
+        current !== null &&
+        current.out === undefined
+      ) {
+        // The pair went to an earlier port (a window mounted again, or the previous call's window
+        // that was still attached when a new seat was granted): this one gets a fresh pair.
         placedPort = null;
         relocate();
         changed();
