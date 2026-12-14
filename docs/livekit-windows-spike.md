@@ -639,7 +639,8 @@ sunucu kaç toplantı taşır" sorusunu yanıtlamaz. Gerçek sunucu donanımınd
 Okunuşu:
 - **Dört ölçütün üçü dört koşuda da karşılandı**: tepe CPU %22,7'yi geçmedi (eşik %60), en kötü abonenin kaybı %0,001
   (eşik %1), 108 katılımcının hepsi girdi ve her abone sekiz izin sekizini aldı. 4. ölçüt aşağıda.
-- **Sınır ne düğüm ne üreteçti.** Düğümün sekiz işlemcisi ortalama %7–17 kullanıldı; üretecin dört işlemcisi en çok %67'de,
+- **Sınır ne düğüm ne üreteçti.** Düğümün sekiz işlemcisi ortalama %7–17 kullanıldı; üretecin dört işlemcisi en çok %70'te (betiğin
+  `GeneratorCpuPercent` sütunu, 3. koşu; sütun yalnız 3. ve 4. koşuda vardı; yerel örnekleyicinin tepesi %67, 1. koşu),
   UDP alma hatası ve ağ kartı düşürmesi iki tarafta da sıfır. Profil yarılamaya gerek kalmadan taşındı; ama bu profil bu
   düğümü zorlamadı, düğümün sınırı bu koşulardan okunamaz.
 - **Tek port Windows'ta pahalıdır.** Aynı trafiği (aynı bit hızı, aynı datagram sayısı) tek portla gönderirken
@@ -792,12 +793,12 @@ makinesinin üstünde 8 işlemcili, 16 GB'lık bir sanal makine; yük üreteci a
 
 | Ölçüt | Eşik | Ölçülen (dört koşunun en kötüsü) | Geçti / Kaldı |
 |---|---|---|---|
-| Tepe ana bilgisayar (düğüm) CPU'su | < %60 | %22,7 (tek port); aralıkta %18,0 | Geçti |
+| Tepe ana bilgisayar (düğüm) CPU'su | < %60 | %22,7 (tek port); aralıkta %18,0. Ölçüt §3'e göre betiğin CSV'sinden (`TotalCpuPercent`) okunur; 5 sn'lik yerel örnekleyici 1. koşuda bir kez %43 gördü, fiziksel makine o an %92'deyken (§1.11) | Geçti |
 | Paket kaybı (en kötü abone) | < %1 | %0,001 (bir koşuda 3 paket; öteki üçünde 0) | Geçti |
 | Katılım başarısı | 108/108, 0 hata | 108/108, 0 hata, 800/800 iz (dört koşuda da) | Geçti |
 | TURN/TLS geri dönüş süresi | < 3 sn | ICE `relay`/`tls` ile bağlanma en çok 201 ms, ilk ses en çok 232 ms (12 katılım; vekilsiz, adresle; **tek UDP portu 7882, düğüm boştayken**; aralıklı yapılandırmada ölçülmedi, `m5-lab`'a kaldı) | Geçti (tek portta) |
 
-Sınır ne düğüm ne üreteçti (düğüm ortalama %7–17, üreteç en çok %67, iki tarafta UDP alma hatası 0). Port kararı:
+Sınır ne düğüm ne üreteçti (düğüm ortalama %7–17, üreteç en çok %70: betiğin sütunu; yerel örnekleyici %67; iki tarafta UDP alma hatası 0). Port kararı:
 **aralık**, en az işlemci sayısı kadar port (tek portta `livekit-server` aynı trafik için ~3 kat işlemci harcadı);
 şablon ve `docs/operations.md` bunu önerir. Koşu bilgisi: 2026-12-14, LiveKit 1.14.0, `lk` 2.18.6, ham CSV ve `lk`
 günlükleri depo dışında.
