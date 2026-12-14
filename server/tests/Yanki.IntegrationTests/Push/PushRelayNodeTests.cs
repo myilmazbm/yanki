@@ -363,6 +363,38 @@ public sealed class PushRelayNodeTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public void The_start_asks_for_this_nodes_certificate_only_when_its_push_transport_is_the_relays_client()
+    {
+        // Push on, DirectSend off and no Yanki:Cluster:Certificate. A host that put a transport of its own in place of the
+        // relay's client (the push tests, the flows' host) dials no relay and starts; the product's composition dials the
+        // relay with that certificate and refuses to start without it, saying why.
+        string[] settings =
+        [
+            "Yanki:Push:Enabled=true",
+            "Yanki:Push:AllowedHosts:0=notify.windows.com",
+            "Yanki:Push:Subject=mailto:push-admin@corp.example",
+            "Yanki:Push:Relay:Url=https://relay.corp.example:9445",
+            $"Yanki:Push:Relay:AllowedThumbprints:0={_relay.Thumbprint}",
+        ];
+
+        var own = new Yanki.Push.Sender.FakePushService();
+        using (WebApplication app = RoleHost.Build(
+            "api",
+            _dataDirectory,
+            services: null,
+            servicesAfterModules: services => services.AddSingleton<IPushTransport>(own),
+            settings))
+        {
+            Assert.Same(own, app.Services.GetService<IPushTransport>());
+            Assert.False(PushRelayHosting.SendsThroughRelay(
+                app.Services, app.Services.GetRequiredService<HostingPlan>(), app.Services.GetRequiredService<IOptions<PushOptions>>().Value));
+        }
+
+        YankiStartupException refused = Assert.Throws<YankiStartupException>(() => RoleHost.Build("api", _dataDirectory, settings));
+        Assert.Contains("Yanki:Push:Enabled sends through the push relay, which knows this node by Yanki:Cluster:Certificate", refused.Message, StringComparison.Ordinal);
+    }
+
     private WebApplication BuildRelay(int port, params string[] extra) =>
         RoleHost.Build(
             "push-relay",

@@ -81,6 +81,7 @@ internal static class ConfigValidateCommand
             ("Yanki:Web:RootPath", app.Configuration[WebAppHosting.RootPathKey] ?? $"(not set; {WebAppHosting.DefaultRootPath} next to yanki.exe)"),
             ("roles (effective)", NodeRoles.Format(roles)),
             ("push relay (effective)", PushRelayHosting.Describe(
+                app.Services,
                 app.Services.GetRequiredService<HostingPlan>(),
                 app.Services.GetRequiredService<IOptions<PushOptions>>().Value)),
             ("log directory (expanded)", YankiLogging.ExpandDirectory(logging.Directory)),

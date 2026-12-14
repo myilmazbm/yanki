@@ -75,7 +75,7 @@ internal sealed class PushRelayDoctorCheck(
 
         var details = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["mode"] = PushRelayHosting.Describe(plan, options),
+            ["mode"] = PushRelayHosting.Describe(services, plan, options),
         };
         if (!plan.RelayListener)
         {
@@ -278,13 +278,15 @@ internal sealed class PushRelayLinkDoctorCheck(
             return DoctorResult.Error($"Yanki:Push is invalid: {string.Join(" ", ex.Failures)}");
         }
 
-        if (!PushRelayHosting.SendsThroughRelay(plan, options))
+        if (!PushRelayHosting.SendsThroughRelay(services, plan, options))
         {
             return DoctorResult.Ok(!plan.ServesClients
                 ? "Not an api node: it sends no pushes."
                 : !options.Enabled
                     ? "Push is off (Yanki:Push:Enabled false): this node sends nothing out."
-                    : "Pushes go directly (Yanki:Push:DirectSend), not through a relay.");
+                    : options.DirectSend
+                        ? "Pushes go directly (Yanki:Push:DirectSend), not through a relay."
+                        : "This node's push transport is not the relay's client (the host put another in its place): it dials no relay.");
         }
 
         var details = new Dictionary<string, string>(StringComparer.Ordinal)

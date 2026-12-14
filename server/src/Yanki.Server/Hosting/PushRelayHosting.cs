@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Hosting;
+using Yanki.Core.Push;
 using Yanki.Push.Relay;
 using Yanki.Realtime.Cluster;
 using Yanki.Server.Diagnostics;
@@ -134,17 +135,31 @@ internal static class PushRelayHosting
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDoctorCheck, PushRelayLinkDoctorCheck>());
     }
 
-    /// <summary>True when this node sends pushes through a relay: the api role, push on, <c>DirectSend</c> off.</summary>
-    public static bool SendsThroughRelay(HostingPlan plan, PushOptions push)
+    /// <summary>
+    /// The one place that says whether this node will dial a relay: the api role, push on, <c>DirectSend</c> off, and the
+    /// node's push transport (the <see cref="IPushTransport"/> the push sender resolves) is the relay's client. Only then
+    /// does the node need what the relay knows it by (<c>Yanki:Cluster:Certificate</c>) and what it knows the relay by;
+    /// a host that put a transport of its own in place of the relay's client (a test, a flow) dials no relay, and nothing
+    /// is asked of it here. Constructs the transport (the relay's client opens nothing until its first push).
+    /// </summary>
+    /// <param name="services">The built node's services.</param>
+    /// <param name="plan">The hosting plan.</param>
+    /// <param name="push">Validated push options.</param>
+    public static bool SendsThroughRelay(IServiceProvider services, HostingPlan plan, PushOptions push)
     {
+        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(push);
-        return plan.ServesClients && push.Enabled && !push.DirectSend;
+        return plan.ServesClients && push.Enabled && !push.DirectSend && services.GetService<IPushTransport>() is PushRelayClient;
     }
 
     /// <summary>What this configuration makes of the node as far as the relay goes, one line (config validate, doctor, start).</summary>
-    public static string Describe(HostingPlan plan, PushOptions push)
+    /// <param name="services">The built node's services.</param>
+    /// <param name="plan">The hosting plan.</param>
+    /// <param name="push">Validated push options.</param>
+    public static string Describe(IServiceProvider services, HostingPlan plan, PushOptions push)
     {
+        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(push);
 
@@ -162,14 +177,16 @@ internal static class PushRelayHosting
                 ? "; push off (Yanki:Push:Enabled false): sends nothing"
                 : push.DirectSend
                     ? "; sends pushes directly (Yanki:Push:DirectSend)"
-                    : $"; sends pushes through the relay at {push.Relay?.Url}";
+                    : SendsThroughRelay(services, plan, push)
+                        ? $"; sends pushes through the relay at {push.Relay?.Url}"
+                        : "; sends pushes through a transport this host put in place of the relay's client: dials no relay";
         return relay + sender;
     }
 
     /// <summary>
     /// The relay half of <c>ValidateStartup</c> (and of <c>yanki config validate</c>): on a node with the relay port, the
     /// relay certificate loads, its private key is usable, it allows TLS server authentication and is valid now; on a node
-    /// that sends through a relay, its client certificate (<c>Yanki:Cluster:Certificate</c>, also with the mesh off) does
+    /// that will dial a relay (<see cref="SendsThroughRelay"/>: its push transport is the relay's client), its client certificate (<c>Yanki:Cluster:Certificate</c>, also with the mesh off) does
     /// the same for client authentication. Says once, at Information, which kind of node this is.
     /// </summary>
     /// <param name="app">The built application.</param>
@@ -200,7 +217,8 @@ internal static class PushRelayHosting
             }
         }
 
-        if (SendsThroughRelay(plan, push))
+        bool sendsThroughRelay = SendsThroughRelay(app.Services, plan, push);
+        if (sendsThroughRelay)
         {
             MeshCertificate own = app.Services.GetRequiredService<MeshCertificate>();
             X509Certificate2 certificate;
@@ -225,9 +243,9 @@ internal static class PushRelayHosting
             }
         }
 
-        if ((plan.Roles & NodeRole.PushRelay) == NodeRole.PushRelay || SendsThroughRelay(plan, push))
+        if ((plan.Roles & NodeRole.PushRelay) == NodeRole.PushRelay || sendsThroughRelay)
         {
-            string mode = Describe(plan, push);
+            string mode = Describe(app.Services, plan, push);
             PushRelayHostLog.Mode(app.Logger, mode);
         }
     }
