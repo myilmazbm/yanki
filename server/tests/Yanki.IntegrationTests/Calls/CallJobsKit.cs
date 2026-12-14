@@ -43,10 +43,18 @@ internal sealed class CallJobsKit : IAsyncDisposable
     public static readonly MediaNodeKey KeyB = new("APIjobsB", "secret-of-jobs-node-b-0123456789abcdef01234");
 
     private readonly ServiceProvider _services;
+    private readonly ServiceProvider? _media;
 
     public CallJobsKit(YankiDatabaseFixture fixture, bool liveKit = false)
     {
         Fixture = fixture;
+        MediaNodeOptions[] nodes = liveKit
+            ?
+            [
+                new MediaNodeOptions { Name = "media-a", Url = "http://media-a.livekit.test:7880/" },
+                new MediaNodeOptions { Name = "media-b", Url = "http://media-b.livekit.test:7880/" },
+            ]
+            : [new MediaNodeOptions { Name = "media-1", Url = "http://127.0.0.1:1/" }];
         var services = new ServiceCollection();
         services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
         services.AddMetrics();
@@ -56,26 +64,32 @@ internal sealed class CallJobsKit : IAsyncDisposable
         services.AddSingleton(UuidV7.Shared);
         services.AddSingleton<ICallHints>(Hints);
         services.AddSingleton<IChatEventSink>(Events);
-        services.AddOptions<ServerOptions>().Configure(static o => o.PublicUrl = "https://yanki.corp.example");
-        services.AddOptions<MediaOptions>().Configure(o => o.Nodes = liveKit
-            ?
-            [
-                new MediaNodeOptions { Name = "media-a", Url = "http://media-a.livekit.test:7880/" },
-                new MediaNodeOptions { Name = "media-b", Url = "http://media-b.livekit.test:7880/" },
-            ]
-            : [new MediaNodeOptions { Name = "media-1", Url = "http://127.0.0.1:1/" }]);
+        services.AddOptions<MediaOptions>().Configure(o => o.Nodes = nodes);
         CallDataRegistration.Register(services);
         if (liveKit)
         {
-            LiveKit = new FakeLiveKit(fixture.Clock);
+            // The media module on the system clock (its retries and time-outs wait on it; the fake clock never moves by
+            // itself), the call side on the fixture's: the two meet only through the media seam, as in the product.
+            LiveKit = new FakeLiveKit(TimeProvider.System);
             A = LiveKit.AddNode("media-a", KeyA);
             B = LiveKit.AddNode("media-b", KeyB);
             var keys = new Media.InMemoryKeys();
             keys.Set(A.Name, KeyA);
             keys.Set(B.Name, KeyB);
-            services.AddSingleton(LiveKit.Transport());
-            services.AddSingleton<IMediaNodeKeyStore>(keys);
-            services.AddYankiMedia();
+            var media = new ServiceCollection();
+            media.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+            media.AddMetrics();
+            media.AddSingleton(TimeProvider.System);
+            media.AddOptions<ServerOptions>().Configure(static o => o.PublicUrl = "https://yanki.corp.example");
+            media.AddOptions<MediaOptions>().Configure(o => o.Nodes = nodes);
+            media.AddSingleton(LiveKit.Transport());
+            media.AddSingleton<IMediaNodeKeyStore>(keys);
+            media.AddSingleton<ICallStore>(_ => _services!.GetRequiredService<ICallStore>());
+            media.AddSingleton<IMediaEvents>(_ => _services!.GetRequiredService<IMediaEvents>());
+            media.AddYankiMedia();
+            _media = media.BuildServiceProvider();
+            services.AddSingleton<IMediaRooms>(_ => _media.GetRequiredService<IMediaRooms>());
+            services.AddSingleton<MediaPlacements>(_ => _media.GetRequiredService<MediaPlacements>());
         }
         else
         {
@@ -120,7 +134,7 @@ internal sealed class CallJobsKit : IAsyncDisposable
     /// <summary>Probes the fake nodes (the registry's health), <paramref name="times"/> in a row.</summary>
     public async Task ProbeAsync(int times = 1)
     {
-        var prober = new MediaNodeProber(Get<MediaNodeRegistry>(), Get<Yanki.Media.LiveKit.LiveKitRoomService>());
+        var prober = new MediaNodeProber(_media!.GetRequiredService<MediaNodeRegistry>(), _media!.GetRequiredService<Yanki.Media.LiveKit.LiveKitRoomService>());
         for (int i = 0; i < times; i++)
         {
             await prober.ProbeAllAsync(CancellationToken.None);
@@ -269,6 +283,11 @@ internal sealed class CallJobsKit : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _services.DisposeAsync();
+        if (_media is not null)
+        {
+            await _media.DisposeAsync();
+        }
+
         LiveKit?.Dispose();
     }
 }
