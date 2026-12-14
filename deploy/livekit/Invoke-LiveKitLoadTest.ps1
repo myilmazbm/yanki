@@ -328,8 +328,8 @@ function Get-NodeSample {
             TotalCpuPercent  = [math]::Round((& $pick '% processor time' | Where-Object { $_.Path -like '*processor(_total)*' } | Select-Object -First 1 -ExpandProperty CookedValue), 2)
             LiveKitCpuPercent = [math]::Round((& $pick '% processor time' | Where-Object { $_.Path -like '*process(livekit-server)*' } | Select-Object -First 1 -ExpandProperty CookedValue), 2)
             LiveKitWorkingSetMB = [math]::Round(((& $pick 'working set - private' | Select-Object -First 1 -ExpandProperty CookedValue) / 1MB), 1)
-            NetworkInMbps    = [math]::Round(($bytesIn * 8 / 1MB), 2)
-            NetworkOutMbps   = [math]::Round(($bytesOut * 8 / 1MB), 2)
+            NetworkInMbps    = [math]::Round(($bytesIn * 8 / 1e6), 2)
+            NetworkOutMbps   = [math]::Round(($bytesOut * 8 / 1e6), 2)
         }
     }
     catch {
@@ -356,8 +356,8 @@ function Get-NodeSample {
             TotalCpuPercent     = [double]$cpu.PercentProcessorTime
             LiveKitCpuPercent   = $procCpu
             LiveKitWorkingSetMB = $procWs
-            NetworkInMbps       = [math]::Round((($net | Measure-Object -Property BytesReceivedPersec -Sum).Sum * 8 / 1MB), 2)
-            NetworkOutMbps      = [math]::Round((($net | Measure-Object -Property BytesSentPersec -Sum).Sum * 8 / 1MB), 2)
+            NetworkInMbps       = [math]::Round((($net | Measure-Object -Property BytesReceivedPersec -Sum).Sum * 8 / 1e6), 2)
+            NetworkOutMbps      = [math]::Round((($net | Measure-Object -Property BytesSentPersec -Sum).Sum * 8 / 1e6), 2)
         }
     }
     catch {
