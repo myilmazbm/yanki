@@ -672,15 +672,22 @@ boş çalma geçişi 1 ifade, 0 okuma, 8–13 µs CPU, p50 0,14–0,18 ms; boş 
 ms. Boş kümenin dakikası iki zincir için (geçişler, talepler, bayat talep bırakma ve zinciri önerme): tek `api` düğümünde 252
 ifade, ~1.480 okuma, 8,4–9,2 ms CPU; iki düğümde 414 ifade, ~2.170 okuma, 14,5–15,3 ms. Bu boş küme bedeli P36'dan öncedir:
 `m5-meetings`'in her mutabakat geçişine eklediği küme tabanlı üyelik ifadesi (`CallMembershipBackstop`, dakikada iki kez)
-ölçülmedi ve bu sayılara eklenir. 300 çalan aramada yeniden duyuru geçişi
+ölçülmedi ve bu sayılara eklenir. *Tek satır ve dinlenme* (`m5-integration-merge`, aynı test ve koşullar; 2026-12-14, `main`
+b9791678 üstünde, sıra önce–sonra–önce–sonra, her tur kendi veritabanında, "önce" satırı tamamlayıp ardılını ekleyen zincir):
+boş kümenin dakikası tek `api` düğümünde önce 254 ifade, ~1.480 okuma, 9,2–9,8 ms CPU, sonra 210 ifade, 1.204 okuma, 8,5–9,7 ms;
+iki düğümde önce 416 ifade, 2.166 okuma, 14,8–15,0 ms, sonra 372 ifade, 1.902 okuma, 13,7–14,8 ms (önceki sayılardan iki ifade
+fazlası P36'nın üyelik ifadesidir, artık içeridedir); dakikanın sonunda tabloda zincir satırı önce her geçişin tamamlanmış
+satırıyla birikir, sonra 2'dir. Medya düğümü yapılandırılmamış, aramasız kümede dinlenen zincirlerin dakikası: tek düğümde 5
+ifade, 8 okuma, 0,1 ms CPU; iki düğümde 10 ifade, 16 okuma, 0,2–0,3 ms; tabloda zincir satırı 0. 300 çalan aramada yeniden duyuru geçişi
 274 ifade, 1.226 okuma, 6,7–7,0 ms CPU, süre p50 8,8–9,1 ms, en kötü 25–29 ms (20 geçiş); 300 çalmanın süresi dolan geçişi
 (300 bitiş ve 300 kart) 127–136 ms, 3.301 ifade, ~14.950 okuma, ~110 ms CPU (dördüncü turda planlar önbellekten düştü, bedeli
 okunamadı). Kart yazımı sıradan gönderimin yanında, aynı nüfusta sırayla: kart 6 ifade, 20,8 okuma, 89–107 µs CPU, p50
 0,30–0,43 ms; gönderim 4 ifade, 14,5 okuma, 57–65 µs, p50 0,30–0,40 ms. Düzenleme (kartı reddeden satırla / satırsız): 7 ifade,
 20,0–20,3 okuma her iki biçimde, CPU sonra 91–99 µs, önce 93–99 µs, p50 0,32–0,36 / 0,33–0,36 ms; yanındaki gönderim iki biçimde
 de 14,5 okuma ve 57–65 µs: eklenen satırın ölçülebilir bir bedeli yoktur, gönderim kıpırdamadı. *Yeniden duyurunun aralığı*:
-geçişler arası 3 sn, ardılın alınması en çok bir yoklama (1 sn), artı geçişin kendi süresi, artı birden çok `api` düğümünde
-düğümlerin saat farkı (geçişi bitiren düğüm ardılın zamanını kendi saatinden yazar, alan düğüm kendi saatiyle karşılaştırır);
+geçişler arası 3 sn, satırın yeniden alınması en çok bir yoklama (1 sn), artı geçişin kendi süresi, artı birden çok `api`
+düğümünde düğümlerin saat farkı (geçişi bitiren düğüm satırın sonraki zamanını kendi saatinden yazar, alan düğüm kendi saatiyle
+karşılaştırır);
 tek düğümde ölçülen geçişle en kötü ~4,03 sn, sözleşmenin 5 sn'lik sınırının (`CallContract.MaxReannounceSeconds`) içinde.
 Sınır geçiş ile saat farkı birlikte bir saniyeyi aşarsa kaçar: bu ölçüm tek düğümlüdür (saat farkı yok) ve duyuruların ağ
 yayınını içermez (kayıt yerine-koyucusuna gider); binlerce çalan arama, yavaş bir yayın ya da saatleri bir saniyeye yakın
