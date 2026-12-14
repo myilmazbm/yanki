@@ -999,12 +999,24 @@ kullanır). Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnde
   önce aramadan ayrılır (en çok 3 sn bekler), sonra durur.
 - **Motorun tek değişikliği** (P12): düzey 5'ten, kişinin kendi `MESSAGE_KIND_CALL` mesajı okuma imlecini ilerletmez
   ve mention sayacını sıfırlamaz (yine kendi mesajıdır, okunmamış sayılmaz).
+- **Arama kartı mağazada** (T10, P15). `StoredMessage.call` (`StoredCallCard`): `callId` (küçük harf), `kind`
+  (`CallKind` değeri), `outcome` (`CallOutcome` değeri; ikisinde de 0, bu yapının tanımadığı sonraki bir düzeyin
+  değeridir), `startedAt` (sunucu saati, ms; kaynak taşımadıysa 0), `durationSeconds` (yalnız arama sürmüşse). Mesajın
+  girdiği her yol aynı eşlemeden geçer (`messageFromProto`: canlı çerçeve, geçmiş, değişiklikler, thread sayfası ve kökü,
+  eşitlemenin doldurması); bellek ve IndexedDB deposu onu olduğu gibi saklar. Depolama sürümü v3 kalır, göç yoktur:
+  alan eklemelidir. Kart şu durumlarda yoktur: silinmiş kart (silme `call`'ı boşaltır, `kind` kalır) ve bu alandan önce
+  yazılmış satır; arayüz ikisini düz bir "arama" satırı olarak çizer. Çekirdek karttan metin üretmez (önizleme ya da
+  bildirim metni de kurmaz); gövdesi olmayan kartın `displayBody`'si boş dizgedir, metni web paketi yazar.
 
 **Başvuru sunucusu ve sahte.** `REFERENCE_FEATURE_LEVEL` 5'tir. Aramalar `reference-calls.ts`'tedir: durum makinesi,
 yarışlar, iki ipucu, koltuk, `locate` ve oda taşıma (`setMediaNodeHealthy`), bağlantılı toplantı, sahip denetimleri,
-kart, `ring-expire`, `media-event`, yeniden duyuru (`reannounceCalls`) ve iptal edilen oturumun koltuğu. LiveKit, arama
-istek kovası ve mutabakat modellenmez. Arayüz testleri için `@yanki/core/testing/calls` (`FakeCallsClient`): zil,
-biten zil, konuşmada süren arama, kaybedilen koltuk ve her ret sahnelenir; istekler kaydedilir.
+kart, `ring-expire`, `media-event`, yeniden duyuru (`reannounceCalls`) ve iptal edilen oturumun koltuğu. Çalma bitişini
+geçmiş satırı bulan her yazma (başlatma, kabul, katılım, `locate`, ret, iptal, ayrılış, herkes için bitirme, medya olayı,
+oturumun bitişi) önce bitişi uygular; bitişte ya da sonra gelen ret ve çalan satırdaki ayrılış satırı `MISSED` bulur ve
+hiçbir şeyi değiştirmez (P17). Okuma bitişi uygulamaz. LiveKit, arama istek kovası ve mutabakat modellenmez. Arayüz
+testleri için `@yanki/core/testing/calls` (`FakeCallsClient`): zil, biten zil, konuşmada süren arama, kaybedilen koltuk
+ve her ret sahnelenir; istekler kaydedilir. Sahtede zili süresi dolan ya da arayanın vazgeçtiği aramanın sonraki reddi
+bir şey değiştirmez, bugünkü durumu döner.
 
 ## `@yanki/hooks`: bellekte tutulan zaman çizelgesi pencereleri
 
