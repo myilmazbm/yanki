@@ -16,7 +16,10 @@ namespace Yanki.Core.Calls;
 /// <param name="StartedAt">When the call was created.</param>
 /// <param name="AnsweredAt">When it first became active.</param>
 /// <param name="EndedAt">When it ended.</param>
-/// <param name="RingDeadline">The instant the ring ends; null for a meeting.</param>
+/// <param name="RingDeadline">
+/// The instant the ring ends, kept exactly while a participant row rings (a ringing call, or an active group call whose
+/// other members still ring); null once no row rings, and always for a meeting.
+/// </param>
 /// <param name="Webinar">A webinar (meetings only).</param>
 /// <param name="Title">A meeting's optional title. User text: not logged.</param>
 /// <param name="LinkSecret">A link meeting's secret; null otherwise. Never logged; given back only to people inside the meeting.</param>
@@ -99,7 +102,11 @@ public sealed record CallRules(int ParticipantLimit, TimeSpan SeatConnectGrace)
 /// <summary>What happens to the call, base of every event the state machine takes.</summary>
 public abstract record CallEvent;
 
-/// <summary>A rung person answers (a client request, idempotent by <paramref name="RequestId"/>).</summary>
+/// <summary>
+/// A rung person answers (a client request, idempotent by <paramref name="RequestId"/>). Takes a free seat; never takes a
+/// held seat over (another request holding the person's seat: <see cref="CallAnswer.AnsweredElsewhere"/>). On a person
+/// whose row does not ring (declined, missed, left, or no row) in a live call it is a join that takes no seat over.
+/// </summary>
 public sealed record CallAcceptEvent(Guid UserId, Guid RequestId, Guid SessionId) : CallEvent;
 
 /// <summary>
@@ -109,22 +116,23 @@ public sealed record CallAcceptEvent(Guid UserId, Guid RequestId, Guid SessionId
 /// </summary>
 public sealed record CallJoinEvent(Guid UserId, Guid RequestId, Guid SessionId) : CallEvent;
 
-/// <summary>A rung person declines.</summary>
+/// <summary>A rung person declines (only a ringing row changes; in an active group call nothing else does).</summary>
 public sealed record CallDeclineEvent(Guid UserId) : CallEvent;
 
-/// <summary>The caller gives up while it rings.</summary>
+/// <summary>The caller gives up while the call rings and nobody answered; once somebody answered it changes nothing.</summary>
 public sealed record CallCancelEvent(Guid UserId) : CallEvent;
 
 /// <summary>A person leaves (hangs up).</summary>
 public sealed record CallLeaveEvent(Guid UserId) : CallEvent;
 
 /// <summary>
-/// End for everyone (the caller of a 1:1, a meeting's host or co-host). Whether a group call's caller may too is open (the
-/// vocabulary and the protocol draft differ; the lead decides); the state machine refuses it until then.
+/// End for everyone: the caller of a 1:1 call (cancelled while it rings, completed once active), a meeting's host or
+/// co-host. Nobody in a group call (<see cref="CallAnswer.NotAllowed"/>): its caller cancels while it rings and nobody
+/// answered, and leaves once it is active.
 /// </summary>
 public sealed record CallEndEvent(Guid UserId) : CallEvent;
 
-/// <summary>The ring-deadline job (T4): the ring may have run out.</summary>
+/// <summary>The ring-deadline job (T4): the ring may have run out for the rows that still ring.</summary>
 public sealed record CallRingTimeoutEvent : CallEvent;
 
 /// <summary>
@@ -186,22 +194,34 @@ public enum CallAnswer
     /// <summary>Nothing to do: the request is already true or no longer applies; the present state is the answer.</summary>
     Unchanged = 2,
 
-    /// <summary>An accept found the person's seat held by another request (two devices accepted; the first won).</summary>
+    /// <summary>
+    /// An accept found the person's seat held by another request (two devices accepted; the first won): the contract's
+    /// <c>409 seat_moved</c>; the device stops ringing.
+    /// </summary>
     AnsweredElsewhere = 3,
 
-    /// <summary>The call has ended (also an accept or join that came after the ring's deadline).</summary>
+    /// <summary>
+    /// The call has ended (also an accept or join of a call nobody answered that came after the ring's deadline): the
+    /// contract's <c>409 call_ended</c> for accept and join.
+    /// </summary>
     Ended = 4,
 
-    /// <summary>The person has no row in this call and the request needs one.</summary>
+    /// <summary>
+    /// The person has no row in this call and the request needs one. A decline or leave answers <c>200</c> with the present
+    /// state (nothing to change); a host control's target answers <c>404</c>.
+    /// </summary>
     NotInCall = 5,
 
-    /// <summary>The person was removed from this call (T5): no seat, no token.</summary>
+    /// <summary>The person was removed from this call (T5): no seat, no token (<c>403 call_removed</c>).</summary>
     Removed = 6,
 
-    /// <summary>The person may not do this (not the caller, not a host, not a meeting, the host as a target).</summary>
+    /// <summary>
+    /// The person may not do this (not the caller, not a host, not a meeting, the host as a target, a group call's end for
+    /// everyone): <c>403 forbidden</c>.
+    /// </summary>
     NotAllowed = 7,
 
-    /// <summary>The participant limit is reached.</summary>
+    /// <summary>The participant limit is reached (<c>422 call_full</c>).</summary>
     Full = 8,
 
     /// <summary>A media event or job tick that is stale, repeated or not for this placement: nothing changed.</summary>
@@ -251,6 +271,10 @@ public sealed record CallEffects(
 /// <param name="Write">The store must write (a guarded statement that raises the version); false: nothing to write.</param>
 /// <param name="State">The call's state after.</param>
 /// <param name="Outcome">The call's outcome after.</param>
+/// <param name="RingDeadline">
+/// The call's <c>ring_deadline</c> after: unchanged while a row still rings, null once none does (the store writes it; the
+/// ringing index holds a call exactly while it is set).
+/// </param>
 /// <param name="Changes">The participant rows that change (new rows included).</param>
 /// <param name="Effects">What to do after the commit.</param>
 public sealed record CallDecision(
@@ -258,5 +282,6 @@ public sealed record CallDecision(
     bool Write,
     CallState State,
     CallOutcome Outcome,
+    DateTime? RingDeadline,
     IReadOnlyList<CallSeatChange> Changes,
     CallEffects Effects);

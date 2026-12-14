@@ -52,7 +52,8 @@ public interface ICallStore
     /// Writes <paramref name="decision"/> (made by <see cref="CallStateMachine.Decide"/> on <paramref name="basis"/>) if
     /// the call is still at <paramref name="basis"/>'s version and on its placement (<see cref="CallSnapshot.MediaNode"/>
     /// and <see cref="CallSnapshot.MediaRoomId"/>, nulls equal): the call's state, outcome, version + 1,
-    /// <c>answered_at</c> when it became active, <c>ended_at</c> when it ended, the peak participant count; every
+    /// <c>ring_deadline</c> (<see cref="CallDecision.RingDeadline"/>: null once no row rings), <c>answered_at</c> when it
+    /// became active, <c>ended_at</c> when it ended, the peak participant count; every
     /// participant change (<c>joined_at</c> when a seat was taken, <c>left_at</c> and the duration when one was vacated,
     /// <c>removed_by</c> and <c>removed_at</c> when removed). At <paramref name="now"/>.
     /// </summary>
@@ -77,9 +78,11 @@ public interface ICallStore
     Task<IReadOnlyList<LiveCallSummary>> ReadLiveCallsForUserAsync(Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// T4: the ringing calls, earliest deadline first (<c>IX_calls_ringing</c>): the re-announce job sends each again, the
-    /// ring-deadline job ends those whose deadline passed. Also how a lost or orphaned ring-deadline job's work is found
-    /// again: any ringing call past its deadline is in this list.
+    /// T4: the calls with a ringing row, earliest deadline first (<c>IX_calls_ringing</c>: <c>ring_deadline IS NOT NULL</c>,
+    /// which holds exactly while a row rings): ringing calls, and active group calls whose other members still ring. The
+    /// re-announce job sends each again to the people it rings; the ring-deadline job rings out those whose deadline
+    /// passed (<see cref="CallRingTimeoutEvent"/>: the rows become missed, a call nobody answered ends). Also how a lost or
+    /// orphaned ring-deadline job's work is found again: any call with a row ringing past its deadline is in this list.
     /// </summary>
     Task<IReadOnlyList<RingingCall>> ReadRingingAsync(int max, CancellationToken cancellationToken);
 
@@ -198,7 +201,7 @@ public sealed record CallPlacement(string NodeName, string RoomId);
 /// <param name="Version">The call's version.</param>
 /// <param name="StartedBy">The caller or the meeting's creator.</param>
 /// <param name="StartedAt">When it started.</param>
-/// <param name="RingDeadline">The ring's end; null for a meeting.</param>
+/// <param name="RingDeadline">The ring's end while a row of the call rings (the person's own, or another member's); null otherwise and for a meeting.</param>
 /// <param name="Webinar">A webinar.</param>
 /// <param name="MyState">The person's own row's state; null when the person has no row (a live call of one of their conversations).</param>
 /// <param name="MyRole">The person's own role, when they have a row.</param>
@@ -238,9 +241,9 @@ public sealed record LiveCallCursor(CallState State, Guid CallId)
 /// </param>
 public sealed record LiveCallRead(CallSnapshot Call, IReadOnlyList<CallSeatSessionEndedEvent> EndedSeatSessions);
 
-/// <summary>One ringing call (T4).</summary>
+/// <summary>One call with a ringing row (T4): ringing, or active with other members still ringing.</summary>
 /// <param name="CallId">The call.</param>
-/// <param name="RingDeadline">When the ring ends.</param>
+/// <param name="RingDeadline">When the ring ends for the rows that still ring.</param>
 /// <param name="Version">The call's version.</param>
 public sealed record RingingCall(Guid CallId, DateTime RingDeadline, long Version);
 

@@ -11,11 +11,15 @@ namespace Yanki.Core.Calls;
 /// m5-calls-jobs (the ring deadline, the reconciliation, the removed person's re-removal, the re-announce), m5-meetings
 /// (the host controls). Runs on <c>api</c> nodes only (only they join the broadcast); a job that changes a call runs
 /// there (T4).</para>
-/// <para><b>Who is told.</b> A call with a conversation: one persistent conversation-scoped hint to its members (T1 c: on
-/// overflow the existing rule turns it into a resync of that conversation), plus a user hint to each participant whose
-/// row changed, carrying their own row's state and, to that person's own devices only, the request id holding their
-/// seat (P2). A link meeting has no conversation: user hints to its participants only (they may be dropped; the
-/// meeting does not ring).</para>
+/// <para><b>Who is told</b> (docs/protocol.md "Arama ipucu (T1)"). A user hint, encoded once per person, carrying that
+/// person's own row's state and, when a request holds their seat, its id (P2; never to anybody else): to every person
+/// with a row when the call's state changes (ringing → active → ended), and otherwise to each person whose own row
+/// changed. So when the first accept makes a group call active, the members still rung get the active state with their
+/// own state still ringing and keep ringing (ringing is each person's own). A call with a conversation also gets one
+/// persistent conversation-scoped hint to its members when its state changes (T1 c: on overflow the existing rule turns
+/// it into a resync of that conversation). A link meeting has no conversation: user hints to its participants only
+/// (they may be dropped; the meeting does not ring). A missed call is told to that person's own devices only, by their
+/// row ending missed (no separate notice).</para>
 /// <para><b>Promises.</b> Never throws for a delivery failure (a hint that does not go out is repaired by the client's
 /// read and by the re-announce); cancellation is honoured. Idempotent for the client: the same version twice is
 /// ignored there. <b>What it may log</b>: call ids, versions, counts; never a user id together with a call.</para>
@@ -29,8 +33,9 @@ public interface ICallHints
     ValueTask PublishAsync(CallSnapshot snapshot, IReadOnlyList<CallSeatChange> changes, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Announces the call's present state again without a write: the re-announce of a ringing call every few seconds
-    /// (T1 d, to the people it rings) and the repair after a mesh link returns.
+    /// Announces the call's present state again without a write: the re-announce, every few seconds while a row rings, of a
+    /// call to the people whose rows ring (T1 d; a ringing call, or an active group call whose other members still ring),
+    /// with the ring's time left; and the repair after a mesh link returns (user hints to the people with a live row).
     /// </summary>
     ValueTask AnnounceAsync(CallSnapshot snapshot, CancellationToken cancellationToken);
 }
