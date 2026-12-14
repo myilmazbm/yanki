@@ -28,6 +28,14 @@ public interface IPresenceDirectory
 
     /// <summary>Cluster-wide status of <paramref name="userId"/>: online while any live node holds an authenticated connection of theirs.</summary>
     PresenceStatus GetStatus(Guid userId);
+
+    /// <summary>
+    /// M5 (P22; the push rule's question, docs/protocol.md "Push kuralı" rule 2): whether <paramref name="sessionId"/> has
+    /// a live, authenticated connection on this node or on any live peer incarnation (the mesh's <c>NodePresence</c>
+    /// carries sessions since P22). A peer of an older build sends no sessions: its sessions are not connected here.
+    /// Never seen by a client.
+    /// </summary>
+    bool IsSessionConnected(Guid sessionId);
 }
 
 /// <summary>Outcome of <see cref="IPresenceDirectory.ReplaceSubscriptions"/>.</summary>

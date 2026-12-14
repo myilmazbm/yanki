@@ -1,5 +1,6 @@
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
+using Google.Protobuf;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Microsoft.AspNetCore.Http;
@@ -169,15 +170,15 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     }
 
     /// <inheritdoc />
-    public void PublishPresence(IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds)
+    public void PublishPresence(ClusterPresence presence)
     {
-        if (onlineUserIds is null || offlineUserIds is null || (onlineUserIds.Count == 0 && offlineUserIds.Count == 0))
+        if (presence is null || presence.IsEmpty)
         {
             return;
         }
 
         MeshPeer[] peers = Volatile.Read(ref _peerArray);
-        NodePresence? presence = null;
+        NodePresence? frame = null;
         foreach (MeshPeer peer in peers)
         {
             if (Volatile.Read(ref peer.Link) is null)
@@ -185,21 +186,8 @@ internal sealed class MeshNode : IClusterBus, IDisposable
                 continue;
             }
 
-            if (presence is null)
-            {
-                presence = new NodePresence { Snapshot = false };
-                foreach (Guid id in onlineUserIds)
-                {
-                    presence.OnlineUserIds.Add(id.ToString("D"));
-                }
-
-                foreach (Guid id in offlineUserIds)
-                {
-                    presence.OfflineUserIds.Add(id.ToString("D"));
-                }
-            }
-
-            Enqueue(peer, new MeshFrame { Presence = presence }, ephemeral: false, "presence", presenceDelta: true);
+            frame ??= PresenceFrame(snapshot: false, presence);
+            Enqueue(peer, new MeshFrame { Presence = frame }, ephemeral: false, "presence", presenceDelta: true);
         }
     }
 
@@ -632,7 +620,9 @@ internal sealed class MeshNode : IClusterBus, IDisposable
             return;
         }
 
-        if (!TryParseIds(presence.OnlineUserIds, out Guid[] online) || !TryParseIds(presence.OfflineUserIds, out Guid[] offline))
+        if (!TryParseIds(presence.OnlineUserIds, out Guid[] online) || !TryParseIds(presence.OfflineUserIds, out Guid[] offline)
+            || !TryParseSessionIds(presence.ConnectedSessionIds, out Guid[] connected)
+            || !TryParseSessionIds(presence.DisconnectedSessionIds, out Guid[] disconnected))
         {
             link.Terminate(MeshLinkEndReason.Protocol);
             return;
@@ -640,7 +630,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
 
         try
         {
-            handler.OnPeerPresence(link.PeerIncarnation, presence.Snapshot, online, offline);
+            handler.OnPeerPresence(link.PeerIncarnation, presence.Snapshot, new ClusterPresence(online, offline, connected, disconnected));
         }
         catch (Exception ex)
         {
@@ -1208,16 +1198,13 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Called from the mesh loops; a failure of the receiver must not end a link or the loop, so it is logged.")]
     private MeshFrame SnapshotFrame()
     {
-        var presence = new NodePresence { Snapshot = true };
+        ClusterPresence local = ClusterPresence.Empty;
         IClusterReceiver? handler = Volatile.Read(ref _handler);
         if (handler is not null)
         {
             try
             {
-                foreach (Guid id in handler.GetLocalOnlineUsers())
-                {
-                    presence.OnlineUserIds.Add(id.ToString("D"));
-                }
+                local = handler.GetLocalPresence();
             }
             catch (Exception ex)
             {
@@ -1225,7 +1212,44 @@ internal sealed class MeshNode : IClusterBus, IDisposable
             }
         }
 
-        return new MeshFrame { Presence = presence };
+        return new MeshFrame { Presence = PresenceFrame(snapshot: true, local) };
+    }
+
+    /// <summary>
+    /// A <c>NodePresence</c>: users as canonical text (M2), sessions (M5, P22) as their 16 bytes in network order, the
+    /// smaller form where a large node's snapshot carries tens of thousands of them.
+    /// </summary>
+    internal static NodePresence PresenceFrame(bool snapshot, ClusterPresence presence)
+    {
+        var frame = new NodePresence { Snapshot = snapshot };
+        foreach (Guid id in presence.OnlineUserIds)
+        {
+            frame.OnlineUserIds.Add(id.ToString("D"));
+        }
+
+        foreach (Guid id in presence.OfflineUserIds)
+        {
+            frame.OfflineUserIds.Add(id.ToString("D"));
+        }
+
+        foreach (Guid id in presence.ConnectedSessionIds)
+        {
+            frame.ConnectedSessionIds.Add(SessionBytes(id));
+        }
+
+        foreach (Guid id in presence.DisconnectedSessionIds)
+        {
+            frame.DisconnectedSessionIds.Add(SessionBytes(id));
+        }
+
+        return frame;
+    }
+
+    private static ByteString SessionBytes(Guid id)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        id.TryWriteBytes(bytes, bigEndian: true, out _);
+        return ByteString.CopyFrom(bytes);
     }
 
     // ---- helpers ----
@@ -1292,6 +1316,23 @@ internal sealed class MeshNode : IClusterBus, IDisposable
             {
                 return false;
             }
+        }
+
+        return true;
+    }
+
+    /// <summary>Session ids as <see cref="PresenceFrame"/> writes them: exactly 16 bytes each, network order.</summary>
+    internal static bool TryParseSessionIds(Google.Protobuf.Collections.RepeatedField<ByteString> values, out Guid[] ids)
+    {
+        ids = values.Count == 0 ? [] : new Guid[values.Count];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            if (values[i].Length != 16)
+            {
+                return false;
+            }
+
+            ids[i] = new Guid(values[i].Span, bigEndian: true);
         }
 
         return true;

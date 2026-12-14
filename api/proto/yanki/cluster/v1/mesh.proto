@@ -203,12 +203,30 @@ message HeartbeatAck {
 // link_seq): a lost delta is a gap like any other and is repaired by the snapshot that follows
 // every NodeHello exchange. Who may see presence (K8: every signed-in user of the organisation)
 // does not change this frame, only who receives the client-facing PresenceUpdate.
+//
+// M5 (docs/m5-plan.md P22): the frame carries sessions too, so that the push rule, which runs on
+// one api node, can ask "is this session connected to any node" (docs/protocol.md "Push kuralı",
+// rule 2). A session is connected on the sender while it has at least one authenticated, live
+// connection there. A snapshot carries the complete list of the sender's connected sessions; after
+// it, a session's first connection to the sender and its last disconnection from it are deltas, in
+// the same frame as the user's transition when both happen together (one frame per event). The
+// receiver keeps the sessions per sender incarnation exactly as it keeps the users: replaced by a
+// snapshot, changed by deltas, dropped when the incarnation is gone, repaired after a gap by the
+// snapshot that follows the next NodeHello exchange. A sender of an older build writes neither
+// field: its sessions are "not connected" for the receiver (during an upgrade only). Who may see a
+// person's presence and the client-facing frames do not change.
 message NodePresence {
-  // true: the complete list of users online on the sender, replacing everything the receiver
-  // holds for that incarnation (sent right after every NodeHello exchange).
+  // true: the complete lists of users online and sessions connected on the sender, replacing
+  // everything the receiver holds for that incarnation (sent right after every NodeHello exchange).
   bool snapshot = 1;
   repeated string online_user_ids = 2;
   repeated string offline_user_ids = 3;
+  // M5. Sessions (SessionPrincipal.SessionId) whose first connection to the sender went live; with
+  // `snapshot`, every session connected on the sender. Each entry is the id's 16 bytes in network
+  // order (RFC 9562); an entry of another length is a protocol error that ends the link.
+  repeated bytes connected_session_ids = 4;
+  // M5. Sessions whose last connection to the sender closed. Empty in a snapshot.
+  repeated bytes disconnected_session_ids = 5;
 }
 
 // ---------------------------------------------------------------------------

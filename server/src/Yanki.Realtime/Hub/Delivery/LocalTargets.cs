@@ -8,7 +8,7 @@ namespace Yanki.Realtime.Hub.Delivery;
 /// A connection that receives live delivery (after <see cref="IHubDelivery.ActivateLive"/>), with its resume
 /// gate and focus set.
 /// </summary>
-internal sealed class DeliveryTarget(ClientConnection connection, Guid userId)
+internal sealed class DeliveryTarget(ClientConnection connection, Guid userId, Guid sessionId)
 {
     private volatile ReplayGate? _gate;
     private volatile Guid[] _focus = [];
@@ -16,6 +16,9 @@ internal sealed class DeliveryTarget(ClientConnection connection, Guid userId)
     public ClientConnection Connection { get; } = connection;
 
     public Guid UserId { get; } = userId;
+
+    /// <summary>M5 (P22): the connection's session, as presence counted it when the connection went live.</summary>
+    public Guid SessionId { get; } = sessionId;
 
     public ReplayGate? Gate
     {

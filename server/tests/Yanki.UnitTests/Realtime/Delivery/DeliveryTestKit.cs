@@ -87,20 +87,20 @@ internal sealed class DeliveryTestKit : IAsyncDisposable
     public CatchUpRunner CatchUp { get; }
 
     /// <summary>An authenticated connection of <paramref name="userId"/> with its writer loop running.</summary>
-    public ClientConnection Connect(Guid userId, WebSocket? socket = null, bool startWriter = true)
+    public ClientConnection Connect(Guid userId, WebSocket? socket = null, bool startWriter = true, Guid? sessionId = null)
     {
         var connection = new ClientConnection(
             UuidV7.Shared.Next(), socket ?? new RecordingSocket(), Options, RealtimeMetrics, TimeProvider, NullLogger.Instance, null, Metrics);
-        connection.AttachPrincipal(new SessionPrincipal(UuidV7.Shared.Next(), userId, "corp.example", null, "user", false), "", "test");
+        connection.AttachPrincipal(new SessionPrincipal(sessionId ?? UuidV7.Shared.Next(), userId, "corp.example", null, "user", false), "", "test");
         Task writer = startWriter ? connection.RunOutboundAsync(CancellationToken.None) : Task.CompletedTask;
         _connections.Add((connection, writer));
         return connection;
     }
 
     /// <summary>A connection that is a live target.</summary>
-    public ClientConnection ConnectLive(Guid userId, WebSocket? socket = null)
+    public ClientConnection ConnectLive(Guid userId, WebSocket? socket = null, Guid? sessionId = null)
     {
-        ClientConnection connection = Connect(userId, socket);
+        ClientConnection connection = Connect(userId, socket, sessionId: sessionId);
         Delivery.ActivateLive(connection, []);
         return connection;
     }
@@ -199,6 +199,9 @@ internal sealed class RecordingBus : IClusterBus
 
     public ConcurrentQueue<(Guid[] Online, Guid[] Offline)> Presence { get; } = new();
 
+    /// <summary>Every delta as published, sessions included (M5, P22).</summary>
+    public ConcurrentQueue<ClusterPresence> Deltas { get; } = new();
+
     public IDisposable Subscribe(IClusterReceiver handler) => new NoSubscription();
 
     public void Publish(ClusterEvent clusterEvent) => Published.Enqueue(clusterEvent);
@@ -207,8 +210,14 @@ internal sealed class RecordingBus : IClusterBus
     {
     }
 
-    public void PublishPresence(IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds) =>
-        Presence.Enqueue(([.. onlineUserIds], [.. offlineUserIds]));
+    public void PublishPresence(ClusterPresence presence)
+    {
+        Deltas.Enqueue(presence);
+        if (presence.OnlineUserIds.Count > 0 || presence.OfflineUserIds.Count > 0)
+        {
+            Presence.Enqueue(([.. presence.OnlineUserIds], [.. presence.OfflineUserIds]));
+        }
+    }
 
     private sealed class NoSubscription : IDisposable
     {

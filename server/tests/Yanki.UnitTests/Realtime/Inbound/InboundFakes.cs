@@ -506,6 +506,8 @@ internal sealed class FakePresence : IPresenceDirectory
     }
 
     public PresenceStatus GetStatus(Guid userId) => PresenceStatus.Offline;
+
+    public bool IsSessionConnected(Guid sessionId) => false;
 }
 
 /// <summary>
