@@ -2442,10 +2442,11 @@ aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
   kanalda moderatör); silme `call`'ı da boşaltır, `kind` kalır. Kart bir thread kökü olabilir ve tepki alabilir (kural değişmez).
   Gövdesi olmadığı için mesaj aramasında ("Arama (M3, T10)") hiçbir zaman isabet değildir; `has=file` onu bulmaz.
 - **Çerçeveye sığma.** Kart sabit bir terimle formüle girer: `MessageStateSize.CallCardBytes` = 256 bayt (en uzun tür ve sonuç
-  adları, en geç an dokuz kesir hanesiyle, en büyük süre; birim testi en kötü kartı telin kodlayıcısıyla kurar). Kartlı mesaja
-  tepkinin sığma denetimi gövde ve `metadata` birimlerine `CallCardUnits` (43) ekler; kartsız mesaj M4'teki gibi ölçülür. Kartın
-  saklanan biçimi satırın `metadata` sütunundadır ve en kısa hâli 46 birimdir: SQL yanının "gövde + `metadata` birimleri" ölçümü bu
-  terimi değişmeden sayar.
+  adları, en geç an dokuz kesir hanesiyle, en büyük süre; birim testi en kötü kartı telin kodlayıcısıyla kurar); birimle
+  `CallCardUnits` (43). Bu terim kartın saklanan biçimiyle sayılır: biçim satırın `metadata` sütunundadır ve en kısa hâli 46
+  birimdir, böylece SQL yanının "gövde + `metadata` birimleri" ölçümü kartı zaten içerir. Tepki ve düzenleme partileri kart için
+  hiçbir şey eklemez; kartlı ve kartsız mesaj M4'teki gibi ölçülür. `CallCardUnits` saklanan biçimin karşılaması gereken alt
+  sınırdır, ölçüme eklenecek bir terim değildir.
 - Düzey 4 istemci kartı "desteklenmeyen mesaj" olarak gösterir ("Düzey 5 (T16)").
 - **Süren arama konuşmada** (T11). Kart bitişte yazıldığı için süren aramayı mesaj değil canlı durum gösterir: `GET /api/v1/calls`
   kişinin üyesi olduğu konuşmalardaki canlı aramaları da döner; başlangıç ve bitiş konuşma ipucuyla duyurulur. Web konuşmanın üstündeki

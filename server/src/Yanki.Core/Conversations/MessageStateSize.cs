@@ -106,8 +106,10 @@ public static class MessageStateSize
 
     /// <summary>
     /// M5 (T10): what a call card takes from <see cref="MaxTextUnits"/>, in units (<see cref="CallCardBytes"/> over
-    /// <see cref="MaxEscapedBytesPerUnit"/>, rounded up): a reaction on a call message fits when its (empty) body plus
-    /// metadata units plus this stay at or below the bound; 0 for any other message.
+    /// <see cref="MaxEscapedBytesPerUnit"/>, rounded up); 0 for any other message. This is the floor the card's stored
+    /// form (<see cref="Calls.CallCardForm.MinLength"/>, in the message's <c>metadata</c>) must meet, not a term to add:
+    /// the SQL side's "body units + metadata units" already counts the card through its stored form, and the edit and
+    /// reaction batches add nothing for a card.
     /// </summary>
     public static int CallCardUnits(bool hasCard) =>
         hasCard ? (CallCardBytes + MaxEscapedBytesPerUnit - 1) / MaxEscapedBytesPerUnit : 0;
