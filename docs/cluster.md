@@ -181,10 +181,14 @@ süresini kapsar. Yerel sıralayıcı kendi teslim ettiğini ikinci kez teslim e
 - **Bedeli.** Oturum başına bellek: yerelde bir sözlük girdisi, her peer enkarnasyonunda bir küme girdisi (kimlik 16 bayt,
   .NET yapısıyla girdi başına 30–40 bayt dolayı; 50.000 bağlı oturumda düğüm başına birkaç MB). Kuralın sorusu yerel sözlükte ve
   her peer'in kümesinde birer aramadır. Kablo: oturum kimliği çerçevede 18 bayttır (16 bayt artı alan başlığı); kişinin de
-  geçişi olan bir delta 43 yerine 61 bayttır (gRPC çerçevesi hariç), çerçeve sayısı değişmez. 10.000 oturumlu bir düğümün anlık
-  görüntüsü oturumlar için 180 kB büyür (kişiler 380 kB); en büyük mesh iletisi 16 MiB'dir. İki düğümlü yeniden bağlanma
-  fırtınası ölçümü (6.000 bağlantı iki saniyede düğüm değiştirir) `m5-push-presence`'ın raporundadır: çerçeve sayısı aynı,
-  gönderim onayında fark yok.
+  geçişi olan bir delta 43 yerine 61 bayttır (gRPC çerçevesi hariç). Kişi başına tek cihazda çerçeve sayısı değişmez; kişinin
+  aynı düğümdeki her ek cihazı bağlanırken ve koparken birer yalnız-oturum deltası ekler, yani kişi başına iki cihazla bir
+  dalga, M5'ten öncekinin iki katına kadar çerçeve gönderir (50.000 oturumlu bir düğümde dalga başına 100.000 çerçeveye kadar,
+  6 MB dolayı), peer kuyruğunun sınırı ise 16.384 çerçevedir (`PeerQueueCapacity`; dolan kuyruk bağlantıyı bitirir, yeni
+  bağlantının görüntüsü onarır). 10.000 oturumlu bir düğümün anlık görüntüsü oturumlar için 180 kB büyür (kişiler 380 kB); en
+  büyük mesh iletisi 16 MiB'dir. İki düğümlü yeniden bağlanma fırtınası ölçümü (6.000 bağlantı, kişi başına tek oturum, iki
+  saniyeye yayılan yeniden bağlanma) `m5-push-presence`'ın raporundadır; kişi başına birden çok cihazla dalga ve peer
+  kuyruğunun en yüksek doluluğu ölçülmedi.
 - `OnPeerGone(enkarnasyon)`: peer `NodeBye` deyip temiz kapandığında, yeni enkarnasyonu eskisinin yerini aldığında, ya da
   bağlantısı yokken `cluster_nodes`'tan düştüğünde (ölen düğüm, `NodeAliveWindowMs` + bir yenileme aralığı içinde).
   Yalnız bölünme (peer canlı ama erişilemiyor) presence'ı silmez; yeniden kurulmadaki anlık görüntü düzeltir. Bu yüzden
