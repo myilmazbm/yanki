@@ -105,4 +105,38 @@ describe('the reference server (M5)', () => {
       }).status,
     ).toBe(404);
   });
+
+  it('names the listed people whose token is in the text, and no one else (P38 b)', () => {
+    const { server, alice, bob, dm, token } = setup();
+    const carol = server.addUser('carol');
+    const unknown = '0190f0a1-0000-7000-8000-700000006099';
+    const connection = server.connect();
+    server.receive(
+      connection,
+      JSON.stringify({ rid: 'h', hello: { protoVersion: 1, token: token(alice) } }),
+    );
+    server.receive(
+      connection,
+      JSON.stringify({
+        rid: 's',
+        sendMessage: {
+          conversationId: dm,
+          clientMsgId: '0190f0a1-0000-7000-8000-700000006012',
+          body: `<@${carol}> <@${unknown}> <@everyone> <@${alice}>`,
+          mentions: { userIds: [unknown, carol, bob] },
+        },
+      }),
+    );
+    let messageId = '';
+    for (let item = server.take(connection); item !== undefined; item = server.take(connection))
+      if ('frame' in item && item.frame.ack?.id !== undefined) messageId = item.frame.ack.id;
+    const answer = server.http(token(bob), 'POST', '/api/v1/push/notification', {
+      kind: 'message',
+      conversationId: dm,
+      messageId,
+    });
+    expect((answer.json as { mentionNames?: unknown }).mentionNames).toEqual([
+      { id: carol, displayName: 'carol' },
+    ]);
+  });
 });

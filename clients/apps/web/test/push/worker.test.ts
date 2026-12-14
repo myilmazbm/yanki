@@ -72,6 +72,21 @@ const group = {
   senderName: 'Ayşe',
   text: `**Hi** <@${MENTIONED}>, see <@everyone>`,
 };
+const OTHER = '0193a6f0-0000-7000-8000-000000000005';
+/** The same message from a server that names the people its text mentions (P38 b). */
+const named = {
+  ...group,
+  text: `**Hi** <@${MENTIONED}> and <@${OTHER}>, see <@everyone>`,
+  mentionNames: [{ id: MENTIONED, displayName: 'Mehmet‮' }],
+};
+
+test('a person the answer names reads by name; one it does not, everyone: their words', async () => {
+  const { deps, shown } = setUp(full, { status: 200, body: named });
+  await handlePush(message, deps);
+  expect(shown.map((entry) => [entry.title, entry.options.body])).toEqual([
+    ['Design', 'Ayşe: Hi @Mehmet_ and @User, see @channel'],
+  ]);
+});
 
 test('each kind with its content, worded by the choice "full"', async () => {
   const cases = [
@@ -110,7 +125,7 @@ test('the content failing, too slow or not visible: the general sentence, once',
 test('never more than the choice allows', async () => {
   // "hidden", or no record at all (signed out): nothing is asked of the server.
   for (const prefs of [{ ...full, content: 'hidden' } as const, null]) {
-    const { deps, shown, posted } = setUp(prefs, { status: 200, body: group });
+    const { deps, shown, posted } = setUp(prefs, { status: 200, body: named });
     await handlePush(message, deps);
     expect(posted).toEqual([]);
     expect(shown.map((entry) => [entry.title, entry.options.body])).toEqual([
@@ -122,7 +137,7 @@ test('never more than the choice allows', async () => {
     { ...full, content: 'sender', locale: 'tr' },
     {
       status: 200,
-      body: group,
+      body: named,
     },
   );
   await handlePush(message, deps);

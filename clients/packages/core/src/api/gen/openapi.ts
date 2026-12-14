@@ -3012,6 +3012,16 @@ export interface components {
      * @enum {unknown}
      */
     PushKindDto: 'message' | 'missed_call' | 'incoming_call';
+    /** @description M5 (P38 b): a person the notification's text mentions. */
+    PushMentionNameDto: {
+      /**
+       * Format: uuid
+       * @description The person's id, as the mention token in the text carries it.
+       */
+      id: string;
+      /** @description Their display name, as the directory resolves it. */
+      displayName: string;
+    };
     /**
      * @description M5 (T15 d): what a notification of a push shows, read with the session of the browser that got it; the worker
      *     words it in the person's language and applies the person's content preference. Empty fields are omitted.
@@ -3031,6 +3041,8 @@ export interface components {
        * @default 0
        */
       attachmentCount?: number;
+      /** @description M5 (P38 b): the display names of the people the returned text mentions (a listed id whose token is in the text and whom the directory resolves), in the message's list order, at most 20; omitted when none, and whenever the text is omitted. */
+      mentionNames?: null | components['schemas']['PushMentionNameDto'][];
     };
     /**
      * @description M5 (T15 d): body of `POST /api/v1/push/notification`, what the service worker learned from a push (the payload's
