@@ -985,6 +985,20 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   "çalışabilir" yanıtından alır ve "push açık, iletişim adresi yok: anahtar duyurulmaz" bir testle sabitlenir (bugün
   `main`'deki duyuru bunu bilmiyor; işletim belgesi ve protokol o güne dek ikilinin henüz yapmadığını söylüyor).
   Düzeltme turunda bütün takımlar koşamadı (bayrak başkasındaydı): lider `main`'de koşar.
+- **`m5-web-card` birleşti (2026-12-14, `0de5ae95`).** Web arama kartını gösterir: zaman çizelgesinde simgeli, sakin
+  tek satır; aramayı anlatır, okuyanı değil ("Arama, 12 dk. 34 sn.", "Arama, yanıtlanmadı", "Arama, reddedildi", "Arama,
+  arayan vazgeçti", "Arama, kurulamadı", "Toplantı, 45 dk."), saat aramanın başladığı andır (başka bir günde başladıysa
+  tarihiyle). Bilinmeyen tür ya da sonuç ve kartsız satır düz "Arama" okunur; silinen kart her silinen mesaj gibidir.
+  Kısa biçimi tek bir işlev üretir (zaman çizelgesi, konuşma listesinin son satırı, thread'in kökü); süre birimleri
+  tarayıcının kendi biçimlemesinden gelir. Kartın menüsünde düzenleme yoktur. Kart kendi başına bildirim ve ses
+  çıkarmaz, okunmamış sayılır. Ekran okuyucu tam cümleyi bir kez okur. İstemci denetimlerinin tamamı ve 45 web akışı
+  paketin ucunda geçti. **İlk yük 248,23 / 250 kB** (kart ~1,1 kB tuttu). Okuyucunun beş bulgusundan üçü düzeltildi.
+  *Liderin kararları:* (1) ilk yükte kalan 1,77 kB şöyle paylaştırılır: `m5-web-ring`'in yükleyicisi ve kayıt defteri en
+  çok 0,4 kB; `m5-web-surfaces`'ın ekranlara koyacağı yuvalar en çok 0,3 kB; kalan yedektir ve M5'te başka hiçbir şey
+  ilk yüke girmez (düğmeler, bant, zil, arama penceresi, push boşta ya da tembel yüklenir); (2) sunucunun gerçekten
+  yazdığı bir kartla web akışı `m5-e2e-media`'nındır (başlangıç anının birimi ve canlı eklenen kart dahil); (3) türün
+  ve sonucun sayıları web'de yerel sabitlerdir (üretilen sayım paketi web'in bağımlılığı değildir; test sayıları
+  sabitler): kabul.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
