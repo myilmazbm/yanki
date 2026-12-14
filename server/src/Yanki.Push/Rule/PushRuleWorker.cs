@@ -18,7 +18,8 @@ namespace Yanki.Push.Rule;
 /// over the same way, and a node that dies leaves a claim that the others release after <see cref="StaleClaim"/>. The new
 /// owner continues from the cursor when the job was without an owner for less than <see cref="PushRuleEngine.MaxReplay"/>
 /// by SQL Server's clock, and otherwise starts from now (P33 b, P39 a: <see cref="StartOf"/>); a new owner writes its own
-/// job right after its first pass, so that the job's stamps and the clock offset it carries are of one node. With
+/// job right after its first pass (tried again at every pass until it succeeds), so that the job's stamps and the clock
+/// offset it carries are of one node. With
 /// <c>Yanki:Push:Enabled</c> off nothing runs: no job is written, nothing is read, nothing is sent (K4).
 /// </summary>
 internal sealed class PushRuleWorker(
@@ -73,6 +74,7 @@ internal sealed class PushRuleWorker(
         DateTimeOffset nextOffer = time.GetUtcNow();
         DateTimeOffset nextRenew = DateTimeOffset.MaxValue;
         DateTimeOffset nextRoll = DateTimeOffset.MaxValue;
+        bool stamped = false;
         try
         {
             while (!stoppingToken.IsCancellationRequested)
@@ -90,6 +92,7 @@ internal sealed class PushRuleWorker(
                             // The job taken carries the previous owner's offset while this node stamps it: written anew
                             // after the first pass (P39 a).
                             nextRoll = now;
+                            stamped = false;
                         }
                     }
 
@@ -100,9 +103,14 @@ internal sealed class PushRuleWorker(
                         now = time.GetUtcNow();
                         if (now >= nextRoll)
                         {
-                            nextRoll = now + RollInterval;
+                            // Until this node's first roll after a take succeeds, the job pairs this node's stamps
+                            // with the previous owner's offset: that roll is tried again at the next pass (P39 a).
+                            DateTimeOffset rolled = now + RollInterval;
+                            nextRoll = stamped ? rolled : now;
                             nextRenew = now + RenewInterval;
                             await RollAsync(stoppingToken);
+                            nextRoll = rolled;
+                            stamped = true;
                         }
                         else if (now >= nextRenew)
                         {

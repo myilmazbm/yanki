@@ -3831,8 +3831,12 @@ zili yeni sayılıp gider). Daha kısaysa (sahip değişimi) kaldığı yerden s
 saniyelik serbest bırakma ve iki saniyelik teklif aralığıyla olağan olarak yirmi iki saniye kadardır; sınırın altında otuz
 sekiz saniyelik pay kalır. Bunun yanında, işin serbest bırakılmasının kendisi düğümlerin saatiyle karar verilir: saati
 ötekilerden ileri olan düğüm canlı sahibin talebini erken bırakır, geri olan ölü sahibinkini geç bırakır (bu durumda iş
-gerçekten o kadar sahipsiz kalmıştır); bu yüzden düğümlerin saatleri yine birbirine bir saniye içinde uymalıdır. Yeni sahip
-işi aldıktan sonraki ilk geçişte işi kendi damgası ve saat farkıyla yeniden yazar. Saat farkı taşımayan, önceki sürümün yükü
+gerçekten o kadar sahipsiz kalmıştır). Canlı sahip talebini beş saniyede bir yeniler, talep yirmi saniyede bayatlar: bir
+düğümün saati sahibinkinden on beş saniyeye yakın (yenileme aralığı ve bir geçiş düşülünce kalan pay) ileriyse canlı talebi
+bırakır, bu yüzden düğümlerin saatleri birbirine bundan çok daha yakın olmalıdır (Windows etki alanının saat eşitlemesi
+yeter). Yeni sahip işi aldıktan sonraki ilk geçişte işi kendi damgası ve saat farkıyla yeniden yazar, başaramazsa her
+geçişte yeniden dener: o yazıma dek iş yeni sahibin damgasını önceki sahibin saat farkıyla taşır, bu arada yeni sahip de
+ölürse sonraki sahibin süresi iki düğümün saat farkları arasındaki fark kadar kayar. Saat farkı taşımayan, önceki sürümün yükü
 (sürüm yükseltmedeki ilk devir) SQL Server'ın saatiyle yazılmış sayılır; yeni sürüm, yükseltme sürerken önceki sürümün
 düğümleri için yazım anını da yazmaya devam eder. İş imleçle birlikte çalmakta olan ve zili bildirilmiş satırları da
 taşır: düzenli devirde (düğümün durması, sürüm yükseltme) yeni sahip bu satırları yeniden çaldırmaz ve cevapsız biterlerse
