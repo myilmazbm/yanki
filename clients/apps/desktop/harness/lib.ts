@@ -206,11 +206,41 @@ export async function noRunningShell(): Promise<void> {
   }
 }
 
+/**
+ * A desktop of the harness's own: a GitHub-hosted runner, or a run that says so (`DESKTOP_REAL_FOCUS=1`, the Desktop
+ * workflow). Anywhere else the desktop is a person's, and no window of ours may appear on it.
+ */
+export const OWN_DESKTOP =
+  process.env.DESKTOP_REAL_FOCUS === '1' ||
+  (process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted');
+
+/**
+ * What a start is refused for before anything runs: Chromium's fake media dialog switch (it grants camera and microphone
+ * without the shell's permission handler, so a run with it proves nothing; the shell drops it too, `config.rs`), and, on
+ * a person's desktop, a visible start without a first-start `--test-bounds` (the shell applies it before anything can be
+ * shown, and refuses every show that is not off every monitor, `--test-offscreen-only`).
+ */
+export function refusedStart(spec: ShellSpec): string | undefined {
+  const args = spec.args ?? [];
+  if (args.some((a) => a.includes('use-fake-ui-for-media-stream')))
+    return 'the fake media dialog switch (--use-fake-ui-for-media-stream) bypasses the permission handler';
+  if (spec.visible === true && !OWN_DESKTOP && !args.includes('--test-bounds'))
+    return "a visible start on a person's desktop needs an off-screen --test-bounds at the first start (or DESKTOP_REAL_FOCUS=1 on a desktop of our own)";
+  return undefined;
+}
+
 export async function launchShell(spec: ShellSpec): Promise<Shell> {
+  const refused = refusedStart(spec);
+  if (refused !== undefined) throw new Failure(`${spec.name}: not started: ${refused}`);
   await noRunningShell();
   mkdirSync(spec.data, { recursive: true });
   const log = join(spec.data, 'logs', 'shell.jsonl');
-  const base = ['--test-data-dir', spec.data, ...(spec.visible === true ? [] : ['--test-hidden'])];
+  const base = [
+    '--test-data-dir',
+    spec.data,
+    ...(spec.visible === true ? [] : ['--test-hidden']),
+    ...(OWN_DESKTOP ? [] : ['--test-offscreen-only']),
+  ];
   const spawnedAt = Date.now();
   const child = spawn(shellExe, [...base, ...(spec.args ?? [])], {
     stdio: 'ignore',
@@ -234,8 +264,15 @@ export async function launchShell(spec: ShellSpec): Promise<Shell> {
   ): Promise<Entry> => {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      const hit = entries().find((e) => e.kind === kind && predicate(e));
+      const all = entries();
+      const hit = all.find((e) => e.kind === kind && predicate(e));
       if (hit) return hit;
+      // The shell refused to show its window on a person's screen (`--test-offscreen-only`): the run stops here.
+      const refusedShow = all.find((e) => e.kind === 'window.show-refused');
+      if (refusedShow !== undefined)
+        throw new Failure(
+          `${spec.name}: the shell would have shown its window on screen and refused (${JSON.stringify(refusedShow)}); stopped`,
+        );
       if (exited !== null)
         throw new Failure(`${spec.name}: shell exited (${String(exited)}) before ${kind}`);
       if (Date.now() > deadline)

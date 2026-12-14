@@ -37,6 +37,7 @@ import { flows } from './flows.ts';
 import { presenceFlows, processName } from './presence.ts';
 import { fallbackScenario, nowebviewScenario } from './fallback.ts';
 import { quitScenario } from './quit.ts';
+import { MEDIA_NO_NODE, mediaScenarios } from './media.ts';
 
 export interface Context {
   readonly rig: Rig;
@@ -233,6 +234,9 @@ function relaunchedByUpdater(shell: Shell): void {
   );
 }
 
+/** Scenarios that need no node (main.ts starts none for a run that names only these): the media scenarios (media.ts). */
+export const NO_NODE: ReadonlySet<string> = MEDIA_NO_NODE;
+
 /** Scenarios that start no test build of the shell (main.ts does not ask for it). */
 export const NO_SHELL: ReadonlySet<string> = new Set(['updatereal', 'cut-web']);
 
@@ -269,6 +273,8 @@ export const scenarios: Record<string, Scenario> = {
   nowebview: nowebviewScenario,
   /** `--quit` with nothing running, to a running shell, and together with a first start (quit.ts). */
   quit: quitScenario,
+  /** Camera, microphone and the start of a screen capture, without a node (media.ts). */
+  ...mediaScenarios,
   /** The pin happens only after the shell's own confirmation; until then every command is refused. */
   async pin(ctx) {
     const { rig } = ctx;
