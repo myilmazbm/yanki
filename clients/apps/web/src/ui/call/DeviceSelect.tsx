@@ -206,8 +206,9 @@ export function DeviceMenuGroup({ kind, devices, value, onValueChange }: DeviceM
   const name = useDeviceName(kind);
   const labelId = useId();
   return (
-    // A plain labelled group, not Radix's: the kit's Menu does not export one, and importing Radix
-    // here by another path would split it out of the first load (ui/index.ts).
+    // A plain labelled group, not Radix's: the kit's Menu does not export one. (Importing Radix here
+    // by another path split it out of the first load until m5-web-diet; it no longer does, the
+    // web README "İlk yük".)
     <div role="group" aria-labelledby={labelId}>
       <div id={labelId} className="yc:px-2 yc:py-1 yc:text-xs yc:font-semibold yc:text-fg-muted">
         {t(kindLabels[kind])}
