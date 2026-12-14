@@ -3,6 +3,9 @@
 // band) is one chunk, `calls.lazy.tsx`, imported here in the tab that holds the chat connection,
 // after the chat client has started and once the page is idle; never below feature level 5.
 // Kept small: what the chunk needs of the first load is handed to it (`startCalls`' context).
+// Beside it, at every level, a small chunk (`meeting/unavailable/`, P43 d) removes a meeting's link
+// left in the tab, with a sentence, where calls are not announced to this connection (the calls
+// chunk does not take the link then, and its secret would stay in the tab's storage).
 import { useRouter } from '@tanstack/react-router';
 import { useChatSelector } from '@yanki/hooks';
 import type { ChatState } from '@yanki/core';
@@ -48,6 +51,19 @@ export function CallsGate({ children }: { readonly children: ReactNode }) {
   const router = useRouter();
   const ready = useChatSelector(callsLevel);
   const [Root, setRoot] = useState<ComponentType | null>(null);
+  const [Unavailable, setUnavailable] = useState<ComponentType | null>(null);
+  // Once the page is idle, as small as a part can be (~1.3 kB); it draws nothing until a link is
+  // left where meetings do not exist. One that cannot be loaded leaves a link to the next page.
+  useEffect(() => {
+    void idle()
+      .then(() => import('./meeting/unavailable/unavailable.tsx'))
+      .then(
+        (module) => {
+          setUnavailable(() => module.MeetingsUnavailable);
+        },
+        () => undefined,
+      );
+  }, []);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!ready) return undefined;
@@ -79,6 +95,7 @@ export function CallsGate({ children }: { readonly children: ReactNode }) {
     <>
       {children}
       {Root !== null && ready ? <Root /> : null}
+      {Unavailable === null ? null : <Unavailable />}
     </>
   );
 }

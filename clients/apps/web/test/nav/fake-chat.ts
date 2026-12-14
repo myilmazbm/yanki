@@ -96,6 +96,8 @@ export class FakeChat {
   searchResult: DirectoryUser[] = [];
   readonly dmRequests: string[] = [];
   readonly groupRequests: { members: readonly string[]; title?: string; requestId?: string }[] = [];
+  /** The connection's `Welcome` (`client.ws.welcome`); `null`: not open. Calls are not announced. */
+  welcome: ChatClient['ws']['welcome'] = null;
   readonly client: ChatClient;
   readonly directory = new DirectoryCache({ resolve: () => Promise.resolve([]) });
 
@@ -111,8 +113,15 @@ export class FakeChat {
       conversation: (id: string) => this.views.get(id),
       dispose: () => undefined,
     };
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the getter reads the field
+    const self = this;
     const client: Partial<ChatClient> = {
       store,
+      ws: {
+        get welcome() {
+          return self.welcome;
+        },
+      } as ChatClient['ws'],
       listMessages: (id: string, query: MessageQuery) => {
         let all = this.stored.get(id) ?? [];
         const before = query.beforeSeq;

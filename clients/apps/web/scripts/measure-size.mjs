@@ -98,8 +98,9 @@ const LAZY_BUDGETS = [
     count: 2,
     budget: 14 * 1024,
   },
-  // A meeting's link opened, or a meeting created (m5-web-meeting): loaded by the idle chunk only
-  // when the link's route left a link in the tab. 3.96 kB measured; 4.5 kB proposed.
+  // A meeting's link opened, or a meeting created (m5-web-meeting): loaded by the idle chunk once
+  // calls are available; it opens the links left in the tab (m5-web-meeting-entry). 3.96 kB
+  // measured; 4.06 kB with the links left later; 4.5 kB proposed.
   {
     label: 'calls: meeting link',
     chunks: /^assets\/link-[\w-]+\.js$/,

@@ -39,3 +39,21 @@ test('another path, origin or scheme, user info, a port and an encoded path are 
   ])
     expect(appAddress(href, ORIGIN), href).toBeUndefined();
 });
+
+test("a meeting's link of the own origin is the app's: its path and fragment, nothing else", () => {
+  const secret = 'q2V0LXNlY3JldC1vZi1hLXRlc3QtbWVldGluZy1saW5rLTA';
+  expect(appAddress(`${ORIGIN}/meet/${C}#${secret}`, ORIGIN)).toEqual({
+    to: '/meet',
+    href: `/meet/${C}#${secret}`,
+  });
+  // A query is dropped (the route ignores it too); `/meet` alone creates.
+  expect(appAddress(`${ORIGIN}/meet?x=1`, ORIGIN)).toEqual({ to: '/meet', href: '/meet' });
+  for (const href of [
+    `https://evil.example/meet/${C}#${secret}`,
+    `https://yanki.corp.example:8443/meet/${C}`,
+    `${ORIGIN}/meet/${C}/x`,
+    `${ORIGIN}/meeting`,
+    `${ORIGIN}/meet/not-a-meeting`,
+  ])
+    expect(appAddress(href, ORIGIN), href).toBeUndefined();
+});

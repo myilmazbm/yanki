@@ -4,6 +4,7 @@ import type { ChatState, DirectoryUser } from '@yanki/core';
 import { useChatSelector, useOptionalChatClient } from '@yanki/hooks';
 import { ArrowLeft, Check, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
+import { callsAnnounced, leaveMeetingLink } from '../../data/callsAnnounced.ts';
 import {
   useChatClient,
   useM3Gate,
@@ -54,6 +55,33 @@ export function NewChatPage() {
       list={<Picker selected={selected} onSelectedChange={setSelected} />}
       main={<StartForm selected={selected} onSelectedChange={setSelected} />}
     />
+  );
+}
+
+/** What decides whether meetings are announced (a re-render when either changes). */
+const meetingInputs = (state: ChatState): string =>
+  `${state.connection} ${String(state.featureLevel)}`;
+
+/**
+ * "Start a meeting" (P43 a): shown only where calls are announced to this connection, as the
+ * conversation header's call button is. It opens the calls chunk's create form in place (the
+ * meeting link's `/meet`, left in the tab: no address changes, no request is made).
+ */
+function StartMeeting() {
+  const t = useT(peopleMessages);
+  const client = useChatClient();
+  useChatSelector(meetingInputs);
+  if (callsAnnounced(client) !== true) return null;
+  return (
+    <Button
+      variant="secondary"
+      data-meeting-start=""
+      onClick={() => {
+        leaveMeetingLink('/meet');
+      }}
+    >
+      {t('startMeeting')}
+    </Button>
   );
 }
 
@@ -108,6 +136,7 @@ function Picker({
         />
         <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{t('title')}</h1>
       </div>
+      <StartMeeting />
       <TextField
         label={t('searchLabel')}
         hint={gate === 'closed' ? t('unavailable') : t('searchHint')}

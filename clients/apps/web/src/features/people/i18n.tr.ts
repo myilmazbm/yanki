@@ -4,6 +4,7 @@ import { defineCatalog } from '@yanki/i18n';
 export default defineCatalog({
   title: 'Yeni sohbet',
   back: 'Sohbetlere dön',
+  startMeeting: 'Toplantı başlat',
   searchLabel: 'Kişi ara',
   searchHint: 'Adın ya da kullanıcı adının başını yazın.',
   results: 'Bulunan kişiler',

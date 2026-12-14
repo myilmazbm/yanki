@@ -183,6 +183,8 @@ export class FakeChat {
     };
     const client: Partial<ChatClient> = {
       store,
+      // A connection that sent no `Welcome` (calls are not announced; nothing is decided about them).
+      ws: { welcome: null, on: () => () => undefined } as unknown as ChatClient['ws'],
       engine: {
         conversation: () => ({ historyFrontier: this.frontier, visibleFromSeq: 1n }),
       } as unknown as ChatClient['engine'],

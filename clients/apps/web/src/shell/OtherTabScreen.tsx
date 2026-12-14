@@ -1,5 +1,6 @@
 import { brand } from '@yanki/tokens';
 import { useEffect, useRef } from 'react';
+import { MEETING_LINK_KEY } from '../platform/meetingLink.ts';
 import { Button, Logo, useT } from '../ui/index.ts';
 import { requestShellFocus } from './focus.ts';
 import { shellMessages } from './messages.ts';
@@ -14,7 +15,10 @@ export interface OtherTabScreenProps {
 /**
  * "Yankı is open in another tab" (T13: one active tab in M3). Shown by the data layer's shell gate
  * in place of the shell while another tab holds the local store. It takes focus when it appears,
- * so keyboard and screen reader users land on its heading rather than on a removed element.
+ * so keyboard and screen reader users land on its heading rather than on a removed element. A
+ * meeting's link opened into this tab waits here (P43 c): one sentence says so, and it opens when
+ * the person takes the app over; nothing is taken over without them. (Only a signed-in tab shows
+ * this screen: the browser keeps the site's data then, so the tab's storage is read unguarded.)
  */
 export function OtherTabScreen({ onUseHere, busy = false }: OtherTabScreenProps) {
   const t = useT(shellMessages);
@@ -30,6 +34,9 @@ export function OtherTabScreen({ onUseHere, busy = false }: OtherTabScreenProps)
           {t('otherTabTitle', { product: brand.name })}
         </h1>
         <p className="text-md text-fg-muted">{t('otherTabBody', { product: brand.name })}</p>
+        {sessionStorage.getItem(MEETING_LINK_KEY) !== null ? (
+          <p className="text-md">{t('meetingWaiting')}</p>
+        ) : null}
         <Button
           variant="primary"
           aria-disabled={busy}

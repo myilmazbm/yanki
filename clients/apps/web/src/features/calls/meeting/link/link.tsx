@@ -1,8 +1,9 @@
-// A meeting's link, opened (m5-web-meeting): a lazy chunk the calls chunk loads only when the link's
-// route (`route.ts`) left a link in this tab. `/meet/<call id>#<secret>` joins that meeting (the
-// call window then shows the check before joining, P40 c); `/meet` offers to create one (a title,
-// webinar or not). A link that cannot be joined is said in a sentence: a wrong secret and a meeting
-// that does not exist read the same, on purpose (docs/protocol.md "Toplantılar": both are 404).
+// A meeting's link, opened (m5-web-meeting): a lazy chunk the calls chunk loads only when a link
+// waits in this tab (`platform/meetingLink.ts`: left by the link's route, a message's body or the
+// new-chat page). `/meet/<call id>#<secret>` joins that meeting (the call window then shows the
+// check before joining, P40 c); `/meet` offers to create one (a title, webinar or not). A link that
+// cannot be joined is said in a sentence: a wrong secret and a meeting that does not exist read the
+// same, on purpose (docs/protocol.md "Toplantılar": both are 404).
 import type { CallProblem, CallResult, CallsClient } from '@yanki/core/calls';
 import type { Translate } from '@yanki/i18n';
 import { useEffect, useRef, useState } from 'react';
@@ -11,8 +12,8 @@ import { Switch } from '../../../../ui/Switch.tsx';
 import { openCallWindow } from '../../window.tsx';
 import type tr from './i18n.tr.ts';
 import { linkMessages } from './messages.ts';
-/** `MEETING_LINK_KEY` of `route.ts`, written out (importing it splits the first load; a test pins it). */
-const MEETING_LINK_KEY = 'yanki.meet';
+/** `MEETING_LINK_KEY` of `platform/meetingLink.ts`, written out (a test pins it). */
+export const MEETING_LINK_KEY = 'yanki.meet';
 
 /** `Yanki:Chat:MaxGroupTitleLength`'s default: the server answers 422 above its own setting. */
 const MAX_TITLE = 200;
@@ -266,17 +267,38 @@ export function MeetingLink({
   );
 }
 
-/** The calls chunk's entry: takes the link the route left (once) and opens it. */
-export function MeetingLinkHost({
-  calls,
-  onDone,
-}: {
-  readonly calls: CallsClient;
-  readonly onDone: () => void;
-}) {
-  const [request] = useState(takeMeetingLink);
+/**
+ * The calls chunk's entry, drawn while calls are available: opens the link waiting in this tab, and
+ * every link left later (the event `MEETING_LINK_KEY`: a message's link, the new-chat page), each
+ * taken once. A link left while another is shown replaces it.
+ */
+export function MeetingLinks({ calls }: { readonly calls: CallsClient }) {
+  const [shown, setShown] = useState<{
+    readonly key: number;
+    readonly request: MeetingLinkRequest;
+  } | null>(null);
   useEffect(() => {
-    if (request === null) onDone();
-  }, [request, onDone]);
-  return request === null ? null : <MeetingLink calls={calls} request={request} onDone={onDone} />;
+    let links = 0;
+    const take = (): void => {
+      const request = takeMeetingLink();
+      if (request !== null) setShown({ key: (links += 1), request });
+    };
+    take();
+    addEventListener(MEETING_LINK_KEY, take);
+    return () => {
+      removeEventListener(MEETING_LINK_KEY, take);
+    };
+  }, []);
+  if (shown === null) return null;
+  return (
+    <MeetingLink
+      key={shown.key}
+      calls={calls}
+      request={shown.request}
+      onDone={() => {
+        // A link's late answer does not close the one that replaced it.
+        setShown((current) => (current === shown ? null : current));
+      }}
+    />
+  );
 }

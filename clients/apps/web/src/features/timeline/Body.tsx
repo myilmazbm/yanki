@@ -2,6 +2,7 @@ import { useRouter } from '@tanstack/react-router';
 import { memo } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { useSelfId, useUserName } from '../../data/index.ts';
+import { leaveMeetingLink } from '../../platform/meetingLink.ts';
 import { cx, useT } from '../../ui/index.ts';
 import { appAddress } from '../../text/appLink.ts';
 import type { AppAddress } from '../../text/appLink.ts';
@@ -133,8 +134,9 @@ const linkClass = 'text-accent-fg underline underline-offset-2 hover:text-accent
 
 /**
  * A link to the app's own address (P20 (gi)): drawn as any link, with its own address, and
- * followed by the router in this tab, a message link jumping to its message. A modified click
- * (a new tab or window asked for) is left to the browser.
+ * followed by the router in this tab, a message link jumping to its message; a meeting's link is
+ * handed to the calls chunk in this tab (P43 b). A modified click (a new tab or window asked for)
+ * is left to the browser.
  */
 function AppLink({
   href,
@@ -150,6 +152,11 @@ function AppLink({
     if (event.defaultPrevented || event.button !== 0) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    if (address.to === '/meet') {
+      // Left in this tab for the calls chunk, which opens it at once; the address shown stays.
+      leaveMeetingLink(address.href);
+      return;
+    }
     if (address.to === '/teams/$teamId') {
       void router.navigate({ to: address.to, params: { teamId: address.teamId } });
       return;
