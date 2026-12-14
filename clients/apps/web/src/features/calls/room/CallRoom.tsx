@@ -443,6 +443,19 @@ function InCall({
     );
 
   const checking = !snapshot.joined;
+  const controls = (extra: ReactNode): ReactNode => (
+    <CallControlsRow
+      calls={calls}
+      current={current}
+      media={media}
+      snapshot={snapshot}
+      lists={lists}
+      prefs={prefs}
+      onChoose={choose}
+      viewer={viewer}
+      extra={extra}
+    />
+  );
   const Meeting = meetingPart.Component;
   return createPortal(
     <section
@@ -507,7 +520,8 @@ function InCall({
           ) : null}
           <Problems media={media} snapshot={snapshot} />
           {large ? (
-            <Suspense fallback={null}>
+            // The meeting's views (m5-web-meeting); while their chunk loads, the controls alone.
+            <Suspense fallback={controls(null)}>
               <Meeting
                 calls={calls}
                 current={current}
@@ -515,32 +529,11 @@ function InCall({
                 snapshot={snapshot}
                 viewer={viewer}
                 Toggle={CallToggle}
-                controls={(extra) => (
-                  <CallControlsRow
-                    calls={calls}
-                    current={current}
-                    media={media}
-                    snapshot={snapshot}
-                    lists={lists}
-                    prefs={prefs}
-                    onChoose={choose}
-                    viewer={viewer}
-                    extra={extra}
-                  />
-                )}
+                controls={controls}
               />
             </Suspense>
           ) : (
-            <CallControlsRow
-              calls={calls}
-              current={current}
-              media={media}
-              snapshot={snapshot}
-              lists={lists}
-              prefs={prefs}
-              onChoose={choose}
-              viewer={viewer}
-            />
+            controls(null)
           )}
         </>
       )}
