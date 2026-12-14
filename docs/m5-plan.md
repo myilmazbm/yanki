@@ -697,6 +697,15 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   (dakikada bir yeniden bakar; yapılandırma değişmeden önce kalmış bir arama önce sonuna getirilir). (3) Aramaları
   kullanan kurulumda yöneticinin listesinin bu sürekli satırları nasıl göstereceği `m5-admin-media`'nındır.
   `m5-integration-merge` (1) ve (2)'yi kurar ve bütünleştirmeyi `main`'in ucuna getirir.
+- **P42. Medya düğümü UDP kapı aralığı kullanır (geçici; 2026-12-14).** T8'in sorusu: tek UDP kapısı mı, işlemci
+  sayısı kadar kapı mı. Laboratuvar ölçümünde (`m5-spike-a`) tek kapıda `livekit-server` aynı 433 Mbps için bir
+  çekirdeğin ~%100'ünü, sekiz kapıda %35–39'unu kullandı; düğümün toplamı %15–17'ye karşı %7–8; iki tekrarda da aynı
+  yön. Karar: şablon `rtc.udp_port "7882-7897"` ile gelir (işlemci başına en az bir kapı); kurulum betiği medya
+  kuralını yapılandırılan kapılardan açar; plan-v1 §3'ün cümlesi değişti. **Müşterinin güvenlik duvarında açılan UDP
+  kapısı bir yerine on altıdır**: sahibe söylendi. Karar geçicidir: gerçek donanımdaki ölçüm (M7'den önce) doğrular
+  ya da geri alır. Yedek yolun (Hyper-V üstünde Linux medya cihazı) betiği kendi paketi olursa o zaman uyar; kabul
+  testinin aralığı okuması (`Test-LiveKitInstall.ps1` bugün yalnız ilk kapıya bakar) ve TURN/TLS'in aralıkla, yük
+  altında ve yüksüz ölçümü `m5-lab`'dadır.
 
 ## 4. İş paketleri
 
@@ -1417,6 +1426,28 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   kitaplığın vazgeçmesi ve toparlanma; RED). *`m5-web-meeting`'e:* geri almada sarmalayıcı "gitti" der ve pencere
   "yeniden bağlanıyor" gösterir; rol ipucunda değil okumadadır. Düzey 5'in üç ön koşulundan biri tamam; ötekiler
   `m5-integration-merge` ve ondan sonra `m5-push-names`.
+- **`main` doğrulandı ve gönderildi (2026-12-14 21:10Z, `b9791678`).** Bildirim tamamlayıcısı ve bağlantı düzeltmesi
+  birleşmiş hâliyle: .NET 2.352 test ve 21 atlanan (sözleşme 159, bütünleştirme 1.029, arama 103, birim 977, yük
+  araçları 84); istemci denetimleri; web 45 akış; ilk yük 249,82 / 250 kB, boşta yüklenen parça 24,72 / 25 kB; kabuk
+  90 ve 90 test. Kalan yok. `644254dd` gönderiminin CI'ı yeşildi. `m5-web-meeting` bu commit'ten başladı.
+- **`m5-spike-a` birleşti: Spike A laboratuvarda ölçüldü (2026-12-14; geçici, K1).** Belgenin profili (8 görüntü
+  yayıncısı, 100 abone, 3x3 düzeni, on dakika) 8 işlemcili ve 16 GB'lık bir sanal makinede dört kez koştu (tek kapı
+  ve aralık dönüşümlü; üreteç aynı makinenin üstündeki ikinci bir sanal makine; her koşu makinede tek başına).
+  **Dört ölçütün dördü de tam profilde sağlandı:** düğümün tepe işlemcisi %22,7 (eşik %60), en kötü abonenin kaybı
+  %0,001 (eşik %1), 108/108 katıldı ve 800/800 iz alındı, UDP'si kapalı istemci TURN/TLS ile en çok 201 ms'de
+  bağlandı ve ilk sesi en çok 232 ms'de aldı (eşik 3 sn; 12/12 katılma). Ne düğüm ne üreteç dar boğazdı (düğüm
+  ortalama %7–17, üreteç en çok %70; iki yanda UDP alma hatası ve ağ kartı atması 0). Kapı kararı P42'dedir.
+  **Bu koşunun söyleyemediği:** tek bir toplantıdır, sanal makine ana makineyi üreteçle paylaşır, TURN/TLS serisi tek
+  kapıda ve düğüm boştayken koştu; `lk`'nin yapay yayıncısı anahtar kare isteklerine yanıt vermediği için ilk görüntü
+  karesi düz UDP'de de 1,3–3,5 sn çıktı (yolu değil aracı ölçer: tarayıcı yayıncısıyla ölçüm `m5-lab`'dadır). "Bir
+  sunucu kaç toplantı taşır" sorusunun yanıtı gerçek donanımdaki ölçümdür: **M5 bu konuda adlı sapmayla kapanır** ve
+  ölçüm M7'den önce yapılır. Kurulum betiği `.local` ile biten TURN adını uyarır; yük betiği üretecin kendi
+  işlemcisini kaydeder ve ağ sütunları adının dediği gibi megabittir. Laboratuvar bulunduğu gibidir (hizmet, kural,
+  sertifika, klasör ve görev listeleri önce ve sonra eşit). Ölçüm için sınama düğümü 8 işlemci / 16 GB yapılmıştı
+  (sahibin sözü); ölçümden sonra eski boyutuna döndürüldü. Okuyucunun dört bulgusundan ikisi düzeltildi; ikisi
+  P42'dedir. *Sahibe söylenenler:* bir yoklama komutu ana makinedeki bütün sanal makinelerin adlarını bir kez karalama
+  günlüğüne yazdı (kural: paket onları listelemez; depoya girmedi); SQL makinesinin bir biriminde boş yer 0 GB
+  görünüyor (bizim işimiz değil; yalnız gözlem).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
