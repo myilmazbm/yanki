@@ -649,6 +649,22 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   ve cevapsız aramanın sayfa bildirimi push'unkinin yanında ikinci bir kutu olarak kalır. Karar: push açıkken sayfa,
   arama bildirimlerini de işçinin kaydı üzerinden gösterir (mesajlarda yapıldığı gibi). (b) ve (c) ile web
   belgesinin işçi satırı `m5-push-polish`'tedir; `m5-push-presence` ve `m5-web-surfaces` birleşince başlar.
+- **P39. Kural imlecinin "eskiliği" SQL saatiyle, önceki sahibin son yenilemesinden ölçülür; oturumların varlık
+  bedeli ayrılmış makinede ölçülür (2026-12-14).** `m5-push-presence`'ın incelemesinden. (a) P33 b'nin bir dakikası,
+  işin yükündeki yazım anından ölçülüyor: o an, ölen düğümün kendi saatiyle yazılır ve SQL'in saatiyle karşılaştırılır;
+  yük 30 saniyede bir yenilendiği için olağan bir sahip değişimi (30 sn yazım + 20 sn bayatlama + 2 sn teklif) sınırın
+  52. saniyesine gelir: saat kayması ya da yavaş bir SQL sınırı aşırır ve o aradaki mesajların push'u düşer. Karar:
+  "eski", işin satırındaki son yenileme anından, SQL saatiyle ve sahiplenme ifadesinin içinde okunarak ölçülür
+  (olağan sahip değişimi ~22. saniyede kalır; "push kapalıydı ya da işin uzun süre sahibi yoktu" durumu ayrışır);
+  yük içindeki yazım anı ölçü olmaktan çıkar. `m5-push-polish`'e yazıldı. (b) Dalga ölçümü kesin değildir: kişi
+  başına tek oturumla çerçeve sayısı tanım gereği aynıdır, düğümlerin dalganın ilk on saniyesindeki işlemci süresi
+  iki çiftte de baş tarafta yüksek çıktı (0,68–0,72 çekirdeğe karşı 1,05 ve 0,79; paylaşılan makine) ve açıklanmadı.
+  Karar: `m5-integration`'ın ayrılmış makinedeki dalga ölçümü üç ağacı karşılaştırır (bu paketten önceki `main`,
+  sonraki `main`, bütünleştirmenin ucu; iki düğüm, küme bağlantısı açık); kişi başına iki cihazlı dalga (yük
+  aracına oturum sayısı, sıfır bekleme ve küme bağlantısının bayt ve kuyruk derinliği ölçüleri gerekir) `m5-measure`'dadır:
+  iki cihazlı bir dalga düğüm başına çerçeve sayısını ikiye katlar ve eş kuyruğunun 16.384'lük sınırına karşı
+  ölçülmemiştir. (c) `mesh.proto` sözleşme kilidinde değildir ve eklenmez: düğümler arası protokolü `buf breaking`
+  korur; kilit istemci sözleşmesi içindir.
 
 ## 4. İş paketleri
 
@@ -1198,6 +1214,19 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   dek uykudadır. *`m5-lab`'a:* adımlar paketin raporundadır (https kökeni ve güvenilen sertifika; Edge'in
   `*.wns.windows.com`'a çıkışı; Windows bildirimlerinin Edge için açık olması; Chrome'un push bağlantısının adı
   üreticinin sayfasından doğrulanmadı).
+- **`m5-push-presence` birleşti (2026-12-14).** P22 kuruldu: küme bağlantısının varlık çerçevesi kullanıcıların
+  yanında oturumları taşır (anlık görüntü bağlı her oturumu sayar; bir oturumun bir düğüme ilk canlı bağlantısı ve son
+  kapanışı, kullanıcının kendi geçişiyle aynı çerçevede gider); her düğüm hangi oturumun herhangi bir düğüme bağlı
+  olduğunu bilir ve push kuralı bunu mesaj, zil ve cevapsız arama için karar verirken ve geciktirilmiş push'un vakti
+  gelince yeniden sorar. P33 a ve b kuruldu (b'nin ölçüsü P39 a ile değişecek); P33'ten önceki bir yapının yükü eskisi
+  gibi sürer. İncelemeden: hiçbir okuması temiz kalmayan varlık görüntüsü temiz bir okuma kuyruğa girene dek yeniden
+  okunur (okunurken yapılan bir geçiş kalıcı olarak kaybolamaz); "gitti" diye bildirilmiş bir düğüm örneğinin geç
+  gelen görüntüsü yok sayılır. Tazelik: düğümler arasında taşınan oturum kısa süre ikisinde de ya da hiçbirinde
+  bağlı görünebilir; veda etmeden ölen düğümün oturumları ~20 sn bağlı sayılır ve o sürede onlara push tutulur.
+  Dalında bütün .NET takımları geçti (sözleşme 159, bütünleştirme 978, arama 103, birim 944, yük araçları 79);
+  birleşik ağaçta derleme uyarısız, küme, varlık ve push testleri geçti (67 ve 255). Ölçümün sayıları ve kesin
+  olmayan yanı P39 b'dedir (karşılama süresi ve mesaj onayı tabanla aynı; dalga penceresinde onay p99 1,34–1,51 ms).
+  Okuyucunun beş bulgusundan üçü düzeltildi; ikisi P39'dur.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
