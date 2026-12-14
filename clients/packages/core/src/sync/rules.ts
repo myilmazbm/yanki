@@ -69,8 +69,9 @@ export function sameMessage(a: StoredMessage, b: StoredMessage): boolean {
     a.deletedByModerator === b.deletedByModerator &&
     sameMentions(a.mentions, b.mentions) &&
     sameReactions(a.reactions, b.reactions) &&
-    // M4: attachments hold no bigint; a key order that differs only costs a redundant write.
-    JSON.stringify(a.attachments) === JSON.stringify(b.attachments)
+    // M4 attachments and the M5 call card hold no bigint; a key order that differs only costs a
+    // redundant write.
+    JSON.stringify([a.attachments, a.call]) === JSON.stringify([b.attachments, b.call])
   );
 }
 

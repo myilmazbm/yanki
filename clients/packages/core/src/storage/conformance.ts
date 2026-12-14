@@ -755,6 +755,51 @@ function registerV2Tests(test: StorageTest): void {
     );
   });
 
+  test('v3 (M5): round-trips a call card, copied in and out; a row without one reads without one', async (storage) => {
+    // MESSAGE_KIND_CALL is 3. A full card, a card that never became active (no duration), and a
+    // call-kind row as a build before the card field wrote it (or a deleted card): no `call` key.
+    const full = conformanceMessage('m1', 'c1', 1n, {
+      body: '',
+      kind: 3,
+      call: {
+        callId: 'call-1',
+        kind: 2,
+        outcome: 1,
+        startedAt: 1_725_540_000_700,
+        durationSeconds: 4_294_967_295,
+      },
+    });
+    const bare = conformanceMessage('m2', 'c1', 2n, {
+      body: '',
+      kind: 3,
+      call: { callId: 'call-2', kind: 1, outcome: 2, startedAt: 0 },
+    });
+    const old = conformanceMessage('m3', 'c1', 3n, { body: '', kind: 3 });
+    await storage.write({
+      putConversations: [conformanceConversation('c1')],
+      putMessages: [full, bare, old],
+    });
+    const read = await storage.getMessages(['m1', 'm2', 'm3']);
+    assertEqual(read, [full, bare, old], 'messages with and without a card');
+    assert(read[1]?.call !== undefined && !('durationSeconds' in read[1].call), 'no duration key');
+    assert(read[2] !== undefined && !('call' in read[2]), 'a row without a card has no call key');
+    assertEqual(
+      (await storage.listMessages('c1', { limit: 10 })).map((m) => m.call?.callId),
+      ['call-1', 'call-2', undefined],
+      'a window read carries the card',
+    );
+
+    if (full.call !== undefined) full.call.outcome = 9;
+    const [again] = await storage.getMessages(['m1']);
+    assertEqual(again?.call?.outcome, 1, 'card copied on write');
+    if (again?.call !== undefined) again.call.callId = 'changed';
+    assertEqual(
+      (await storage.getMessages(['m1']))[0]?.call?.callId,
+      'call-1',
+      'card copied on read',
+    );
+  });
+
   test('v2: applies the parts of one batch in the contract order', async (storage) => {
     await storage.write({
       putConversations: [conformanceConversation('c1')],

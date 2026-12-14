@@ -136,6 +136,45 @@ describe('message kind', () => {
     });
     expect(messageFromJson(json).id).toBe('0190f0a1-0000-7000-8000-000000000001');
   });
+
+  it('M5: a call card keeps exactly what the wire carries; a later level’s kind or outcome reads as 0', () => {
+    const json = {
+      id: '0190f0a1-0000-7000-8000-000000000001',
+      conversationId: '0190f0a1-0000-7000-8000-000000000002',
+      seq: '1',
+      senderId: '0190f0a1-0000-7000-8000-000000000003',
+      clientMsgId: '0190f0a1-0000-7000-8000-000000000004',
+      createdAt: '2026-12-01T10:00:00Z',
+      kind: 'MESSAGE_KIND_CALL',
+    };
+    // A card without a duration (never active), with an upper-case id.
+    expect(
+      messageFromJson({
+        ...json,
+        call: {
+          callId: '0190F0A1-0000-7000-8000-0000000000CA',
+          kind: 'CALL_KIND_GROUP',
+          outcome: 'CALL_OUTCOME_MISSED',
+          startedAt: '2026-12-01T09:59:30.250Z',
+        },
+      }).call,
+    ).toStrictEqual({
+      callId: '0190f0a1-0000-7000-8000-0000000000ca',
+      kind: 2,
+      outcome: 2,
+      startedAt: Date.parse('2026-12-01T09:59:30.250Z'),
+    });
+    expect(
+      messageFromJson({
+        ...json,
+        call: { callId: json.id, kind: 'CALL_KIND_HUDDLE', outcome: 'CALL_OUTCOME_LATER' },
+      }).call,
+    ).toStrictEqual({ callId: json.id, kind: 0, outcome: 0, startedAt: 0 });
+    // A call-kind message without a card (a deleted card): the kind, no `call` key.
+    const bare = messageFromJson(json);
+    expect(bare.kind).toBe(3);
+    expect(bare).not.toHaveProperty('call');
+  });
 });
 
 describe('TeamsApi (reference server)', () => {
