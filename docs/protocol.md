@@ -2569,8 +2569,7 @@ sayı, P33; ötekilerde 86.400), `Urgency` (gelen aramada
   aynı okumada, aynı anlık görüntüden gelir (düzenlenmiş mesajda bugünkü metnin adları). Örnek:
   `{"conversationType": "group", "conversationTitle": "Proje", "senderName": "Gönderen Kişi", "text": "<@0190f0a1-0000-7000-8000-000000000002>
   bakar mısın?", "mentionNames": [{"id": "0190f0a1-0000-7000-8000-000000000002", "displayName": "Anılan Kişi"}]}`. Hizmet işçisi
-  bunu tarayıcının oturumuyla çağırır, metni kişinin dilinde kurar (adı yazılan belirteç `@` ve ad, adı olmayan belirteç `@` ve genel
-  kişi sözcüğü olur) ve kişinin içerik tercihini uygular. Sıra: biçim → `400`; konuşma, mesaj ya da arama çağırana görünmüyor → `404`;
+  bunu tarayıcının oturumuyla çağırır, metni kişinin dilinde kurar ve kişinin içerik tercihini uygular. Sıra: biçim → `400`; konuşma, mesaj ya da arama çağırana görünmüyor → `404`;
   okuma. Oturum yoksa `401`. Tarayıcılar her push'ta bildirim göstermeyi şart koştuğundan işçi `401`, `404` ya da ağ hatasında dil
   kataloğundaki genel metni gösterir. Hizmet işçisi yalnız push'u ve bildirime tıklamayı işler, istek yakalamaz.
 
