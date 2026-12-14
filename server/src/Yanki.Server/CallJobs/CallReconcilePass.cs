@@ -18,15 +18,19 @@ namespace Yanki.Server.CallJobs;
 /// <remarks>
 /// <para><b>Order.</b> (1) Every live call with its rows (<see cref="ICallStore.ReadLiveCallsAsync"/>, page by page): each
 /// seat whose session ended is taken out (<see cref="CallSeatSessionEndedEvent"/>, P1; the seat's connection is dropped
-/// without a revocation, P30). (2) For each media node whose last probe found it healthy, its rooms and their participants
-/// (<see cref="IMediaRooms.ListRoomsAsync"/>), read after step 1's SQL, so a call placed meanwhile is not in our view and is
-/// left alone. A node that does not answer is skipped: a slow or dead node never ends a call here; that is the
-/// placement's and the health probe's business (T6). (3) The cards that are still missing (<see cref="CallCards.RecoverAsync"/>).</para>
+/// without a revocation, P30); a call whose seat cannot be ended now is logged (5112) and the pass goes on. (2) The cards
+/// that are still missing (<see cref="CallCards.RecoverAsync"/>), before any media node, so a slow node that uses up the
+/// pass's budget cannot keep them waiting. (3) For each media node whose last probe found it healthy, its rooms and their
+/// participants (<see cref="IMediaRooms.ListRoomsAsync"/>; a room that vanished between LiveKit's two listings is not in
+/// it), read after step 1's SQL, so a call placed meanwhile is not in our view and is left alone. A node that does not
+/// answer is skipped: a slow or dead node never ends a call here; that is the placement's and the health probe's
+/// business (T6).</para>
 /// <para><b>For a live call of ours placed on the node:</b>
 /// its room is missing, or has another LiveKit id than ours (the node restarted between two probes and lost it): the room
 /// is made again with the call's current placement (<see cref="MediaPlacements.PlaceAsync"/>, P29; the same node unless
 /// another healthy one exists), never a reason to end the call; people who do not come back are found absent by the
-/// following passes. Otherwise, per participant listed: a seat that has not reported this LiveKit session gets it
+/// following passes. Only this pass re-creates a vanished room today: P29's other half ("where is my call" querying the
+/// room) waits for the lead's decision on a single-room query in <see cref="IMediaRooms"/>. Otherwise, per participant listed: a seat that has not reported this LiveKit session gets it
 /// (<see cref="IMediaEvents.ParticipantJoinedAsync"/>: a lost <c>participant_joined</c>); a person on the call's removed list
 /// is removed again with the revocation moment written (the same event: the state machine removes whoever is connected
 /// without a seat, and only a removed row revokes, P30); anyone else connected without a seat is dropped. Per seat not
@@ -44,7 +48,8 @@ namespace Yanki.Server.CallJobs;
 /// passes in a row with the same LiveKit id (one pass alone could be a move between its room's creation and its record).
 /// A live call not placed yet is left alone (m5-calls-finish's).</para>
 /// <para><b>Not done (P28's second guard).</b> The node's listing (<see cref="MediaParticipantListing"/>) carries no
-/// permission, so a viewer's seat whose connection may publish cannot be seen here; see the package report.</para>
+/// permission, so a viewer's seat whose connection may publish cannot be seen here. LiveKit's <c>ListParticipants</c> already
+/// returns each participant's permission; reading it needs a field on that frozen Core record (the lead's decision).</para>
 /// </remarks>
 internal sealed class CallReconcilePass(
     ICallStore store,
@@ -130,17 +135,7 @@ internal sealed class CallReconcilePass(
             {
                 result.LiveCalls++;
                 CallSnapshot call = read.Call;
-                foreach (CallSeatSessionEndedEvent ended in read.EndedSeatSessions)
-                {
-                    CallTransitionResult applied = await transitions.RunAsync(call, _ => ended, actor: null, veto: null, cancellationToken);
-                    if (applied.Applied)
-                    {
-                        result.Differences++;
-                        metrics.Action("session_ended");
-                    }
-
-                    call = applied.Call ?? call;
-                }
+                call = await EndSessionsAsync(call, read.EndedSeatSessions, result, cancellationToken);
 
                 if (call.IsLive && call.MediaNode is { } node && call.MediaRoomId is not null)
                 {
@@ -161,7 +156,11 @@ internal sealed class CallReconcilePass(
             cursor = LiveCallCursor.After(page[^1]);
         }
 
-        // (2) Each healthy node's rooms against our calls on it.
+        // (2) The cards a node that ended a call did not write (it died, or the write failed). Before the media nodes:
+        // slow nodes can use up the pass's budget, and the cards must not wait for them.
+        result.CardsWritten = await cards.RecoverAsync(now, CardGrace, MaxCardsPerPass, cancellationToken);
+
+        // (3) Each healthy node's rooms against our calls on it.
         if (_rooms.Value is { } rooms)
         {
             foreach (MediaNodeHealth health in rooms.Health)
@@ -190,9 +189,37 @@ internal sealed class CallReconcilePass(
             }
         }
 
-        // (3) The cards a node that ended a call did not write (it died, or the write failed).
-        result.CardsWritten = await cards.RecoverAsync(now, CardGrace, MaxCardsPerPass, cancellationToken);
         return result;
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "One call failing must not stop the pass; the next pass reads the ended session again.")]
+    private async Task<CallSnapshot> EndSessionsAsync(
+        CallSnapshot call, IReadOnlyList<CallSeatSessionEndedEvent> endedSessions, ReconcileResult result, CancellationToken cancellationToken)
+    {
+        foreach (CallSeatSessionEndedEvent ended in endedSessions)
+        {
+            try
+            {
+                CallTransitionResult applied = await transitions.RunAsync(call, _ => ended, actor: null, veto: null, cancellationToken);
+                if (applied.Applied)
+                {
+                    result.Differences++;
+                    metrics.Action("session_ended");
+                }
+
+                call = applied.Call ?? call;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Guid callId = call.CallId;
+                string error = ex.GetType().Name;
+                CallJobsLog.SessionEndedFailed(logger, callId, error);
+                break;
+            }
+        }
+
+        return call;
     }
 
     private async Task CompareNodeAsync(
@@ -323,7 +350,7 @@ internal sealed class CallReconcilePass(
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "A room that cannot be made again now is the next pass's (or the next locate's).")]
+        Justification = "A room that cannot be made again now is the next pass's.")]
     private async Task RecreateAsync(CallSnapshot seen, string node, ReconcileResult result, CancellationToken cancellationToken)
     {
         if (_placements.Value is not { } placements)

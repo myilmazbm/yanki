@@ -3934,7 +3934,9 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
 | 5108 | Warning | Arama kartı şimdi yazılamadı; sonraki mutabakat geçişi yeniden dener |
 | 5109 | Debug | Mutabakat geçişi: canlı arama, listelenen düğüm, uygulanan fark, yazılan kart sayısı |
 | 5110 | Warning | Bir fark uygulanamadı; sonraki geçiş yeniden dener |
+| 5111 | Warning | Çalma geçişi bir aramayı işleyemedi; geçiş öteki aramalarla sürer, sonraki geçiş yeniden dener |
+| 5112 | Warning | Mutabakat, oturumu biten bir koltuğu şimdi boşaltamadı; sonraki geçiş yeniden dener |
 
 **Ölçüler** (`Yanki.CallJobs` ölçeri): `yanki.calls.jobs.passes` (`job`: `ring`, `reconcile`; `result`: `ok`, `failed`,
-`overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `joined`, `absent`, `session_ended`,
+`overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `ring_failed`, `joined`, `absent`, `session_ended`,
 `room_recreated`, `room_deleted`, `foreign_room`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).

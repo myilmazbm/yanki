@@ -92,8 +92,16 @@ internal sealed class RecordingCallHints : ICallHints
         return ValueTask.CompletedTask;
     }
 
+    /// <summary>m5-calls-jobs: the announcement of this call fails (a broadcast that failed).</summary>
+    public Guid? FailAnnounceFor { get; set; }
+
     public ValueTask AnnounceAsync(CallSnapshot snapshot, CancellationToken cancellationToken)
     {
+        if (snapshot.CallId == FailAnnounceFor)
+        {
+            throw new InvalidOperationException("The announcement failed (test).");
+        }
+
         Announced.Enqueue(snapshot);
         return ValueTask.CompletedTask;
     }

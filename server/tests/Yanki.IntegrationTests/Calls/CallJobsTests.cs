@@ -92,6 +92,28 @@ public sealed class CallJobsTests(YankiDatabaseFixture fixture) : IClassFixture<
     }
 
     [RequiresSqlServerFact]
+    public async Task A_call_that_fails_in_the_ring_pass_does_not_stop_the_other_calls()
+    {
+        await using var kit = new CallJobsKit(fixture);
+        (Guid first, Guid[] people1, Guid[] sessions1) = await kit.ConversationAsync(2, Ct);
+        (Guid second, Guid[] people2, Guid[] sessions2) = await kit.ConversationAsync(2, Ct);
+        CallSnapshot failing = await kit.RingAsync(first, CallKind.Direct, people1, sessions1, Ct);
+        CallSnapshot other = await kit.RingAsync(second, CallKind.Direct, people2, sessions2, Ct);
+
+        // The failing call has the earliest deadline, so it is read first in every pass; the pass still announces the other.
+        kit.Hints.FailAnnounceFor = failing.CallId;
+        await kit.Ring.PassAsync(null, kit.Transitions, Ct);
+        Assert.Contains(kit.Hints.Announced, a => a.CallId == other.CallId);
+        Assert.DoesNotContain(kit.Hints.Announced, a => a.CallId == failing.CallId);
+
+        // Both are rung out at their deadline (and leave no ringing call to the class's other tests).
+        fixture.Clock.Advance(other.RingDeadline!.Value - kit.Transitions.Now() + TimeSpan.FromMilliseconds(1));
+        await kit.Ring.PassAsync(null, kit.Transitions, Ct);
+        Assert.Equal(CallState.Ended, (await kit.Store.ReadAsync(failing.CallId, Ct))!.State);
+        Assert.Equal(CallState.Ended, (await kit.Store.ReadAsync(other.CallId, Ct))!.State);
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_call_never_placed_is_neither_announced_nor_rung_out_nor_carded()
     {
         await using var kit = new CallJobsKit(fixture);

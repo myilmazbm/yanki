@@ -108,35 +108,72 @@ internal sealed class CallRingPass(
         DateTime now = runner.Now();
         int expired = 0;
         int announced = 0;
+        int failed = 0;
         await Parallel.ForEachAsync(
             ringing.Where(r => onlyCall is null || r.CallId == onlyCall),
             new ParallelOptions { MaxDegreeOfParallelism = Parallelism, CancellationToken = cancellationToken },
             async (call, ct) =>
             {
-                CallSnapshot? snapshot = await store.ReadAsync(call.CallId, ct);
-                if (snapshot is null || !snapshot.IsLive || snapshot.MediaNode is null || snapshot.RingDeadline is not { } deadline)
+                // One call's failure (a transient SQL error, a write that lost too many rounds, a broadcast that failed)
+                // never stops the pass: the reads are ordered by deadline, so a call failing again and again would
+                // otherwise sit first and keep every later call from being rung out or announced.
+                switch (await HandleAsync(call.CallId, now, runner, ct))
                 {
-                    // Gone, ended, no ring left since the read, or never placed (P20: not ours to announce or end).
-                    return;
-                }
-
-                if (deadline <= now)
-                {
-                    CallTransitionResult result = await runner.RunAsync(snapshot, static _ => new CallRingTimeoutEvent(), actor: null, veto: null, ct);
-                    if (result.Applied)
-                    {
+                    case Handled.Expired:
                         Interlocked.Increment(ref expired);
-                    }
-                }
-                else
-                {
-                    await hints.AnnounceAsync(snapshot, ct);
-                    Interlocked.Increment(ref announced);
+                        break;
+                    case Handled.Announced:
+                        Interlocked.Increment(ref announced);
+                        break;
+                    case Handled.Failed:
+                        Interlocked.Increment(ref failed);
+                        break;
+                    default:
+                        break;
                 }
             });
 
         metrics.Action("ring_expired", expired);
         metrics.Action("reannounced", announced);
+        metrics.Action("ring_failed", failed);
         return (expired, announced);
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "One call failing must not stop the pass; the next pass finds the call again.")]
+    private async Task<Handled> HandleAsync(Guid callId, DateTime now, CallTransitions runner, CancellationToken cancellationToken)
+    {
+        try
+        {
+            CallSnapshot? snapshot = await store.ReadAsync(callId, cancellationToken);
+            if (snapshot is null || !snapshot.IsLive || snapshot.MediaNode is null || snapshot.RingDeadline is not { } deadline)
+            {
+                // Gone, ended, no ring left since the read, or never placed (P20: not ours to announce or end).
+                return Handled.Nothing;
+            }
+
+            if (deadline <= now)
+            {
+                CallTransitionResult result = await runner.RunAsync(snapshot, static _ => new CallRingTimeoutEvent(), actor: null, veto: null, cancellationToken);
+                return result.Applied ? Handled.Expired : Handled.Nothing;
+            }
+
+            await hints.AnnounceAsync(snapshot, cancellationToken);
+            return Handled.Announced;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            string error = ex.GetType().Name;
+            CallJobsLog.RingCallFailed(logger, callId, error);
+            return Handled.Failed;
+        }
+    }
+
+    private enum Handled
+    {
+        Nothing,
+        Expired,
+        Announced,
+        Failed,
     }
 }

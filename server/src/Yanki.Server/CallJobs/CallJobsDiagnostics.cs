@@ -52,6 +52,14 @@ internal static partial class CallJobsLog
     [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 10, Level = LogLevel.Warning,
         Message = "Call {CallId}: a difference with media node '{Node}' could not be applied ({Error}); the next pass tries again.")]
     public static partial void DifferenceFailed(ILogger logger, Guid callId, string node, string error);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 11, Level = LogLevel.Warning,
+        Message = "Call {CallId}: the ring pass could not handle it ({Error}); the other calls went on and the next pass tries again.")]
+    public static partial void RingCallFailed(ILogger logger, Guid callId, string error);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 12, Level = LogLevel.Warning,
+        Message = "Call {CallId}: the reconciliation could not end the seat of a session that ended ({Error}); the next pass tries again.")]
+    public static partial void SessionEndedFailed(ILogger logger, Guid callId, string error);
 }
 
 /// <summary>
@@ -68,7 +76,7 @@ public sealed class CallJobsMetrics : IDisposable
 
     /// <summary>
     /// Counter, <c>{action}</c>: what the passes did, by <c>action</c> (<c>ring_expired</c>, <c>reannounced</c>,
-    /// <c>joined</c>, <c>absent</c>, <c>session_ended</c>, <c>room_recreated</c>, <c>room_deleted</c>,
+    /// <c>ring_failed</c>, <c>joined</c>, <c>absent</c>, <c>session_ended</c>, <c>room_recreated</c>, <c>room_deleted</c>,
     /// <c>foreign_room</c>).
     /// </summary>
     public const string Actions = "yanki.calls.jobs.actions";
