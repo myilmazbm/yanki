@@ -149,7 +149,8 @@ pub fn on_menu(app: &AppHandle, id: &str) {
             show_window(app, ShowCause::PersonAct);
         }
         "update-retry" => crate::update::user_retry(app),
-        "quit" => quit_app(app),
+        // With a call, asked once first (K7, ring.rs).
+        "quit" => crate::ring::tray_quit(app),
         _ => {}
     }
 }
@@ -629,17 +630,21 @@ pub fn session_grace_ms(bound: u64, since_first_ms: u64) -> u64 {
     bound.min(SESSION_GRACE_MAX_MS).saturating_sub(since_first_ms)
 }
 
-/// Ends the application in order (tray "Quit", a second launch's `--quit`, the updater's restart): the window goes, the
-/// WebView is made invisible so the page stores what it holds (its drafts), the page gets `LEAVE_GRACE_MS`, then the
-/// process exits. No question is asked: the person chose it. The bound is the shell's own timer, so a busy or broken
-/// page cannot hold the exit; a second quit while leaving changes nothing. Windows's end of the session and an
-/// installer's close request give the page the same moment in their own handler (`presence::on_session_end`). A
-/// successor owed to a start by the installer (restart.rs) is started on every way out.
+/// Ends the application in order (tray "Quit", a second launch's `--quit`, the updater's restart): a page in a call is
+/// told to leave it and no ring's notification stays behind (ring.rs), the window goes, the WebView is made invisible so
+/// the page stores what it holds (its drafts), the page gets `LEAVE_GRACE_MS`, then the process exits. No question is
+/// asked here: the person chose it (the tray's Quit asked before, with a call: `ring::tray_quit`), or nobody can be asked.
+/// The bound is the shell's own timer, so a busy or broken page cannot hold the exit; a second quit while leaving
+/// changes nothing. Windows's end of the session and an installer's close request give the page the same moment in their
+/// own handler (`presence::on_session_end`). A successor owed to a start by the installer (restart.rs) is started on every
+/// way out.
 pub fn quit_app(app: &AppHandle) {
     let shell = app.state::<Shell>();
     if shell.presence.leaving() {
         return;
     }
+    // First, while the page still runs as it was: its moment below is the same for the call's leave and its drafts.
+    crate::ring::leaving(app, "quit");
     if let Some(window) = app.get_webview_window(WINDOW) {
         save_window_state(&window);
         hide_window(&window);

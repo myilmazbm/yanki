@@ -191,6 +191,8 @@ unsafe fn register(app: &AppHandle, core: &ICoreWebView2) -> windows::core::Resu
             if let Ok(mut c) = shell.current_origin.lock() {
                 *c = current;
             }
+            // The page that rang or reported a call is gone (ring.rs).
+            crate::ring::document_gone(&a);
             Ok(())
         })),
         &mut token,
@@ -582,7 +584,11 @@ fn grant_bridge(app: &AppHandle, origin: &str) {
         .permission("allow-desktop-open-external")
         .permission("allow-desktop-update-status")
         .permission("allow-desktop-update-check")
-        .permission("allow-desktop-set-pending");
+        .permission("allow-desktop-set-pending")
+        // Version 2 (ring.rs).
+        .permission("allow-desktop-ring")
+        .permission("allow-desktop-ring-end")
+        .permission("allow-desktop-set-in-call");
     match app.add_capability(capability) {
         Ok(()) => shell.log.event("bridge.granted", json!({ "origin": origin })),
         Err(e) => {
@@ -773,6 +779,8 @@ unsafe fn media_runtime_check(app: &AppHandle, core: &ICoreWebView2) {
     if core.cast::<ICoreWebView2_27>().is_err() {
         missing.push("ICoreWebView2_27");
     }
+    // The page offers screen sharing only where the shell keeps it to the main frame (bridge.rs, `screenShare`).
+    SCREEN_SHARE_GUARDED.store(missing.is_empty(), Ordering::Relaxed);
     if !missing.is_empty() {
         app_log(
             app,
@@ -780,6 +788,15 @@ unsafe fn media_runtime_check(app: &AppHandle, core: &ICoreWebView2) {
             json!({ "severity": "warning", "missing": missing, "needs": MEDIA_MIN_RUNTIME }),
         );
     }
+}
+
+/// Whether this run's runtime has every interface the media rules use (`media_runtime_check`): a screen capture is
+/// kept to the pinned main frame. False until the check ran, and on an older runtime.
+static SCREEN_SHARE_GUARDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the page may offer screen sharing here (the hello's `screenShare`).
+pub fn screen_share_guarded() -> bool {
+    SCREEN_SHARE_GUARDED.load(Ordering::Relaxed)
 }
 
 fn media_kind(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {

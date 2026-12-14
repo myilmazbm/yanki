@@ -1,14 +1,20 @@
-//! The bridge (T7), version 1: the whole set of commands the pinned origin is given, and the commands of the shell's
-//! own local pages. Tauri's ACL refuses every command on any other origin (the capability names one origin, at run
-//! time, after the confirmation); each command checks the origin again and trusts nothing else a page says.
+//! The bridge (T7; version 2 since M5, docs/m5-plan.md T14 (e)): the whole set of commands the pinned origin is given,
+//! and the commands of the shell's own local pages. Tauri's ACL refuses every command on any other origin (the
+//! capability names one origin, at run time, after the confirmation); each command checks the origin again and trusts
+//! nothing else a page says.
 //!
-//! Page to shell (pinned origin only):
-//! - `desktop_hello` → `{ version, appVersion, active, seq }`: the page uses the bridge from now on (and handles
-//!   `desktop://open`); `active` is whether the person can see and use the window now, `seq` the number of that
-//!   decision (presence.rs: the page applies no word older than the last one it applied).
+//! Page to shell (pinned origin only), version 1:
+//! - `desktop_hello` → `{ version, appVersion, active, seq, screenShare }`: the page uses the bridge from now on (and
+//!   handles `desktop://open`); `active` is whether the person can see and use the window now, `seq` the number of that
+//!   decision (presence.rs: the page applies no word older than the last one it applied). `version` says what the
+//!   shell can do: 2 has the commands and the event below; a shell of version 1 (M4) answers 1 and has neither.
+//!   `screenShare` (version 2): false when the WebView2 runtime is older than the media rules need, so the shell cannot
+//!   keep a screen capture to the page's main frame (webview.rs, `MEDIA_MIN_RUNTIME`): the page offers no screen
+//!   sharing then. A page of version 1 ignores both.
 //! - `desktop_set_pending { pending }` → `{ active, seq }`: the page has work in hand (an upload running, a set of files
-//!   waiting, an unsent message) or none; the updater's restart waits while it has (update.rs). Sent at the start and on
-//!   every change; the answer gives the presence again, so a page that started listening late is not left behind.
+//!   waiting, an unsent message, a call) or none; the updater's restart waits while it has (update.rs). Sent at the
+//!   start and on every change; the answer gives the presence again, so a page that started listening late is not left
+//!   behind.
 //! - `desktop_notify { tag, title, body, conversationId? }` / `desktop_clear_notifications`: native notifications;
 //!   a click brings the window up and opens the conversation.
 //! - `desktop_set_unread { count }`: the tray counter and the taskbar mark.
@@ -16,8 +22,19 @@
 //! - `desktop_update_status` / `desktop_update_check`: the updater's state, and "look now" (T5: the page may only
 //!   say "look"; the shell honours it at most once in ten minutes, update.rs).
 //!
-//! Shell to page: the events `desktop://open { path }`, `desktop://update { state, currentVersion, version? }` and
-//! `desktop://presence { active, seq }`, and the DOM event `yanki-desktop-ready`.
+//! Version 2 (ring.rs):
+//! - `desktop_ring { ring: { callId, title, body, answer, decline, video, remainingMs } }` → `{ owner, reason }`: who
+//!   rings this call, decided once by the shell: `page` (the window is in front and active, or Windows' notification
+//!   cannot be raised) or `shell` (Windows' incoming-call notification with the page's texts and two buttons). A repeat
+//!   for a call that still rings answers the first decision.
+//! - `desktop_ring_end { callId, reason }` → `{ rang }`: the page ends a ring (answered, elsewhere, cancelled, time
+//!   over); the notification is withdrawn.
+//! - `desktop_set_in_call { callId }` (`null`: none): the call this device is in; the tray's Quit asks while there is
+//!   one, and every way out tells the page to leave it first.
+//!
+//! Shell to page: the events `desktop://open { path }`, `desktop://update { state, currentVersion, version? }`,
+//! `desktop://presence { active, seq }` and (version 2) `desktop://call { callId, action, reason? }` (ring.rs), and the
+//! DOM event `yanki-desktop-ready`.
 //!
 //! No file system, no process, no drag and drop, nothing else.
 
@@ -34,9 +51,9 @@ use crate::links;
 use crate::origin::{self, LOCAL_ORIGIN};
 use crate::seams::{self, Group, Notice};
 use crate::shell::{AddressState, Shell};
-use crate::{ui, update, webview};
+use crate::{ring, ui, update, webview};
 
-pub const BRIDGE_VERSION: u32 = 1;
+pub const BRIDGE_VERSION: u32 = 2;
 
 const MAX_TITLE: usize = 256;
 const MAX_BODY: usize = 1024;
@@ -77,6 +94,7 @@ pub struct Hello {
     app_version: &'static str,
     active: bool,
     seq: u64,
+    screen_share: bool,
 }
 
 #[tauri::command]
@@ -85,7 +103,13 @@ pub fn desktop_hello(webview: Webview, shell: tauri::State<'_, Shell>) -> Result
     shell.page_ready.store(true, Ordering::Relaxed);
     let (active, seq) = shell.presence.word();
     shell.log.event("bridge.hello", json!({ "active": active }));
-    Ok(Hello { version: BRIDGE_VERSION, app_version: env!("CARGO_PKG_VERSION"), active, seq })
+    Ok(Hello {
+        version: BRIDGE_VERSION,
+        app_version: env!("CARGO_PKG_VERSION"),
+        active,
+        seq,
+        screen_share: webview::screen_share_guarded(),
+    })
 }
 
 #[derive(Serialize)]
@@ -207,6 +231,86 @@ pub fn desktop_update_check(
 ) -> Result<update::Status, String> {
     require_pinned(&webview, &shell)?;
     Ok(update::look(&app))
+}
+
+// ---- version 2: a call (ring.rs) ------------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RingArgs {
+    call_id: String,
+    title: String,
+    #[serde(default)]
+    body: String,
+    answer: String,
+    decline: String,
+    #[serde(default)]
+    video: bool,
+    remaining_ms: u64,
+}
+
+#[tauri::command]
+pub fn desktop_ring(
+    app: AppHandle,
+    webview: Webview,
+    shell: tauri::State<'_, Shell>,
+    ring: RingArgs,
+) -> Result<ring::Answer, String> {
+    require_pinned(&webview, &shell)?;
+    let request = ring::request(
+        ring.call_id,
+        &ring.title,
+        &ring.body,
+        &ring.answer,
+        &ring.decline,
+        ring.video,
+        ring.remaining_ms,
+    )
+    .map_err(|reason| {
+        shell.log.event("ring.refused", json!({ "reason": reason }));
+        reason.to_string()
+    })?;
+    Ok(ring::start(&app, request))
+}
+
+#[derive(Serialize)]
+pub struct RingEnded {
+    rang: bool,
+}
+
+#[tauri::command]
+pub fn desktop_ring_end(
+    app: AppHandle,
+    webview: Webview,
+    shell: tauri::State<'_, Shell>,
+    call_id: String,
+    reason: String,
+) -> Result<RingEnded, String> {
+    require_pinned(&webview, &shell)?;
+    if !ring::valid_call_id(&call_id) {
+        return Err("callId".into());
+    }
+    // Only a closed set reaches the log.
+    let reason = match reason.as_str() {
+        "answered" | "answered-elsewhere" | "declined" | "cancelled" | "timeout" | "ended" => reason.as_str(),
+        _ => "other",
+    };
+    Ok(RingEnded { rang: ring::end(&app, &call_id, reason) })
+}
+
+#[tauri::command]
+pub fn desktop_set_in_call(
+    app: AppHandle,
+    webview: Webview,
+    shell: tauri::State<'_, Shell>,
+    call_id: Option<String>,
+) -> Result<(), String> {
+    require_pinned(&webview, &shell)?;
+    if call_id.as_deref().is_some_and(|id| !ring::valid_call_id(id)) {
+        return Err("callId".into());
+    }
+    ring::set_in_call(&app, call_id);
+    Ok(())
 }
 
 // ---- the shell's own pages -----------------------------------------------------------------------------------------

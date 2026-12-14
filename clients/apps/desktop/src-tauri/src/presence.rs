@@ -395,6 +395,11 @@ pub fn on_session_end(app: &AppHandle, what: SessionEnd, close_app: bool, test: 
         .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
     shell.presence.with(|s| s.session_end(what));
     shell.log.event("presence.session-end", json!({ "what": what.name(), "test": test, "closeApp": close_app }));
+    // A page in a call is told to leave it (ring.rs): when the session ends, and already at an installer's question (an
+    // installation that closes the application goes on; a sign-out another program may still call off does not cut it).
+    if what == SessionEnd::Ends || (what == SessionEnd::Query && close_app) {
+        crate::ring::leaving(app, "session-end");
+    }
     match what {
         SessionEnd::Query => crate::restart::on_close_request(app, close_app, shown),
         SessionEnd::CalledOff => crate::restart::on_called_off(app),
