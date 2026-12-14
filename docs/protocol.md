@@ -2196,7 +2196,7 @@ yerde o kuralın yanında "**M5 değişikliği**" notu bu bölüme gösterir.
 | Tür | `CALL_KIND_DIRECT`, `CALL_KIND_GROUP`, `CALL_KIND_MEETING` | birebir konuşmada çalan arama; üye sayısı `ringMaxMembers`'ı aşmayan grupta çalan arama; toplantı (hiç çalmaz; bir konuşmaya bağlıdır ya da bağlantıyla açılmıştır ve konuşmasızdır) |
 | Durum | `CALL_STATE_RINGING`, `CALL_STATE_ACTIVE`, `CALL_STATE_ENDED` | çalıyor; sürüyor (toplantı burada başlar); bitti |
 | Sonuç | `CALL_OUTCOME_COMPLETED`, `…_MISSED`, `…_DECLINED`, `…_CANCELLED`, `…_FAILED` | arama bitince bir kez yazılır; yaşarken yoktur: tamamlandı (sürmüştü ve olağan bitti); cevapsız (kimse yanıtlamadan çalma süresi doldu); reddedildi (birebirde aranan reddetti; grupta çaldırılan herkes reddetti); iptal (arayan, kimse yanıtlamadan vazgeçti); başarısız (medya düğümü yok ya da medya tarafı aramayı olağandışı bitirdi) |
-| Katılımcı durumu | `CALL_PARTICIPANT_STATE_RINGING`, `…_JOINED`, `…_LEFT`, `…_DECLINED`, `…_MISSED`, `…_REMOVED` | çalıyor; koltuğu var; ayrıldı (ya da oturumu bittiği için sunucu çıkardı); reddetti; cevapsız kaldı (kişi yanıtlamadan ve reddetmeden çalması bitti: bitiş geçti ya da arama o çalarken bitti, örneğin arayan iptal etti); toplantı sahibi çıkardı, dışarıda tutulur |
+| Katılımcı durumu | `CALL_PARTICIPANT_STATE_RINGING`, `…_JOINED`, `…_LEFT`, `…_DECLINED`, `…_MISSED`, `…_REMOVED` | çalıyor; koltuğu var; ayrıldı (ya da oturumu bittiği için sunucu çıkardı); reddetti; cevapsız kaldı (kişi yanıtlamadan ve bitişten önce reddetmeden çalması bitti: bitiş geçti ya da arama o çalarken bitti, örneğin arayan iptal etti); toplantı sahibi çıkardı, dışarıda tutulur |
 | Rol (yalnız HTTP) | `participant`, `host`, `cohost`, `viewer` | çalan aramada herkes `participant`; toplantıyı başlatan `host`; `host`'un ortak sahip yaptığı `cohost`; webinar'da sahipler dışındakiler `viewer` (yayınlayamaz) |
 
 - Telde türün ve durumun numarası saklanan değerin bir fazlasıdır (saklanan `Direct` 0'dır; saklanan durumların 3–5'i emekli
@@ -2336,7 +2336,7 @@ hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 | `GET /api/v1/calls` | → `200 {"calls", "serverTime"}` | — |
 | `GET /api/v1/calls/{id}` | → `200 {"call", "serverTime"}` (`participants` ile) | göremeyen → `404` |
 | `POST /api/v1/calls/{id}/accept` | `{"requestId"}` → `200` (medya ile) | biçim → `400`; göremeyen → `404`; arama kovası → `429`; çağıranın satırı `REMOVED` → `403 call_removed`; arama bitti ya da kimsenin yanıtlamadığı aramada çalma bitişi geçti (arama `MISSED` biter) → `409 call_ended`; çağıranın koltuğunu başka bir istek tutuyor → `409 seat_moved`; koltuk sınırı → `422 call_full`; sağlıklı düğüm yok → `503 media_unavailable`; kabul (çağıran `JOINED`, koltuk bu istek; arama `RINGING` ise `ACTIVE` olur, grupta öteki çaldırılanlar çalmayı sürdürür). Satırı çalmayan kişinin (reddetmiş, cevapsız kalmış, ayrılmış ya da satırsız) canlı aramadaki kabulü koltuğu devralmayan bir katılımdır; sürmekte olan aramada kendi bitişinden sonra gelen kabul de öyledir |
-| `POST /api/v1/calls/{id}/decline` | → `200` | göremeyen → `404`; arama kovası → `429`; çağıranın satırı `RINGING` ise, bitiş geçmiş olsa da, `DECLINED` ("Durum makinesi"; sürmekte olan aramada yalnız o satır değişir); değilse değişiklik yok, aynı yanıt |
+| `POST /api/v1/calls/{id}/decline` | → `200` | göremeyen → `404`; arama kovası → `429`; çağıranın satırı `RINGING` ise `DECLINED` ("Durum makinesi"; sürmekte olan aramada yalnız o satır değişir); değilse değişiklik yok, aynı yanıt |
 | `POST /api/v1/calls/{id}/cancel` | → `200` | göremeyen → `404`; çağıran arayan değil → `403`; arama kovası → `429`; arama `RINGING` ise (kimse yanıtlamadı) biter (`CANCELLED`); değilse değişiklik yok (yanıtlanmış arama bitmez; arayan ayrılır) |
 | `POST /api/v1/calls/{id}/leave` | → `200` | göremeyen → `404`; arama kovası → `429`; çağıranın satırı `JOINED` ise `LEFT` ("Durum makinesi"); satırı `RINGING` ise ret gibi işler (tablonun "ret" satırı: kapatma tuşu çalan aramayı reddeder); değilse değişiklik yok (bitişi geçmiş satır önce `MISSED` olur, ayrılış onu değiştirmez) |
 | `POST /api/v1/calls/{id}/end` | → `200` | göremeyen → `404`; yetki yok → `403` (yetki: `DIRECT`'te arayan; `MEETING`'de `host` ve `cohost`; `GROUP`'ta hiç kimse: arayan, çalarken ve kimse yanıtlamamışken `cancel` eder, sürerken herkes gibi ayrılır); arama kovası → `429`; canlıysa herkes için biter (`DIRECT` çalarken `CANCELLED`, öteki durumlarda `COMPLETED`); değilse değişiklik yok |
@@ -2358,9 +2358,9 @@ hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 | başlatma `ring` | DM'nin ya da küçük grubun üyesi | yeni, `RINGING`; bitiş = şimdi + `ringSeconds` | arayan `JOINED` (koltuk başlatmanın isteği), öteki üyeler `RINGING` | — |
 | başlatma `meeting`, bağlantılı toplantı | konuşmanın üyesi; oturum açmış herkes | yeni, `ACTIVE` | başlatan `JOINED`, `host` | — |
 | kabul, ya da çaldırılanın katılımı | çaldırılan (ya da aramayı görebilen) | `RINGING` ise `ACTIVE` | çağıran `JOINED`; grupta öteki `RINGING` satırlar bitişe dek çalmayı sürdürür | — |
-| ret; satırı `RINGING` olanın ayrılışı | satırı `RINGING` olan (ret için bitiş geçmiş olsa da; ayrılış bitişten önce) | `RINGING` `DIRECT`: biter; `RINGING` `GROUP`: `RINGING` satır kalmadıysa biter; `ACTIVE`: değişmez | `DECLINED` | biterse `DECLINED` |
+| ret; satırı `RINGING` olanın ayrılışı | satırı `RINGING` olan (bitişten önce) | `RINGING` `DIRECT`: biter; `RINGING` `GROUP`: `RINGING` satır kalmadıysa biter; `ACTIVE`: değişmez | `DECLINED` | biterse `DECLINED` |
 | iptal (kimse yanıtlamamışken); arayanın çalarken ayrılması; `DIRECT`'te arayanın çalarken herkes için bitirmesi | arayan | `RINGING` ise biter; `ACTIVE` ise değişmez | `RINGING` → `MISSED` | `CANCELLED` |
-| çalma bitişi (sunucunun işi; bitişi geçmiş satırları bulan her olay da önce bunu uygular) | sunucu | `RINGING` ise biter; `ACTIVE` ise sürer | `RINGING` → `MISSED` | `RINGING` idiyse `MISSED` (son çalan satır bitişle birlikte reddedildiyse `DECLINED`) |
+| çalma bitişi (sunucunun işi; bitişi geçmiş satırları bulan her olay da önce bunu uygular) | sunucu | `RINGING` ise biter; `ACTIVE` ise sürer | `RINGING` → `MISSED` | `RINGING` idiyse `MISSED` |
 | ayrılış; koltuğu tutan oturumun bitişi; bu koltuğun LiveKit oturumunun ayrıldığı (webhook ya da mutabakat) | `JOINED` | `ACTIVE` `DIRECT`: biter; `ACTIVE` `GROUP` ve `MEETING`: `JOINED` satır kalmadıysa biter (kalan `RINGING` satırlar o zamana dek çalmayı sürdürür) | `LEFT`; arama biterse `RINGING` → `MISSED` | biterse `COMPLETED` |
 | herkes için bitirme | `DIRECT`'in arayanı; `MEETING`'in `host`'u ve `cohost`'ları (`GROUP`'ta kimse) | canlıysa biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `COMPLETED` (`DIRECT` çalarken `CANCELLED`) |
 | çıkarma | `host`, `cohost` | `JOINED` satır kalmadıysa biter | hedef `REMOVED` | biterse `COMPLETED` |
@@ -2382,9 +2382,11 @@ aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
   yanıtlamadığı aramada bitişten sonra gelen kabul `409 call_ended` alır ve arama `MISSED` biter. Sürmekte olan aramada (grupta biri
   yanıtlamış) kişinin kendi bitişinden sonra gelen kabulü satırını önce `MISSED` yapar, sonra boş koltuğu alan bir katılım olarak
   işler: kişi aramaya girer, satırı `JOINED` biter. Bitiş işi çalan satır bulmazsa hiçbir şey değiştirmez.
-- **Ret ile çalma bitişi.** Bitişten sonra gelen ret kişinin kendi yanıtıdır: satırı `DECLINED` olur, hiçbir zaman `MISSED` olmaz;
-  öteki çalan satırlar aynı güncellemede `MISSED` olur. Kimsenin yanıtlamadığı arama biter: bitişle `MISSED` olan satır varsa
-  `MISSED`, yoksa `DECLINED`.
+- **Ret ile çalma bitişi.** Rette de bitişe sunucunun saati karar verir. Bitişte ya da sonra gelen ret çalan satır bulmaz: satır
+  `MISSED`'dir (bitiş işi koşmamışsa ret aynı güncellemede önce onu `MISSED` yapar) ve ret hiçbir şeyi değiştirmez, `200` ile güncel
+  durumu döner. Kimsenin yanıtlamadığı arama `MISSED` biter; bitiş işinin retten önce ya da sonra koşması sonucu değiştirmez.
+  İstemci kendisine verilen bitişte reddetme seçeneğini kaldırır; geç gelen ret yalnız yolda olan bir istektir. Satırı `RINGING`
+  olanın ayrılışı da aynı kurala uyar.
 - **Aynı konuşmada ikinci başlatma.** Tekil dizinde kaybeden başlatma var olan canlı aramayı okur ve onunla yanıt verir (`200`,
   canlı aramayı bulan yol). İki kişinin birbirini aynı anda araması böylece tek aramada buluşur: ikinci başlatan ilk aramada
   çaldırılan olduğundan başlatması kabuldür.
@@ -2432,8 +2434,9 @@ aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
   "Okundu"nun M5 istisnası). Düzey 4 sekme kartı "desteklenmeyen mesaj" olarak gösterir ve kendi kök mesajı sayıp yerel imlecini
   ilerletebilir; bir sonraki `/sync`'ine dek ayrışır (kabul edilen geçiş durumu, "Düzey 5 (T16)").
 - **Cevapsız arama kişinindir.** Bir kişi için cevapsız arama, o kişinin aramadaki satırının `MISSED` bitmesidir: çaldırıldı,
-  yanıtlamadı ve reddetmedi; çalması bitişte doldu ya da arama o çalarken bitti (arayan vazgeçti, son oturan ayrıldı). Reddeden,
-  yanıtlayan ve hiç çaldırılmamış üye (örneğin aramadan sonra konuşmaya katılan) için cevapsız arama yoktur. Açık istemci bunu
+  yanıtlamadı ve bitişten önce reddetmedi; çalması bitişte doldu ya da arama o çalarken bitti (arayan vazgeçti, son oturan
+  ayrıldı). Bitişten önce reddeden, yanıtlayan ve hiç çaldırılmamış üye (örneğin aramadan sonra konuşmaya katılan) için cevapsız
+  arama yoktur. Bitişte ya da sonra gelen ret satırı değiştirmez ("Ret ile çalma bitişi"). Açık istemci bunu
   kişinin kendi bağlantılarına giden ipucundan (`ownState` `MISSED`) ya da okumadan öğrenir; push kuralının cevapsız araması da bu
   satırdan doğar ("Push kuralı (T15 a)"). Ayrı bir cevapsız arama sayacı yoktur: kart, öteki her mesaj gibi okunmamış bir mesajdır.
   Kartın metni aramayı anlatır (şu kadar sürdü; kimse yanıtlamadı; arayan vazgeçti), okuyanı değil: kart kişiye özgü alan
@@ -2530,7 +2533,7 @@ için iş yapılmaz. M6'nın beş saniyelik hedefi tasarımı yönetir (mesajın
 |---|---|---|
 | DM ya da grupta yeni mesaj (yanıt ve dosya mesajı dahil, arama kartı hariç) | her üye | `muted` değil; `notifyLevel` `all`, ya da `mentions` ve kişi anılmış (`mentions.userIds`) ya da herkese seslenilmiş |
 | kanalda yeni mesaj | anılan her üye; herkese seslenmede `notifyLevel`'ı `all` olan her üye | `muted` değil, `notifyLevel` `none` değil |
-| cevapsız arama | satırı `MISSED` biten her katılımcı (arama geçişlerinden; "Arama kartı ve konuşmada süren arama"): reddeden, yanıtlayan ve çaldırılmamış kimse | `muted` değil, `notifyLevel` `none` değil |
+| cevapsız arama | satırı `MISSED` biten her katılımcı (arama geçişlerinden; "Arama kartı ve konuşmada süren arama"): bitişten önce reddeden, yanıtlayan ve çaldırılmamış kimse | `muted` değil, `notifyLevel` `none` değil |
 | gelen arama | satırı `RINGING` olan her katılımcı | yok: zil arama kuralıdır, sessize alma ve bildirim düzeyi onu durdurmaz (K8) |
 
 Cihaz başına (plan-v1 §3.10):
