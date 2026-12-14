@@ -39,8 +39,8 @@ içinde, M5 modülleri ürüne kayıtlı değil), TH = bu paketin ucu (modüller
 | T1-2 | 1,51 | 3,45 | 1,37 | 3,89 | 1.015 / 1.987 / 2.023 | 2,07 | 0,55 → 1,45 / 0,68 → 1,39 | 1,26 → 2,84 | 12.001 |
 
 Süreler milisaniyedir. Her koşuda 6.000 yeniden bağlanmanın hepsi `Welcome` aldı ve eşitlendi; yeniden bağlanmanın `/sync`'i
-p99 9,44–9,50 sn (üretecin bekleme kuralı); hata yok; TB-2 ve T1-2'de birer sohbet gönderiminin yanıtı 15 sn'de gelmedi
-(nedeni incelenmedi; TH'nin iki koşusunda yok); "yinelenen canlı teslim" 0–3 (P34'ün bilinen tekrarı, üç ağaçta da).
+p99 9,44–9,50 sn (üretecin bekleme kuralı); üretecin saydığı hata yok; zaman aşımları ayrı sayılır: TB-2 ve T1-2'de birer sohbet
+gönderiminin yanıtı 15 sn'de gelmedi (TH'nin iki koşusunda yok; açık kalan iş olarak aşağıda); "yinelenen canlı teslim" 0–3 (P34'ün bilinen tekrarı, üç ağaçta da).
 
 **Okuma.**
 
@@ -58,5 +58,8 @@ p99 9,44–9,50 sn (üretecin bekleme kuralı); hata yok; TB-2 ve T1-2'de birer 
   oturumla çerçeve sayısı tanım gereği değişmez. **Bayt sayılmadı**: küme ölçüleri çerçeve sayar, bayt saymaz. P39'un
   ölçtüğü çerçeve boyuyla (T1'de 43, TB ve TH'de oturum kimliğiyle 61 bayt) düğüm başına dalga ~0,52'ye karşı ~0,73 MB'dir
   (hesaplanmış, ölçülmemiş). İki cihazlı dalga `m5-measure`'dadır.
+- **Açık kalan (bu paketten önce de var):** TB-2 ve T1-2'de birer sohbet gönderimi 15 sn içinde yanıt (ack) almadı. Sıcak yolda
+  bir doğruluk işaretidir; tabanda ve push varlığından önceki `main`'de görüldü, bu paketin ucunda görülmedi, yani bu paket
+  getirmedi. Nedeni incelenmedi: `m5-measure`'a ya da küçük bir inceleme paketine kalır.
 - Ölçülmeyenler: medya düğümüyle ve aramalarla yük (arama kipi yok; `m5-measure`), çok sayıda çalan aramayla yeniden duyuru
   aralığı (`m5-measure`).
