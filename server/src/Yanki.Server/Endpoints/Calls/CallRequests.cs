@@ -468,8 +468,7 @@ internal sealed class CallRequests
                 return ChatProblems.NotFound();
             }
 
-            if (action is CallAction.Cancel or CallAction.End &&
-                CallStateMachine.Decide(call, eventFor(call), _transitions.Now(), _transitions.Rules).Answer == CallAnswer.NotAllowed)
+            if (!MayAct(call, user, action))
             {
                 return ChatProblems.Forbidden();
             }
@@ -628,6 +627,23 @@ internal sealed class CallRequests
         problem = ChatProblems.RateLimited(context, retryAfter);
         return false;
     }
+
+    /// <summary>
+    /// The action's own right, checked before the bucket as the protocol orders it, whatever the call's state: cancel is
+    /// the caller's; end for everyone is the caller's in a 1:1 call and a host's or co-host's in a meeting, nobody's in a
+    /// group call (the state machine decides the same again on the row it writes).
+    /// </summary>
+    internal static bool MayAct(CallSnapshot call, Guid user, CallAction action) => action switch
+    {
+        CallAction.Cancel => user == call.StartedBy,
+        CallAction.End => call.Kind switch
+        {
+            CallKind.Direct => user == call.StartedBy,
+            CallKind.Meeting => call.SeatOf(user) is { State: not CallParticipantState.Removed, Role: CallParticipantRole.Host or CallParticipantRole.Cohost },
+            _ => false,
+        },
+        _ => true,
+    };
 
     private bool RingAllowed(CallStartContext start) =>
         start.Type == ConversationType.Dm || (start.Type == ConversationType.Group && start.MemberCount <= _media.RingLimit);

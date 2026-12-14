@@ -65,6 +65,20 @@ internal sealed class ChatHttp(HttpClient client, Uri baseAddress)
         return new(status, elapsed, status == HttpStatusCode.OK && body is not null ? ParsePage(body) : null, retry);
     }
 
+    /// <summary>M5: <c>GET /api/v1/calls</c> (docs/protocol.md "Arama uçları"); the body is the number of calls listed.</summary>
+    public async Task<HttpOutcome<int>> CallsAsync(string token, long startTicks, CancellationToken cancellationToken)
+    {
+        (HttpStatusCode status, long elapsed, byte[]? body, int retry) = await GetAsync("api/v1/calls", token, startTicks, cancellationToken);
+        return new(status, elapsed, status == HttpStatusCode.OK && body is not null ? CountCalls(body) : 0, retry);
+    }
+
+    /// <summary>The length of the top-level <c>calls</c> array.</summary>
+    internal static int CountCalls(byte[] body)
+    {
+        using JsonDocument document = JsonDocument.Parse(body);
+        return document.RootElement.TryGetProperty("calls", out JsonElement calls) && calls.ValueKind == JsonValueKind.Array ? calls.GetArrayLength() : 0;
+    }
+
     /// <summary><c>GET /api/v1/conversations/{id}/changes?sinceRev=…&amp;limit=…</c> (M2, docs/protocol.md).</summary>
     public async Task<HttpOutcome<ChangesPage>> ChangesAsync(string token, Guid conversation, long sinceRev, int limit, long startTicks, CancellationToken cancellationToken)
     {

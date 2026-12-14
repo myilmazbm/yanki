@@ -594,6 +594,13 @@ internal static class LoadReport
             WriteDist(json, "welcomeMs", s.ReconnectWelcome);
             WriteDist(json, "replayCompleteMs", s.ReconnectReplay);
             WriteDist(json, "syncMs", s.ReconnectSync);
+            if (s.ReconnectCalls.Count > 0 || s.CallsReadFailures > 0)
+            {
+                // M5 (--calls): reported, not judged.
+                WriteDist(json, "callsMs", s.ReconnectCalls);
+                json.WriteNumber("callsReadFailures", s.CallsReadFailures);
+            }
+
             json.WriteEndObject();
         }
 
