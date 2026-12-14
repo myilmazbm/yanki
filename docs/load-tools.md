@@ -123,11 +123,14 @@ durumuyla `id` üzerinden karşılaştırılır. Kayıp ölçütündeki "çift",
 geçerlidir.
 
 **Tel çiftleri** (`serverDuplicates`, her yol): sunucunun aynı `seq`'i telde iki kez yollaması protokolde serbesttir (T2) ve
-öldürmeden sonra beklenir (yeniden bağlanma dalgasında oynatması bitmiş bir konuşmanın gecikmiş canlı ya da boşluk doldurma kopyası).
-Kaosta tel çiftleri her öldürme ve her yuvaya dönüş aralığında sayılır ve raporlanır, ölçüt değildir; bu aralıkların dışında madde
-3'teki gibi 0 olmalıdır, değilse koşu kalır. M5'ten (P34) beri tel çiftleri protokolün izin verdiği "sınırın altında bir kez daha"
-tekrarını içermez (aşağıda "Teslim sayımı"); onun zaman çizelgesi olaylar dosyasında ayrıdır. Bu yüzden M2'nin aralık içi sayıları
-bugünküyle doğrudan karşılaştırılmaz.
+öldürmeden sonra beklenir (yeniden bağlanma dalgasında sınırı üretecin bilmediği bir tekrar: `ResyncRequired`'la açılmış bir
+konuşmanın ya da `ReplayComplete`'i uygulanmadan biten bir bağlantının gecikmiş canlı ya da boşluk doldurma kopyası; sınırın altındaki
+izinli tekrar artık burada değildir). Kaosta tel çiftleri her öldürme ve her yuvaya dönüş aralığında sayılır ve raporlanır, ölçüt
+değildir; bu aralıkların dışında madde 3'teki gibi 0 olmalıdır, değilse koşu kalır. M5'ten (P34) beri tel çiftleri protokolün izin
+verdiği "sınırın altında bir kez daha" tekrarını içermez (aşağıda "Teslim sayımı"); onun zaman çizelgesi olaylar dosyasında ayrıdır
+(`replayBoundRepeats`). Kaos değerlendirmesi bugün yalnız `wireDuplicates` zaman çizelgesini okur: izinli tekrar kaos raporunda
+görünmez, yalnız `wsload`'un kendi raporunda ve olaylar dosyasındadır. Bu yüzden M2'nin aralık içi sayıları bugünküyle doğrudan
+karşılaştırılmaz.
 
 **Üretecin duruşu** (lider kararı 2, 2026-11-30; metni `docs/m2-plan.md` §4). Madde 4'ün yargılanan sayıları saniyedir (5, 15, 10
 sn); yavaş bir üreteç onları yalnız kötüleştirir ve sunulan yükü hız kuralı korur. Bu yüzden kaosta üretecin doygunluğu
@@ -316,13 +319,24 @@ olmayan WS kopyaları ayrıca `serverDuplicates`'ta sayılır (sunucu aynı `seq
 (`throughSeq`, `throughRev`) altındaki ya da ona eşit bir canlı olay bir kez daha gelebilir. Bu tekrar `serverDuplicates`'a değil,
 yol başına `replayBoundRepeats`'e sayılır ve hiçbir denetimi düşürmez. Sınıf yalnız şudur: canlı yoldan (`live`,
 `liveDuringReplay`, `gapFill`, `catchUp`) gelen bir WS kopyası; geldiği bağlantının kendi `ReplayComplete`'inin o konuşma için
-bildirdiği `throughSeq`'in altında ya da ona eşit; o `seq`'in ilk tekrarı. `ReplayComplete`'ten önce gelen tekrar onu bekler
-(konuşmanın kapısı bağlantının `ReplayComplete`'inden önce açılır); bağlantı `ReplayComplete`'siz biterse tekrar başarısızdır.
+bildirdiği `throughSeq`'in altında ya da ona eşit; o `seq`'in o bağlantıdaki ilk tekrarı (her bağlantı kendi kapılarını açar; aynı
+`seq` art arda iki yeniden bağlanmada her bağlantıda bir kez tekrar edebilir, aynı bağlantıdaki sonraki kopya başarısızdır).
+Konuşmanın kapısı bağlantının `ReplayComplete`'inden önce açılır, bu yüzden tekrar ondan önce de gelebilir. Konuşma hâlâ
+oynatılırken (hiçbir `ResyncRequired` onu adlandırmadı) gelen tekrar, `seq`'i bu bağlantının o konuşma için `replay` yolundan
+aldığı en yüksek `seq`'in altında ya da ona eşitse geldiği anda beklenen sayılır: oynatma yalnız `from < seq ≤ throughSeq`
+gönderir ve kapıyı `ResyncRequired`'sız açan tek şey sınırla yapılan bitiştir; bağlantı sonra biterse ya da `ResyncRequired`
+gelirse karar değişmez. Erken gelen öteki tekrar `ReplayComplete`'i bekler; o konuşmanın imleci uygulanmazsa (bağlantı
+`ReplayComplete`'siz biter, araya `ResyncRequired` girer) tekrar başarısızdır.
 Geri kalan her tekrar eskisi gibi `serverDuplicates`'tadır ve koşuyu düşürür: sınırın üstünde; o bağlantı o konuşmayı oynatmadıysa
 (resume kümesinde değildi ya da `ReplayComplete`'ten önce bir `ResyncRequired` onu adlandırdı; istemci o imleci uygulamaz); `replay`
-ya da `rebroadcast` yolunda; aynı `seq`'in üçüncü teslimi. Rapor ikisini de yazar: `delivery.serverDuplicates`,
+ya da `rebroadcast` yolunda; aynı `seq`'in aynı bağlantıdaki üçüncü teslimi. Rapor ikisini de yazar: `delivery.serverDuplicates`,
 `delivery.replayBoundRepeats` ve metin satırı `server duplicates: <n> failing, <m> at or below the connection's replay bound`.
-`MessageChanged` tekrarlarını üreteç saymaz.
+`MessageChanged` tekrarlarını üreteç saymaz. Bu sınıf T8'in tampon sözünün bozulmasını da gizler: kapı tamponundaki sınırın
+altında ya da ona eşit bir olayı atmak yerine bırakan bir gerileme (`ReplayGate`'in `Passes`'ında `>` yerine `>=` gibi) telde izinli
+tekrardan ayırt edilemez ve yük koşusunu artık düşürmez. Üreteç ikisini ayıramaz; o sözü sunucu testleri korur:
+`Yanki.UnitTests`'te `DeliveryTests.ReplayGate_ReleasesBufferedEventsAboveTheBound_AndAnOverflowResyncsOnlyThatConversation`
+(sınırdaki tamponlu olay atılır) ve `ResumeReplayTests.TheSwitchFromReplayToLiveHasNoGapAndNoDuplicate`, sözleşme akışı
+`api/fixtures/chat/resume_live_gate_after_bound.json`.
 
 **İstemci davranışı** (protokolün ölçümü etkileyen kuralları): bitişik su işareti ayrı tutulur (yetkili okumalar onu alınmamış
 `seq`'lerin üstünden de ilerletir; alınan küme ise yalnız gerçekten gelendir, denetim onu karşılaştırır); 1 sn'den eski delik

@@ -40,6 +40,54 @@ public sealed class ReplayRepeatsTests
     }
 
     [Fact]
+    public void An_early_repeat_at_or_below_what_the_replay_sent_is_decided_on_arrival()
+    {
+        var repeats = new ReplayRepeats();
+        var decided = new List<DecidedRepeat>();
+
+        // The connection ends without a ReplayComplete: the repeat of a replayed seq was allowed when it came.
+        repeats.Welcome(resumed: true);
+        repeats.Replayed(C, 11);
+        repeats.Replayed(C, 12);
+        Assert.Equal(RepeatVerdict.Expected, repeats.Repeat(C, 11, DeliveryPaths.LiveDuringReplay, 1, replaying: true));
+        Assert.Equal(RepeatVerdict.Pending, repeats.Repeat(C, 13, DeliveryPaths.LiveDuringReplay, 2, replaying: true));
+        repeats.End(decided);
+        Assert.Equal([new DecidedRepeat(DeliveryPaths.LiveDuringReplay, 2, RepeatVerdict.Failure)], decided);
+
+        // A ResyncRequired{full} follows and the ReplayComplete applies no cursor: what was decided stays decided.
+        repeats.Welcome(resumed: true);
+        repeats.Replayed(C, 12);
+        Assert.Equal(RepeatVerdict.Expected, repeats.Repeat(C, 12, DeliveryPaths.GapFill, 3, replaying: true));
+        decided.Clear();
+        repeats.ReplayComplete([(C, 12L)], _ => false, decided);
+        Assert.Empty(decided);
+
+        // Once C left the replay (a ResyncRequired named it), a replayed seq no longer proves a bound.
+        repeats.Welcome(resumed: true);
+        repeats.Replayed(C, 12);
+        Assert.Equal(RepeatVerdict.Failure, repeats.Repeat(C, 12, DeliveryPaths.Live, 4, replaying: false));
+    }
+
+    [Fact]
+    public void The_one_repeat_is_per_connection()
+    {
+        var repeats = new ReplayRepeats();
+        var decided = new List<DecidedRepeat>();
+        repeats.Welcome(resumed: true);
+        repeats.ReplayComplete([(C, 12L)], _ => true, decided);
+        Assert.Equal(RepeatVerdict.Expected, repeats.Repeat(C, 11, DeliveryPaths.Live, 1, replaying: false));
+        Assert.Equal(RepeatVerdict.Failure, repeats.Repeat(C, 11, DeliveryPaths.Live, 2, replaying: false));
+
+        // A back-to-back reconnect: the next connection's gate may let seq 11 through once more.
+        repeats.End(decided);
+        repeats.Welcome(resumed: true);
+        repeats.ReplayComplete([(C, 12L)], _ => true, decided);
+        Assert.Equal(RepeatVerdict.Expected, repeats.Repeat(C, 11, DeliveryPaths.Live, 3, replaying: false));
+        Assert.Equal(RepeatVerdict.Failure, repeats.Repeat(C, 11, DeliveryPaths.GapFill, 4, replaying: false));
+        Assert.Empty(decided);
+    }
+
+    [Fact]
     public void Every_other_repeat_stays_a_failure()
     {
         var repeats = new ReplayRepeats();

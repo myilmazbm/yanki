@@ -1318,6 +1318,10 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             {
                 path = DeliveryPaths.LiveDuringReplay;
             }
+            else if (path == DeliveryPaths.Replay)
+            {
+                _repeats.Replayed(conversation, seq);
+            }
 
             if (!_ledgers.TryGetValue(conversation, out ConversationLedger? ledger))
             {
