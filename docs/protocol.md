@@ -2637,8 +2637,8 @@ değildir: oturum istemez, OpenAPI belgesinde yoktur, hiçbir istemci çağırma
 (`Authorization`'daki, düğümün kendi anahtarıyla imzalanmış belirteç) ve gövdenin SHA-256 özetidir; kaynak adresi koşul değildir (yük
 dengeleyicinin ardında adres medya düğümününki olmaz). Yanıt: alınan, yinelenen ya da başka düğümün veya başka oda kimliğinin olayı
 (yok sayılır) `200`; doğrulanmayan imza ya da özet `401`; yapılandırılmamış düğüm adı `404`; 64 KiB'ı aşan gövde `413` (okuma
-sınırda kesilir); düğümün anahtarı okunamıyor ya da olay kuyruğu dolu `503` (geçicidir: LiveKit isteği yeniden dener; arama
-modülü kayıtlı olmayan düğüm de `503` yanıtlar). Geçişler yinelenebilirdir; katılımcı
+sınırda kesilir); düğümün anahtarı okunamıyor ya da olay kuyruğu dolu `503` (geçicidir: LiveKit isteği yeniden dener).
+Geçişler yinelenebilirdir; katılımcı
 olayları LiveKit oturum kimliğiyle eşlenir (eski oturumun ayrılışı yenisini kapatmaz). Teslim garantili olmadığından mutabakat
 zorunludur (T4). Gövde ve `Authorization` başlığı günlüğe yazılmaz.
 
