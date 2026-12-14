@@ -716,6 +716,20 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   ya da geri alır. Yedek yolun (Hyper-V üstünde Linux medya cihazı) betiği kendi paketi olursa o zaman uyar; kabul
   testinin aralığı okuması (`Test-LiveKitInstall.ps1` bugün yalnız ilk kapıya bakar) ve TURN/TLS'in aralıkla, yük
   altında ve yüksüz ölçümü `m5-lab`'dadır.
+- **P43. Toplantı bağlantısının çevresi (2026-12-14).** `m5-web-meeting`'in incelemesinden lidere kalanlar. (a)
+  *Toplantı başlatmanın yeri:* yeni sohbet sayfasıdır (tembel yol: ilk yükte yer tutmaz), yalnız aramalar bu
+  bağlantıya duyurulmuşsa görünür; gezinme şeridine yeni bir şey eklenmez. (b) *Uygulamanın içindeki bağlantı:* ileti
+  gövdesinde bu kökenin `/meet` adresi uygulamanın kendi bağlantısıdır; tarayıcıda ve masaüstü kabuğunda aynı sekmede
+  açılır ve arama parçası onu hemen açar. (c) *Motoru başka sekme tutarken açılan bağlantı:* öteki-sekme ekranı
+  bekleyen bağlantıyı bir cümleyle söyler; kişi istemeden hiçbir şey devralınmaz (K5 değişmez). (d) *Toplantıların
+  olmadığı yerde* (aramalar duyurulmamış) bağlantıyı açan kişiye bir kez söylenir ve saklanan bağlantı silinir
+  (gizli parça sekmenin deposunda beklemez). (e) Bağlantı kancasının boşta yüklenen parçaya eklediği 0,14 kB kabul
+  edildi (24,86 / 25 kB); bu parçaya bundan sonra yer açılmadan ekleme yapılmaz, bütçesi yükseltilmez. (f) İki yeni
+  boyut satırı kabul edildi: toplantı görünümleri 14 kB, toplantı bağlantısı 4,5 kB. (g) Yazarın kararları kabul
+  edildi: aynı anda tek paylaşım (iki kişi aynı anda başlarsa en küçük kimlik kalır), konuşmacı kuralı (sabitleme,
+  sonra paylaşım, sonra 1,5 saniye kesintisiz konuşan; en az 4 saniyede bir değişir; kişinin kendisi büyük
+  gösterilmez), ızgarada 16 karo, küçük düzende 4 kişi. (a)–(d) `m5-web-meeting-entry`'nindir; `m5-web-diet`
+  birleştikten sonra başlar ve ilk yüke en çok 0,3 kB ekleyebilir.
 
 ## 4. İş paketleri
 
@@ -1474,6 +1488,50 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   *`m5-admin-media`'ya:* aramalar kullanılırken iş listesi iki sürekli satır gösterir (oluşturulma anı zincirin
   başlangıcı, deneme sayısı geçiş sayısı, sıradaki koşu anı bir sonraki geçiş). Düzey 5'in üç ön koşulundan ikisi
   tamam; kalan `m5-push-names` bu commit'ten başladı.
+- **`main` doğrulandı ve gönderildi (2026-12-14 22:37Z, `4e141956`).** Bütünleştirme, P41 ve Spike A'nın
+  kaydı birleşmiş hâliyle: .NET 2.383 test ve 21 atlanan (sözleşme 174, bütünleştirme 1.044, arama 103, birim 978, yük araçları 84); istemci denetimleri; web 45 akış (yöneticinin iş listesi akışı dahil); ilk yük 249,82 / 250 kB, boşta yüklenen parça 24,72 / 25 kB; kabuk 90 ve 90 test. Kalan yok. `b9791678` gönderiminin CI'ı yeşildi. `m5-calls-orphan-node`
+  (P41'in ek kararı) aynı commit'ten başladı.
+- **`m5-web-diet` birleşti (2026-12-14): web'in ilk yükü 249,81 → 243,38 kB, 13 istek yerine 4.** İki küçük
+  değişiklik; kişinin gördüğü ve beklediği hiçbir şey değişmedi, hangi kodun tembel olduğu ve ne zaman yüklendiği
+  aynı. Derleme ayarında girişin durağan içe aktarmayla ulaştığı her modül girişin parçasına, aralarındaki
+  kitaplıklar ayrı bir parçaya gider (uygulama 89,85, kitaplıklar 145,61, derleyicinin yardımcısı 0,42, biçim
+  7,50 kB); bir varil dosyası tembel bir modülü artık yeniden dışa aktarmaz. **Hız ölçüldü** (web-perf, düzeltme
+  çeşidi, kip başına 5 koşu, önce ve sonra arka arkaya ve sırası değişerek, paylaşılan makine, bayrak tutularak):
+  uygulamanın payı doğal hızda 416 → 403 ve 405 → 415 ms, 4 kat yavaşlatılmış işlemcide 1.195 → 1.218 ve 1.215 →
+  1.212 ms; farklar iki yöne gider ve aralıklar örtüşür. Tek betikli çeşit 4,85 kB kazandırıyordu ama doğal hızda
+  30–140 ms yavaştı (tarayıcı ayrı betikleri koşut derleyemiyor): **bırakıldı**. Yan etki: tembel bir parçanın ilk
+  yük modülünü doğrudan içe aktarması artık ilk yükü bölmez (eski tuzak kalktı). Yeni kural: girişten durağan
+  zincirle ulaşılan modül ilk yüke bütün girer; `pnpm size` ilk yükte uygulama, kitaplık ve yardımcı dışında bir
+  betik görürse düşer. Paketin ucunda istemci denetimleri ve 45 web akışı geçti; düzeltme turunun (belge, yorum ve
+  boyut betiğinin denetimi) tam koşusu liderin birleşik ağaçtaki koşusudur. Okuyucunun üç bulgusu da düzeltildi.
+  *Alınmayanlar (karar gerektirir; yer varken gerek yok):* çekirdekte düzey hatasının ayrı modüle taşınması (0,27
+  kB), İngilizce metinlerin tembel yüklenmesi (3,35 kB; İngilizce ekranı bir gidiş-dönüş geciktirir), yalnız tembel
+  parçaların kullandığı biçim sınıflarının ayrılması. İlk yük bütçesi 250 kB kalır; açılan yer M5'in kalan
+  işlerinin ve M6'nın payıdır, eklemeler onda bir kB'la raporlanmaya devam eder.
+- **`m5-web-meeting` birleşti (2026-12-14): toplantı görünümleri ve toplantı bağlantısı.** Toplantıda ya da dörtten
+  çok kişili aramada pencere ayrı bir parça yükler (pencere açılırken alınır; yüklenemezse arama sürer): ızgara (en
+  çok 16 karo, kalanı sayfalı), konuşmacı görünümü ve sabitleme, paylaşılan ekranın kendi büyük karosu, kişiler
+  paneli (sunucu, yardımcı sunucu, izleyici; mikrofonu kapalı, paylaşıyor, bağlanıyor), sunucu denetimleri yalnız
+  protokolün izin verdiği yerde (çıkarma bir kez onaylanır; her yanıt bir cümleyle gösterilir), bağlantıyı kopyalama.
+  Ekran paylaşımı yalnız görüntüdür (1080p, saniyede 15 kare), tarayıcının "paylaşımı durdur"uyla biter ve yeni
+  bağlantı çiftinde yeniden yayımlanır; ekranda olmayan görüntülerin aboneliği bırakılır (mikrofonlar kalır).
+  Webinar izleyicisinde mikrofon, kamera ve paylaşım denetimi çizilmez ve aygıt açılmaz; yükseltilince denetimler
+  gelir, geri alınınca "artık izliyorsunuz" denir (P28'in gerçek yolu testte: kopuş, "yeniden bağlanıyor", izleyici
+  çifti). Bağlantı: ilk yükteki yol adresi (gizli parçasıyla) sekmenin deposuna koyar ve oturum açma korumasından
+  **önce** uygulamaya döner (yoksa koruma gizli parçayı oturum açma isteğinin dönüş yoluna kopyalardı); arama parçası
+  bağlantıyı açar: `/meet/<kimlik>#…` katılır (kişi aramadaysa önce sorar), `/meet` oluşturma formunu açar (başlık,
+  webinar anahtarı; aramadaysa önce sorar). Çıkarılan kişiye "sunucu sizi toplantıdan çıkardı" denir (P36).
+  İstemci denetimlerinin tamamı ve 45 web akışı paketin ucunda geçti (web 501 test). Boyutlar: ilk yük 249,87 / 250
+  kB, boşta yüklenen parça 24,86 / 25 kB, medya kitaplığı 149,42 / 150 kB, pencere 18,29 / 20 kB, toplantı
+  görünümleri 12,21 / 14 kB, toplantı bağlantısı 3,96 / 4,5 kB. Okuyucunun sekiz bulgusundan beşi düzeltildi; üçü
+  P43'tedir. *Bilinen tuzak:* iki tembel düzey arayla paylaşılan modül kendi parçasına ayrılır; bu, boşta yüklenen
+  parçayı bölüp ilk yükü 250 kB'ın üstüne çıkarmıştı (paket iki yerde bundan kaçındı; bir test üç kopyayı eşit
+  tutar). *`m5-e2e-media`'ya:* sınama kimlikleri ve gerçek sunucu isteyen akışlar paketin raporundadır (karşı yanda
+  görülen paylaşım, izleyicinin yayınının LiveKit'çe reddi, çıkarılanın belirtecinin reddi, iki kez geri alma ve
+  yükseltme, ağ kesilince paylaşımın yeni çiftte dönmesi, 30 kişide abonelik sayısı). *`m5-shell-scenarios`'a:*
+  paylaşım yalnız kabuk "ekran paylaşılabilir" dediğinde sunulur; seçici WebView2'nin kendisidir. Medya kitaplığı
+  parçasında yer kalmadı (0,58 kB): ona ekleme lider kararıdır. **İkisi birleşik ağaçta** (bu paket ve
+  `m5-web-diet`): ilk yük 243,42 / 250 kB, boşta yüklenen parça 24,70 / 25 kB, medya kitaplığı 149,42 / 150 kB, pencere 18,07 / 20 kB, toplantı görünümleri 12,21 / 14 kB, toplantı bağlantısı 3,96 / 4,5 kB; dondurulmuş kurulum, biçim, tür, lint ve testler geçti.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
