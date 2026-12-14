@@ -583,17 +583,30 @@ açıkça istenir ve önce bir laboratuvar VM'inde kabul testinden geçirilmelid
 `turn.allow_restricted_peer_cidrs` (yalnız `node_ip`, `/32` ile: gömülü TURN özel adreslere aktarmayı
 varsayılan olarak reddeder; bu satır olmadan TURN üzerinden gelen hiçbir istemci medya alamaz, laboratuvarda
 görüldü), `keys` (bu düğümün API anahtar adı ve en az 32 karakterlik sırrı) ve `webhook` (`api_key` bu düğümün
-anahtar adı, `urls` Yankı'nın `/internal/livekit/webhook` adresi). Şablon ayrıca `token_revocation.enabled: true` taşır (aşağıda).
+anahtar adı, `urls` Yankı'nın `/internal/livekit/webhook/<düğüm adı>` adresi: istemcilerin açtığı ad ve sonunda bu düğümün
+`Yanki:Media:Nodes` altındaki adı, ör. `https://yanki.corp.example/internal/livekit/webhook/media-01`). Şablon ayrıca
+`token_revocation.enabled: true` taşır (aşağıda).
 
 **Medya düğümü Yankı ile aynı sunucudaysa.** TURN/TLS 443'te dinler; `yanki.exe` (ya da IIS) aynı sunucuda 443'ü
 tutuyorsa medya düğümüne ikinci bir adres verin, `rtc.node_ip` ve `turn.domain` o adresi göstersin ve
 `turn.bind_addresses` yalnız o adresi listelesin. Ayrı bir medya sunucusunda gerekmez.
 
 **Anahtarlar ve değişimi.** Her medya düğümünün kendi anahtar adı ve sırrı vardır; iki düğüm aynı adı taşımaz
-(Yankı bir webhook'un hangi düğümden geldiğini anahtarından anlar). Yankı bu çifti bir ayardan okumaz: çift küme için
-bir kez, `yanki` komut satırının medya düğümü anahtarı komutuyla (M5; adı ve kullanımı o komutla bu bölüme yazılır)
-korumalı anahtar halkasına konur ve her `api` düğümü bu düğümün belirteçlerini onunla üretir. `webhook.api_key` bu
-düğümün anahtar adıdır; istekler onun sırrıyla imzalanır ve Yankı imzayı bu düğüm için tuttuğu anahtarla denetler.
+(Yankı bir webhook'u adresindeki düğüm adıyla o düğüm için tuttuğu anahtara karşı denetler). Yankı bu çifti bir ayardan
+okumaz: çift küme için bir kez, herhangi bir `api` düğümünde yükseltilmiş bir yönetici oturumunda korumalı anahtar halkasına
+konur ve her `api` düğümü bu düğümün belirteçlerini onunla üretir:
+
+```powershell
+# Sır standart girdiden okunur; konsolda yazılırken gösterilmez. Komut satırında yalnız anahtarın adı vardır.
+yanki media-node set-key media-01 --key-name <livekit.yaml'daki anahtar adı>
+# Ya da bir dosyadan (tek satır; dosyayı sonra silin):
+yanki media-node set-key media-01 --key-name <anahtar adı> --secret-file C:\Gecici\media-01.secret
+```
+
+Düğüm adı `Yanki:Media:Nodes` altında yazılı olmalıdır; sır 32–512 basılabilir ASCII karakterdir (boşluksuz). Komut sırrı
+ve anahtarın adını hiçbir çıktıya yazmaz; `yanki doctor`'un `media-nodes` satırı anahtarın girilip girilmediğini ve düğümün
+onu kabul edip etmediğini söyler (bölüm 19). `webhook.api_key` bu düğümün anahtar adıdır; istekler onun sırrıyla imzalanır ve
+Yankı imzayı bu düğüm için tuttuğu anahtarla denetler.
 LiveKit `livekit.yaml`'ı yalnız başlarken okur. Bir düğümün anahtarını değiştirmek için, sırayla:
 1. Yeni çifti o düğümün `keys` bölümüne eskisinin yanına ekleyin ve servisi yeniden başlatın (LiveKit iki anahtarla
    imzalanmış belirteci de kabul eder).
@@ -601,7 +614,7 @@ LiveKit `livekit.yaml`'ı yalnız başlarken okur. Bir düğümün anahtarını 
    bellekte tutar; bu sürede bazı düğümler eskiyle, bazıları yeniyle belirteç üretir, ikisi de kabul edilir).
 3. `webhook.api_key`'i yeni anahtar adına çevirip servisi yeniden başlatın.
 4. Eski çifti `keys`'ten silip servisi yeniden başlatın.
-İkinci adımdan üçüncü adımın yeniden başlatmasına kadar düğüm webhook'ları hâlâ eski anahtarla imzalar ve Yankı onları
+İkinci adım `yanki media-node set-key` komutudur. İkinci adımdan üçüncü adımın yeniden başlatmasına kadar düğüm webhook'ları hâlâ eski anahtarla imzalar ve Yankı onları
 reddeder; reddedilen olay yaklaşık 15 sn denenip kaybolur (aşağıda "Webhook"). Her yeniden başlatma da o düğümdeki
 aramaları keser (aşağıda "Dolu bir düğümü durdurmak") ve bellekteki belirteç iptal listesini siler. Değişimi bu yüzden
 düğümde arama yokken yapın; o zaman 2. ve 3. adım arasında gönderilecek olay da yoktur. Arama sürerken yapılırsa
@@ -613,7 +626,10 @@ yeniler ve yenisini katılımın anahtarıyla imzalar (LiveKit #5088; laboratuva
 `RemoveParticipant` çağrısı o kişinin o odadaki eski belirteçlerini geçersiz kılar (`401 invalid token: revoked`).
 İki sınırı vardır: çağrı `revoke_token_ts` taşımazsa, çıkarmadan önceki son 60 saniyede üretilen belirteçler
 geçerli kalır (LiveKit saat kayması payı); liste düğümün belleğindedir ve servis yeniden başlayınca kaybolur.
-Yankı bu yüzden çıkarılanı kendisi de dışarıda tutar.
+Yankı bu yüzden çıkarılanı kendisi de dışarıda tutar. Yankı her çıkarmada `revoke_token_ts`'yi `api` düğümünün saatinden bir
+saniye sonrası olarak yazar: o kişinin o odadaki, o saniyeye kadar üretilmiş bütün belirteçleri (LiveKit'in katılımda verdiği
+yenilenmiş belirteç dahil) reddedilir; LiveKit bu anı yalnız kendi saatinin altmış saniye yakınındaysa kabul eder. `api`
+düğümleri ile medya düğümünün saatleri bu yüzden etki alanının saatine bağlı olmalıdır (Windows'un varsayılanı).
 
 Doldurulan dosya, betiğin `InstallDir`'e kopyaladığı `livekit.yaml`'dır; depodaki
 `deploy/livekit/livekit.yaml` şablondur ve **hiçbir zaman doldurulmaz** (gerçek anahtar çifti
@@ -3734,3 +3750,57 @@ Warning'dir ve Uygulama günlüğüne gitmez (5402 gider). Ölçüler (`Yanki.Me
 `yanki.media.proxy.connections_opened` (`route`), `yanki.media.proxy.refused` (`reason`: `unknown_node`, `unknown_path`,
 `method`, `body`, `token_missing`, `token_invalid`, `token_expired`, `key_unavailable`, `draining`),
 `yanki.media.proxy.upstream_failures` (`error`: `connect`, `timed_out`, `response`, `upgrade`, `other`).
+
+## 19. Medya düğümleri: sağlık, webhook ve `doctor` (M5)
+
+Bu bölüm medya düğümlerinin (LiveKit) Yankı tarafını anlatır; kurulum, kapılar, anahtarlar ve TURN bölüm 4'tedir, sinyal
+vekili bölüm 18'dedir.
+
+**Sağlık ve yerleştirme.** Her `api` düğümü `Yanki:Media:Nodes` altındaki her medya düğümünü iki saniyede bir yoklar: o düğüm
+için tutulan anahtarla imzalanmış bir oda hizmeti çağrısı (`ListRooms`), en çok 1,5 sn. Bir yoklama başarılıysa düğüm
+sağlıklıdır; sağlıklı bir düğüm art arda iki yoklamada yanıt vermezse (bağlantı yok, süre doldu, 5xx, anahtar reddedildi ya da
+anahtar okunamıyor) sağlıksızdır. Bir arama çağrısı düğümü yanıtsız bulunca yoklama beklemeden yinelenir; ölen düğüm böylece
+birkaç saniye içinde bilinir. Yeni arama, sağlıklı düğümler arasında süren aramalarında en az kişinin oturduğu düğüme kurulur.
+Düğümü sağlıksız olan bir aramanın istemcisi yerini sorduğunda (sinyali iki saniyeden uzun kopuk kalınca, T6) oda sağlıklı
+başka bir düğüme taşınır: ilk soran taşır, ötekiler aynı yeri alır; eski düğüme ulaşılabiliyorsa eski oda silinir, değilse o
+düğüm geri geldiğinde odası aramanın yeri değildir, olayları yok sayılır ve mutabakat onu siler.
+
+**Hazır olma.** Sağlıklı medya düğümü yokken `api` düğümü hazır kalır: `/readyz` 200 ve `Degraded` döner (`media-nodes`
+denetimi); aramalar 503 alır, sohbet etkilenmez (M4'teki dosya payının kalıbı). Medya düğümü yapılandırılmamışsa denetim
+sağlıklıdır ve aramalar kapalıdır.
+
+**Webhook.** `POST /internal/livekit/webhook/<düğüm adı>` (bölüm 4'teki `webhook.urls`). Yanıtlar: alınan olay, yinelenen olay
+(aynı olay kimliği on dakika içinde, aynı `api` düğümünde) ya da Yankı'nın işlemediği olay (iz yayımlandı vb.) `200`; imza,
+düzenleyen (`iss` bu düğümün anahtar adı olmalı), süre ya da gövdenin SHA-256 özeti tutmazsa `401`; yazılı olmayan düğüm adı
+`404`; 64 KB'tan büyük gövde `413`; düğümün anahtarı bu makinede okunamıyorsa ya da olay kuyruğu doluysa `503` (LiveKit yeniden
+dener). Olay doğrulanınca hemen yanıtlanır ve arama koduna sırayla (oda başına LiveKit'in sırasıyla) verilir; işlenemeyen olay
+düşer ve mutabakat (30 sn) onarır. LiveKit `participant_joined`'ı ancak katılımcının medyası kurulunca gönderir; medyası hiç
+kurulamayan bağlantının olayı `participant_connection_aborted`'dır ve Yankı onu işlemez. Kaynak adresi koşul değildir. Gövde
+(odanın TURN parolasını taşır) ve `Authorization` başlığı hiçbir satıra yazılmaz.
+
+**`yanki doctor` (`media-nodes`).** `api` düğümünde, her medya düğümü için: anahtar girilmiş ve bu makinede okunabiliyor;
+düğüm oda hizmetini o anahtarla yanıtlıyor; LiveKit sürümü (sabitlenen 1.14.0 değilse uyarı); webhook bu kümeye geliyor.
+Sürüm ve webhook için denetim düğümde `yanki-doctor-…` adlı bir sınama odası açar, odaya gizli bir katılımcı olarak bağlanıp
+katılım yanıtındaki sürümü okur, LiveKit'in o odanın `room_started` olayını webhook adresine göndermesini ve onu doğrulayan
+`api` düğümünün odaya bıraktığı işareti bekler (en çok 5 sn), sonra odayı siler. İşaret gelmezse uyarıdır: `webhook.urls`
+bu kümenin adresini ve düğümün adını göstermiyor, `webhook.api_key` girilen anahtar değil ya da çalışan bir `api` düğümü yok.
+Çıktıda düğüm adı, adresi, sürüm ve sonuçlar vardır; anahtarın adı, sır ve belirteç yoktur.
+
+**Günlük olayları** (`Yanki.Media.*`; düğüm adları, yöntem adları, arama kimlikleri, kapalı kümeden nedenler; belirteç,
+anahtar, sır, webhook gövdesi, kullanıcı ile oda birlikte hiçbir zaman):
+
+| Olay | Düzey | Ne zaman |
+|---|---|---|
+| 5300 | Information | Medya düğümü sağlıklı oldu |
+| 5301 | Warning | Medya düğümü sağlıksız oldu (`unreachable`, `key_refused`, `key_missing`, `server_error`) |
+| 5302 | Warning | Bir oda hizmeti çağrısı başarısız (dakikada en çok bir satır, düğüm başına) |
+| 5303 | Warning | Bir webhook isteği reddedildi (neden: `unknown_node`, `token_missing`, `token_invalid`, `token_expired`, `digest`, `key_unavailable`; dakikada en çok bir satır, düğüm ve neden başına) |
+| 5304 | Warning | Webhook olay kuyruğu dolu, 503 verildi |
+| 5305 | Warning | Bir webhook olayı işlenemedi (mutabakat onarır) |
+| 5306 | Warning | Hiçbir sağlıklı medya düğümü aramayı alamadı (aramalar 503) |
+| 5307 | Information | Bir aramanın odası başka düğüme taşındı |
+| 5308 | Debug | Taşımadan kalan oda silinemedi (mutabakat siler) |
+
+**Ölçüler** (`Yanki.Media` ölçeri): `yanki.media.nodes.healthy`, `yanki.media.room_service.calls` (`method`, `result`),
+`yanki.media.webhook.events` (`event`), `yanki.media.webhook.refused` (`reason`), `yanki.media.webhook.duplicates`,
+`yanki.media.placements` (`result`: `placed`, `moved`, `none`). Hiçbir etiket düğüm adı, oda ya da kimlik taşımaz.

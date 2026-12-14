@@ -103,7 +103,8 @@ webhook:
   # and Yanki checks the signature with the key it holds for this node.
   api_key: "<yanki>"
   urls:
-    # The Yanki address every api node answers on (the load balancer's name).
+    # The Yanki address every api node answers on (the load balancer's name), followed by
+    # this node's name as Yanki:Media:Nodes writes it: .../internal/livekit/webhook/media-01
     - "<https://yanki.corp/internal/livekit/webhook>"
 
 # RemoveParticipant revokes the removed identity's earlier tokens for that room (LiveKit
