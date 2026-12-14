@@ -324,6 +324,7 @@ internal static class YankiCommandLine
         root.Subcommands.Add(IdentitySourceCommand.Create(Arguments));
         root.Subcommands.Add(SearchCommand.Create(Arguments));
         root.Subcommands.Add(UpdatesCommand.Create(Arguments));
+        root.Subcommands.Add(PushCommand.Create(Arguments));
 
         // No command means serve, so the service command line needs no command, only options.
         root.SetAction((parseResult, token) => ServeCommand.RunAsync(Arguments(parseResult), token));
