@@ -61,8 +61,10 @@ export const ROOM_OPTIONS: RoomOptions = {
     videoSimulcastLayers: [VideoPresets.h180, VideoPresets.h360],
     // §5: Opus DTX was accepted (`usedtx=1` on the sender's codec line).
     dtx: true,
-    // §5: RED was requested and gave no error, but the statistics showed plain Opus: requested
-    // here, its use is verified against a real server by the media flows (T17's sentence).
+    // §5: RED was requested and gave no error, but the statistics showed plain Opus. Requested
+    // here; that it is selected is NOT verified by this package (no real server here). OPEN for
+    // the lead (T17): a check of the selected codec in the media flows, or T17's sentence
+    // becomes "RED is requested".
     red: true,
     // §5: a shared screen at 1080p, 15 frames a second (m5-web-meeting publishes it).
     screenShareEncoding: ScreenSharePresets.h1080fps15.encoding,

@@ -38,7 +38,10 @@ export interface DevicePrefs {
 /**
  * The `localStorage` key of the choice. Ids only: a browser's device ids are already scoped to
  * the site and reset when the person clears its data. A test rig sets `{"check": false}` here to
- * join without the check.
+ * join without the check; that is not what a person gets by default (the check is shown, the
+ * camera is off), so a timing measured that way is said to be measured without the check (OPEN
+ * for the lead: whether an answered ring skips the check and a video call starts with the camera
+ * on).
  */
 export const DEVICE_PREFS_KEY = 'yanki.call.devices';
 
