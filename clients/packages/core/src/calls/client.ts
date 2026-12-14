@@ -275,6 +275,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   const readTimer = new OneShotTimer(timers);
   const locateTimer = new OneShotTimer(timers);
   const waits = new Set<() => void>();
+  /** Seat requests of this device not settled yet, by call (or start): their ids are reused. */
+  const pendingSeats = new Map<string, string>();
 
   const available = (): boolean => !disposed && level >= CALLS_FEATURE_LEVEL && callsEnabled;
 
@@ -317,7 +319,12 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       ringing,
       silent: ringing && inOtherCall(h.id),
       here,
-      elsewhere: !here && h.own === P_JOINED && h.seat !== undefined,
+      // A seat request of this device still in flight is not "another device".
+      elsewhere:
+        !here &&
+        h.own === P_JOINED &&
+        h.seat !== undefined &&
+        ![...pendingSeats.values()].includes(h.seat),
       canJoin: live && kind !== 'unknown' && h.own !== P_REMOVED && !here,
       canCancel: h.state === S_RINGING && kind !== 'meeting' && h.startedBy === userId,
       canEnd:
@@ -784,6 +791,11 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     callId?: string,
   ): Promise<CallResult> {
     if (!available()) return refused('unavailable');
+    // Already in this call on this device: nothing to ask (a join would take the seat from itself).
+    if (callId !== undefined && current?.id === callId && current.out === undefined) {
+      const h = held.get(callId);
+      if (h !== undefined) return { ok: true, call: view(h, clock()) };
+    }
     // The device is in one call at a time: taking a seat elsewhere leaves the current one.
     if (current !== null && current.out === undefined && current.id !== callId) {
       await leave(current.id);
@@ -817,7 +829,6 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   }
 
   /** The seat-attempt slot of a held call (or of a call not held yet). */
-  const pendingSeats = new Map<string, string>();
   function slotFor(
     key: string,
   ): () => { get(): string | undefined; set(id: string | undefined): void } {
