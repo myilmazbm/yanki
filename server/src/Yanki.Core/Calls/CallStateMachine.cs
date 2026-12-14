@@ -52,10 +52,14 @@ namespace Yanki.Core.Calls;
 /// Ending for everyone: the caller of a 1:1 call (cancelled while it rings, completed once active) and a meeting's host
 /// or co-host; nobody in a group call (its caller cancels while it rings and nobody answered, and leaves once it is
 /// active, like anyone else).</para>
-/// <para><b>Removal.</b> A meeting's host or co-host removes (<see cref="CallRemoveEvent"/>); in any call of a conversation
-/// the server removes a person who stopped being a member (<see cref="CallMembershipEndedEvent"/>, P19, no remover). A
-/// removed row is kept out for good. A webinar's demotion (a co-host made a viewer again) drops the person from the room
+/// <para><b>Removal.</b> Only a meeting's host or co-host removes (<see cref="CallRemoveEvent"/>); a removed row is kept
+/// out for good. In any call of a conversation a person who stopped being a member leaves it
+/// (<see cref="CallMembershipEndedEvent"/>, P19 as the lead corrected it): a seat is left, a ring is declined, and nothing
+/// but the membership keeps them out. A webinar's demotion (a co-host made a viewer again) drops the person from the room
 /// with the revocation and keeps the seat for the viewer's token (P28); a promotion is granted on the live connection.</para>
+/// <para><b>Dropping from the room</b> (<see cref="CallEffects"/>): the decision says for each person whether the drop
+/// writes the revocation (a host's removal, a demotion, the end of membership, a removed person's connection) or not (a
+/// seat whose session ended, a connection without a seat), P28 and P30; the caller obeys it.</para>
 /// <para><b>What ending does.</b> Every ringing row becomes missed and every seated row left (seat cleared); the room is
 /// to be deleted (unless the media side already finished it) and the card written when the call has a conversation.</para>
 /// </remarks>
@@ -310,8 +314,17 @@ public static class CallStateMachine
         CallSeat? seat = draft.Seat(e.UserId);
         if (seat?.State != CallParticipantState.Joined)
         {
-            // Connected without a seat: removed (T5: removed again at once), left, never answered, or not ours.
-            draft.RemoveFromRoom(e.UserId);
+            // Connected without a seat. A removed person (T5) is removed again with the revocation; anyone else (left,
+            // never answered, or not ours) is only disconnected and may come back at once with a new token (P30).
+            if (seat?.State == CallParticipantState.Removed)
+            {
+                draft.RemoveFromRoom(e.UserId);
+            }
+            else
+            {
+                draft.DisconnectFromRoom(e.UserId);
+            }
+
             return draft.Finish(CallAnswer.Ok);
         }
 
@@ -498,14 +511,18 @@ public static class CallStateMachine
         }
 
         draft.Vacate(seat, CallParticipantState.Left);
-        draft.RemoveFromRoom(e.UserId);
+
+        // P30: the session ended, the person did not: they may come back at once from another session.
+        draft.DisconnectFromRoom(e.UserId);
         draft.EndIfEmpty();
         return draft.Finish(CallAnswer.Ok);
     }
 
-    // P19: whoever stops being a member of the call's conversation leaves its call the way a host's removal takes a person
-    // out (removed, kept out, dropped from the room with the revocation), with no remover (the system). Only a ringing or
-    // seated row is taken out; a row that is already out (left, declined, missed, removed) stays as it is.
+    // P19 (the lead's correction): whoever stops being a member of the call's conversation leaves its call. A seated row is
+    // left and the person dropped from the room with the revocation (a token still held must not open it again); a ringing
+    // row ends as a hang-up ends it (declined: no missed call for someone no longer in the conversation), and a ringing call
+    // with nobody left to ring ends unanswered. The row is not removed: only the membership keeps them out, so a person
+    // added back while the call lives may join again. A row that is already out (left, declined, missed, removed) stays.
     private static CallDecision MembershipEnded(Draft draft, CallMembershipEndedEvent e)
     {
         if (draft.Call.ConversationId is null)
@@ -524,17 +541,21 @@ public static class CallStateMachine
             return draft.Finish(CallAnswer.Unchanged);
         }
 
-        bool wasSeated = seat.State == CallParticipantState.Joined;
-        draft.Vacate(seat, CallParticipantState.Removed);
-        if (wasSeated)
+        if (seat.State == CallParticipantState.Joined)
         {
+            draft.Vacate(seat, CallParticipantState.Left);
             draft.RemoveFromRoom(e.UserId);
             draft.EndIfEmpty();
         }
-        else if (draft.State == CallState.Ringing && draft.CountIn(CallParticipantState.Ringing) == 0)
+        else
         {
-            // Nobody is left to answer a call that still rings: it ends unanswered.
-            draft.EndAll(CallOutcome.Missed);
+            draft.Put(seat with { State = CallParticipantState.Declined }, seatTaken: false);
+            if (draft.State == CallState.Ringing && draft.CountIn(CallParticipantState.Ringing) == 0)
+            {
+                // Nobody is left to answer a call that still rings: it ends unanswered (no row becomes missed: the
+                // others were declined or seated already).
+                draft.EndAll(CallOutcome.Missed);
+            }
         }
 
         return draft.Finish(CallAnswer.Ok);
@@ -569,6 +590,7 @@ public static class CallStateMachine
         private readonly Dictionary<Guid, CallSeat> _seats = call.Participants.ToDictionary(static p => p.UserId);
         private readonly Dictionary<Guid, bool> _taken = [];
         private readonly List<Guid> _removeFromRoom = [];
+        private readonly List<Guid> _disconnectFromRoom = [];
         private readonly List<KeyValuePair<Guid, bool>> _setCanPublish = [];
         private Guid? _mute;
         private bool _deleteRoom;
@@ -598,11 +620,22 @@ public static class CallStateMachine
         public void Vacate(CallSeat seat, CallParticipantState to, Guid? removedBy = null) =>
             Put(seat with { State = to, SeatRequestId = null, SeatSessionId = null, MediaSessionId = null, RemovedBy = removedBy ?? seat.RemovedBy }, seatTaken: false);
 
+        /// <summary>Drops the person with the revocation written (also when a drop without it was asked before).</summary>
         public void RemoveFromRoom(Guid userId)
         {
+            _disconnectFromRoom.Remove(userId);
             if (!_removeFromRoom.Contains(userId))
             {
                 _removeFromRoom.Add(userId);
+            }
+        }
+
+        /// <summary>Drops the person without a revocation, unless a drop with it is already asked.</summary>
+        public void DisconnectFromRoom(Guid userId)
+        {
+            if (!_removeFromRoom.Contains(userId) && !_disconnectFromRoom.Contains(userId))
+            {
+                _disconnectFromRoom.Add(userId);
             }
         }
 
@@ -692,7 +725,7 @@ public static class CallStateMachine
             // The deadline is kept exactly while a row rings (D1): the write that leaves no row ringing clears it.
             DateTime? ringDeadline = State != CallState.Ended && CountIn(CallParticipantState.Ringing) > 0 ? Call.RingDeadline : null;
             bool write = changes.Count > 0 || State != Call.State || Outcome != Call.Outcome || ringDeadline != Call.RingDeadline;
-            var effects = new CallEffects([.. _removeFromRoom], [.. _setCanPublish], _mute, _deleteRoom, _writeCard);
+            var effects = new CallEffects([.. _removeFromRoom], [.. _disconnectFromRoom], [.. _setCanPublish], _mute, _deleteRoom, _writeCard);
             return new CallDecision(answer, write, State, Outcome, ringDeadline, changes, effects);
         }
     }

@@ -198,18 +198,28 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
         Answer joined = await SendAsync(bobHttp, "POST", $"/api/v1/calls/{callId:D}/join", new { requestId = Guid.NewGuid() }, ct);
         Assert.True(joined.Status == HttpStatusCode.OK, joined.Text);
         Assert.Equal("participant", Str(joined.Call.GetProperty("seat"), "role"));
-        Assert.True((await Node.JoinAsync(joined.Media.GetProperty("token").GetString()!)).Joined);
+        string bobToken = joined.Media.GetProperty("token").GetString()!;
+        Assert.True((await Node.JoinAsync(bobToken)).Joined);
         string anySecret = new('A', CallContract.LinkSecretLength);
         Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(daveHttp, "POST", $"/api/v1/calls/{callId:D}/join", new { requestId = Guid.NewGuid(), secret = anySecret }, ct)).Status);
 
-        // bob is removed from the group (P19): the server takes him out of the call (removed by nobody), out of the room.
+        // bob is removed from the group (P19, corrected): the membership step's queue takes him out of the call as a leave
+        // (left, not removed), out of the room with the revocation (the token he holds opens nothing); the join refuses
+        // him because he is not a member.
         using HttpResponseMessage dropped = await aliceHttp.DeleteAsync(new Uri($"/api/v1/conversations/{conversation:D}/members/{bob:D}", UriKind.Relative), ct);
         Assert.True(dropped.IsSuccessStatusCode, $"remove member: {(int)dropped.StatusCode}");
-        CallSeat bobSeat = await WaitAsync(callId, c => c.SeatOf(bob)?.State == CallParticipantState.Removed, ct);
+        CallSeat bobSeat = await WaitAsync(callId, bob, c => c.SeatOf(bob)?.State == CallParticipantState.Left, ct);
         Assert.Null(bobSeat.RemovedBy);
         Assert.DoesNotContain(Node.Participants(MediaNames.RoomName(callId)), p => p.Identity == bob.ToString("D"));
+        Assert.Equal("invalid token: revoked", (await Node.JoinAsync(bobToken)).Error);
         Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(bobHttp, "POST", $"/api/v1/calls/{callId:D}/join", new { requestId = Guid.NewGuid() }, ct)).Status);
         Assert.Equal(CallState.Active, (await Store.ReadAsync(callId, ct))!.State);
+
+        // Added back while the meeting lives, he joins it again.
+        using HttpResponseMessage readded = await aliceHttp.PostAsJsonAsync(new Uri($"/api/v1/conversations/{conversation:D}/members", UriKind.Relative), new { userIds = new[] { bob } }, ct);
+        Assert.True(readded.IsSuccessStatusCode, $"add member: {(int)readded.StatusCode}");
+        Answer again = await SendAsync(bobHttp, "POST", $"/api/v1/calls/{callId:D}/join", new { requestId = Guid.NewGuid() }, ct);
+        Assert.True(again.Status == HttpStatusCode.OK, again.Text);
     }
 
     [RequiresSqlServerFact]
@@ -452,7 +462,7 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
             ct);
     }
 
-    private async Task<CallSeat> WaitAsync(Guid callId, Func<CallSnapshot, bool> done, CancellationToken ct)
+    private async Task<CallSeat> WaitAsync(Guid callId, Guid user, Func<CallSnapshot, bool> done, CancellationToken ct)
     {
         using var within = CancellationTokenSource.CreateLinkedTokenSource(ct);
         within.CancelAfter(TimeSpan.FromSeconds(15));
@@ -461,7 +471,7 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
             CallSnapshot call = (await Store.ReadAsync(callId, within.Token))!;
             if (done(call))
             {
-                return call.Participants.Single(p => p.State == CallParticipantState.Removed);
+                return call.SeatOf(user)!;
             }
 
             await Task.Delay(100, within.Token);

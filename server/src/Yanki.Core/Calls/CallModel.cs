@@ -76,7 +76,7 @@ public sealed record CallSnapshot(
 /// <param name="SeatSessionId">The session that request came from (while joined; P1).</param>
 /// <param name="MediaSessionId">LiveKit's session id of the connection holding the seat, once it reported.</param>
 /// <param name="JoinedAt">The last time the person took the seat.</param>
-/// <param name="RemovedBy">Who removed the person (state removed).</param>
+/// <param name="RemovedBy">The host or co-host who removed the person (state removed; only a host's removal removes).</param>
 public sealed record CallSeat(
     Guid UserId,
     CallParticipantState State,
@@ -186,10 +186,13 @@ public sealed record CallMuteEvent(Guid ByUserId, Guid TargetUserId) : CallEvent
 public sealed record CallSeatSessionEndedEvent(Guid UserId, Guid SessionId) : CallEvent;
 
 /// <summary>
-/// P19 (m5-meetings): the person stopped being a member of the call's conversation (removed, or left). The server takes
-/// a ringing or seated row out the way a host removes (the row is removed, kept out, dropped from the room with the
-/// revocation written), with "the system" as the remover (no <see cref="CallSeat.RemovedBy"/>). Any call bound to a
-/// conversation; a link meeting has no conversation and ignores it.
+/// P19 (m5-meetings, corrected by the lead): the person stopped being a member of the call's conversation (removed, or
+/// left). The server takes them out the way they would leave: a seated row is left (and dropped from the room with the
+/// revocation written, so a token they still hold opens nothing), a ringing row ends the way a hang-up ends it
+/// (declined: no missed call for someone no longer in the conversation). The row is not removed: nothing but the
+/// membership keeps them out, so a person added back while the call lives may join it again. Any call bound to a
+/// conversation; a link meeting has no conversation and ignores it. Raised by the membership step's queue (the fast
+/// path) and by the call jobs' reconciliation (the backstop).
 /// </summary>
 public sealed record CallMembershipEndedEvent(Guid UserId) : CallEvent;
 
@@ -261,20 +264,39 @@ public sealed record CallSeatChange(
     Guid? RemovedBy);
 
 /// <summary>What the caller does after the commit, outside any SQL transaction.</summary>
-/// <param name="RemoveFromRoom">Disconnect these people from the room (<c>IMediaRooms.RemoveParticipantAsync</c>).</param>
+/// <remarks>
+/// Every person dropped from the room is in exactly one of the two lists, and the list is the state machine's word on
+/// why (P28, P30): the caller carries it out as it stands and never reads the cause from the row. With the revocation
+/// (<paramref name="RemoveFromRoom"/>): a host's removal, a webinar demotion (the seat stays), the end of membership in the
+/// call's conversation, a connection of a person whose row is removed. Without (<paramref name="DisconnectFromRoom"/>): a
+/// seat whose session ended, a connection that holds no seat. A leave and a seat moved to another device drop nobody
+/// (the client hangs up; LiveKit drops the older connection of the same identity).
+/// </remarks>
+/// <param name="RemoveFromRoom">
+/// Drop these people from the room and write the revocation moment, so that no token issued before it opens the room
+/// again (<c>IMediaRooms.RemoveParticipantAsync</c>).
+/// </param>
+/// <param name="DisconnectFromRoom">
+/// Drop these people without a revocation: they may come back at once with a new token
+/// (<c>IMediaRooms.DisconnectParticipantAsync</c>).
+/// </param>
 /// <param name="SetCanPublish">Change these people's publish permission (a webinar's role change).</param>
 /// <param name="MuteMicrophone">Mute this person's microphone.</param>
 /// <param name="DeleteRoom">Delete the room (the call ended and the room may still exist).</param>
 /// <param name="WriteCard">Write the call card (the call ended and belongs to a conversation; T10).</param>
 public sealed record CallEffects(
     IReadOnlyList<Guid> RemoveFromRoom,
+    IReadOnlyList<Guid> DisconnectFromRoom,
     IReadOnlyList<KeyValuePair<Guid, bool>> SetCanPublish,
     Guid? MuteMicrophone,
     bool DeleteRoom,
     bool WriteCard)
 {
     /// <summary>No effect.</summary>
-    public static CallEffects None { get; } = new([], [], null, false, false);
+    public static CallEffects None { get; } = new([], [], [], null, false, false);
+
+    /// <summary>Somebody is dropped from the room, with the revocation or without.</summary>
+    public bool DropsAnyone => RemoveFromRoom.Count > 0 || DisconnectFromRoom.Count > 0;
 }
 
 /// <summary>The state machine's verdict on one event.</summary>
