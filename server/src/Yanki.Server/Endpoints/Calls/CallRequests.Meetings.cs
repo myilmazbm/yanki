@@ -221,6 +221,11 @@ internal sealed partial class CallRequests
     /// secret, a missing one and a call that does not exist (or belongs to a conversation) answer the same <c>404</c>
     /// after the same work.
     /// </summary>
+    /// <remarks>
+    /// Not settled: the protocol's join row orders "cannot see → 404" before "call bucket → 429", and this answers 429
+    /// first for such a person. Which order holds, and whether link joins get a bucket of their own instead of the shared
+    /// call request bucket (<c>CallRequestsPerSecond</c>, <c>CallRequestBurst</c>), are the lead's to decide.
+    /// </remarks>
     private async Task<Results<Ok<CallJoinResponse>, ProblemHttpResult>> JoinBySecretAsync(
         Guid callId,
         JoinBody body,
@@ -309,6 +314,12 @@ internal sealed partial class CallRequests
     /// <c>POST /api/v1/calls/{id}/participants/{userId}/mute</c>: a host or co-host mutes a seated participant's
     /// microphone at LiveKit (no remote unmute; no state of ours changes, so no version and no hint).
     /// </summary>
+    /// <remarks>
+    /// The caller's right is decided on the snapshot read at the start and nothing is written, so there is no guarded
+    /// statement to decide it again: a co-host demoted or removed between that read and the media call still mutes once.
+    /// Accepted: the muted person unmutes, nothing persistent changes, and a guarded no-op write would raise the version,
+    /// which a mute must not do. Remove, co-host and end are decided again on the written row.
+    /// </remarks>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A media node that does not take the mute is answered 503; nothing of ours changed to carry out later.")]
     public async Task<Results<Ok<CallResponse>, ProblemHttpResult>> MuteAsync(
