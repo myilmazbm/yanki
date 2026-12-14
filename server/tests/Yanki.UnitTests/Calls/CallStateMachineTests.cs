@@ -333,9 +333,20 @@ public sealed class CallStateMachineTests
         Assert.Equal(CallParticipantRole.Cohost, Assert.Single(promote.Changes).Role);
         Assert.Equal([new KeyValuePair<Guid, bool>(Callee, true)], promote.Effects.SetCanPublish);
 
-        CallDecision demote = Decide(Apply(seated, promote), new CallSetCohostEvent(Caller, Callee, Cohost: false));
-        Assert.Equal(CallParticipantRole.Viewer, Assert.Single(demote.Changes).Role);
-        Assert.Equal([new KeyValuePair<Guid, bool>(Callee, false)], demote.Effects.SetCanPublish);
+        // P28: the demotion drops the person with the revocation and keeps the seat (same request, no LiveKit session,
+        // taken now for the connect grace): the dropped connection's leave closes nothing, a fresh absence is left alone.
+        CallSnapshot promoted = Apply(Apply(seated, promote), Decide(Apply(seated, promote), new CallMediaJoinedEvent(Here, Callee, "PA_cohost")));
+        CallDecision demote = Decide(promoted, new CallSetCohostEvent(Caller, Callee, Cohost: false));
+        CallSeatChange demoted = Assert.Single(demote.Changes);
+        Assert.Equal(
+            (CallParticipantRole.Viewer, CallParticipantState.Joined, promoted.SeatOf(Callee)!.SeatRequestId, (string?)null, true),
+            (demoted.Role, demoted.To, demoted.SeatRequestId, demoted.MediaSessionId, demoted.SeatTaken));
+        Assert.Equal([Callee], demote.Effects.RemoveFromRoom);
+        Assert.Empty(demote.Effects.SetCanPublish);
+        CallSnapshot viewer = Apply(promoted, demote);
+        Assert.Equal(CallAnswer.Ignored, Decide(viewer, new CallMediaLeftEvent(Here, Callee, "PA_cohost")).Answer);
+        Assert.Equal(CallAnswer.Ignored, Decide(viewer, new CallMediaAbsentEvent(Here, Callee, null)).Answer);
+        Assert.Equal(CallAnswer.Repeat, Decide(viewer, new CallJoinEvent(Callee, viewer.SeatOf(Callee)!.SeatRequestId!.Value, SessionA)).Answer);
 
         // Host controls do not exist in a ringing call.
         Assert.Equal(CallAnswer.NotAllowed, Decide(DirectRinging(), new CallMuteEvent(Caller, Callee)).Answer);
@@ -346,6 +357,34 @@ public sealed class CallStateMachineTests
         CallSnapshot left = Apply(seated, Decide(seated, new CallLeaveEvent(Callee)));
         CallDecision muteLeft = Decide(left, new CallMuteEvent(Caller, Callee));
         Assert.Equal((CallAnswer.Unchanged, (Guid?)null), (muteLeft.Answer, muteLeft.Effects.MuteMicrophone));
+    }
+
+    [Fact]
+    public void Whoever_leaves_the_conversation_leaves_its_call_removed_by_nobody()
+    {
+        // P19: a ringing row and a seated row are taken out and kept out; the system removes (no remover); a seated one
+        // is dropped from the room and the call ends when it empties.
+        CallSnapshot ringing = GroupRinging(Callee, Third);
+        CallDecision rungOut = Decide(ringing, new CallMembershipEndedEvent(Third));
+        CallSeatChange gone = Assert.Single(rungOut.Changes);
+        Assert.Equal((CallParticipantState.Removed, (Guid?)null), (gone.To, gone.RemovedBy));
+        Assert.Empty(rungOut.Effects.RemoveFromRoom);
+        Assert.Equal(CallState.Ringing, rungOut.State);
+
+        // Nobody left to answer a call that still rings: it ends unanswered.
+        CallDecision last = Decide(Apply(ringing, rungOut), new CallMembershipEndedEvent(Callee));
+        Assert.Equal((CallState.Ended, CallOutcome.Missed), (last.State, last.Outcome));
+
+        CallSnapshot meeting = Meeting(webinar: false, (Caller, CallParticipantRole.Host), (Callee, CallParticipantRole.Participant));
+        CallDecision seated = Decide(meeting, new CallMembershipEndedEvent(Callee));
+        Assert.Equal([Callee], seated.Effects.RemoveFromRoom);
+        CallSnapshot after = Apply(meeting, seated);
+        Assert.Equal(CallAnswer.Removed, Decide(after, new CallJoinEvent(Callee, RequestB, SessionB)).Answer);
+        Assert.Equal(CallAnswer.Unchanged, Decide(after, new CallMembershipEndedEvent(Callee)).Answer);
+        Assert.Equal(CallOutcome.Completed, Decide(after, new CallMembershipEndedEvent(Caller)).Outcome);
+
+        // A link meeting has no conversation to leave.
+        Assert.Equal(CallAnswer.Ignored, Decide(meeting with { ConversationId = null }, new CallMembershipEndedEvent(Callee)).Answer);
     }
 
     [Fact]
