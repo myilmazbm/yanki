@@ -32,8 +32,7 @@
  *   never marks anything read); the Activity view, `useActivity()`; the failed edits, deletes and
  *   reactions, `useOperationFailure(conversationId, messageId, clientMsgId)` near a message (or,
  *   in a list, `useOperationFailures(conversationId)` once and `latestFailure` per row) and
- *   `useOperationFailureListener` to announce them (`useFailureLog()` to dismiss or forget one);
- *   a message's link, `formatMessageLink` / `parseMessageLink` (the admin panel takes it).
+ *   `useOperationFailureListener` to announce them (`useFailureLog()` to dismiss or forget one).
  */
 export {
   useChatClient,
@@ -80,12 +79,12 @@ export type {
   Thread,
   ThreadRootState,
 } from '@yanki/hooks';
-export { formatMessageLink, parseMessageLink } from './messageLink.ts';
-export type { MessageLink } from './messageLink.ts';
-// Two helpers of the lazily loaded screens (teams, search, admin) are imported from their own
-// modules, not from here, so they stay out of the first load: the people picker over the
-// directory, `./people/UserPicker.tsx` (`UserPicker`, `useUserSearch`), and a list endpoint read
-// page by page, `./paged.ts` (`usePaged`).
+// Three helpers of the lazily loaded parts (teams, search, admin, a message's actions) are imported
+// from their own modules, not from here, so they stay out of the first load: the people picker
+// over the directory, `./people/UserPicker.tsx` (`UserPicker`, `useUserSearch`), a list endpoint
+// read page by page, `./paged.ts` (`usePaged`), and a message's link, `./messageLink.ts`
+// (`formatMessageLink`, `parseMessageLink`). A module this file re-exports joins the first load's
+// chunk (`vite.config.ts`) as soon as any part uses it, lazy or not.
 export { useConnectionState } from '../platform/connection.ts';
 export { isHttpAnswer, useRetryOnReconnect } from './reconnect.ts';
 export { useSession } from '../platform/session.ts';

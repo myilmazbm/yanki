@@ -225,6 +225,20 @@ export default defineConfig({
     // moved out of dist (buildOutput).
     sourcemap: 'hidden',
     rolldownOptions: {
+      output: {
+        // The first load is one script (m5-web-diet): every module the entry reaches by static
+        // imports (rolldown's `$initial` tag) goes into the entry's chunk. Left to itself, rolldown
+        // cut what the entry shares with lazy parts into a dozen small first-load chunks (13
+        // requests); one file compresses better and carries no imports and exports between the
+        // pieces: 4.85 kB gzip less, 2 requests (README, "İlk yük"). Lazy parts import what they
+        // share with the first load from this chunk, already loaded; what only lazy parts share
+        // stays in shared lazy chunks. The tag is read before tree-shaking: a module that a
+        // first-load barrel re-exports joins this chunk as soon as any part uses it, so a module
+        // only lazy parts use is imported from its own path, never through a barrel.
+        codeSplitting: {
+          groups: [{ name: 'app', tags: ['$initial'] }],
+        },
+      },
       // Every other log goes on to Vite's own handler unchanged: it prints warnings and fails the
       // build on an import it cannot resolve.
       onLog(level, log, handler) {

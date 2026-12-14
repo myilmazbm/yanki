@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import type { MessageView } from '@yanki/core';
 import { useState } from 'react';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
-import { formatMessageLink, parseMessageLink } from '../../src/data/index.ts';
+import { formatMessageLink, parseMessageLink } from '../../src/data/messageLink.ts';
 import { MessageEditor } from '../../src/features/composer/MessageEditor.tsx';
 import { ReactionBar, ReactionDetail } from '../../src/features/reactions/index.ts';
 import { ReactButton } from '../../src/features/reactions/ReactButton.tsx';

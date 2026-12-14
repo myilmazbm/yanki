@@ -33,9 +33,10 @@
  * `./call/CallStrip.tsx` (`CallStrip`). Its texts are its own catalog (`./call/i18n.{tr,en}.ts`)
  * and its styles its own lazy stylesheet (`./call/call.css`, imported by each piece), whose
  * classes carry the `yc:` prefix (`yc:bg-surface`; the reason is in the file). The call kit takes
- * the kit's first-load pieces (Button, Menu, Avatar...) from this file, never from their own
- * modules: a lazy part that reaches a first-load module by another path splits it out of the
- * first load's chunks, and the first load grows (3.4 kB once, measured while this was written).
+ * the kit's first-load pieces (Button, Menu, Avatar...) from this file. (A lazy part that reached a
+ * first-load module by another path used to split it out of the first load's chunks, 3.4 kB once;
+ * since m5-web-diet the first load is one chunk by the build's rule, `vite.config.ts`, and such an
+ * import costs nothing.)
  */
 export { announce, mountAnnouncer } from './announcer.ts';
 export type { Politeness } from './announcer.ts';
