@@ -42,9 +42,10 @@ public static class CallContract
     public const int MaxMaxParticipants = 500;
 
     /// <summary>
-    /// The longest interval between two announcements of a ringing call to its rung participants (T1 d): the server
-    /// announces a ringing call again at least this often while it rings, so the other side rings even when the node
-    /// that published the start died after its write.
+    /// The longest interval between two announcements of a call to the participants whose rows ring (T1 d): while a row
+    /// rings (a ringing call, or an active group call whose other members still ring) the server announces the call again
+    /// to them at least this often, so the other side rings even when the node that published the start died after its
+    /// write.
     /// </summary>
     public const int MaxReannounceSeconds = 5;
 

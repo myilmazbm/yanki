@@ -50,7 +50,10 @@ public static class PushContract
     /// <summary>The payload kind of a new message (T15 a).</summary>
     public const string KindMessage = "message";
 
-    /// <summary>The payload kind of a missed call (its call card).</summary>
+    /// <summary>
+    /// The payload kind of a missed call: the person's own participant row ended missed (rung, neither answered nor
+    /// declined). Carries the call's id; never sent to a person who declined, answered or was not rung.
+    /// </summary>
     public const string KindMissedCall = "missed_call";
 
     /// <summary>The payload kind of a call that rings the person.</summary>
