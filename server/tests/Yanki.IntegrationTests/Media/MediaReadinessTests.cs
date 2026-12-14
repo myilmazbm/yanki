@@ -47,4 +47,32 @@ public sealed class MediaReadinessTests
             .Single(check => check.GetProperty("name").GetString() == MediaHealthCheck.Name);
         Assert.Equal("Degraded", media.GetProperty("status").GetString());
     }
+
+    [Fact]
+    public async Task A_node_address_that_answers_but_is_not_LiveKits_room_service_is_not_healthy()
+    {
+        // A path in the address: the fake answers 404 "bad_route" there, as Twirp does (or a web server's 404 page would).
+        using var livekit = new FakeLiveKit();
+        FakeLiveKitNode node = livekit.AddNode("media-misrouted", new MediaNodeKey("APImis", "secret-of-the-misrouted-node-0123456789ab"));
+
+        await using var factory = new YankiApplicationFactory();
+        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<LiveKitTransport>();
+            services.AddSingleton(livekit.Transport());
+            services.AddSingleton<Yanki.Core.Calls.ICallStore>(new CallStoreStub());
+            var keys = new InMemoryKeys();
+            keys.Set(node.Name, node.Key);
+            services.RemoveAll<IMediaNodeKeyStore>();
+            services.AddSingleton<IMediaNodeKeyStore>(keys);
+            services.AddYankiMedia();
+            services.PostConfigure<MediaOptions>(options =>
+                options.Nodes = [new MediaNodeOptions { Name = node.Name, Url = new Uri(node.Address, "wrong/").ToString() }]);
+        }));
+
+        await host.Services.GetRequiredService<MediaNodeProber>().ProbeAllAsync(CancellationToken.None);
+        MediaNodeRegistry registry = host.Services.GetRequiredService<MediaNodeRegistry>();
+        Assert.False(registry.IsHealthy(node.Name));
+        Assert.Equal(MediaNodeFailure.NotLiveKit, registry.LastFailure(node.Name));
+    }
 }

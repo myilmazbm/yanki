@@ -17,7 +17,7 @@ public sealed class LiveKitMetrics : IDisposable
     /// <summary>Observable gauge, <c>{node}</c>: configured media nodes healthy now (this node's probe).</summary>
     public const string NodesHealthy = "yanki.media.nodes.healthy";
 
-    /// <summary>Counter, <c>{call}</c>: room service calls by <c>method</c> and <c>result</c> (<c>ok</c>, <c>not_found</c>, <c>unreachable</c>, <c>key_refused</c>, <c>key_missing</c>, <c>server_error</c>, <c>failed</c>).</summary>
+    /// <summary>Counter, <c>{call}</c>: room service calls by <c>method</c> and <c>result</c> (<c>ok</c>, <c>not_found</c>, <c>unreachable</c>, <c>key_refused</c>, <c>key_missing</c>, <c>server_error</c>, <c>not_livekit</c>, <c>failed</c>).</summary>
     public const string RoomServiceCalls = "yanki.media.room_service.calls";
 
     /// <summary>Counter, <c>{event}</c>: verified webhook events taken, by <c>event</c>.</summary>
@@ -82,6 +82,7 @@ public sealed class LiveKitMetrics : IDisposable
         MediaNodeFailure.KeyRefused => "key_refused",
         MediaNodeFailure.KeyMissing => "key_missing",
         MediaNodeFailure.ServerError => "server_error",
+        MediaNodeFailure.NotLiveKit => "not_livekit",
         _ => "failed",
     };
 }

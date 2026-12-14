@@ -210,4 +210,10 @@ public enum MediaNodeFailure
 
     /// <summary>The node answered with a server error.</summary>
     ServerError,
+
+    /// <summary>
+    /// The address answered, but not as LiveKit's room service (a 404 without Twirp's <c>not_found</c>, or a success
+    /// without a JSON object): a wrong port or path, or another server at the node's address.
+    /// </summary>
+    NotLiveKit,
 }

@@ -78,7 +78,7 @@ public sealed class LiveKitRoomService
         {
             writer.WriteString("name", roomName);
         }, cancellationToken).ConfigureAwait(false);
-        using JsonDocument document = answer.RequireBody(node, "CreateRoom");
+        using JsonDocument document = RequireBody(answer, node, "CreateRoom");
         return ReadRoom(document.RootElement) ?? throw Unavailable(node, "CreateRoom answered without a room id");
     }
 
@@ -108,7 +108,7 @@ public sealed class LiveKitRoomService
                 writer.WriteEndArray();
             }
         }, cancellationToken).ConfigureAwait(false);
-        using JsonDocument document = answer.RequireBody(node, "ListRooms");
+        using JsonDocument document = RequireBody(answer, node, "ListRooms");
         var rooms = new List<LiveKitRoom>();
         if (TryGet(document.RootElement, "rooms", "rooms", out JsonElement list) && list.ValueKind == JsonValueKind.Array)
         {
@@ -136,7 +136,7 @@ public sealed class LiveKitRoomService
             return [];
         }
 
-        using JsonDocument document = answer.RequireBody(node, "ListParticipants");
+        using JsonDocument document = RequireBody(answer, node, "ListParticipants");
         var participants = new List<LiveKitParticipant>();
         if (TryGet(document.RootElement, "participants", "participants", out JsonElement list) && list.ValueKind == JsonValueKind.Array)
         {
@@ -165,7 +165,7 @@ public sealed class LiveKitRoomService
             return null;
         }
 
-        using JsonDocument document = answer.RequireBody(node, "GetParticipant");
+        using JsonDocument document = RequireBody(answer, node, "GetParticipant");
         return ReadParticipant(document.RootElement);
     }
 
@@ -255,7 +255,7 @@ public sealed class LiveKitRoomService
     /// used, one attempt within <paramref name="limit"/>, no retry and no log line. It proves that the node answers and
     /// accepts this node's key for it.
     /// </summary>
-    /// <returns>Null when the node answered with our key; otherwise why not.</returns>
+    /// <returns>Null when the node answered with a listing under our key; otherwise why not.</returns>
     public async Task<MediaNodeFailure?> ProbeAsync(string node, TimeSpan limit, CancellationToken cancellationToken)
     {
         Uri? baseAddress = _nodes.AddressOf(node);
@@ -282,7 +282,14 @@ public sealed class LiveKitRoomService
         var address = new Uri(baseAddress.GetLeftPart(UriPartial.Path).TrimEnd('/') + ServicePath + "ListRooms");
         Attempt result = await AttemptAsync(address, key, LiveKitServiceGrant.RoomList, null, ProbeBody, limit, cancellationToken).ConfigureAwait(false);
         result.Answer?.Dispose();
-        return result.Answer is not null ? null : result.Failure ?? MediaNodeFailure.ServerError;
+
+        // Healthy only on a listing (a JSON object with our key accepted); ListRooms never answers "not_found".
+        return result.Answer switch
+        {
+            { NotFound: false } => null,
+            { NotFound: true } => MediaNodeFailure.NotLiveKit,
+            null => result.Failure ?? MediaNodeFailure.ServerError,
+        };
     }
 
     /// <summary>The probe's body: a listing of one room name no call ever has.</summary>
@@ -379,13 +386,24 @@ public sealed class LiveKitRoomService
             int status = (int)response.StatusCode;
             if (response.IsSuccessStatusCode)
             {
-                return Attempt.Of(new LiveKitAnswer(Parse(bytes), notFound: false));
+                // Every room service method answers a JSON object (at least "{}"): a success without one is not LiveKit.
+                JsonDocument? body = Parse(bytes);
+                return body is not null
+                    ? Attempt.Of(new LiveKitAnswer(body, notFound: false))
+                    : Attempt.Failed(MediaNodeFailure.NotLiveKit, "not_livekit", status, "-", retry: false);
             }
 
+            // Only Twirp's own "not_found" is an answer. A 404 without it (Twirp's "bad_route", a web server's or a proxy's
+            // page) means the address does not lead to LiveKit's room service: a wrong port, a path, another server.
             string code = ErrorCode(bytes);
-            if (status == 404 || code == "not_found")
+            if (code == "not_found")
             {
                 return Attempt.Of(new LiveKitAnswer(null, notFound: true));
+            }
+
+            if (status == 404)
+            {
+                return Attempt.Failed(MediaNodeFailure.NotLiveKit, "not_livekit", status, "-", retry: false);
             }
 
             if (status is 401 or 403 || code is "unauthenticated" or "permission_denied")
@@ -436,6 +454,21 @@ public sealed class LiveKitRoomService
         {
             LiveKitLog.RoomServiceFailed(_logger, node, method, failure, statusCode, exceptionType, suppressed);
         }
+    }
+
+    /// <summary>
+    /// The answer's body. A "not_found" where the method never answers one (CreateRoom, ListRooms) is not LiveKit either:
+    /// the node is reported to the registry like any other failure, so its probe runs at once.
+    /// </summary>
+    private JsonDocument RequireBody(LiveKitAnswer answer, string node, string method)
+    {
+        if (answer.Body is { } body)
+        {
+            return body;
+        }
+
+        _nodes.ReportFailure(node);
+        throw Unavailable(node, $"{method} answered without a body");
     }
 
     private static MediaNodeUnavailableException Unavailable(string node, string what) =>
@@ -541,8 +574,7 @@ public sealed class LiveKitRoomService
     {
         public bool NotFound { get; } = notFound;
 
-        public JsonDocument RequireBody(string node, string method) =>
-            body ?? throw new MediaNodeUnavailableException($"Media node '{node}': {method} answered without a body.");
+        public JsonDocument? Body => body;
 
         public void Dispose() => body?.Dispose();
     }

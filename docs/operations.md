@@ -3758,8 +3758,9 @@ vekili bölüm 18'dedir.
 
 **Sağlık ve yerleştirme.** Her `api` düğümü `Yanki:Media:Nodes` altındaki her medya düğümünü iki saniyede bir yoklar: o düğüm
 için tutulan anahtarla imzalanmış bir oda hizmeti çağrısı (`ListRooms`), en çok 1,5 sn. Bir yoklama başarılıysa düğüm
-sağlıklıdır; sağlıklı bir düğüm art arda iki yoklamada yanıt vermezse (bağlantı yok, süre doldu, 5xx, anahtar reddedildi ya da
-anahtar okunamıyor) sağlıksızdır. Bir arama çağrısı düğümü yanıtsız bulunca yoklama beklemeden yinelenir; ölen düğüm böylece
+sağlıklıdır (yalnız LiveKit'in oda listesi sayılır: adresteki başka bir sunucunun 404'ü ya da gövdesiz bir yanıtı yanlış
+adrestir, `not_livekit`); sağlıklı bir düğüm art arda iki yoklamada yanıt vermezse (bağlantı yok, süre doldu, 5xx, anahtar
+reddedildi, anahtar okunamıyor ya da adres LiveKit değil) sağlıksızdır. Bir arama çağrısı düğümü yanıtsız bulunca yoklama beklemeden yinelenir; ölen düğüm böylece
 birkaç saniye içinde bilinir. Yeni arama, sağlıklı düğümler arasında süren aramalarında en az kişinin oturduğu düğüme kurulur.
 Düğümü sağlıksız olan bir aramanın istemcisi yerini sorduğunda (sinyali iki saniyeden uzun kopuk kalınca, T6) oda sağlıklı
 başka bir düğüme taşınır: ilk soran taşır, ötekiler aynı yeri alır; eski düğüme ulaşılabiliyorsa eski oda silinir, değilse o
@@ -3792,7 +3793,7 @@ anahtar, sır, webhook gövdesi, kullanıcı ile oda birlikte hiçbir zaman):
 | Olay | Düzey | Ne zaman |
 |---|---|---|
 | 5300 | Information | Medya düğümü sağlıklı oldu |
-| 5301 | Warning | Medya düğümü sağlıksız oldu (`unreachable`, `key_refused`, `key_missing`, `server_error`) |
+| 5301 | Warning | Medya düğümü sağlıksız oldu (`unreachable`, `key_refused`, `key_missing`, `server_error`, `not_livekit`: adres yanıt veriyor ama LiveKit'in oda servisi değil, ör. yanlış port ya da yol) |
 | 5302 | Warning | Bir oda hizmeti çağrısı başarısız (dakikada en çok bir satır, düğüm başına) |
 | 5303 | Warning | Bir webhook isteği reddedildi (neden: `unknown_node`, `token_missing`, `token_invalid`, `token_expired`, `digest`, `key_unavailable`; dakikada en çok bir satır, düğüm ve neden başına) |
 | 5304 | Warning | Webhook olay kuyruğu dolu, 503 verildi |
