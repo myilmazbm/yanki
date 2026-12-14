@@ -1,7 +1,13 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Yanki.Cluster.V1;
 using Yanki.Core.Calls;
+using Yanki.Core.Configuration;
 using Yanki.Core.Ids;
+using Yanki.Core.Push;
+using Yanki.Realtime.Hub.Inbound;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Connections;
 using Yanki.Realtime.Contracts;
@@ -124,6 +130,79 @@ public sealed class CallHintTests
         await writer.WaitAsync(TimeSpan.FromSeconds(10));
         ResyncRequired resync = FrameCodec.ParseServerFrame(Assert.Single(socket.Sent)).ResyncRequired;
         Assert.Equal([Conversation.ToString("D")], resync.ConversationIds);
+    }
+
+    [Fact]
+    public async Task The_re_announce_tells_only_the_ringing_rows_and_nobody_once_the_ring_deadline_passed()
+    {
+        await using var kit = new DeliveryTestKit();
+        (Guid alice, Guid bob, Guid carol) = (UuidV7.Shared.Next(), UuidV7.Shared.Next(), UuidV7.Shared.Next());
+        kit.Conversations.Set(DeliveryTestKit.Members(Conversation, 1, alice, bob, carol));
+        var sockets = new[] { new RecordingSocket(), new RecordingSocket(), new RecordingSocket() };
+        kit.ConnectLive(alice, sockets[0]);
+        kit.ConnectLive(bob, sockets[1]);
+        kit.ConnectLive(carol, sockets[2]);
+
+        // A group call bob answered while carol still rings: the re-announce goes to carol only.
+        CallSnapshot call = Call(DomainState.Active, alice, Guid.NewGuid(), (bob, DomainSeatState.Joined), (carol, DomainSeatState.Ringing));
+        await Publisher(kit).AnnounceAsync(call, CancellationToken.None);
+        await DeliveryTestKit.WaitUntilAsync(() => sockets[2].Count("callHint") == 1, "carol's re-announce");
+
+        // Past the deadline, before the deadline's write: a RINGING row with no time left is neither re-announced nor
+        // repaired (the link repair still tells the two seated people).
+        CallSnapshot late = call with { RingDeadline = DateTime.UtcNow.AddSeconds(-1) };
+        await Publisher(kit).AnnounceAsync(late, CancellationToken.None);
+        Assert.Equal(2, Publisher(kit).RepairLocal(late, DateTime.UtcNow));
+        await DeliveryTestKit.WaitUntilAsync(() => sockets[0].Count("callHint") == 1 && sockets[1].Count("callHint") == 1, "the seated people's repair");
+        await Task.Delay(50);
+        Assert.Equal(1, sockets[2].Count("callHint"));
+    }
+
+    [Fact]
+    public async Task A_failed_refresh_of_the_web_push_key_keeps_announcing_the_last_good_key()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var keys = new FlakyKeyStore();
+        await using ServiceProvider services = new ServiceCollection()
+            .AddSingleton(Options.Create(new PushOptions { Enabled = true }))
+            .AddSingleton<IWebPushKeyStore>(keys)
+            .BuildServiceProvider();
+        var announcement = new CallAnnouncement(services, time, NullLogger.Instance);
+
+        string good = (await announcement.GetAsync(CancellationToken.None)).WebPushPublicKey!;
+        Assert.NotEmpty(good);
+
+        // The key's lifetime ends and the refresh fails: the stale key is announced while it runs and after it failed.
+        keys.Fail = true;
+        time.Advance(CallAnnouncement.KeyLifetime + TimeSpan.FromSeconds(1));
+        Assert.Equal(good, (await announcement.GetAsync(CancellationToken.None)).WebPushPublicKey);
+        await keys.Failed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Delay(50);
+        Assert.Equal(good, (await announcement.GetAsync(CancellationToken.None)).WebPushPublicKey);
+    }
+
+    private sealed class FlakyKeyStore : IWebPushKeyStore
+    {
+        public bool Fail { get; set; }
+
+        public TaskCompletionSource Failed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ValueTask<WebPushKeyPair?> GetAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public ValueTask<byte[]?> GetPublicKeyAsync(CancellationToken cancellationToken)
+        {
+            if (Fail)
+            {
+                Failed.TrySetResult();
+                throw new InvalidOperationException("transient");
+            }
+
+            byte[] key = new byte[65];
+            key[0] = 4;
+            return ValueTask.FromResult<byte[]?>(key);
+        }
+
+        public Task SetAsync(WebPushKeyPair pair, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private static CallHintPublisher Publisher(DeliveryTestKit kit) => new(kit.Delivery, kit.TimeProvider, NullLogger<CallHintPublisher>.Instance);

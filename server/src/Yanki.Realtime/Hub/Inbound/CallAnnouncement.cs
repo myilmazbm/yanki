@@ -19,8 +19,10 @@ namespace Yanki.Realtime.Hub.Inbound;
 /// <remarks>
 /// The settings are read once. The public key is read from <see cref="IWebPushKeyStore"/> and kept for
 /// <see cref="KeyLifetime"/>: a stale value is announced at once while one refresh runs; only the first handshake of the
-/// process waits for the read. A failed read announces no key (push off) and is retried after
-/// <see cref="RetryAfter"/>. Nothing here is logged but the failure (no key text).
+/// process waits for the read. A failed refresh keeps announcing the last good key and is retried after
+/// <see cref="RetryAfter"/>. A failed read before any good one caches nothing: the handshakes that waited for it announce no
+/// key (open for the lead: such a client drops its browser subscription), the next handshake reads again. Nothing here is
+/// logged but the failure (no key text).
 /// </remarks>
 internal sealed class CallAnnouncement
 {
@@ -100,11 +102,10 @@ internal sealed class CallAnnouncement
         values.Welcome(await read.WaitAsync(cancellationToken));
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "A key that cannot be read announces push off; the next read after the pause tries again.")]
+        Justification = "A failed read keeps the last good key; the next read after the pause tries again.")]
     private async Task<string?> ReadKeyAsync(CancellationToken cancellationToken)
     {
-        string? key = null;
-        TimeSpan lifetime = KeyLifetime;
+        string? key;
         try
         {
             byte[]? bytes = await _keys.Value!.GetPublicKeyAsync(cancellationToken);
@@ -113,14 +114,22 @@ internal sealed class CallAnnouncement
         catch (Exception ex)
         {
             CallHintLog.PushKeyReadFailed(_logger, ex);
-            lifetime = RetryAfter;
+            lock (_gate)
+            {
+                // A client that is not told the key drops its browser subscription ("Düzey 5 (T16)"): a failed refresh
+                // keeps announcing the last good key and only tries again sooner. Before any good read there is no key to
+                // keep: nothing is cached, so the next handshake reads again (one read at a time).
+                _keyDue = _time.GetUtcNow() + RetryAfter;
+                _read = null;
+                return _hasKey ? _key : null;
+            }
         }
 
         lock (_gate)
         {
             _key = key;
             _hasKey = true;
-            _keyDue = _time.GetUtcNow() + lifetime;
+            _keyDue = _time.GetUtcNow() + KeyLifetime;
             _read = null;
         }
 

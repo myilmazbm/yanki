@@ -72,7 +72,11 @@ internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider tim
         return ValueTask.CompletedTask;
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// The periodic re-announce while rows ring (docs/protocol.md "Arama ipucu (T1)", the server's rule (i)): the person
+    /// hint of every <c>RINGING</c> row, with the ring's time left; seated people are not told again. The repair after a
+    /// mesh link returns (rule (ii)) is not this: it is <see cref="RepairLocal"/>, which <see cref="CallLinkRepair"/> runs.
+    /// </summary>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "ICallHints never throws for a delivery failure.")]
     public ValueTask AnnounceAsync(CallSnapshot snapshot, CancellationToken cancellationToken)
@@ -87,7 +91,7 @@ internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider tim
                 DateTime now = time.GetUtcNow().UtcDateTime;
                 foreach (CallSeat seat in snapshot.Participants)
                 {
-                    if (seat.State is DomainSeatState.Ringing or DomainSeatState.Joined)
+                    if (seat.State == DomainSeatState.Ringing)
                     {
                         PublishToPerson(snapshot, seat, now, start, localOnly: false);
                     }
@@ -163,6 +167,15 @@ internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider tim
 
     private int PublishToPerson(CallSnapshot snapshot, CallSeat seat, DateTime now, long start, bool localOnly)
     {
+        if (RingOver(snapshot, seat, now))
+        {
+            // A row still RINGING in the snapshot whose deadline has passed (a repair, a re-announce or a write's hint
+            // built a moment after the deadline): a hint would say RINGING with no time left. The server's clock has
+            // decided it is missed; the write that records MISSED (the deadline job, or any event on the call) tells
+            // the person. Nothing is sent, so no device rings past the deadline.
+            return 0;
+        }
+
         EncodedFrame encoded = Encode(snapshot, seat, now);
         Guid scope = encoded.Ephemeral ? Guid.Empty : snapshot.ConversationId ?? Guid.Empty;
         string kind = DeliveryMetrics.Values.HintKind(encoded.TypeTag);
@@ -178,6 +191,10 @@ internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider tim
         delivery.Metrics.FanOutFinished(kind, start);
         return delivered;
     }
+
+    /// <summary>Whether <paramref name="seat"/> rings in a live call whose ring deadline is at or before <paramref name="now"/>.</summary>
+    internal static bool RingOver(CallSnapshot snapshot, CallSeat seat, DateTime now) =>
+        seat.State == DomainSeatState.Ringing && snapshot.State != DomainState.Ended && CallFrames.RingRemainingMs(snapshot, now) == 0;
 
     private void PublishToConversation(CallSnapshot snapshot, DateTime now, long start)
     {
@@ -213,6 +230,6 @@ internal static partial class CallHintLog
     public static partial void RepairFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(EventId = 5013, Level = LogLevel.Warning,
-        Message = "The web push public key could not be read for the connection announcement; push is announced off until the next read.")]
+        Message = "The web push public key could not be read for the connection announcement; the last good key stays announced until the next read.")]
     public static partial void PushKeyReadFailed(ILogger logger, Exception exception);
 }
