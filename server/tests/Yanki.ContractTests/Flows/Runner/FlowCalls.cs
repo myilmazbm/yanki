@@ -1,4 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Configuration;
+using Yanki.Core.Push;
+using Yanki.Push.Sender;
 
 namespace Yanki.ContractTests.Flows.Runner;
 
@@ -21,11 +25,33 @@ namespace Yanki.ContractTests.Flows.Runner;
 /// </summary>
 internal static class FlowCalls
 {
-    /// <summary>Configures the host of <paramref name="fixture"/>; nothing yet (m5-livekit, m5-push-core).</summary>
+    /// <summary>The push service host a flow's subscriptions name (<c>webPushEnabled</c>; the allow-list's one entry).</summary>
+    public const string PushHost = "push.example.net";
+
+    /// <summary>
+    /// Configures the host of <paramref name="fixture"/>. m5-push-core: <c>webPushEnabled</c> turns push on with the allow-list
+    /// <see cref="PushHost"/>, a key pair made for the run and the fake push service as the relay's client (nothing leaves the
+    /// process). m5-livekit: its fake media node and the media knobs (not yet).
+    /// </summary>
     public static void Configure(IServiceCollection services, FlowFixture fixture)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(fixture);
+        if (fixture.Limits.TryGetValue("webPushEnabled", out double push) && push == 1)
+        {
+            services.PostConfigure<PushOptions>(static o =>
+            {
+                o.Enabled = true;
+                o.DirectSend = false;
+                o.AllowedHosts = [PushHost];
+                o.Relay.Url = "https://relay.corp.example:9445";
+                o.Relay.AllowedThumbprints = [new string('A', 40)];
+            });
+            services.RemoveAll<IWebPushKeyStore>();
+            services.AddSingleton<IWebPushKeyStore>(new FakeWebPushKeyStore());
+            services.RemoveAll<IPushTransport>();
+            services.AddSingleton<IPushTransport>(new FakePushService());
+        }
     }
 
     /// <summary>The <c>ring-expire</c> action; refused until m5-calls-jobs fills it.</summary>

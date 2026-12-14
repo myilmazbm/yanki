@@ -1,0 +1,89 @@
+{
+  "format": 2,
+  "featureLevel": 5,
+  "description": "M5 (T15 b, \"Cihazlar ve web push (T15)\"). A web push subscription belongs to its session. Without a registered device the subscription is 409 device_required; the device is 201 new and 200 known; the subscription is 201 for a new address and 200 for the same address again. The session ends (sign-out, the product's revocation path): the same session is 401 from then on, and the same address registered from another session of the same person is 201 again, because the revocation removed the old row (had it stayed, the answer would be 200, a replaced row).",
+  "limits": { "webPushEnabled": 1 },
+  "actors": {
+    "alice1": { "user": "alice" },
+    "alice2": { "user": "alice" }
+  },
+  "seed": {
+    "users": ["alice"]
+  },
+  "steps": [
+    {
+      "actor": "alice1",
+      "dir": "http",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/push/web",
+        "json": { "endpoint": "https://fcm.push.example.net/s/flow-one", "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "auth": "BTBZMqHH6r4Tts7J_aSIgg" }
+      },
+      "response": { "status": 409, "json": { "title": "…", "status": 409, "code": "device_required" } }
+    },
+    {
+      "actor": "alice1",
+      "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/devices/0190f0a1-0000-7000-8000-500000000101", "json": { "platform": "web", "name": "Edge", "appVersion": "5.0.0" } },
+      "response": {
+        "status": 201,
+        "json": { "device": { "id": "0190f0a1-0000-7000-8000-500000000101", "platform": "web", "name": "Edge", "appVersion": "5.0.0" } }
+      }
+    },
+    {
+      "actor": "alice1",
+      "dir": "http",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/push/web",
+        "json": { "endpoint": "https://fcm.push.example.net/s/flow-one", "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "auth": "BTBZMqHH6r4Tts7J_aSIgg" }
+      },
+      "response": { "status": 201, "json": {} }
+    },
+    {
+      "actor": "alice1",
+      "dir": "http",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/push/web",
+        "json": { "endpoint": "https://fcm.push.example.net/s/flow-one", "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "auth": "BTBZMqHH6r4Tts7J_aSIgg" }
+      },
+      "response": { "status": 200, "json": {} }
+    },
+    {
+      "actor": "alice1",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/auth/signout" },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice1",
+      "dir": "http",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/push/web",
+        "json": { "endpoint": "https://fcm.push.example.net/s/flow-one", "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "auth": "BTBZMqHH6r4Tts7J_aSIgg" }
+      },
+      "response": { "status": 401 }
+    },
+    {
+      "actor": "alice2",
+      "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/devices/0190f0a1-0000-7000-8000-500000000101", "json": { "platform": "web", "name": "Edge", "appVersion": "5.0.0" } },
+      "response": {
+        "status": 200,
+        "json": { "device": { "id": "0190f0a1-0000-7000-8000-500000000101", "platform": "web", "name": "Edge", "appVersion": "5.0.0" } }
+      }
+    },
+    {
+      "actor": "alice2",
+      "dir": "http",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/push/web",
+        "json": { "endpoint": "https://fcm.push.example.net/s/flow-one", "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "auth": "BTBZMqHH6r4Tts7J_aSIgg" }
+      },
+      "response": { "status": 201, "json": {} }
+    }
+  ]
+}
