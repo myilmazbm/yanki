@@ -51,6 +51,7 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
     private readonly TeamHintCoalescer _teamHints;
     private readonly LogRateGate _gapTooLargeLog;
     private CatchUpRunner? _catchUp;
+    private Action<ClusterLinkEvent>? _linkObserver;
 
     public LocalDelivery(
         IOptions<RealtimeOptions> options,
@@ -104,6 +105,12 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
 
     /// <summary>The catch-up runner link events go to (set once at registration).</summary>
     internal void AttachCatchUp(CatchUpRunner runner) => _catchUp = runner;
+
+    /// <summary>
+    /// M5 (m5-calls, T1 d): the call hints' repair, told of every link event (set once at start). It only schedules its
+    /// work: the mesh's loop is never held.
+    /// </summary>
+    internal void AttachLinkObserver(Action<ClusterLinkEvent> observer) => _linkObserver = observer;
 
     // ----------------------------------------------------------------------------------------------
     // IChatEventSink
@@ -292,6 +299,8 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
         {
             _catchUp?.Request(linkEvent);
         }
+
+        _linkObserver?.Invoke(linkEvent);
     }
 
     /// <inheritdoc />

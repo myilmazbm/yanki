@@ -1,0 +1,218 @@
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
+using Yanki.Cluster.V1;
+using Yanki.Core.Calls;
+using Yanki.Core.Ids;
+using Yanki.Realtime.Contracts;
+using Yanki.Realtime.Diagnostics;
+using DomainSeatState = Yanki.Core.Domain.CallParticipantState;
+using DomainState = Yanki.Core.Domain.CallState;
+
+namespace Yanki.Realtime.Hub.Delivery;
+
+/// <summary>
+/// M5 (m5-calls; T1, T11; docs/protocol.md "Arama ipucu (T1)"): <see cref="ICallHints"/> over the M3 hint publication. A
+/// user hint (<c>USER_HINT</c>, one encode per person, every connection of that person on every <c>api</c> node) carries
+/// the person's own state and, while a request holds their seat, its id; the conversation hint
+/// (<c>CONVERSATION_HINT</c>, one encode, through the conversation's pipeline to its members) carries no person's field.
+/// </summary>
+/// <remarks>
+/// <para><b>Who is told.</b> When the call's state changed in the write (created, became active, ended): every person
+/// with a row, and the conversation's members; otherwise each person whose row changed. The state change is read from
+/// the write itself, because the seam gives the call after the write: a created call has every row new; an ended call
+/// never takes another write (the state machine answers without one), so a write that leaves it ended ended it; the
+/// write that made a call active took a seat at the same instant the store wrote as <c>answered_at</c>.</para>
+/// <para><b>Class.</b> A call of a conversation: persistent, overflow scope the conversation (a full outbound queue turns
+/// it into <c>ResyncRequired{[C]}</c> by the queue's existing rule; the client then reads <c>GET /api/v1/calls</c>). A
+/// link meeting: ephemeral (dropped first, no resync; it never rings).</para>
+/// <para>Encoding and queuing only: nothing here awaits I/O; a failure is logged and the hint dropped (the client's read and
+/// the server's re-announce and repair restore it).</para>
+/// </remarks>
+internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider time, ILogger<CallHintPublisher> logger) : ICallHints
+{
+    /// <inheritdoc />
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "ICallHints never throws for a delivery failure; the read, the re-announce and the repair restore a lost hint.")]
+    public ValueTask PublishAsync(CallSnapshot snapshot, IReadOnlyList<CallSeatChange> changes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(changes);
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            long start = Stopwatch.GetTimestamp();
+            DateTime now = time.GetUtcNow().UtcDateTime;
+            bool stateChanged = StateChanged(snapshot, changes);
+            if (stateChanged)
+            {
+                foreach (CallSeat seat in snapshot.Participants)
+                {
+                    PublishToPerson(snapshot, seat, now, start, localOnly: false);
+                }
+
+                PublishToConversation(snapshot, now, start);
+            }
+            else
+            {
+                var told = new HashSet<Guid>();
+                foreach (CallSeatChange change in changes)
+                {
+                    if (told.Add(change.UserId) && snapshot.SeatOf(change.UserId) is { } seat)
+                    {
+                        PublishToPerson(snapshot, seat, now, start, localOnly: false);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            CallHintLog.PublishFailed(logger, snapshot.CallId, ex);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "ICallHints never throws for a delivery failure.")]
+    public ValueTask AnnounceAsync(CallSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            if (snapshot.State != DomainState.Ended)
+            {
+                long start = Stopwatch.GetTimestamp();
+                DateTime now = time.GetUtcNow().UtcDateTime;
+                foreach (CallSeat seat in snapshot.Participants)
+                {
+                    if (seat.State is DomainSeatState.Ringing or DomainSeatState.Joined)
+                    {
+                        PublishToPerson(snapshot, seat, now, start, localOnly: false);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            CallHintLog.PublishFailed(logger, snapshot.CallId, ex);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// The repair after a mesh link returned (T1 d): the person hint of every live row of <paramref name="snapshot"/>
+    /// whose person has a connection on this node, to those connections only (every node repairs its own). Returns the
+    /// hints queued.
+    /// </summary>
+    internal int RepairLocal(CallSnapshot snapshot, DateTime now)
+    {
+        if (snapshot.State == DomainState.Ended)
+        {
+            return 0;
+        }
+
+        int sent = 0;
+        long start = Stopwatch.GetTimestamp();
+        foreach (CallSeat seat in snapshot.Participants)
+        {
+            if (seat.State is DomainSeatState.Ringing or DomainSeatState.Joined && delivery.Targets.OfUser(seat.UserId).Length > 0)
+            {
+                sent += PublishToPerson(snapshot, seat, now, start, localOnly: true);
+            }
+        }
+
+        return sent;
+    }
+
+    /// <summary>The call hint of one person, encoded once (persistent for a call of a conversation, ephemeral otherwise).</summary>
+    internal static EncodedFrame Encode(CallSnapshot snapshot, CallSeat? own, DateTime now) =>
+        EncodedFrame.Encode(CallFrames.Hint(snapshot, own, now), ephemeral: snapshot.ConversationId is null);
+
+    /// <summary>
+    /// Whether the write that produced <paramref name="snapshot"/> changed the call's state (see the remarks): every row
+    /// new (created), ended, or active with a seat taken at the instant the call became active.
+    /// </summary>
+    internal static bool StateChanged(CallSnapshot snapshot, IReadOnlyList<CallSeatChange> changes)
+    {
+        if (snapshot.State == DomainState.Ended)
+        {
+            return true;
+        }
+
+        if (changes.Count > 0 && changes.All(static c => c.From is null) && changes.Count >= snapshot.Participants.Count)
+        {
+            return true;
+        }
+
+        if (snapshot.State == DomainState.Active && snapshot.AnsweredAt is { } answered)
+        {
+            foreach (CallSeatChange change in changes)
+            {
+                if (change.SeatTaken && change.From != DomainSeatState.Joined && snapshot.SeatOf(change.UserId)?.JoinedAt == answered)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private int PublishToPerson(CallSnapshot snapshot, CallSeat seat, DateTime now, long start, bool localOnly)
+    {
+        EncodedFrame encoded = Encode(snapshot, seat, now);
+        Guid scope = encoded.Ephemeral ? Guid.Empty : snapshot.ConversationId ?? Guid.Empty;
+        string kind = DeliveryMetrics.Values.HintKind(encoded.TypeTag);
+        delivery.Metrics.Encoded(kind);
+        if (!localOnly)
+        {
+            delivery.Bus.Publish(new ClusterEvent(
+                EventKind.UserHint, UuidV7.Shared.Next(), snapshot.ConversationId ?? Guid.Empty, 0, 0, 0, [seat.UserId], null, encoded));
+        }
+
+        int delivered = delivery.DeliverToUser(seat.UserId, encoded, scope);
+        delivery.Metrics.Delivered(kind, DeliveryMetrics.Values.Live, delivered);
+        delivery.Metrics.FanOutFinished(kind, start);
+        return delivered;
+    }
+
+    private void PublishToConversation(CallSnapshot snapshot, DateTime now, long start)
+    {
+        if (snapshot.ConversationId is not { } conversationId)
+        {
+            return;
+        }
+
+        EncodedFrame encoded = Encode(snapshot, own: null, now);
+        string kind = DeliveryMetrics.Values.HintKind(encoded.TypeTag);
+        delivery.Metrics.Encoded(kind);
+        delivery.Bus.Publish(new ClusterEvent(EventKind.ConversationHint, UuidV7.Shared.Next(), conversationId, 0, 0, 0, [], null, encoded));
+        if (delivery.Targets.UserCount > 0)
+        {
+            delivery.Post(conversationId, new HintWork(encoded, 0, [], conversationId, kind, start));
+        }
+    }
+}
+
+/// <summary>Log lines of the call hints in <c>Yanki.Realtime</c> (5010–5019). Call ids and counts only.</summary>
+internal static partial class CallHintLog
+{
+    [LoggerMessage(EventId = 5010, Level = LogLevel.Warning,
+        Message = "Call {CallId}: a call hint could not be published; the clients' read and the re-announce restore it.")]
+    public static partial void PublishFailed(ILogger logger, Guid callId, Exception exception);
+
+    [LoggerMessage(EventId = 5011, Level = LogLevel.Debug,
+        Message = "Call repair after a mesh link event: {Calls} live calls read, {Hints} hints queued to local connections in {ElapsedMs} ms.")]
+    public static partial void RepairDone(ILogger logger, int calls, int hints, double elapsedMs);
+
+    [LoggerMessage(EventId = 5012, Level = LogLevel.Warning,
+        Message = "Call repair after a mesh link event failed; the clients' read and the re-announce restore the hints.")]
+    public static partial void RepairFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 5013, Level = LogLevel.Warning,
+        Message = "The web push public key could not be read for the connection announcement; push is announced off until the next read.")]
+    public static partial void PushKeyReadFailed(ILogger logger, Exception exception);
+}

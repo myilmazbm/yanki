@@ -135,6 +135,8 @@ public static class ServerFrames
             ServerFrame.BodyOneofCase.OwnReactionsUpdated => "ownReactionsUpdated",
             ServerFrame.BodyOneofCase.ConversationUpdated => "conversationUpdated",
             ServerFrame.BodyOneofCase.TeamUpdated => "teamUpdated",
+            ServerFrame.BodyOneofCase.CallHint => "callHint",
+            ServerFrame.BodyOneofCase.CallList => "callList",
             _ => "none",
         };
     }

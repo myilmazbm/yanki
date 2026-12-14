@@ -42,6 +42,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
     private readonly InboundRequestProcessor _processor;
     private readonly ResumeReplayer _replayer;
     private readonly Lazy<CatchUpAdmission> _admission;
+    private readonly CallAnnouncement _calls;
     private CatchUpAdmission? _ownAdmission;
     private readonly ConcurrentDictionary<Guid, InboundConnection> _connections = new();
     private readonly long _typingInterval;
@@ -75,6 +76,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         _admission = new Lazy<CatchUpAdmission>(() => _services.CatchUpAdmission ?? (_ownAdmission = new CatchUpAdmission(_options, metrics)));
         _replayer = new ResumeReplayer(_options, () => _services.Reader, () => _services.Authz, () => _services.Memberships, () => _services.DeliveryMetrics, () => _admission.Value, metrics, timeProvider, logger);
         _typingInterval = (long)(_options.TypingMinIntervalMs * (double)timeProvider.TimestampFrequency / 1000);
+        _calls = new CallAnnouncement(services, timeProvider, logger);
     }
 
     /// <summary>Authenticated connections this handler holds state for (tests and diagnostics).</summary>
@@ -103,6 +105,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         // M4: a node announcing level 4 announces its file policy, read from a cache. Only the first connection of the
         // process (before any value was read) waits for it; everything below still runs before anything else is awaited.
         WelcomeFileLimits? fileLimits = null;
+        ValueTask<WelcomeFileLimits>? pendingFiles = null;
         if (_services.FeatureLevel.AnnouncesM4)
         {
             if (_services.FileLimits is not { } source)
@@ -112,26 +115,66 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
             else
             {
                 ValueTask<WelcomeFileLimits> read = source.GetAsync(cancellationToken);
-                if (!read.IsCompletedSuccessfully)
+                if (read.IsCompletedSuccessfully)
                 {
-                    return AuthenticateAfterAsync(connection, hello, principal, read);
+                    fileLimits = read.Result;
                 }
-
-                fileLimits = read.Result;
+                else
+                {
+                    pendingFiles = read;
+                }
             }
         }
 
-        Authenticate(connection, hello, principal, fileLimits);
+        // M5 (m5-calls): a node announcing level 5 announces the call settings and, while push is on, its key; from a
+        // cache, so only the first connection of the process may wait for the key's read.
+        CallWelcome? calls = null;
+        ValueTask<CallWelcome>? pendingCalls = null;
+        if (_services.FeatureLevel.AnnouncesM5)
+        {
+            ValueTask<CallWelcome> read = _calls.GetAsync(cancellationToken);
+            if (read.IsCompletedSuccessfully)
+            {
+                calls = read.Result;
+            }
+            else
+            {
+                pendingCalls = read;
+            }
+        }
+
+        if (pendingFiles is not null || pendingCalls is not null)
+        {
+            return AuthenticateAfterAsync(connection, hello, principal, fileLimits, pendingFiles, calls, pendingCalls);
+        }
+
+        Authenticate(connection, hello, principal, fileLimits, calls);
         return ValueTask.CompletedTask;
     }
 
-    private async ValueTask AuthenticateAfterAsync(IRealtimeConnection connection, Hello hello, SessionPrincipal principal, ValueTask<WelcomeFileLimits> read)
+    private async ValueTask AuthenticateAfterAsync(
+        IRealtimeConnection connection,
+        Hello hello,
+        SessionPrincipal principal,
+        WelcomeFileLimits? fileLimits,
+        ValueTask<WelcomeFileLimits>? pendingFiles,
+        CallWelcome? calls,
+        ValueTask<CallWelcome>? pendingCalls)
     {
-        WelcomeFileLimits fileLimits = await read;
-        Authenticate(connection, hello, principal, fileLimits);
+        if (pendingFiles is { } files)
+        {
+            fileLimits = await files;
+        }
+
+        if (pendingCalls is { } call)
+        {
+            calls = await call;
+        }
+
+        Authenticate(connection, hello, principal, fileLimits, calls);
     }
 
-    private void Authenticate(IRealtimeConnection connection, Hello hello, SessionPrincipal principal, WelcomeFileLimits? fileLimits)
+    private void Authenticate(IRealtimeConnection connection, Hello hello, SessionPrincipal principal, WelcomeFileLimits? fileLimits, CallWelcome? calls)
     {
         var state = new InboundConnection(connection, principal, _budgets.Attach(principal.UserId), _options.RequestQueueCapacity);
         if (!_connections.TryAdd(connection.ConnectionId, state))
@@ -142,7 +185,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         }
 
         // (1) Welcome first, (2) live delivery with the gate closed, both before anything is awaited.
-        connection.Enqueue(Welcome(connection, principal, fileLimits));
+        connection.Enqueue(Welcome(connection, principal, fileLimits, calls));
 
         IHubDelivery? delivery = _services.Delivery;
         ResumeRequest request = ResumeRequest.From(hello);
@@ -263,7 +306,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
     /// özeti (T12)"); the reaction rate is announced rounded up (P15 c). The level
     /// gates this announcement only (P19 b): every request is processed whatever it says.
     /// </summary>
-    private ServerFrame Welcome(IRealtimeConnection connection, SessionPrincipal principal, WelcomeFileLimits? fileLimits)
+    private ServerFrame Welcome(IRealtimeConnection connection, SessionPrincipal principal, WelcomeFileLimits? fileLimits, CallWelcome? calls)
     {
         NodeFeatureLevel level = _services.FeatureLevel;
         var limits = new ServerLimits
@@ -295,6 +338,12 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         {
             limits.MaxFileBytes = (uint)Math.Clamp(fileLimits.MaxFileBytes, 1, FileContract.MaxFileBytesCeiling);
             limits.UnscannedDownloadAllowed = fileLimits.UnscannedDownloadAllowed;
+        }
+
+        // M5 (docs/protocol.md "Düzey 5 (T16)"): only on a node announcing level 5, so a level-4 Welcome keeps its bytes.
+        if (level.AnnouncesM5 && calls is not null)
+        {
+            CallAnnouncement.Fill(limits, calls);
         }
 
         ServerFrame welcome = ServerFrames.Welcome(

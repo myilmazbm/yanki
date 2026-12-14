@@ -289,7 +289,7 @@ public static class ChatFrames
     /// <summary>
     /// The <c>ServerFrames.TypeTag</c> of an encoded M3 hint, read from its first bytes without decoding it (a mesh
     /// receiver routes <c>USER_HINT</c> and <c>CONVERSATION_HINT</c> on the header, and one hint kind carries several
-    /// frame types): <c>ownReactionsUpdated</c>, <c>conversationUpdated</c>, <c>teamUpdated</c>, or <c>none</c>. The
+    /// frame types): <c>ownReactionsUpdated</c>, <c>conversationUpdated</c>, <c>teamUpdated</c>, (M5) <c>callHint</c>, or <c>none</c>. The
     /// body key follows the frame id (field 1 is written first), so it lies within the first bytes.
     /// </summary>
     public static string HintTypeTag(ReadOnlySpan<byte> utf8)
@@ -305,7 +305,13 @@ public static class ChatFrames
             return "conversationUpdated";
         }
 
-        return head.IndexOf("\"teamUpdated\""u8) >= 0 ? "teamUpdated" : "none";
+        if (head.IndexOf("\"teamUpdated\""u8) >= 0)
+        {
+            return "teamUpdated";
+        }
+
+        // M5 (m5-calls): the call hint travels as USER_HINT and CONVERSATION_HINT too.
+        return head.IndexOf("\"callHint\""u8) >= 0 ? CallFrames.HintTypeTag : "none";
     }
 
     /// <summary>The <c>path</c> of a message event's live frame.</summary>
