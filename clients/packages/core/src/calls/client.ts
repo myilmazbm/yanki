@@ -239,11 +239,10 @@ const indexOf = (names: readonly string[], value: unknown): number => {
 export function createCallsClient(options: CallsClientOptions): CallsClient {
   const timers = options.timers ?? systemTimerHost;
   const performance = (globalThis as { performance?: { now(): number } }).performance;
+  // Rule 4: rings are timed on a monotonic clock; a host's `now()` is usually the wall clock.
   const clock =
     options.clock ??
-    (options.timers === undefined && performance !== undefined
-      ? (): number => performance.now()
-      : (): number => timers.now());
+    (performance !== undefined ? (): number => performance.now() : (): number => timers.now());
   const random = options.random ?? ((): number => Math.random());
   const logger = options.logger ?? noopLogger;
   const newId = createUuidV7({ now: () => timers.now(), random });

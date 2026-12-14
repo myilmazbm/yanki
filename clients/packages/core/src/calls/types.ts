@@ -197,7 +197,8 @@ export interface CallsClientOptions {
   timers?: TimerHost;
   /**
    * A monotonic clock in milliseconds (ring deadlines are counted on it, never on the wall clock).
-   * Default `performance.now()` with the platform's timers; `timers.now()` when `timers` is given.
+   * Default `performance.now()` whenever the platform has it, whatever `timers` is; `timers.now()`
+   * only where it does not.
    */
   clock?: () => number;
   random?: () => number;
