@@ -96,7 +96,8 @@ public static class PushEndpoints
         return group;
     }
 
-    /// <summary>Registers a device (order: 400, 422, 429, write).</summary>
+    /// <summary>Registers a device.</summary>
+    // Order: 400, 422, 429, write.
     // M5 (T15 b): the body is m5-push-core's (the store is m5-schema's).
     internal static async Task<Results<Created<DeviceResponse>, Ok<DeviceResponse>, ProblemHttpResult>> RegisterDeviceAsync(
         string id,
@@ -161,7 +162,8 @@ public static class PushEndpoints
         };
     }
 
-    /// <summary>Stores a web push subscription (order: 409 push_disabled, 400, 409 device_required, 422, 429, write).</summary>
+    /// <summary>Stores a web push subscription.</summary>
+    // Order: 409 push_disabled, 400, 409 device_required, 422, 429, write.
     // M5 (T15 b, e): the body is m5-push-core's.
     internal static async Task<Results<Created<EmptyResponse>, Ok<EmptyResponse>, ProblemHttpResult>> PutWebPushSubscriptionAsync(
         HttpContext context,
@@ -260,7 +262,8 @@ public static class PushEndpoints
         return TypedResults.NoContent();
     }
 
-    /// <summary>What a push's notification shows (order: 400, 404, read).</summary>
+    /// <summary>What a push's notification shows.</summary>
+    // Order: 400, 404, read.
     // M5 (T15 d): the body is m5-push-core's.
     internal static async Task<Results<Ok<PushNotificationDto>, ProblemHttpResult>> GetNotificationAsync(
         HttpContext context,
