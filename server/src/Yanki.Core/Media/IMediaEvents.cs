@@ -4,7 +4,10 @@ namespace Yanki.Core.Media;
 /// M5 (T4, T5, T6): what the media side tells the call code. Every event names the node and LiveKit's room id it came
 /// from; an event of another node or another room than the call's placement is ignored (the same room name on two
 /// nodes is two rooms), and a participant event whose LiveKit session id is not the one holding the seat is ignored (an
-/// old connection's leave cannot close a new one).
+/// old connection's leave cannot close a new one). Both checks are the state machine's (the call events carry the
+/// source as a <c>CallPlacement</c>), and <c>ICallStore.ApplyAsync</c> writes only while the call's version and placement
+/// are the ones decided on: a move that commits between the read and the write makes the write lose, and the decision
+/// made again on the moved call ignores the event.
 /// </summary>
 /// <remarks>
 /// <para><b>Implemented by</b> m5-calls (it decides with <c>Yanki.Core.Calls.CallStateMachine</c>, writes with
@@ -28,13 +31,22 @@ public interface IMediaEvents
     /// The reconciliation found the node's listing without a person SQL seats in this room (a lost <c>participant_left</c>).
     /// A seat taken so recently that its client may still be connecting is left alone (<c>CallRules.SeatConnectGrace</c>).
     /// </summary>
-    Task<MediaEventOutcome> ParticipantAbsentAsync(MediaEventSource source, Guid userId, CancellationToken cancellationToken);
-
-    /// <summary>LiveKit says the room is gone (<c>room_finished</c>, or the room missing from a reachable node's listing).</summary>
     /// <param name="source">The room.</param>
-    /// <param name="abnormal">True when the media side ended it while people were still seated (the call then ends <c>failed</c>, not <c>completed</c>).</param>
+    /// <param name="userId">The person.</param>
+    /// <param name="expectedMediaSessionId">
+    /// The seat's LiveKit session id in the SQL row the listing was compared with (<c>LiveSeat.MediaSessionId</c>; null when
+    /// none was reported). Ignored when the seat's session id is another one now: a join reported after the listing, or a
+    /// seat that moved, is not taken out by a stale listing.
+    /// </param>
     /// <param name="cancellationToken">Cancellation.</param>
-    Task<MediaEventOutcome> RoomFinishedAsync(MediaEventSource source, bool abnormal, CancellationToken cancellationToken);
+    Task<MediaEventOutcome> ParticipantAbsentAsync(MediaEventSource source, Guid userId, string? expectedMediaSessionId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// LiveKit says the room is gone (<c>room_finished</c>, or the room missing from a reachable node's listing). The caller
+    /// passes no verdict: the outcome is decided from SQL (someone still seated, or the call still ringing: <c>failed</c>;
+    /// otherwise <c>completed</c>).
+    /// </summary>
+    Task<MediaEventOutcome> RoomFinishedAsync(MediaEventSource source, CancellationToken cancellationToken);
 }
 
 /// <summary>Where a media event came from.</summary>

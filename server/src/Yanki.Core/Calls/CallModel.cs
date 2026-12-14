@@ -118,26 +118,49 @@ public sealed record CallCancelEvent(Guid UserId) : CallEvent;
 /// <summary>A person leaves (hangs up).</summary>
 public sealed record CallLeaveEvent(Guid UserId) : CallEvent;
 
-/// <summary>End for everyone (the caller of a 1:1, a meeting's host or co-host).</summary>
+/// <summary>
+/// End for everyone (the caller of a 1:1, a meeting's host or co-host). Whether a group call's caller may too is open (the
+/// vocabulary and the protocol draft differ; the lead decides); the state machine refuses it until then.
+/// </summary>
 public sealed record CallEndEvent(Guid UserId) : CallEvent;
 
 /// <summary>The ring-deadline job (T4): the ring may have run out.</summary>
 public sealed record CallRingTimeoutEvent : CallEvent;
 
+/// <summary>
+/// An event of the media side: it names the node and LiveKit's room id it came from. <see cref="CallStateMachine.Decide"/>
+/// answers <see cref="CallAnswer.Ignored"/> when that is not the call's placement (T6: the call moved, or the same room
+/// name on another node), so the check is made again on every snapshot a lost <see cref="ICallStore.ApplyAsync"/> returns.
+/// </summary>
+/// <param name="Source">The node and the room id of the event.</param>
+public abstract record CallMediaEvent(CallPlacement Source) : CallEvent;
+
 /// <summary>LiveKit: the participant connected with this LiveKit session id.</summary>
-public sealed record CallMediaJoinedEvent(Guid UserId, string MediaSessionId) : CallEvent;
+public sealed record CallMediaJoinedEvent(CallPlacement Source, Guid UserId, string MediaSessionId) : CallMediaEvent(Source);
 
 /// <summary>LiveKit: the connection with this LiveKit session id ended.</summary>
-public sealed record CallMediaLeftEvent(Guid UserId, string MediaSessionId) : CallEvent;
+public sealed record CallMediaLeftEvent(CallPlacement Source, Guid UserId, string MediaSessionId) : CallMediaEvent(Source);
 
-/// <summary>The reconciliation (T4): the node's listing does not have the person whom SQL seats.</summary>
-public sealed record CallMediaAbsentEvent(Guid UserId) : CallEvent;
+/// <summary>
+/// The reconciliation (T4): the node's listing does not have the person whom SQL seats.
+/// <paramref name="ExpectedMediaSessionId"/> is the seat's LiveKit session id in the SQL row the listing was compared with
+/// (<see cref="LiveSeat.MediaSessionId"/>, null when none was reported): when the seat's session id is another one now (a
+/// join reported meanwhile, or the seat moved), the listing is stale for this seat and the event is ignored.
+/// </summary>
+public sealed record CallMediaAbsentEvent(CallPlacement Source, Guid UserId, string? ExpectedMediaSessionId) : CallMediaEvent(Source);
 
-/// <summary>LiveKit: the room is gone. <paramref name="Abnormal"/>: people were still seated.</summary>
-public sealed record CallRoomFinishedEvent(bool Abnormal) : CallEvent;
+/// <summary>
+/// LiveKit: the room is gone (<c>room_finished</c>, or missing from a reachable node's listing). The outcome is SQL's: the
+/// call ends <c>failed</c> when someone is still seated (or it still rings), <c>completed</c> otherwise.
+/// </summary>
+public sealed record CallRoomFinishedEvent(CallPlacement Source) : CallMediaEvent(Source);
 
-/// <summary>No media node could take the call (at start, or at a move of T6).</summary>
-public sealed record CallPlacementFailedEvent : CallEvent;
+/// <summary>
+/// No media node could take the call: at start (<paramref name="ExpectedNode"/> null: not placed yet), or at a move of T6
+/// or in the reconciliation (the node the call was on). Ignored when the call's node is no longer
+/// <paramref name="ExpectedNode"/> (another request placed or moved it meanwhile).
+/// </summary>
+public sealed record CallPlacementFailedEvent(string? ExpectedNode) : CallEvent;
 
 /// <summary>A host or co-host removes a participant (T5: kept out).</summary>
 public sealed record CallRemoveEvent(Guid ByUserId, Guid TargetUserId) : CallEvent;

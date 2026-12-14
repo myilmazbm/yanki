@@ -564,8 +564,11 @@ eklerine, konuşma kilidinin altında, aynı işlemde `deleted_at` yazar; içeri
 
 Kaynak `docs/m5-plan.md` T1, T3–T6, T9–T11, P1–P5 ve ortak sözlük; göç `M5Calls` (aşağıda). İki tablo ilk göçten beri vardır
 ve M5'ten önce hiçbir kod onlara yazmadı; M5 yalnız boş bırakılabilir, varsayılansız sütun ve indeks ekler. Aramanın doğrusu bu
-satırlardır (T1): her geçiş aramanın `version`'ına bağlı tek bir korumalı yazmadır (`ICallStore.ApplyAsync`: `WHERE id = @id
-AND version = @version`), ya kazanır ve sürümü bir artırır ya da hiçbir şey değiştirmeden bulduğu durumu döner. Hangi olayın
+satırlardır (T1): her geçiş aramanın `version`'ına ve yerine bağlı tek bir korumalı yazmadır (`ICallStore.ApplyAsync`: `WHERE id
+= @id AND version = @version AND media_node IS NOT DISTINCT FROM @node AND media_room_id IS NOT DISTINCT FROM @room`), ya kazanır
+ve sürümü bir artırır ya da hiçbir şey değiştirmeden bulduğu durumu döner. Yerleştirme (`SetPlacementAsync`) sürümü artırmaz;
+taşımadan (T6) önce verilmiş bir karar korumadaki yer yüzünden kaybeder ve taşınmış arama üzerinde yeniden verilince eski düğümün
+olayı yok sayılır. Hangi olayın
 hangi durumda neye yol açtığı ve yarışların kararı saf `CallStateMachine`'dedir (`Yanki.Core/Calls`). Depo yalnız arama
 tablolarına dokunur (önce `calls`, sonra `call_participants`): kilit sırasında aramalar sondadır ve arama işlemi hiçbir zaman
 LiveKit'e ya da aktarıcıya yapılan bir çağrıyı kapsamaz. FK yoktur (geçmiş tablolarının kuralı). "Canlı" her yerde
@@ -589,7 +592,7 @@ LiveKit'e ya da aktarıcıya yapılan bir çağrıyı kapsamaz. FK yoktur (geçm
 |---|---|
 | `UQ (room_name)` | (ilk göç) oda adından arama |
 | `IX (conversation_id, started_at) WHERE conversation_id IS NOT NULL` | (ilk göç) konuşmanın arama geçmişi |
-| `IX (state) WHERE state < 2` | (ilk göç) bütün canlı aramalar: küme bağlantısı geri gelince onarımın tek okuması (T1 d; düğüm, bağlantısı olan kişilerinkini ayıklar) ve mutabakatın hiçbir düğüm listesinin kapsamadığı canlı aramaları (hiç yerleşmemiş ya da artık yapılandırılmamış düğümdeki) bulması (`ICallStore.ReadLiveCallsAsync`) |
+| `IX (state) WHERE state < 2` | (ilk göç) bütün canlı aramalar, sayfa sayfa (`ICallStore.ReadLiveCallsAsync`): anahtar kümelenmiş `id`'yi de taşır, imleç `(state, id)`'dir (`WHERE state < 2 AND (state > @state OR (state = @state AND id > @id)) ORDER BY state, id`; sıralama yok, biten aramalar taranmaz). Küme bağlantısı geri gelince onarımın okuması (T1 d; düğüm, bağlantısı olan kişilerinkini ayıklar) ve mutabakatın hiçbir düğüm listesinin kapsamadığı canlı aramaları (hiç yerleşmemiş ya da artık yapılandırılmamış düğümdeki) ve oturumu biten koltukları bulması |
 | `UX_calls_live_conversation UNIQUE (conversation_id) INCLUDE (kind, state, version, started_by, started_at, ring_deadline, webinar) WHERE conversation_id IS NOT NULL AND state < 2` | **Konuşma başına tek canlı arama (T3), veritabanı zorlar**: ikinci başlatma, ifadeler hangi sırayla gelirse gelsin (ekleme ya da biten aramayı yeniden canlandıran güncelleme) bu indekste 2601 hatasıyla kaybeder; `CallSchema.IsLiveConversationConflict` bunu başka her hatadan ayırır ve depo `LiveCallExists` ile canlı aramayı döner (başlatan ona katılır). Bağlantılı toplantı (konuşmasız) süzgecin dışındadır. Ayrıca "çalan ve süren aramalarım"ın ikinci yarısı: kişinin her üyeliği için anahtar araması olmadan tek arama |
 | `UX_calls_start_request UNIQUE (started_by, start_request_id) WHERE start_request_id IS NOT NULL` | Başlatmanın (ve bağlantılı toplantı oluşturmanın) yinelenmesi: aynı istek aynı aramayı adlandırır (`CallSchema.IsRepeatedStart`) |
 | `IX_calls_ringing (ring_deadline) INCLUDE (version) WHERE state = 0` | T4: çalma süresi işinin "süresi geçenler" taraması, yeniden duyurunun listesi; kaybolan ya da sahipsiz kalan çalma süresi işinin işi buradan yeniden bulunur (çalan her arama buradadır) |

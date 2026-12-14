@@ -11,8 +11,10 @@ namespace Yanki.Core.Calls;
 /// <remarks>
 /// <para><b>How it is used.</b> Read the call (<see cref="ICallStore.ReadAsync"/>), decide, and when
 /// <see cref="CallDecision.Write"/> is true apply it with <see cref="ICallStore.ApplyAsync"/>, which writes only if the
-/// call's version is still the one read. When another writer won meanwhile the store returns the call as it found it;
-/// decide again on that (at most a few rounds: every round means another transition committed). After the commit:
+/// call's version and placement are still the ones read. When another writer won (or the call moved, T6) meanwhile the
+/// store returns the call as it found it; decide again on that (at most a few rounds: every round means another
+/// transition or a move committed). A media event (<see cref="CallMediaEvent"/>) is checked against the placement of
+/// every snapshot it is decided on, so an event of the old node never applies to a call that moved. After the commit:
 /// publish the hint (<see cref="ICallHints"/>) and carry out <see cref="CallDecision.Effects"/>. So every race is two
 /// decisions in a row on the same row, in the order the database committed them.</para>
 /// <para><b>The races, decided.</b>
@@ -46,6 +48,13 @@ public static class CallStateMachine
             return Nothing(call, OnEnded(callEvent));
         }
 
+        if (!IsForPlacement(call, callEvent))
+        {
+            // T6: an event of another node or another room than the call's placement (the call moved, or a late event of
+            // the old node) changes nothing.
+            return Nothing(call, CallAnswer.Ignored);
+        }
+
         var draft = new Draft(call);
         if (call.State == CallState.Ringing && call.RingDeadline is { } deadline && now >= deadline)
         {
@@ -65,8 +74,8 @@ public static class CallStateMachine
             CallRingTimeoutEvent => RingTimeout(draft, now),
             CallMediaJoinedEvent e => MediaJoined(draft, e),
             CallMediaLeftEvent e => MediaLeft(draft, e),
-            CallMediaAbsentEvent e => MediaAbsent(draft, e.UserId, now, rules),
-            CallRoomFinishedEvent e => RoomFinished(draft, e.Abnormal),
+            CallMediaAbsentEvent e => MediaAbsent(draft, e, now, rules),
+            CallRoomFinishedEvent => RoomFinished(draft),
             CallPlacementFailedEvent => PlacementFailed(draft),
             CallRemoveEvent e => Remove(draft, e),
             CallSetCohostEvent e => SetCohost(draft, e),
@@ -227,6 +236,9 @@ public static class CallStateMachine
         return draft.Finish(CallAnswer.Ok);
     }
 
+    // Who may end for everyone follows the shared vocabulary ("the caller of a 1:1 or a host"). The protocol draft of
+    // m5-contracts also lets a group call's caller end it (cancelled while ringing, completed once active): which reading
+    // stands is the lead's decision, open at the end of wave 0; a group call's caller is refused here until then.
     private static CallDecision EndForEveryone(Draft draft, Guid userId)
     {
         bool allowed = draft.Call.Kind switch
@@ -299,13 +311,15 @@ public static class CallStateMachine
         return draft.Finish(CallAnswer.Ok);
     }
 
-    private static CallDecision MediaAbsent(Draft draft, Guid userId, DateTime now, CallRules rules)
+    private static CallDecision MediaAbsent(Draft draft, CallMediaAbsentEvent e, DateTime now, CallRules rules)
     {
-        CallSeat? seat = draft.Seat(userId);
+        CallSeat? seat = draft.Seat(e.UserId);
         if (seat?.State != CallParticipantState.Joined ||
+            !string.Equals(seat.MediaSessionId, e.ExpectedMediaSessionId, StringComparison.Ordinal) ||
             (seat.MediaSessionId is null && seat.JoinedAt is { } joinedAt && now - joinedAt < rules.SeatConnectGrace))
         {
-            // Not seated, or seated so recently that the client may still be connecting.
+            // Not seated; or the seat is not the one the listing was compared with (a join was reported or the seat moved
+            // since: the listing is stale for it); or seated so recently that the client may still be connecting.
             return draft.Finish(CallAnswer.Ignored);
         }
 
@@ -314,9 +328,11 @@ public static class CallStateMachine
         return draft.Finish(CallAnswer.Ok);
     }
 
-    private static CallDecision RoomFinished(Draft draft, bool abnormal)
+    private static CallDecision RoomFinished(Draft draft)
     {
-        draft.EndAll(abnormal || draft.State == CallState.Ringing ? CallOutcome.Failed : CallOutcome.Completed, roomGone: true);
+        // The protocol's rule, from SQL: people still seated (or a call still ringing) means the media side lost it.
+        bool lost = draft.State == CallState.Ringing || draft.CountIn(CallParticipantState.Joined) > 0;
+        draft.EndAll(lost ? CallOutcome.Failed : CallOutcome.Completed, roomGone: true);
         return draft.Finish(CallAnswer.Ok);
     }
 
@@ -407,9 +423,16 @@ public static class CallStateMachine
             return draft.Finish(CallAnswer.NotAllowed);
         }
 
-        if (draft.Seat(e.TargetUserId)?.State != CallParticipantState.Joined)
+        CallSeat? target = draft.Seat(e.TargetUserId);
+        if (target is null)
         {
             return draft.Finish(CallAnswer.NotInCall);
+        }
+
+        if (target.State != CallParticipantState.Joined)
+        {
+            // A row that is not seated has no microphone to mute: nothing to do (the protocol's 200, not 404).
+            return draft.Finish(CallAnswer.Unchanged);
         }
 
         draft.Mute(e.TargetUserId);
@@ -441,6 +464,14 @@ public static class CallStateMachine
     }
 
     private static bool IsHost(CallParticipantRole role) => role is CallParticipantRole.Host or CallParticipantRole.Cohost;
+
+    private static bool IsForPlacement(CallSnapshot call, CallEvent callEvent) => callEvent switch
+    {
+        CallMediaEvent e => string.Equals(call.MediaNode, e.Source.NodeName, StringComparison.Ordinal) &&
+            string.Equals(call.MediaRoomId, e.Source.RoomId, StringComparison.Ordinal),
+        CallPlacementFailedEvent e => string.Equals(call.MediaNode, e.ExpectedNode, StringComparison.Ordinal),
+        _ => true,
+    };
 
     private static CallDecision Nothing(CallSnapshot call, CallAnswer answer) =>
         new(answer, Write: false, call.State, call.Outcome, [], CallEffects.None);

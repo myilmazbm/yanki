@@ -16,10 +16,12 @@ namespace Yanki.Core.Calls;
 /// member takes or returns an open transaction, so no caller can hold one across a call to LiveKit
 /// (<c>IMediaRooms</c>) or to the relay: decide, write, commit, then call out.</para>
 /// <para><b>Guarded writes.</b> <see cref="ApplyAsync"/> is one statement batch whose <c>UPDATE calls</c> is guarded by
-/// the version the decision was made on (<c>WHERE id = @id AND version = @version</c>): it either wins, raises the
-/// version by one and writes every participant change, or changes nothing and returns the call as it found it.
-/// <see cref="SetPlacementAsync"/> is guarded by the placement it expects. Repeating a request is harmless because the
-/// state machine answers a repeat without a write.</para>
+/// the version and the placement the decision was made on (<c>WHERE id = @id AND version = @version AND media_node IS
+/// NOT DISTINCT FROM @node AND media_room_id IS NOT DISTINCT FROM @room</c>, the basis's values): it either wins, raises
+/// the version by one and writes every participant change, or changes nothing and returns the call as it found it.
+/// <see cref="SetPlacementAsync"/> is guarded by the placement it expects and does not raise the version, so the
+/// placement in the guard is what makes a decision taken before a move (T6) lose. Repeating a request is harmless
+/// because the state machine answers a repeat without a write.</para>
 /// <para><b>One live call per conversation</b> is the database's: the filtered unique index
 /// <c>UX_calls_live_conversation</c> on <c>conversation_id WHERE conversation_id IS NOT NULL AND state &lt; 2</c>. A
 /// second start loses on that index whatever the order of statements (SQL error 2601 naming it;
@@ -48,18 +50,20 @@ public interface ICallStore
 
     /// <summary>
     /// Writes <paramref name="decision"/> (made by <see cref="CallStateMachine.Decide"/> on <paramref name="basis"/>) if
-    /// the call is still at <paramref name="basis"/>'s version: the call's state, outcome, version + 1,
+    /// the call is still at <paramref name="basis"/>'s version and on its placement (<see cref="CallSnapshot.MediaNode"/>
+    /// and <see cref="CallSnapshot.MediaRoomId"/>, nulls equal): the call's state, outcome, version + 1,
     /// <c>answered_at</c> when it became active, <c>ended_at</c> when it ended, the peak participant count; every
     /// participant change (<c>joined_at</c> when a seat was taken, <c>left_at</c> and the duration when one was vacated,
     /// <c>removed_by</c> and <c>removed_at</c> when removed). At <paramref name="now"/>.
     /// </summary>
-    /// <returns>Applied with the call after the write, or a conflict with the call as the store found it.</returns>
+    /// <returns>Applied with the call after the write, or a conflict with the call as the store found it (another version, or moved).</returns>
     Task<CallApplyResult> ApplyAsync(CallSnapshot basis, CallDecision decision, DateTime now, CancellationToken cancellationToken);
 
     /// <summary>
     /// Records where the room lives (T6), guarded: only while the call lives and its node is still
     /// <paramref name="expectedNode"/> (null: not placed yet). The first client that asks for a move wins; the others find
-    /// the new placement and use it. Does not raise the version (no client-visible state changes).
+    /// the new placement and use it. Does not raise the version (no client-visible state changes); a decision made on the
+    /// old placement still loses at <see cref="ApplyAsync"/>, whose guard compares the placement too.
     /// </summary>
     /// <returns>The placement in force after the call: the new one when this call won, the one found otherwise; null when the call ended or does not exist.</returns>
     Task<CallPlacement?> SetPlacementAsync(Guid callId, string? expectedNode, CallPlacement placement, CancellationToken cancellationToken);
@@ -87,13 +91,22 @@ public interface ICallStore
     Task<IReadOnlyList<LiveCallOnNode>> ReadLiveCallsOnNodeAsync(string nodeName, DateTime now, CancellationToken cancellationToken);
 
     /// <summary>
-    /// T1 (d), T4: every live call with its participant rows, oldest first, at most <paramref name="max"/>
-    /// (<c>IX_calls_state</c>, the first migration's <c>state &lt; 2</c> index). The mesh repair reads it once when a link
-    /// returns and keeps the calls of the people it has connections for (one read per node, not one per person); the
-    /// reconciliation finds here the live calls no node listing covers (never placed, or placed on a node that is no
-    /// longer configured).
+    /// T1 (d), T4: every live call with its participant rows, one page at a time: at most <paramref name="max"/> calls
+    /// after <paramref name="after"/> (null: from the start), in the order of <c>IX_calls_state</c>'s key, the first
+    /// migration's <c>state &lt; 2</c> index, whose key carries the clustered id: ringing calls first, then active ones,
+    /// each by id. The seek is <c>WHERE state &lt; 2 AND (state &gt; @state OR (state = @state AND id &gt; @id)) ORDER BY
+    /// state, id</c>: no sort, no scan of ended calls. The next page starts after the last call returned
+    /// (<see cref="LiveCallCursor.After"/>); a page shorter than <paramref name="max"/> is the last. A call live during the
+    /// whole pass is returned at least once (a call that becomes active during the pass may be returned twice, which both
+    /// readers tolerate). The mesh repair pages through it when a link returns and keeps the calls of the people it has
+    /// connections for (one pass per node, not one read per person); the reconciliation finds here the live calls no node
+    /// listing covers (never placed, or placed on a node that is no longer configured) and the seats whose session ended.
     /// </summary>
-    Task<IReadOnlyList<CallSnapshot>> ReadLiveCallsAsync(int max, CancellationToken cancellationToken);
+    /// <param name="after">Where the page starts; null for the first page.</param>
+    /// <param name="max">The most calls in the page.</param>
+    /// <param name="now">The node's clock, UTC: a seat session expired at it has ended.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    Task<IReadOnlyList<LiveCallRead>> ReadLiveCallsAsync(LiveCallCursor? after, int max, DateTime now, CancellationToken cancellationToken);
 
     /// <summary>T6: the number of seated participants per media node, over the live calls (placement on the least loaded).</summary>
     Task<IReadOnlyDictionary<string, int>> ReadNodeLoadsAsync(CancellationToken cancellationToken);
@@ -203,6 +216,27 @@ public sealed record LiveCallSummary(
     CallParticipantState? MyState,
     CallParticipantRole? MyRole,
     Guid? MySeatRequestId);
+
+/// <summary>Where a page of <see cref="ICallStore.ReadLiveCallsAsync"/> starts: after this call in <c>IX_calls_state</c>'s order.</summary>
+/// <param name="State">The last call's state (ringing or active).</param>
+/// <param name="CallId">The last call's id.</param>
+public sealed record LiveCallCursor(CallState State, Guid CallId)
+{
+    /// <summary>The cursor after <paramref name="call"/>, the last call of a page.</summary>
+    public static LiveCallCursor After(LiveCallRead call)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+        return new LiveCallCursor(call.Call.State, call.Call.CallId);
+    }
+}
+
+/// <summary>One live call of <see cref="ICallStore.ReadLiveCallsAsync"/>.</summary>
+/// <param name="Call">The call with every participant row.</param>
+/// <param name="EndedSeatSessions">
+/// The seated people whose seat's session no longer lives (gone, revoked, or expired at the read's <c>now</c>), as the
+/// event the jobs apply for each (P1; the same test as <see cref="LiveSeat.SeatSessionLive"/>). Empty for most calls.
+/// </param>
+public sealed record LiveCallRead(CallSnapshot Call, IReadOnlyList<CallSeatSessionEndedEvent> EndedSeatSessions);
 
 /// <summary>One ringing call (T4).</summary>
 /// <param name="CallId">The call.</param>

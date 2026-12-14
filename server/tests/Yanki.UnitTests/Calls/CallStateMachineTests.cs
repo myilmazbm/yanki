@@ -21,6 +21,7 @@ public sealed class CallStateMachineTests
     private static readonly Guid RequestB = new("10000000-0000-0000-0000-000000000002");
     private static readonly Guid SessionA = new("20000000-0000-0000-0000-000000000001");
     private static readonly Guid SessionB = new("20000000-0000-0000-0000-000000000002");
+    private static readonly CallPlacement Here = new("media-01", "RM_test");
 
     [Fact]
     public void An_accept_answers_the_call_a_repeat_is_harmless_and_a_second_device_was_answered_elsewhere()
@@ -50,7 +51,7 @@ public sealed class CallStateMachineTests
     public void A_join_from_another_device_takes_the_seat_over_and_the_old_connections_leave_closes_nothing()
     {
         CallSnapshot active = Apply(DirectRinging(), Decide(DirectRinging(), new CallAcceptEvent(Callee, RequestA, SessionA)));
-        active = Apply(active, Decide(active, new CallMediaJoinedEvent(Callee, "PA_old")));
+        active = Apply(active, Decide(active, new CallMediaJoinedEvent(Here, Callee, "PA_old")));
         Assert.Equal("PA_old", active.SeatOf(Callee)!.MediaSessionId);
 
         CallDecision move = Decide(active, new CallJoinEvent(Callee, RequestB, SessionB));
@@ -59,7 +60,7 @@ public sealed class CallStateMachineTests
         Assert.Equal((RequestB, SessionB, (string?)null), (seat.SeatRequestId, seat.SeatSessionId, seat.MediaSessionId));
 
         CallSnapshot moved = Apply(active, move);
-        CallDecision oldLeave = Decide(moved, new CallMediaLeftEvent(Callee, "PA_old"));
+        CallDecision oldLeave = Decide(moved, new CallMediaLeftEvent(Here, Callee, "PA_old"));
         Assert.Equal(CallAnswer.Ignored, oldLeave.Answer);
         Assert.False(oldLeave.Write);
     }
@@ -173,7 +174,7 @@ public sealed class CallStateMachineTests
         CallSnapshot after = Apply(meeting, remove);
         Assert.Equal(CallAnswer.Removed, Decide(after, new CallJoinEvent(Third, RequestB, SessionB)).Answer);
         Assert.Equal(CallAnswer.Removed, Decide(after, new CallAcceptEvent(Third, RequestB, SessionB)).Answer);
-        CallDecision back = Decide(after, new CallMediaJoinedEvent(Third, "PA_back"));
+        CallDecision back = Decide(after, new CallMediaJoinedEvent(Here, Third, "PA_back"));
         Assert.False(back.Write);
         Assert.Equal([Third], back.Effects.RemoveFromRoom);
 
@@ -205,6 +206,12 @@ public sealed class CallStateMachineTests
         // Host controls do not exist in a ringing call.
         Assert.Equal(CallAnswer.NotAllowed, Decide(DirectRinging(), new CallMuteEvent(Caller, Callee)).Answer);
         Assert.Equal(Callee, Decide(seated, new CallMuteEvent(Caller, Callee)).Effects.MuteMicrophone);
+
+        // Mute: no row is "not in the call" (404); a row that is not seated has nothing to mute (200, no change).
+        Assert.Equal(CallAnswer.NotInCall, Decide(seated, new CallMuteEvent(Caller, Third)).Answer);
+        CallSnapshot left = Apply(seated, Decide(seated, new CallLeaveEvent(Callee)));
+        CallDecision muteLeft = Decide(left, new CallMuteEvent(Caller, Callee));
+        Assert.Equal((CallAnswer.Unchanged, (Guid?)null), (muteLeft.Answer, muteLeft.Effects.MuteMicrophone));
     }
 
     [Fact]
@@ -233,25 +240,60 @@ public sealed class CallStateMachineTests
     public void The_reconciliation_leaves_a_fresh_seat_alone_and_takes_out_a_ghost()
     {
         CallSnapshot meeting = Meeting(webinar: false, (Caller, CallParticipantRole.Host), (Callee, CallParticipantRole.Participant));
-        Assert.Equal(CallAnswer.Ignored, CallStateMachine.Decide(meeting, new CallMediaAbsentEvent(Callee), Start.AddSeconds(10), CallRules.Default).Answer);
+        Assert.Equal(CallAnswer.Ignored, CallStateMachine.Decide(meeting, new CallMediaAbsentEvent(Here, Callee, null), Start.AddSeconds(10), CallRules.Default).Answer);
 
-        CallDecision ghost = CallStateMachine.Decide(meeting, new CallMediaAbsentEvent(Callee), Start.AddMinutes(1), CallRules.Default);
+        CallDecision ghost = CallStateMachine.Decide(meeting, new CallMediaAbsentEvent(Here, Callee, null), Start.AddMinutes(1), CallRules.Default);
         Assert.Equal(CallParticipantState.Left, Assert.Single(ghost.Changes).To);
+
+        // The listing was compared with a row without a media session; a join reported since then wins the version, and
+        // the absence decided again on the fresh row does not take the person who just connected out.
+        CallSnapshot connected = Apply(meeting, Decide(meeting, new CallMediaJoinedEvent(Here, Callee, "PA_new")));
+        CallDecision stale = CallStateMachine.Decide(connected, new CallMediaAbsentEvent(Here, Callee, null), Start.AddMinutes(1), CallRules.Default);
+        Assert.Equal(CallAnswer.Ignored, stale.Answer);
+        Assert.False(stale.Write);
+        Assert.Equal(CallAnswer.Ok, CallStateMachine.Decide(connected, new CallMediaAbsentEvent(Here, Callee, "PA_new"), Start.AddMinutes(1), CallRules.Default).Answer);
+    }
+
+    [Fact]
+    public void An_event_of_another_node_or_room_than_the_calls_placement_changes_nothing()
+    {
+        // T6: the call moved to media-02; the old node's late events and a decision taken on the old placement are ignored.
+        CallSnapshot moved = Meeting(webinar: false, (Caller, CallParticipantRole.Host)) with { MediaNode = "media-02", MediaRoomId = "RM_new" };
+        CallEvent[] stale =
+        [
+            new CallRoomFinishedEvent(Here),
+            new CallMediaAbsentEvent(Here, Caller, null),
+            new CallMediaLeftEvent(Here, Caller, "PA"),
+            new CallMediaJoinedEvent(Here, Callee, "PA"),
+            new CallRoomFinishedEvent(new CallPlacement("media-02", "RM_test")),
+            new CallPlacementFailedEvent("media-01"),
+        ];
+        foreach (CallEvent callEvent in stale)
+        {
+            CallDecision decision = CallStateMachine.Decide(moved, callEvent, Start.AddMinutes(1), CallRules.Default);
+            Assert.Equal(CallAnswer.Ignored, decision.Answer);
+            Assert.False(decision.Write);
+            Assert.Empty(decision.Effects.RemoveFromRoom);
+        }
+
+        Assert.Equal(CallOutcome.Failed, Decide(moved, new CallRoomFinishedEvent(new CallPlacement("media-02", "RM_new"))).Outcome);
     }
 
     [Fact]
     public void The_media_side_ends_a_call_and_a_link_meeting_leaves_no_card()
     {
         CallSnapshot meeting = Meeting(webinar: false, (Caller, CallParticipantRole.Host));
-        CallDecision finished = Decide(meeting, new CallRoomFinishedEvent(Abnormal: true));
+        CallDecision finished = Decide(meeting, new CallRoomFinishedEvent(Here));
         Assert.Equal((CallState.Ended, CallOutcome.Failed, false), (finished.State, finished.Outcome, finished.Effects.DeleteRoom));
 
-        CallDecision failed = Decide(DirectRinging(), new CallPlacementFailedEvent());
+        CallDecision failed = Decide(DirectRinging(), new CallPlacementFailedEvent("media-01"));
         Assert.Equal((CallOutcome.Failed, true), (failed.Outcome, failed.Effects.WriteCard));
 
         CallSnapshot link = meeting with { ConversationId = null };
         CallDecision end = Decide(link, new CallEndEvent(Caller));
         Assert.Equal((CallOutcome.Completed, false, true), (end.Outcome, end.Effects.WriteCard, end.Effects.DeleteRoom));
+        // The vocabulary's reading ("the caller of a 1:1 or a host"); the protocol draft also lets a group's caller end it.
+        // Open for the lead: this line changes with the decision.
         Assert.Equal(CallAnswer.NotAllowed, Decide(GroupRinging(Callee), new CallEndEvent(Caller)).Answer);
     }
 
@@ -272,11 +314,11 @@ public sealed class CallStateMachineTests
             (new CallSetCohostEvent(Caller, Callee, true), CallAnswer.Unchanged),
             (new CallMuteEvent(Caller, Callee), CallAnswer.Unchanged),
             (new CallRingTimeoutEvent(), CallAnswer.Ignored),
-            (new CallMediaJoinedEvent(Callee, "PA"), CallAnswer.Ignored),
-            (new CallMediaLeftEvent(Callee, "PA"), CallAnswer.Ignored),
-            (new CallMediaAbsentEvent(Callee), CallAnswer.Ignored),
-            (new CallRoomFinishedEvent(false), CallAnswer.Ignored),
-            (new CallPlacementFailedEvent(), CallAnswer.Ignored),
+            (new CallMediaJoinedEvent(Here, Callee, "PA"), CallAnswer.Ignored),
+            (new CallMediaLeftEvent(Here, Callee, "PA"), CallAnswer.Ignored),
+            (new CallMediaAbsentEvent(Here, Callee, null), CallAnswer.Ignored),
+            (new CallRoomFinishedEvent(Here), CallAnswer.Ignored),
+            (new CallPlacementFailedEvent("media-01"), CallAnswer.Ignored),
             (new CallSeatSessionEndedEvent(Caller, SessionA), CallAnswer.Ignored),
         };
 
