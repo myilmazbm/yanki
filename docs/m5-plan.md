@@ -797,6 +797,34 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   isteğin bıraktığı yerleşimsiz aramanın nasıl toparlandığı. Düzeltme turunda bütün takımlar koşmadı (bayrak başka
   paketteydi): lider birleştirmeden sonra `main`'de koşar. *`m5-calls-jobs`'a:* yeniden duyuru yalnız çalan satırlara
   gider ve süresi dolmuş satırı atlar; koltuğun oturumu bitince koltuğun bitmesi (P1) mutabakatın okuduğu olaydan uygulanır.
+- **`main` doğrulandı, bir zamanlama testi dışında (2026-12-14 12:13Z, `7a76bb57`; `m5-calls` birleşmiş hâliyle).**
+  İstemci denetimleri, web 45 akış, ilk yük 247,08 kB, kabuk testleri, sözleşme 159, arama 103, birim 886, yük araçları 79
+  geçti; bütünleştirmede 939 geçti, **biri düştü**: M4'ün "pay susarken sohbet etkilenmez" testinde susma sırasındaki 38
+  mesajdan birinin onayı 1.387 ms sürdü (sınır 1 sn). Aynı koşuda susmadan önceki ve sonraki dilimlerde de SQL'e dokunan
+  isteklerde (sohbet onayı, hazır olma ucu) birer 390–490 ms'lik sapma vardı; SQL'e dokunmayan sağlık ucu 0,6–10 ms'de
+  kaldı. O sırada beş paket aynı makinede derliyor ve sınıyordu; arama modülü o testin sunucusunda kayıtlı bile değildir.
+  *Liderin kararı:* geçiştirilmez, sınır da genişletilmez: sınıf, takım bayrağı altında `main`'de üç kez yeniden koştu
+  (12:40–12:43Z, `6802bc12`): üçü de geçti, her dilimde en uzun sohbet onayı 19 ms. Düşüş makinenin yüküydü. *Ders:*
+  bayrak yalnız bütün takımları ve yük koşularını sıraya koyar; paketlerin derlemeleri ve hedefli testleri onun dışında
+  koşar ve zamanlama sınırı olan testleri bozabilir. Bu test bir daha yalnız düşerse önce bayrak altında yeniden koşulur.
+- **`m5-client-core-card` birleşti (2026-12-14, `6802bc12`).** Saklanan mesaj kart için isteğe bağlı tek alan kazandı
+  (aramanın kimliği, türü, sonucu, başlangıcı ve arama hiç sürdüyse süresi); mesajın istemciye girdiği her yol aynı
+  eşlemeden geçer; silinen kart türünü korur, alanı yitirir; iki depo da alanı gidiş-dönüşte korur, depo biçiminin
+  sürümü değişmedi, eski satır alansız okunur. Çekirdek karttan metin üretmez. Başvuru sunucusu, süresi dolmuş bir zile
+  rastlayabilecek her yazmadan önce (ret, başlat, iptal, bitir, yer sor, medya olayı, oturum bitişi) süreyi uygular.
+  `createChatClient` 35,72 / 36 kB; ilk yük 247,12 / 250 kB. Okuyucunun beş bulgusundan dördü düzeltildi. *Liderin
+  kararı:* süresi dolmuş zili hiçbir şey duyurmaz (gerçek sunucu zaten atlar; protokol cümlesi `m5-calls-finish`'te);
+  başvuru sunucusunun yeniden duyurusu buna `m5-integration`'da getirilir. Dosya listesi dışındaki iki değişiklik kabul
+  edildi (IndexedDB deposunun alan alan çevirisi; zaman çizelgesinin tür denetimli eşitlik tablosu).
+- **Dalga 2'nin sırası (liderin kararı, 2026-12-14).** Web'in ilk yükünde 2,88 kB yer var; arama girişi 6 kB'dir. O yüzden
+  arama girişi, zil arayüzü, konuşma başlığındaki düğmeler ve "sürüyor, katıl" bandı **boşta yüklenen tek bir parçada**
+  yaşar ve onu `m5-web-ring` kurar (ilk yükte yalnız küçük bir yükleyici kalır). İlk yüke giren tek arama yüzeyi
+  zaman çizelgesindeki kart satırı ve mesajın tek satıra indirildiği yerlerdir: bu, `m5-web-surfaces`'tan ayrılıp
+  `m5-web-card` olarak şimdi başladı. Kart kendi başına bildirim ve ses çıkarmaz (çaldırılan kişiye zil ve cevapsız arama
+  bildirimi zaten söylemiştir); her mesaj gibi okunmamış sayılır. `m5-web-ring` `m5-shell-call`'dan sonra,
+  `m5-web-surfaces` (düğmeler, bant) ve `m5-web-call` `m5-web-ring`'den sonra, `m5-web-push` `m5-push-core`'dan sonra,
+  akış paketleri `m5-integration` ve `m5-level5`'ten sonra başlar. Dalga 2 tablosundaki "cevapsız arama sayacı" yoktur
+  (P13).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
