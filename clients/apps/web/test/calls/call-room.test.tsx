@@ -1,0 +1,226 @@
+// The call window on the screen (features/calls/room), with the media library faked behind its
+// wrapper and the desktop shell's bridge faked: the shell told on join and leave and its "leave"
+// obeyed; the check, Join, the toggles under a host's mute; a refused device in a sentence;
+// minimised and restored; Leave releasing every device; why the device is out, said.
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createFakeCallsClient } from '@yanki/core/testing/calls';
+import type { FakeCallsClient } from '@yanki/core/testing/calls';
+import { setLocalePreference } from '@yanki/i18n/web';
+import { useSyncExternalStore } from 'react';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { CallWindowFrame } from '../../src/features/calls/room/frame.tsx';
+import type { CallMediaOptions } from '../../src/features/calls/room/callMedia.ts';
+import { DEVICE_PREFS_KEY } from '../../src/features/calls/room/devices.ts';
+import {
+  CallWindowHost,
+  openCallWindow,
+  registerCallWindow,
+} from '../../src/features/calls/window.tsx';
+import type { DesktopCallEvent } from '../../src/platform/desktopCall.ts';
+import { CONVERSATION, FakeChat, OTHER, providers, SELF } from '../timeline/chat.tsx';
+import { FakeLibrary } from './fakeMedia.ts';
+
+const shared = vi.hoisted(() => ({
+  library: { current: null as FakeLibrary | null },
+  inCall: [] as (string | null)[],
+  shell: new Set<(event: DesktopCallEvent) => void>(),
+}));
+
+vi.mock('../../src/features/calls/room/media.ts', async () => {
+  const { createCallMediaSession } = await import('../../src/features/calls/room/callMedia.ts');
+  return {
+    createCallMedia: (options: Omit<CallMediaOptions, 'library'>) => {
+      const library = shared.library.current;
+      if (library === null) throw new Error('no fake library');
+      return createCallMediaSession({ ...options, library });
+    },
+  };
+});
+
+vi.mock('../../src/platform/desktopCall.ts', () => ({
+  desktopShell: () => null,
+  desktopSetInCall: (id: string | null) => {
+    shared.inCall.push(id);
+  },
+  onDesktopCall: (listener: (event: DesktopCallEvent) => void) => {
+    shared.shell.add(listener);
+    return () => {
+      shared.shell.delete(listener);
+    };
+  },
+}));
+
+const CALL = '0193a2b4-0000-7000-8000-0000000000e1';
+const TOKEN = 'test-media-token';
+
+let calls: FakeCallsClient;
+let chat: FakeChat;
+let library: FakeLibrary;
+
+function Host() {
+  const state = useSyncExternalStore(
+    (listener) => calls.subscribe(listener),
+    () => calls.getState(),
+  );
+  return <CallWindowHost calls={calls} current={state.current} />;
+}
+
+async function openCall(): Promise<void> {
+  const Providers = providers(chat);
+  render(
+    <Providers>
+      <Host />
+    </Providers>,
+  );
+  await act(async () => {
+    await Promise.resolve();
+    const view = calls.enter(CALL, { conversationId: CONVERSATION, canEnd: true });
+    openCallWindow(view);
+  });
+  // The window's chunk loads first (a cold import in the test runner can take a second or two).
+  await waitFor(
+    () => {
+      expect(calls.port).not.toBeNull();
+    },
+    { timeout: 10_000 },
+  );
+  act(() => {
+    calls.port?.connect({ url: 'wss://yanki.corp.example/media/n1', token: TOKEN });
+    library.room.joined();
+  });
+}
+
+// The window's chunk is imported once before the tests (a cold import takes seconds here).
+beforeAll(async () => {
+  await import('../../src/features/calls/room/CallRoom.tsx');
+}, 30_000);
+
+beforeEach(() => {
+  setLocalePreference('en');
+  registerCallWindow(CallWindowFrame);
+  chat = new FakeChat();
+  chat.directory.remember([
+    { id: OTHER, displayName: 'Ayşe Yılmaz', active: true },
+    { id: SELF, displayName: 'Test User', active: true },
+  ]);
+  calls = createFakeCallsClient();
+  library = new FakeLibrary();
+  shared.library.current = library;
+  shared.inCall = [];
+});
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
+
+describe('the call window', () => {
+  test('the shell is told on join and leave, and its "leave" is obeyed', async () => {
+    await openCall();
+    expect(shared.inCall).toEqual([CALL]);
+    await screen.findByRole('button', { name: 'Join' });
+    act(() => {
+      for (const listener of shared.shell) listener({ callId: CALL, action: 'leave' });
+    });
+    expect(calls.requests.map((r) => r.method)).toContain('leave');
+    await waitFor(() => {
+      expect(shared.inCall).toEqual([CALL, null]);
+    });
+  });
+
+  test('the check, then Join: published and heard; a host mute shows off and is undone by the person', async () => {
+    await openCall();
+    const join = await screen.findByRole('button', { name: 'Join' });
+    // The window opened by the person has the focus.
+    await waitFor(() => {
+      expect(document.activeElement?.closest('[data-call-window]')).not.toBeNull();
+    });
+    await userEvent.click(join);
+    const room = library.room;
+    expect(room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
+    act(() => {
+      room.addRemote(OTHER);
+    });
+    expect(await screen.findByRole('group', { name: 'Ayşe Yılmaz' })).toBeTruthy();
+    const mic = screen.getByRole('button', { name: 'Microphone' });
+    expect(mic.getAttribute('aria-pressed')).toBe('true');
+    act(() => {
+      void library.tracks[0]?.mute(); // the host's mute
+    });
+    expect(mic.getAttribute('aria-pressed')).toBe('false');
+    await userEvent.click(mic);
+    expect(screen.getByRole('button', { name: 'Microphone' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+  });
+
+  test('without the check the call is joined at once', async () => {
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
+    await openCall();
+    await screen.findByRole('button', { name: 'Leave' });
+    expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+    await waitFor(() => {
+      expect(library.room.localParticipant.published.length).toBe(1);
+    });
+  });
+
+  test('a refused microphone is said in a sentence a person can act on', async () => {
+    library.failNext.microphone = Object.assign(new Error('Permission denied'), {
+      name: 'NotAllowedError',
+    });
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
+    await openCall();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('The browser does not allow the microphone.');
+  });
+
+  test('minimised to the strip and restored; the call goes on', async () => {
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
+    await openCall();
+    await userEvent.click(await screen.findByRole('button', { name: 'Minimise' }));
+    expect(document.querySelector('[data-call-window="minimised"]')).not.toBeNull();
+    expect(library.tracks[0]?.stopped).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Return to call' }));
+    expect(document.querySelector('[data-call-window="call"]')).not.toBeNull();
+  });
+
+  test('Leave releases every device (the camera light goes out)', async () => {
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false, cameraOn: true }));
+    await openCall();
+    await waitFor(() => {
+      expect(library.tracks).toHaveLength(2);
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    await waitFor(() => {
+      expect(library.tracks.map((t) => t.stopped)).toEqual([true, true]);
+    });
+    expect(document.querySelector('[data-call-window]')).toBeNull();
+  });
+
+  test('End for everyone is asked once', async () => {
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
+    await openCall();
+    await userEvent.click(await screen.findByRole('button', { name: 'End for everyone' }));
+    expect(calls.requests.map((r) => r.method)).not.toContain('end');
+    const dialog = await screen.findByRole('dialog', { name: 'End the call for everyone?' });
+    await userEvent.click(within(dialog, 'End for everyone'));
+    expect(calls.requests.map((r) => r.method)).toContain('end');
+  });
+
+  test('out of the call: why, in a sentence', async () => {
+    await openCall();
+    await screen.findByRole('button', { name: 'Join' });
+    act(() => {
+      calls.out('elsewhere');
+    });
+    expect(await screen.findByText('The call continues on another of your devices.')).toBeTruthy();
+    expect(library.tracks.every((t) => t.stopped)).toBe(true);
+  });
+});
+
+function within(root: HTMLElement, name: string): HTMLElement {
+  const button = [...root.querySelectorAll('button')].find((b) => b.textContent === name);
+  if (button === undefined) throw new Error(`no button ${name}`);
+  return button;
+}
