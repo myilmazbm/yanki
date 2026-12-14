@@ -647,8 +647,8 @@ WHERE m.user_id = @me AND c.media_node IS NOT NULL AND (p2.state IS NULL OR p2.s
 
 Odası yerleşmemiş arama (`media_node IS NULL`) iki kolda da yoktur: hiçbir şey aramayı yerleşmeden önce duyurmaz (P20;
 `docs/protocol.md`, başlatmanın 503 satırı ve "Yerleşmemiş arama"). Aynı sütun kart için de ayırıcıdır: yerleşimi hiç olmamış
-biten arama hiç duyurulmamıştır, kart almaz ve kartı yazılmamışların okuması (`IX_calls_uncarded`, artık bir koşul olarak
-`media_node IS NOT NULL`) onu döndürmez; satırlarının `MISSED`'i cevapsız arama değildir.
+biten arama hiç duyurulmamıştır ve kart almaz; kart yazıcısı onun satırına kart yerine "kart yok" işaretini yazar
+(`card_message_id` sıfır kimlik), böylece kartı yazılmamışların okuması (`IX_calls_uncarded`) onu bir daha döndürmez.
 
 İkinci kol kişinin çalmayan ve oturmayan satırını da taşır (`DECLINED`, `MISSED`, `LEFT`, `REMOVED`): protokol `seat`'i yalnız satır
 yokken yazmaz; ipucunu kaçıran bir cihaz kişinin başka bir cihazda reddettiğini ya da ayrıldığını listeden öğrenir (istemci kuralı 6).

@@ -16,7 +16,8 @@ namespace Yanki.IntegrationTests.Calls;
 /// M5 (m5-calls-finish; P20; docs/protocol.md, the start's 503 row and the rule after the endpoints' table): a call is
 /// announced only once its room is placed. A start whose placement fails ends its call FAILED, told to nobody and without
 /// a card; a call left unplaced by a start's request that died is placed and announced by the next request that needs it,
-/// or ended by its deadline, never announced in between. The routes' bodies run against real SQL with the media stand-in.
+/// never announced in between. The card's trigger is told of such an end with the call's placement null: it decides that no
+/// card is due (m5-calls-jobs' card writer records that on the call's row). The routes' bodies run against real SQL with the media stand-in.
 /// </summary>
 public sealed class CallPlacementTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
 {
@@ -55,11 +56,12 @@ public sealed class CallPlacementTests(YankiDatabaseFixture fixture) : IClassFix
         CallSnapshot stored = (await kit.Store.ReadAsync(callId, Ct))!;
         Assert.Equal((CallState.Ended, CallOutcome.Failed, (string?)null), (stored.State, stored.Outcome, stored.MediaNode));
 
-        // Nobody was told while it lived (the only hint is its end), nobody saw it in a list, no card is due.
+        // Nobody was told while it lived (the only hint is its end), nobody saw it in a list; the card's trigger sees the
+        // missing placement that tells it no card is due.
         Assert.All(kit.Hints.Published, h => Assert.Equal(CallState.Ended, h.Call.State));
         Assert.Empty(kit.Hints.Announced);
-        Assert.Empty(kit.Ended.Told);
-        Assert.DoesNotContain(callId, await kit.Store.ReadUncardedAsync(kit.Transitions.Now().AddMinutes(1), 1000, Ct));
+        CallSnapshot told = Assert.Single(kit.Ended.Told);
+        Assert.Equal((callId, (string?)null), (told.CallId, told.MediaNode));
 
         // The same request again (its 503 was lost): the call that request made has ended, 409 call_ended; nothing placed.
         int creates = kit.Rooms.Calls.Count(static c => c.StartsWith("create", StringComparison.Ordinal));
@@ -128,8 +130,9 @@ public sealed class CallPlacementTests(YankiDatabaseFixture fixture) : IClassFix
         Assert.Equal((CallState.Ended, CallOutcome.Failed), await StateAsync(kit, first.CallId));
         kit.Rooms.FailPlacement = false;
 
-        // Nobody comes: the deadline ends it (the ring-deadline job's event), MISSED rows, but no card is due. A start of
-        // the caller's request after the deadline does not place it: the call is rung out and answered 409.
+        // Nobody comes: the deadline's event ends it (applied here by hand: which job applies it to an unplaced call is
+        // open for the lead), MISSED rows, but no card is due. A start of the caller's request after the deadline does not
+        // place it: the call is rung out and answered 409.
         (CallSnapshot second, Guid secondRequest) = await DeadStartAsync(kit, conversation, carol, bob);
         fixture.Clock.Advance(second.RingDeadline!.Value - kit.Transitions.Now() + TimeSpan.FromMilliseconds(1));
         int creates = kit.Rooms.Calls.Count(static c => c.StartsWith("create", StringComparison.Ordinal));
@@ -138,10 +141,8 @@ public sealed class CallPlacementTests(YankiDatabaseFixture fixture) : IClassFix
         Assert.Equal((CallState.Ended, CallOutcome.Missed), await StateAsync(kit, second.CallId));
         Assert.Equal(creates, kit.Rooms.Calls.Count(static c => c.StartsWith("create", StringComparison.Ordinal)));
 
-        Assert.Empty(kit.Ended.Told);
-        IReadOnlyList<Guid> uncarded = await kit.Store.ReadUncardedAsync(kit.Transitions.Now().AddMinutes(1), 1000, Ct);
-        Assert.DoesNotContain(first.CallId, uncarded);
-        Assert.DoesNotContain(second.CallId, uncarded);
+        Assert.Equal([first.CallId, second.CallId], kit.Ended.Told.Select(static t => t.CallId));
+        Assert.All(kit.Ended.Told, static t => Assert.Null(t.MediaNode));
         Assert.All(kit.Hints.Published, static h => Assert.Equal((CallState.Ended, (string?)null), (h.Call.State, h.Call.MediaNode)));
         Assert.Empty(kit.Hints.Announced);
     }

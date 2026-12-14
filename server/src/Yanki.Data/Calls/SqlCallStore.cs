@@ -237,14 +237,13 @@ public sealed class SqlCallStore(SqlConnectionSource connections) : ICallStore, 
         """;
 
     /// <summary>
-    /// Ended calls of a conversation without a card (IX_calls_uncarded's whole filter), except those that never had a
-    /// placement: they were announced to nobody and get no card (P20; a residual predicate on the index's rows).
+    /// Ended calls of a conversation without a card (IX_calls_uncarded's whole filter). A call that never had a placement
+    /// is among them until the card's writer records that it gets none (P20).
     /// </summary>
     internal const string UncardedSql =
         """
         SELECT TOP (@max) id FROM dbo.calls
         WHERE state = 2 AND card_message_id IS NULL AND conversation_id IS NOT NULL AND ended_at < @before
-          AND media_node IS NOT NULL
         ORDER BY ended_at;
         """;
 
