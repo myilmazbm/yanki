@@ -483,6 +483,8 @@ export class ReferenceCalls {
   }
 
   private leave(call: Call, userId: string): Json {
+    // A ringing row past its deadline is MISSED first; the leave then changes nothing.
+    this.expireIfDue(call);
     const row = call.rows.get(userId);
     if (row?.state === 'ringing') this.declineRow(call, row);
     else if (row?.state === 'joined') this.leaveRow(call, row);

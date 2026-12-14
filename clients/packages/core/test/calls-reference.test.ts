@@ -233,6 +233,18 @@ describe('calls against the reference server', () => {
     expect(ringing(callee, id)).toBe(false);
   });
 
+  it('a leave on a ring past its deadline finds the row missed and changes nothing', async () => {
+    const w = createWorld();
+    const id = w.ring(w.alice, w.dm);
+    await w.advance(31_000); // no deadline job ran: the leave itself meets the deadline first
+    const answer = w.server.httpOk(w.bob, 'POST', `/api/v1/calls/${id}/leave`);
+    expect(answer.call).toMatchObject({
+      state: 'CALL_STATE_ENDED',
+      outcome: 'CALL_OUTCOME_MISSED',
+      seat: { state: 'CALL_PARTICIPANT_STATE_MISSED' },
+    });
+  });
+
   it('the starter’s own call card moves no read cursor from level 5 (P12); level 4 keeps the old rule', async () => {
     for (const level of [5, 4]) {
       const w = createWorld();
