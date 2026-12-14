@@ -3,7 +3,7 @@
 // on a person's machine: it registers the application for toasts (removed again), shows a real toast, presses its
 // button and answers WebView2's screen picker through UI Automation.
 //
-//   PROBE_OUT=<folder> node harness/probe/media-probe.ts [facts] [ring] [picker]
+//   PROBE_OUT=<folder> node harness/probe/media-probe.ts [facts] [ring] [picker] [ask]
 //
 // Every fact is a line "PROBE <name>: <value>" in the job's log. Nothing is uploaded, no secret is read, and the probe
 // ends with code 0 whatever it finds: a step that cannot run says so and the next one runs.
@@ -38,6 +38,9 @@ mkdirSync(OUT, { recursive: true });
 const UIA = join(import.meta.dirname, 'uia.ps1');
 /** The button names of the test build's ring toast (test_ring.rs). */
 const ANSWER = 'Probe Answer';
+const DECLINE = 'Probe Decline';
+/** The allow button of WebView2's own permission question (en-US runner). */
+const WEBVIEW_ALLOW = 'Allow';
 
 const say = (name: string, value: unknown) => {
   console.log(`PROBE ${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
@@ -118,7 +121,8 @@ async function withShell(
 /**
  * (2) The ring: under each registration, the shell in the tray (`--background`, its window not shown), a real ring
  * toast raised by a second launch, "Answer" pressed through UI Automation; whether and how fast the press reached the
- * running process with its arguments, whether the window it then shows got the foreground, and the withdrawal.
+ * running process with its arguments, whether the window it then shows got the foreground, and the withdrawal. Then a
+ * second ring with "Decline" pressed: T14 (c) needs both buttons to reach the running process.
  */
 async function ring() {
   const registrations: { name: string; mode: string | null }[] = [
@@ -174,6 +178,28 @@ async function ring() {
           )
           .map((e) => ({ kind: e.kind, ok: e.ok, reason: e.reason })),
       );
+      // The same ring raised again (another call id) and declined.
+      const declineId = `0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b5${String(i)}`;
+      await shell.second(['--test-ring', declineId]);
+      await sleep(2000);
+      const declinedAt = Date.now();
+      uia('press', ['-Name', DECLINE, '-TimeoutSec', '15']);
+      await sleep(3000);
+      const decline = shell
+        .entries()
+        .find((e) => e.kind === 'ring.action' && e.t >= declinedAt - 50);
+      say(
+        `ring[${reg.name}].decline-reached-shell`,
+        decline === undefined
+          ? false
+          : {
+              action: decline.action,
+              arguments: decline.arguments,
+              afterMs: Math.round(decline.t - declinedAt),
+            },
+      );
+      await shell.second(['--test-ring-end', declineId]);
+      await sleep(1000);
     });
     uia('unregister');
   }
@@ -211,6 +237,49 @@ async function picker() {
   );
 }
 
+/**
+ * (4) The policy off (`--test-media-policy 0`): the camera asked from the main frame, WebView2's own question answered
+ * "Allow" through UI Automation, then asked again. Whether the second request reaches the shell's handler (a new
+ * `permission` line, `ask`) or is given without it (the answer was kept for the session: no event, no line) settles
+ * what operations.md 16 and the policy's help text may promise for the policy off (T14 a, "profile kaydediliyor mu").
+ */
+async function ask() {
+  await withShell('ask', ['--test-media-policy', '0'], async (shell, o) => {
+    const lines = (since: number) =>
+      shell
+        .entries()
+        .filter((e) => e.kind === 'permission' && e.level === 'webview' && e.t >= since)
+        .map((e) => ({
+          device: e.device,
+          answer: e.answer,
+          reason: e.reason,
+          notSaved: e.notSaved,
+        }));
+    const firstAt = Date.now();
+    await o.eval(`probe.gumLater({ video: true })`);
+    await sleep(2000);
+    say('ask.first-handler', lines(firstAt));
+    uia('press', ['-Name', WEBVIEW_ALLOW, '-TimeoutSec', '15']);
+    await sleep(2000);
+    const first = (await o.eval('probe.pending')) as { ok?: boolean } | undefined;
+    say('ask.first-result', first);
+    const secondAt = Date.now();
+    await o.eval(`probe.gumLater({ video: true })`);
+    await sleep(3000);
+    const second = lines(secondAt);
+    say('ask.second-handler', second);
+    say('ask.second-result', await o.eval('probe.pending'));
+    say(
+      'ask.answer-kept-for-session',
+      first?.ok !== true
+        ? 'unknown (the first question was not answered Allow)'
+        : second.length === 0
+          ? 'yes (no event for the second request)'
+          : 'no (the handler was asked again)',
+    );
+  });
+}
+
 const steps: Record<string, () => Promise<void> | void> = {
   facts: () => {
     uia('facts');
@@ -218,6 +287,7 @@ const steps: Record<string, () => Promise<void> | void> = {
   },
   ring,
   picker,
+  ask,
 };
 const chosen = process.argv.slice(2);
 for (const name of chosen.length > 0 ? chosen : Object.keys(steps)) {

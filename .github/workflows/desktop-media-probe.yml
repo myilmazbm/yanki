@@ -79,7 +79,7 @@ jobs:
         working-directory: clients/apps/desktop
         env:
           PROBE_OUT: ${{ runner.temp }}/media-probe
-        run: node harness/probe/media-probe.ts facts ring picker
+        run: node harness/probe/media-probe.ts facts ring picker ask
 
       - name: Remove the probe's registration (whatever happened)
         if: always()
