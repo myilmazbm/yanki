@@ -159,6 +159,40 @@ public sealed class CallHintTests
     }
 
     [Fact]
+    public async Task A_call_whose_room_was_never_placed_is_told_to_nobody_and_its_end_only_to_its_conversation()
+    {
+        await using var kit = new DeliveryTestKit();
+        (Guid alice, Guid bob) = (UuidV7.Shared.Next(), UuidV7.Shared.Next());
+        kit.Conversations.Set(DeliveryTestKit.Members(Conversation, 1, alice, bob));
+        var sockets = new[] { new RecordingSocket(), new RecordingSocket() };
+        kit.ConnectLive(alice, sockets[0]);
+        kit.ConnectLive(bob, sockets[1]);
+
+        // P20: the start's request died (or failed) before the placement: no write's hint, re-announce or repair tells of it.
+        CallSnapshot unplaced = Call(DomainState.Ringing, alice, Guid.NewGuid(), (bob, DomainSeatState.Ringing)) with { MediaNode = null, MediaRoomId = null };
+        CallHintPublisher publisher = Publisher(kit);
+        await publisher.PublishAsync(unplaced, Created(unplaced), CancellationToken.None);
+        await publisher.AnnounceAsync(unplaced, CancellationToken.None);
+        Assert.Equal(0, publisher.RepairLocal(unplaced, DateTime.UtcNow));
+
+        // It ends (failed placement, or its deadline): the conversation hint only, no person's own state (no missed call).
+        CallSnapshot ended = unplaced with
+        {
+            Version = 2,
+            State = DomainState.Ended,
+            Outcome = DomainOutcome.Failed,
+            RingDeadline = null,
+            Participants = [.. unplaced.Participants.Select(p => p.State == DomainSeatState.Ringing ? p with { State = DomainSeatState.Missed } : p with { State = DomainSeatState.Left, SeatRequestId = null })],
+        };
+        await publisher.PublishAsync(ended, [], CancellationToken.None);
+        await DeliveryTestKit.WaitUntilAsync(() => sockets.All(s => s.Count("callHint") == 1), "the end to the conversation");
+        await Task.Delay(50);
+        Assert.All(sockets, s => Assert.Equal((CallState.Ended, CallParticipantState.Unspecified), (Hints(s)[0].State, Hints(s)[0].OwnState)));
+        Assert.All(sockets, s => Assert.Equal(1, s.Count("callHint")));
+        Assert.DoesNotContain(kit.Bus.Published, e => e.Kind == EventKind.UserHint);
+    }
+
+    [Fact]
     public async Task A_failed_refresh_of_the_web_push_key_keeps_announcing_the_last_good_key()
     {
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);

@@ -1269,15 +1269,6 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 OnReplayComplete(frame, now);
                 break;
 
-            case FrameKind.CallList:
-                // M5 (T1's measurement, --calls frame): the server's list right after Welcome; timed from the kill.
-                if (context.Options.CallsRead == "frame" && _lastKill != 0)
-                {
-                    metrics.ReconnectCalls.RecordTicks(now - _lastKill);
-                }
-
-                break;
-
             case FrameKind.Reconnect:
                 if (frame.ReconnectReason == "too_many_connections")
                 {

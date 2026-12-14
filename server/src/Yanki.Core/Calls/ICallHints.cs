@@ -35,7 +35,9 @@ public interface ICallHints
     /// <summary>
     /// Announces the call's present state again without a write: the re-announce, every few seconds while a row rings, of a
     /// call to the people whose rows ring (T1 d; a ringing call, or an active group call whose other members still ring),
-    /// with the ring's time left; and the repair after a mesh link returns (user hints to the people with a live row).
+    /// with the ring's time left. A row whose ring deadline has passed, and a call whose room is not placed (announced to
+    /// nobody, P20), are not announced. The repair after a mesh link returns is not this method: each node repairs its own
+    /// connections (the implementation's local repair).
     /// </summary>
     ValueTask AnnounceAsync(CallSnapshot snapshot, CancellationToken cancellationToken);
 }

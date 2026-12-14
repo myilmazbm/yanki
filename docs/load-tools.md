@@ -1145,12 +1145,11 @@ sağlayıcısı) kanıtlandı. Beş koşu yapıldı:
 
 ### M5 eklemesi (`m5-calls`, 2026-12-14)
 
-**`yanki-wsload --calls <off|http|frame>`** (T1'in ölçümü: bağlantı açılışından sonra istemcinin çalan ve süren aramalarını
-öğrenmesi). `http`: yeniden bağlanan her istemci `Welcome`'dan hemen sonra, gecikmesiz `GET /api/v1/calls` ister
-(`docs/protocol.md` "Arama ipucu (T1)" kural 6); süre öldürme anından yanıtın son baytına kadardır. `frame`: istemci yalnız sunucunun
-`Welcome`'dan sonra kendiliğinden gönderdiği ayrılmış `callList` çerçevesinin gelişini öldürme anından ölçer (kural 7; ürün bu
-çerçeveyi göndermez, yalnız ölçüm yapısı gönderir; o yapı izlenen bir dosya değildir: ürünün bir yapısına karşı `frame`
-kipi yalnız bekler ve her okumayı zaman aşımıyla sayar). Rapor `reconnect.callsMs` ve `reconnect.callsReadFailures`'ı taşır; yargılanmaz.
+**`yanki-wsload --calls <off|http>`** (bağlantı açılışından sonra istemcinin çalan ve süren aramalarını öğrenmesi). `http`:
+yeniden bağlanan her istemci `Welcome`'dan hemen sonra, gecikmesiz `GET /api/v1/calls` ister (`docs/protocol.md` "Arama ipucu
+(T1)" kural 6: istemcinin yaptığı budur); süre öldürme anından yanıtın son baytına kadardır. T1'in ölçümündeki sunucunun
+kendiliğinden gönderdiği çerçeve biçimi karara bağlandı (`docs/m5-plan.md` P18: ürün o çerçeveyi göndermez) ve kipi araçtan
+çıkarıldı. Rapor `reconnect.callsMs` ve `reconnect.callsReadFailures`'ı taşır; yargılanmaz.
 200 dönmeyen okuma `reconnectCalls:<durum>` hata kodu olarak sayılır. Varsayılan `off`'tur ve öteki her kipin davranışı değişmez.
 
 **`yanki-cluster load --push off|measure`** (`m5-push-finish`: push'un gönderim yolunda görünüp görünmediği). İki kipte de

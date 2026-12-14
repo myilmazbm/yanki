@@ -22,8 +22,8 @@ namespace Yanki.Data.Calls;
 /// the reconciliation's absences and session ends) and m5-meetings (the host controls, joins). A caller that has no
 /// snapshot yet uses <see cref="RunAsync(Guid, Func{CallSnapshot, CallEvent}, CancellationToken)"/>.</para>
 /// <para><b>Effects</b> run in the order: hints, then the media side (remove, publish permission, mute, room deletion),
-/// then the card's trigger (<see cref="ICallEndedObserver"/>, m5-calls-jobs) when the call ended in a conversation. A
-/// failing media call is logged and left to the reconciliation (T4); it never fails the request that committed.</para>
+/// then the card's trigger (<see cref="ICallEndedObserver"/>, m5-calls-jobs) when the call ended in a conversation (also
+/// one never placed: the observer decides that it leaves no card, P20). A failing media call is logged and left to the reconciliation (T4); it never fails the request that committed.</para>
 /// </remarks>
 public sealed class CallTransitions
 {
@@ -160,7 +160,8 @@ public sealed class CallTransitions
     }
 
     /// <summary>
-    /// The hints of a created call (every row is new), then nothing else: a new call has no media effect yet.
+    /// The hints of a created call (every row is new), then nothing else: a new call has no media effect yet. Called once
+    /// the call's room is placed (P20): <paramref name="created"/> carries the placement, or no hint goes out.
     /// </summary>
     public ValueTask PublishCreatedAsync(CallSnapshot created, CancellationToken cancellationToken)
     {
@@ -229,6 +230,8 @@ public sealed class CallTransitions
             }
         }
 
+        // Also a call that never had a placement (P20: announced to nobody): the observer sees MediaNode null, writes no card
+        // and records that none is due, so the card's recovery does not read the call again.
         if (effects.WriteCard && _ended.Value is { } observer)
         {
             try
@@ -282,7 +285,9 @@ public sealed record CallTransitionResult(CallAnswer Answer, CallSnapshot? Call,
 /// <summary>
 /// M5 (m5-calls → m5-calls-jobs): told after the commit that ended a call of a conversation, so the call card is written
 /// (T10). Optional: <see cref="CallTransitions"/> calls it when registered. A failure is logged; the card's recovery
-/// read (<see cref="ICallStore.ReadUncardedAsync"/>) finds the call again.
+/// read (<see cref="ICallStore.ReadUncardedAsync"/>) finds the call again. Also told of a call that never had a placement
+/// (<see cref="CallSnapshot.MediaNode"/> null): it was announced to nobody, so the observer writes no card for it and
+/// records on the call's row that none is due (P20).
 /// </summary>
 public interface ICallEndedObserver
 {

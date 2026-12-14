@@ -217,7 +217,7 @@ internal sealed class RunMetrics
 
     public Histogram ReconnectSync { get; } = new();
 
-    /// <summary>M5 (<c>--calls</c>): kill → the calls are known (the <c>GET /api/v1/calls</c> answer's last byte, or the <c>callList</c> frame).</summary>
+    /// <summary>M5 (<c>--calls</c>): kill → the calls are known (the <c>GET /api/v1/calls</c> answer's last byte).</summary>
     public Histogram ReconnectCalls { get; } = new();
 
     /// <summary>M5 (<c>--calls http</c>): calls reads that did not return 200.</summary>

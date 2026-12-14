@@ -2177,8 +2177,9 @@ yerde o kuralın yanında "**M5 değişikliği**" notu bu bölüme gösterir.
   yalnız push açıkken, T15 e). Düzeyi 4 olan düğüm bunların hiçbirini yazmaz; M4 duyurusunun baytları değişmez.
 - **M5 HTTP uçları** ("Arama uçları", "Toplantılar", "Cihazlar ve web push"): istemci onları yalnız aldığı en son `Welcome`
   `featureLevel ≥ 5` taşıdıysa çağırır (M3'ün "M3 HTTP uçları" kuralı, düzey 5 ile). `callsEnabled` duyurulmadıysa istemci arama ve
-  toplantı düğmesi sunmaz ve `GET /api/v1/calls`'u çağırmaz; `webPushPublicKey` duyurulmadıysa web istemcisi abone olmaz, tarayıcıda
-  bir aboneliği varsa bırakır.
+  toplantı düğmesi sunmaz ve `GET /api/v1/calls`'u çağırmaz. `webPushPublicKey` duyurulmadıysa web istemcisi şimdilik abone olmaz,
+  ama tarayıcıdaki var olan aboneliğine dokunmaz; aboneliğin bırakıldığı yerler "Cihazlar ve web push (T15)"in "Duyuru"
+  maddesindedir (P21).
 - WebSocket'te M5 isteği yoktur: sunucu düzey 4'te tanımlı isteklere M4'ün kodlarıyla yanıt verir ("Duyuru ve sürüm uyumu (T8)").
 - **Düzey 4 istemci, düzey 5 sunucu.** Sunucu olayı bir kez kodlar: düzey 4 istemci `callHint`'i (ve ayrılmış `callList`'i)
   bilinmeyen çerçeve olarak yok sayar, `MESSAGE_KIND_CALL` taşıyan mesajı "desteklenmeyen mesaj" yer tutucusuyla gösterir ve `call`
@@ -2281,7 +2282,9 @@ sıralayıcıdan geçmez, kaçırılan ipucu yeniden gönderilmez; doğrusu `GET
      (sonraki düzeyler) taşıyan ipucu çalmaz; istemci aramayı okur.
   4. **Çalma bitişi.** İstemci bitişi, ipucunun geldiği an (kendi monoton saatiyle) artı `ringRemainingMs` olarak hesaplar; aynı
      sürümün sonraki bir ipucu bitişi öne alabilir, ileri alamaz. Bitiş geçince istemci, başka ipucu ya da okuma beklemeden susar
-     (T1 b). Okumadan gelen bitiş, yanıtın geldiği andan sayılan `ringDeadline − serverTime`'dır.
+     (T1 b). Okumadan gelen bitiş, yanıtın geldiği andan sayılan `ringDeadline − serverTime`'dır. `ownState`'i `RINGING` olup
+     `ringRemainingMs` taşımayan ipucu çalmanın bittiğini söyler: istemci, sürümü aynı olsa da, susar (sunucu bu birleşimi
+     göndermez; kural eski ya da yabancı bir göndericiyi zararsız kılar).
   5. **Koltuk.** Kişinin kendi bağlantısına gelen ipucunda `seatRequestId` cihazın kendi isteği değilse cihaz susar; aramadaysa
      medyasını bırakır ve "başka cihazda sürüyor" der. Aramayı geri almak kullanıcının eylemidir: yeni bir `requestId` ile `join`.
   6. **Okuma** (T1 a). İstemci **her `Welcome`'dan ve her `ResyncRequired`'dan sonra** `GET /api/v1/calls`'u çağırır:
@@ -2290,11 +2293,9 @@ sıralayıcıdan geçmez, kaçırılan ipucu yeniden gönderilmez; doğrusu `GET
      bir ipucu gibi uygulanır (`seat` kişiye ait alanlardır). Okuma gönderilmeden önce tutulan ve listede olmayan arama bu kişi
      için bitmiştir: istemci susar ve aramayı kapatır (sonucu isterse `GET /api/v1/calls/{id}`'den okur). Okuma uçarken bir ipucuyla
      ilk kez gelen arama tutulur.
-  7. **Ayrılmış çerçeve** (`ServerFrame.callList`, `CallList`). T1'in açık bıraktığı seçenek: aynı listeyi sunucunun `Welcome`'dan
-     hemen sonra kendiliğinden göndermesi. **Düzey 5'te gönderilmez**; `m5-calls`'ın yeniden bağlanma dalgası ölçümü HTTP okumasını
-     pahalı bulursa düzey dondurulmadan önce bu madde şöyle değişir: sunucu her `Welcome`'dan hemen sonra, o bağlantıya, başka hiçbir
-     çerçeveden önce tek bir `callList` gönderir; istemci her öğesini bir `CallHint` gibi uygular ve o bağlantı için kural 6'nın
-     `Welcome` okumasını yapmaz (`ResyncRequired`'dan sonrakini yapar).
+  7. **Ayrılmış çerçeve** (`ServerFrame.callList`, `CallList`). T1'in açık bıraktığı seçenek (aynı listeyi sunucunun `Welcome`'dan
+     hemen sonra kendiliğinden göndermesi) ölçümle kapandı (P18): **düzey 5'te gönderilmez**, numarası ayrılmış kalır; istemci
+     listeyi kural 6'daki gibi okur.
 - **Sunucunun kuralı** (T1 d). (i) `RINGING` bir satırı olan her canlı arama (çalan arama, ya da biri yanıtlamış ve öteki üyeleri
   hâlâ çalan grup araması), o satırlar çaldıkça en çok beş saniyede bir (`CallContract.MaxReannounceSeconds`) satırı `RINGING`
   olan katılımcılarına kişiye ait ipucuyla yeniden duyurulur (aynı sürüm, güncel `ringRemainingMs`): yayımlayan düğüm yazdıktan
@@ -2331,7 +2332,7 @@ hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 
 | Uç | Gövde → yanıt | Sıra (ilk başarısız adımın yanıtı döner) |
 |---|---|---|
-| `POST /api/v1/conversations/{id}/calls` | `{"requestId", "mode": "ring" \| "meeting", "webinar"?}` → `201` yeni arama; `200` canlı arama ya da tekrar | biçim (`requestId` yok ya da UUID değil, `mode` yok, `webinar` `ring` ile) → `400`; üye değil ya da konuşma yok → `404`; arşivli konuşma → `403`; düğümde medya yapılandırılmamış → `503 media_unavailable`; aynı `(başlatan, requestId)` → `200` o aramanın güncel hâli ve aynı koltuk için yeni çift (arama bittiyse `409 call_ended`); konuşmada canlı arama var → `200`: çağıran o aramada çalıyorsa kabul, değilse katılım (kabulün ve katılımın kendi adımlarıyla: `403 call_removed`, `422 call_full`, `503`); `ring` ama konuşma kanal ya da üye sayısı `ringMaxMembers`'ı aşan grup → `422 ring_not_allowed`; başlatma kovası → `429`; sağlıklı medya düğümü yok → `503 media_unavailable` (hiçbir şey yazılmaz); oluşturma → `201` (`ring`: DM'de `DIRECT`, grupta `GROUP`; `meeting`: `MEETING`, başlatan `host`) |
+| `POST /api/v1/conversations/{id}/calls` | `{"requestId", "mode": "ring" \| "meeting", "webinar"?}` → `201` yeni arama; `200` canlı arama ya da tekrar | biçim (`requestId` yok ya da UUID değil, `mode` yok, `webinar` `ring` ile) → `400`; üye değil ya da konuşma yok → `404`; arşivli konuşma → `403`; düğümde medya yapılandırılmamış → `503 media_unavailable`; aynı `(başlatan, requestId)` → `200` o aramanın güncel hâli ve aynı koltuk için yeni çift (arama bittiyse `409 call_ended`); konuşmada canlı arama var → `200`: çağıran o aramada çalıyorsa kabul, değilse katılım (kabulün ve katılımın kendi adımlarıyla: `403 call_removed`, `422 call_full`, `503`); `ring` ama konuşma kanal ya da üye sayısı `ringMaxMembers`'ı aşan grup → `422 ring_not_allowed`; başlatma kovası → `429`; sağlıklı medya düğümü yok → `503 media_unavailable` (hiçbir şey yazılmaz); oluşturma, sonra odanın yerleştirilmesi, sonra duyuru → `201` (`ring`: DM'de `DIRECT`, grupta `GROUP`; `meeting`: `MEETING`, başlatan `host`); oda yerleştirilemezse → `503 media_unavailable` (P20): arama satırı kalır ve `FAILED` biter, ama kimseye duyurulmamıştır (ne çaldı ne listede göründü), kartı yoktur ve bitişi yalnız konuşma ipucuyla gider; aynı `requestId`'nin tekrarı o aramanın `409 call_ended`'ını alır, yeni bir başlatma hemen çalışır |
 | `POST /api/v1/meetings` | `{"requestId", "title"?, "webinar"?}` → `201`; tekrar `200` | biçim (`title` dizge değil ya da boş) → `400`; `title` grup başlığı sınırını aşar → `422 limit_exceeded`; medya yapılandırılmamış → `503 media_unavailable`; aynı anahtar → `200` (bittiyse `409 call_ended`); başlatma kovası → `429`; sağlıklı düğüm yok → `503 media_unavailable`; oluşturma (`MEETING`, konuşmasız, `ACTIVE`, yeni sır, oluşturan `host`) |
 | `GET /api/v1/calls` | → `200 {"calls", "serverTime"}` | — |
 | `GET /api/v1/calls/{id}` | → `200 {"call", "serverTime"}` (`participants` ile) | göremeyen → `404` |
@@ -2350,6 +2351,11 @@ hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
   konuşma kilitleriyle birlikte alındığında aramalar sonda gelir: `teams` → `conversations` → `conversation_members` → `attachments`
   → aramalar ("Takımlar ve kanallar", Kilit sırası).
 - Her geçiş commit edildikten sonra "Arama ipucu"ndaki ipuçları gider.
+- **Yerleşmemiş arama** (P20). Odası bir medya düğümüne yerleşmemiş aramayı hiçbir şey duyurmaz (ipucu, liste, yeniden duyuru,
+  onarım); başlatmanın isteği oluşturma ile yerleştirme arasında ölürse arama böyle kalır. Ona ilk gelen başlatma tekrarı,
+  konuşmadaki başlatma ya da kabul odayı yerleştirir ve aramayı duyurur (oluşan aramanın ipuçları), sonra kendi adımlarını işler;
+  hiçbir düğüm odayı almazsa arama başlatmanın 503 satırındaki gibi `FAILED` biter. Kimse gelmezse onu neyin bitireceği
+  (çalan aramada çalma bitişi, toplantıda ne) liderin açık kararıdır (`docs/m5-plan.md` P20); nasıl biterse bitsin kartı yoktur.
 
 ### Durum makinesi ve yarışlar (T3)
 
@@ -2418,8 +2424,8 @@ aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
 
 ### Arama kartı ve konuşmada süren arama (T10, T11)
 
-- Konuşmaya bağlı bir arama bittiğinde (hangi sonuçla olursa olsun) sunucu o konuşmaya türü `MESSAGE_KIND_CALL` olan **tek** bir
-  mesaj yazar. Göndereni aramayı başlatandır (arayan ya da toplantıyı başlatan); kart üyelik kanıtı istemeyen ayrı bir yazma
+- Konuşmaya bağlı bir arama bittiğinde (hangi sonuçla olursa olsun; yalnız hiç duyurulmamış, odası yerleşmemiş arama hariç: "Arama
+  uçları", yerleşmemiş arama) sunucu o konuşmaya türü `MESSAGE_KIND_CALL` olan **tek** bir mesaj yazar. Göndereni aramayı başlatandır (arayan ya da toplantıyı başlatan); kart üyelik kanıtı istemeyen ayrı bir yazma
   girişiyle yazılır (başlatan o arada konuşmadan ayrılmış olabilir); arama başına bir kez yazıldığını başlatan ile arama kimliğinden
   türetilen anahtar sağlar. Telde mesajın gövdesi, `metadata`'sı ve eki yoktur; `call` (`CallCard`) taşır: `callId`, `kind`,
   `outcome`, `startedAt`, `durationSeconds` (sürmüş olduğu saniye; hiç sürmediyse yok). Kimlerin katıldığı kartta yoktur. Kart mesaj
@@ -2466,7 +2472,7 @@ WebSocket'te yeni kod yoktur. HTTP'de yeni `code`'lar yalnız M5 uçlarındadır
 | 403 | `call_removed` | çıkarılmış kişinin kabulü, katılımı, `locate`'i ya da canlı aramaya başlatmayla girişi | kalıcı; "toplantıdan çıkarıldınız" |
 | 422 | `call_full` | koltuk sınırı (`maxCallParticipants`) | kalıcı; kullanıcı isterse yeniden dener |
 | 409 | `seat_moved` | kabul ya da `locate`: kişinin koltuğunu başka bir istek tutuyor | kalıcı; çalmayı durdurur, "başka cihazda yanıtlandı" ya da "başka cihazda sürüyor"; bu cihaz ancak kullanıcı isterse yeni bir istekle `join` eder |
-| 503 | `media_unavailable` | sağlıklı medya düğümü yok ya da hiç yapılandırılmamış (sohbet sürer; `api` düğümü hazır kalır, T6) | başlatma, kabul ve katılım kendiliğinden yinelenmez, kullanıcıya söylenir; `locate` (medya kitaplığı yeniden bağlanırken) geri çekilmeyle yinelenir |
+| 503 | `media_unavailable` | sağlıklı medya düğümü yok, hiç yapılandırılmamış ya da oda yerleştirilemedi (sohbet sürer; `api` düğümü hazır kalır, T6) | başlatma, kabul ve katılım kendiliğinden yinelenmez, kullanıcıya söylenir; `locate` (medya kitaplığı yeniden bağlanırken) geri çekilmeyle yinelenir |
 
 Öteki yanıtlar sohbet API'sinin kodlarıdır: `400 bad_request`, `403 forbidden` (eylem yetkisi: arayan olmayanın iptali, sahip olmayanın
 denetimi, arşivli konuşma), `404 not_found`, `422 limit_exceeded` (başlık), `429 rate_limited`, `503 unavailable` (geçici arka uç
@@ -2493,11 +2499,14 @@ toplantıda satır yok ve sır yanlış) ayırt edilince bir şeyin varlığın�
 - `DELETE /api/v1/push/web` → `204`: çağıran oturumun bütün aboneliklerini siler; yinelenebilir; yönetim kovası.
 - **Ömür.** Çıkış ve oturumun iptali o oturumun aboneliklerini aynı işlemde siler (ortak bilgisayarda sonraki kişiye bildirim gitmez);
   süresi dolan oturumun aboneliği push kuralınca kullanılmaz ve silinir; push hizmetinin "yok" dediği (`404`, `410`) abonelik silinir;
-  el değiştiren cihazın abonelikleri silinir. Sunucunun web push anahtarı değişince bütün abonelikler geçersizdir: istemci
-  duyurulan anahtar abone olduğundan farklıysa yeniden abone olur.
-- **Duyuru** (T15 e). `Welcome.limits.webPushPublicKey` push açıkken sunucunun VAPID açık anahtarıdır (65 bayt, base64url); yoksa push
-  kapalıdır. Web uygulaması yalnız duyuru varken ve kişi tarayıcı bildirimlerini açmışken abone olur; çıkışta `DELETE` ile siler ve
-  tarayıcıdaki aboneliği bırakır. Push kapalıyken sunucu dışarı istek atmaz.
+  el değiştiren cihazın abonelikleri silinir. Sunucunun web push anahtarı değişince bütün abonelikler geçersizdir (istemcinin
+  yaptığı "Duyuru"dadır).
+- **Duyuru** (T15 e, P21). `Welcome.limits.webPushPublicKey` push açıkken sunucunun VAPID açık anahtarıdır (65 bayt, base64url).
+  Web uygulaması yalnız duyuru varken ve kişi tarayıcı bildirimlerini açmışken abone olur. Duyurunun olmaması "şimdi abone olma"
+  demektir, aboneliği bırakmak değil: anahtarı geçici olarak okuyamayan bir düğüm de onu duyurmaz. Tarayıcıdaki abonelik yalnız
+  üç yerde bırakılır: çıkışta (`DELETE` ile silinir ve bırakılır); sunucu bir abonelik isteğine `409 push_disabled` dediğinde;
+  duyurulan anahtar aboneliğin yapıldığı anahtardan farklı olduğunda (bırakılır ve yeni anahtarla yeniden abone olunur). Push
+  kapalıyken sunucu dışarı istek atmaz; kullanılmayan bir abonelik bu yüzden zararsızdır.
 - **Yük.** Push içerik taşımaz: şifrelenmeden önce UTF-8 JSON `{"kind", "conversationId", "messageId"?, "callId"?}`; `kind` `message`
   (yeni mesaj; `messageId`), `missed_call` (kişinin satırı `MISSED` bitti; `callId`) ya da `incoming_call` (`callId`). Ad,
   metin, başlık yoktur. Yük aboneliğin anahtarlarıyla `aes128gcm` olarak şifrelenir (RFC 8291) ve VAPID ile imzalanır (RFC 8292);

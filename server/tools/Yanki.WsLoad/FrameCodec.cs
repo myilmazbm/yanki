@@ -18,9 +18,6 @@ internal enum FrameKind
     MessageAppended,
     MessageChanged,
     ReplayComplete,
-
-    /// <summary>M5: the reserved <c>callList</c> frame (T1's measurement of the frame shape).</summary>
-    CallList,
 }
 
 /// <summary>Delivery paths in ledger order (<c>docs/load-tools.md</c>, "Teslim yolu").</summary>
@@ -345,7 +342,6 @@ internal static class FrameCodec
         : reader.ValueTextEquals("resyncRequired") ? FrameKind.ResyncRequired
         : reader.ValueTextEquals("reconnect") ? FrameKind.Reconnect
         : reader.ValueTextEquals("replayComplete") ? FrameKind.ReplayComplete
-        : reader.ValueTextEquals("callList") ? FrameKind.CallList
         : FrameKind.Other;
 
     private static void ReadBody(ref Utf8JsonReader reader, FrameKind kind, ServerFrameView view)

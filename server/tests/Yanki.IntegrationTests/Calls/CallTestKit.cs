@@ -33,6 +33,9 @@ internal sealed class StandInMediaRooms : IMediaRooms
     /// <summary>When true, placing a room finds no node.</summary>
     public bool FailPlacement { get; set; }
 
+    /// <summary>When true, placing a room throws as a node that does not answer.</summary>
+    public bool ThrowOnPlacement { get; set; }
+
     public ConcurrentQueue<string> Calls { get; } = new();
 
     public IReadOnlyList<MediaNodeHealth> Health =>
@@ -43,6 +46,11 @@ internal sealed class StandInMediaRooms : IMediaRooms
     public Task<MediaRoomRef?> CreateRoomAsync(Guid callId, string? avoidNode, CancellationToken cancellationToken)
     {
         Calls.Enqueue("create " + callId.ToString("N"));
+        if (ThrowOnPlacement)
+        {
+            throw new MediaNodeUnavailableException("The stand-in's nodes do not answer.");
+        }
+
         string? node = FailPlacement
             ? null
             : _healthy.Where(p => p.Value && p.Key != avoidNode).Select(static p => p.Key).Order(StringComparer.Ordinal).FirstOrDefault()
@@ -107,6 +115,18 @@ internal sealed class RecordingCallHints : ICallHints
     }
 }
 
+/// <summary>Records the calls the card's observer is told of.</summary>
+internal sealed class RecordingEndedObserver : ICallEndedObserver
+{
+    public ConcurrentQueue<CallSnapshot> Told { get; } = new();
+
+    public ValueTask CallEndedAsync(CallSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        Told.Enqueue(snapshot);
+        return ValueTask.CompletedTask;
+    }
+}
+
 /// <summary>The call store and runner on the class's database, with the stand-in media side and recorded hints.</summary>
 internal sealed class CallTestKit
 {
@@ -115,7 +135,10 @@ internal sealed class CallTestKit
         Fixture = fixture;
         Rooms = rooms ?? new StandInMediaRooms();
         Store = new SqlCallStore(fixture.Resolve<SqlConnectionSource>());
-        ServiceProvider services = new ServiceCollection().AddSingleton<IMediaRooms>(Rooms).BuildServiceProvider();
+        ServiceProvider services = new ServiceCollection()
+            .AddSingleton<IMediaRooms>(Rooms)
+            .AddSingleton<ICallEndedObserver>(Ended)
+            .BuildServiceProvider();
         Transitions = new CallTransitions(Store, Store, Hints, Options.Create(new MediaOptions()), services, fixture.Clock, NullLogger<CallTransitions>.Instance);
         Events = new CallMediaEvents(Transitions, Store, NullLogger<CallMediaEvents>.Instance);
     }
@@ -127,6 +150,9 @@ internal sealed class CallTestKit
     public SqlCallStore Store { get; }
 
     public RecordingCallHints Hints { get; } = new();
+
+    /// <summary>The calls the card's observer was told of.</summary>
+    public RecordingEndedObserver Ended { get; } = new();
 
     public CallTransitions Transitions { get; }
 
@@ -169,7 +195,7 @@ internal sealed class CallTestKit
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    /// <summary>A ringing call by <paramref name="caller"/> to <paramref name="rung"/>, created as a start would.</summary>
+    /// <summary>A ringing call by <paramref name="caller"/> to <paramref name="rung"/>, created and placed as a start would (P20).</summary>
     public async Task<CallSnapshot> RingAsync(Guid conversation, CallKind kind, Guid caller, IReadOnlyList<Guid> rung, CancellationToken cancellationToken)
     {
         DateTime now = Transitions.Now();
@@ -177,6 +203,8 @@ internal sealed class CallTestKit
             new NewCall(kind, conversation, caller, Guid.NewGuid(), Guid.NewGuid(), now.AddSeconds(30), false, null, null, rung, now),
             cancellationToken);
         Assert.Equal(CallCreateKind.Created, created.Kind);
-        return created.Call;
+        var placement = new CallPlacement("media-1", StandInMediaRooms.RoomId("media-1", created.Call.CallId));
+        Assert.NotNull(await Store.SetPlacementAsync(created.Call.CallId, null, placement, cancellationToken));
+        return created.Call with { MediaNode = placement.NodeName, MediaRoomId = placement.RoomId };
     }
 }
