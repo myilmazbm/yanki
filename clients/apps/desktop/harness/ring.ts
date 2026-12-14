@@ -225,10 +225,7 @@ export const ringScenarios: Record<string, Scenario> = {
         since = Date.now();
         await ringEnd(run, 6, 'ended');
         // Its notification is withdrawn although it no longer rang.
-        await run.shell.waitFor(
-          'seam.ring-withdraw',
-          (e) => e.t >= since && e.tag === callId(6),
-        );
+        await run.shell.waitFor('seam.ring-withdraw', (e) => e.t >= since && e.tag === callId(6));
 
         // 6. Refused requests.
         const bad = await invoke(run, 'desktop_ring', {
