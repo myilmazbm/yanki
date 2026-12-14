@@ -35,7 +35,8 @@ internal sealed class DeliveryTestKit : IAsyncDisposable
 {
     private readonly TestMeterFactory _meterFactory = new();
     private readonly ServiceProvider _services;
-    private readonly List<(ClientConnection Connection, Task Writer)> _connections = [];
+    // Connections may be made from many threads at once (PresenceSessionTests' wave).
+    private readonly System.Collections.Concurrent.ConcurrentQueue<(ClientConnection Connection, Task Writer)> _connections = new();
 
     public DeliveryTestKit(Action<RealtimeOptions>? configure = null, TimeProvider? timeProvider = null)
     {
@@ -93,7 +94,7 @@ internal sealed class DeliveryTestKit : IAsyncDisposable
             UuidV7.Shared.Next(), socket ?? new RecordingSocket(), Options, RealtimeMetrics, TimeProvider, NullLogger.Instance, null, Metrics);
         connection.AttachPrincipal(new SessionPrincipal(sessionId ?? UuidV7.Shared.Next(), userId, "corp.example", null, "user", false), "", "test");
         Task writer = startWriter ? connection.RunOutboundAsync(CancellationToken.None) : Task.CompletedTask;
-        _connections.Add((connection, writer));
+        _connections.Enqueue((connection, writer));
         return connection;
     }
 
