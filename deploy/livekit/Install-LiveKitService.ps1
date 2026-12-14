@@ -27,7 +27,9 @@
          do not depend on the service, so they come before it: a node whose first start
          fails has them once the configuration is fixed, and a firewall error never
          leaves a node that was running stopped:
-            UDP 7882  media (SRTP/ICE)
+            UDP 7882  media (SRTP/ICE); the ports of rtc.udp_port in livekit.yaml (one
+                      port or a range such as 7882-7889), and a media rule left from other
+                      ports is removed
             UDP 3478  embedded TURN
             UDP 30000-40000 TURN relay allocations (turn.relay_range_* in livekit.yaml)
             TCP 7881  media over TCP for UDP-blocked clients
@@ -708,6 +710,27 @@ function Get-TurnFilePath {
     return $files
 }
 
+# The value of <Section>.<Key> in livekit.yaml (a top-level block and a key directly under it),
+# unquoted, or $null when the key is not there. Enough for the flat scalars this script reads
+# (rtc.udp_port, turn.domain); not a YAML parser.
+function Get-LiveKitSetting {
+    param(
+        [Parameter(Mandatory)][string] $ConfigPath,
+        [Parameter(Mandatory)][string] $Section,
+        [Parameter(Mandatory)][string] $Key
+    )
+    $current = $null
+    foreach ($line in (Get-Content -LiteralPath $ConfigPath)) {
+        if ($line -match '^(?<s>[A-Za-z_][\w-]*):') { $current = $Matches['s']; continue }
+        if ($current -ne $Section -or $line -notmatch "^\s+$([regex]::Escape($Key)):\s*(?<v>.+?)\s*$") { continue }
+        $value = $Matches['v']
+        if ($value -match '^"(?<s>(?:[^"\\]|\\.)*)"') { return $Matches['s'].Replace('\\', '\') }
+        if ($value -match "^'(?<s>(?:[^']|'')*)'") { return $Matches['s'].Replace("''", "'") }
+        return ($value -split '\s+#', 2)[0].Trim()
+    }
+    return $null
+}
+
 # LogDir permissions. The default directory gets a DACL owned by this script: inheritance
 # off, SYSTEM and Administrators Full Control, $ModifySid Modify (inherited by the files),
 # nobody else, owner SYSTEM or Administrators. A custom directory only gets the Modify
@@ -1082,6 +1105,19 @@ foreach ($turnFile in $turnFiles) {
     if (Test-Path -LiteralPath $turnFile.Path) { $existingTurn += $turnFile }
     else { Write-Warning "TURN file $($turnFile.Path) ($($turnFile.Kind) in livekit.yaml) does not exist; LiveKit will not start." }
 }
+# Chromium resolves a TURN name ending in .local through multicast DNS only and lets DNS try
+# only after 3 s, so every TURN/TLS join would take 3 s longer (docs/livekit-windows-spike.md
+# 1.10). A warning, not an error: the node works, the restricted clients are slow.
+if (Test-Path -LiteralPath $ConfigTarget) {
+    $turnDomain = Invoke-Read -What 'turn.domain in livekit.yaml (the .local check)' -Default $null -Read {
+        Get-LiveKitSetting -ConfigPath $ConfigTarget -Section 'turn' -Key 'domain' }
+    if ($turnDomain -and -not $turnDomain.StartsWith('<') -and $turnDomain.TrimEnd('.') -match '(^|\.)local$') {
+        Write-Warning ("turn.domain '$turnDomain' in livekit.yaml ends in .local: Edge (measured; Chrome and the desktop " +
+            'app''s WebView2 share its code) looks such a TURN name up through multicast DNS only, gives up after 3 s and only then uses DNS, so every ' +
+            'join over TURN/TLS takes 3 s longer. Use a name in another DNS zone, or the node''s IP address with that ' +
+            'address in the certificate''s SAN (docs/operations.md, the TURN certificate).')
+    }
+}
 # Every key is closed before any grant (cert_file and key_file may name the same PEM), so a
 # key is never open between two writes and a failed grant leaves it closed; step 6 closes
 # it again after its clean-up. Read is then granted once per distinct file.
@@ -1109,6 +1145,27 @@ if ($SkipFirewall) {
     Write-Host 'firewall skipped (-SkipFirewall).'
 }
 else {
+    # The media rule follows the UDP ports livekit.yaml gives LiveKit: rtc.udp_port (one port
+    # or a range start-end, one UDP mux per port up to the processor count), else
+    # rtc.port_range_start-port_range_end, else LiveKit's own default for a non-development
+    # node, 50000-60000. The rule's name carries the ports, so a rule left from other ports is
+    # removed below.
+    $mediaPort = '7882'
+    if (Test-Path -LiteralPath $ConfigTarget) {
+        $mediaPort = Invoke-Read -What 'the media ports in livekit.yaml (the media rule)' -Default '7882' -Read {
+            $udp = Get-LiveKitSetting -ConfigPath $ConfigTarget -Section 'rtc' -Key 'udp_port'
+            $from = Get-LiveKitSetting -ConfigPath $ConfigTarget -Section 'rtc' -Key 'port_range_start'
+            $to = Get-LiveKitSetting -ConfigPath $ConfigTarget -Section 'rtc' -Key 'port_range_end'
+            if ($udp -match '^\d+$') { $udp }
+            elseif ($udp -match '^(?<a>\d+)\s*-\s*(?<b>\d+)$' -and [int]$Matches['b'] -gt [int]$Matches['a']) { '{0}-{1}' -f $Matches['a'], $Matches['b'] }
+            elseif ($udp) { throw "rtc.udp_port '$udp' in $ConfigTarget is neither a port nor a range such as 7882-7889; LiveKit would not start with it." }
+            elseif ($from -match '^\d+$' -and $to -match '^\d+$') { "$from-$to" }
+            else { '50000-60000' }
+        }
+    }
+    $mediaRule = $Ports | Where-Object { $_.Name -like 'LiveKit - media (UDP *' }
+    $mediaRule.Name = "LiveKit - media (UDP $mediaPort)"
+    $mediaRule.Port = $mediaPort
     # The NetSecurity cmdlets do not see this script's ErrorActionPreference; each call
     # passes -ErrorAction Stop, so a rejected rule ends the run here.
     foreach ($rule in $Ports) {
@@ -1120,12 +1177,17 @@ else {
             throw "Firewall rule '$($rule.Name)' could not be set: $($_.Exception.Message.Trim()) The LiveKit service was not stopped or re-created."
         }
     }
-    # A node installed by an earlier version of this script has rules that no port uses any more.
-    foreach ($name in $RetiredRuleNames) {
+    # A node installed by an earlier version of this script, or with other media ports, has
+    # rules that no port uses any more.
+    $retired = @($RetiredRuleNames) + @(Get-NetFirewallRule -Group $FirewallGroup -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like 'LiveKit - media (UDP *' -and $_.DisplayName -ne $mediaRule.Name } |
+            ForEach-Object { $_.DisplayName })
+    foreach ($name in ($retired | Select-Object -Unique)) {
         foreach ($old in @(Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Where-Object { $_.Group -eq $FirewallGroup })) {
             if ($PSCmdlet.ShouldProcess($name, 'Remove retired inbound rule')) {
                 Remove-NetFirewallRule -Name $old.Name -ErrorAction Stop
-                Write-Host "removed  $name (retired: TURN/TLS listens on 443)"
+                $why = if ($name -in $RetiredRuleNames) { 'TURN/TLS listens on 443' } else { "the media ports are now UDP $mediaPort" }
+                Write-Host "removed  $name (retired: $why)"
             }
         }
     }
