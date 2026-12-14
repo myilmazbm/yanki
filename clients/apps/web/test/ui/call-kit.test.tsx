@@ -24,6 +24,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function assertive(): HTMLElement {
@@ -181,7 +182,7 @@ test('the grid pages, says the page, and reports what is on screen after paging 
   const region = screen.getByRole('region', { name: 'Katılımcılar' });
   const list = region.querySelector('ul');
   if (list === null) throw new Error('no tile list');
-  // Unmeasured: the limit holds.
+  // A box of no size (jsdom lays nothing out): the limit holds.
   expect(reports).toEqual([keys.slice(0, 16)]);
   expect(screen.getByText('Sayfa 1 / 2')).toBeDefined();
 
@@ -206,6 +207,29 @@ test('the grid pages, says the page, and reports what is on screen after paging 
   const count = reports.length;
   resize(list, 401, 225);
   expect(reports.length).toBe(count);
+});
+
+test('a grid that is measured at once reports only the set that fits, not the limit first', () => {
+  document.documentElement.style.fontSize = '16px';
+  stubResizeObserver();
+  // Every list has a box of 400 by 225 from the start: four readable tiles, not sixteen.
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(400);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(225);
+  const reports: string[][] = [];
+  const keys = Array.from({ length: 20 }, (_, index) => `p${String(index)}`);
+  render(
+    <UiProvider>
+      <TileGrid
+        keys={keys}
+        maxTiles={16}
+        onVisibleChange={(visible) => {
+          reports.push([...visible]);
+        }}
+        renderTile={(key) => <span>{key}</span>}
+      />
+    </UiProvider>,
+  );
+  expect(reports).toEqual([keys.slice(0, 4)]);
 });
 
 test('every class in the call kit carries its prefix', () => {

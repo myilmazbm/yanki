@@ -7,8 +7,9 @@
  * tile for each key (`VideoTile`) and the limit; the grid keeps only the page shown and the size
  * of its box. It measures its box (ResizeObserver): when the box cannot hold `maxTiles` tiles at a
  * readable width, a page holds fewer, so the visible set can change on a resize too, and the
- * report follows it. It is reported after every change of the set (and once at the start), never
- * twice for the same set.
+ * report follows it. It is reported after every change of the set, never twice for the same set,
+ * and not before the box was first measured: the first report is already the set that fits (an
+ * unmeasured grid would report up to `maxTiles` keys the caller would subscribe to and drop again).
  */
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -44,15 +45,23 @@ export interface TileGridProps {
 }
 
 interface Measure {
+  /** False until the box was read once (the first layout effect). */
+  readonly measured: boolean;
   readonly area: Area;
   readonly gap: number;
   readonly minWidth: number;
 }
 
-const UNMEASURED: Measure = { area: { width: 0, height: 0 }, gap: 0, minWidth: 0 };
+const UNMEASURED: Measure = {
+  measured: false,
+  area: { width: 0, height: 0 },
+  gap: 0,
+  minWidth: 0,
+};
 
 function sameMeasure(a: Measure, b: Measure): boolean {
   return (
+    a.measured === b.measured &&
     a.area.width === b.area.width &&
     a.area.height === b.area.height &&
     a.gap === b.gap &&
@@ -82,6 +91,7 @@ export function TileGrid({
     const read = (): void => {
       const rootFont = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
       const next: Measure = {
+        measured: true,
         area: { width: element.clientWidth, height: element.clientHeight },
         gap: Number.parseFloat(getComputedStyle(element).rowGap) || 0,
         minWidth: (Number.isFinite(rootFont) ? rootFont : 0) * MIN_TILE_REM,
@@ -97,7 +107,7 @@ export function TileGrid({
     };
   }, []);
 
-  const { area, gap, minWidth } = measure;
+  const { measured, area, gap, minWidth } = measure;
   const max = Math.max(1, Math.floor(maxTiles));
   let visible: readonly string[];
   let page: number;
@@ -127,14 +137,16 @@ export function TileGrid({
     tileWidth = fitTiles(visible.length, area, gap).width;
   }
 
-  // Report the visible set when it changes; `\u0000` cannot occur in a key of ours.
+  // Report the visible set when it changes, once the box was measured (the layout effect's state
+  // update renders again before paint, but React runs this effect of the first render before
+  // that); `\u0000` cannot occur in a key of ours.
   const visibleId = visible.join('\u0000');
   const reported = useRef<string | null>(null);
   useEffect(() => {
-    if (reported.current === visibleId) return;
+    if (!measured || reported.current === visibleId) return;
     reported.current = visibleId;
     onVisibleChange(visible);
-  }, [visible, visibleId, onVisibleChange]);
+  }, [measured, visible, visibleId, onVisibleChange]);
 
   const turn = (to: number): void => {
     if (to < 0 || to >= pages || to === page) return;
