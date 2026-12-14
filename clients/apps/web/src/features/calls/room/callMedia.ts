@@ -1,6 +1,6 @@
 // The call's media on this device (docs/m5-plan.md T6, T13, T17, P28, P29; docs/spike-media.md
 // §2, §6, §9): the media port the core's calls entry drives (`connect` with each new address and
-// token, `disconnect` when the device leaves), the library's events turned into the entry's four
+// token, `disconnect` when the device leaves), the library's events turned into the entry's five
 // signals, this device's microphone and camera, the other people's audio, and a plain picture of
 // it all for the window. It knows the library only through `library.ts` (a test fakes it).
 //
@@ -17,25 +17,20 @@
 //   new pair is a fresh connect and reports nothing (the entry owes no `back` after a `connect`).
 // - `disconnected` with the server's reason:
 //   - CLIENT_INITIATED (1): ours (a leave, a new pair replacing this room): nothing;
-//   - PARTICIPANT_REMOVED (4), ROOM_DELETED (5), SERVER_SHUTDOWN (3): the server dropped this
-//     connection. The seat may stay: the right to publish was taken back (P28), the room was made
-//     again after a media node restarted (P29), the node is going down; or the person was removed,
-//     or the call ended. The reason alone cannot tell them apart (§6 a: removal is reason 4, §6 g:
-//     a deleted room is reason 5), so it is `lost`: the entry asks where the call is and says the
-//     call ended or the person was removed, or hands a new pair. Never `closed` for these:
-//     `closed` makes the entry read the call, which ends nothing and places nothing.
-//     OPEN (the lead's, in the core): the entry places a located pair only when its address
-//     differs from the one it placed last, and the address is per node. A drop that keeps the
-//     seat on the same node (P28; P29 when the room is made again on the same node; a join that
-//     failed or timed out; the library giving up) gets no new pair today: the entry keeps asking
-//     and the window keeps saying it is reconnecting;
 //   - DUPLICATE_IDENTITY (2): another device of the person joined (T5; §6 d): `closed`, the
 //     entry reads the call (the seat moved: "continues on another device");
-//   - anything else (the library gave up after its attempts, ~86 s, §6 f; a state mismatch; a
-//     failed join; a closed room): `closed`.
+//   - every other reason, and none: `gone` (docs/m5-plan.md P40 a). The connection is over and the
+//     library will not try again, while the seat may stay: PARTICIPANT_REMOVED (4), ROOM_DELETED
+//     (5) and SERVER_SHUTDOWN (3) are the server dropping it (the right to publish taken back, P28;
+//     the room made again after a media node restarted, P29; the node going down; or the person
+//     removed, or the call ended: the reason alone cannot tell them apart, §6 a and g); a state
+//     mismatch, a closed signal, a media failure; and the library giving up after its attempts
+//     (~86 s, §6 f: livekit-client 2.26.3 then emits `disconnected` without a reason). The entry
+//     asks where the call is and hands over the next pair whatever its address, or says the call
+//     ended, the person was removed or the seat is elsewhere.
 // - The join itself: the library never gives up on a wrong address (§2: 43–45 requests in 20 s),
-//   so a join that has not connected in `JOIN_TIMEOUT_MS` is abandoned and reported `closed`, as a
-//   join the library refused is.
+//   so a join that has not connected in `JOIN_TIMEOUT_MS` is abandoned and reported `gone`, as a
+//   join the library refused is (a token refused in the two seconds after a demotion, P28).
 import type { CallMedia as MediaPair, CallMediaPort, CallMediaSignal } from '@yanki/core/calls';
 import type { DeviceKind, DeviceProblem } from './devices.ts';
 import type {
@@ -78,19 +73,15 @@ export const DISCONNECT_REASON = {
 /** The entry's signal for a disconnect with `reason`; `null`: ours, nothing to report. */
 export function signalForDisconnect(reason: number | undefined): CallMediaSignal | null {
   if (reason === DISCONNECT_REASON.clientInitiated) return null;
-  if (
-    reason === DISCONNECT_REASON.participantRemoved ||
-    reason === DISCONNECT_REASON.roomDeleted ||
-    reason === DISCONNECT_REASON.serverShutdown
-  )
-    return 'lost';
-  return 'closed';
+  if (reason === DISCONNECT_REASON.duplicateIdentity) return 'closed';
+  return 'gone';
 }
 
 /**
  * Where this device's connection is: `idle` before a pair, `connecting`, `connected`,
- * `signal-lost` (the library resumes), `reconnecting` (the library rejoins), `dropped` (the server
- * dropped it; the entry decides), `failed` (the join failed or the library gave up).
+ * `signal-lost` (the library resumes), `reconnecting` (the library rejoins), `dropped` (gone: the
+ * server dropped it, the join failed or timed out, the library gave up; the entry places a new
+ * pair), `failed` (another device took the seat; the entry reads the call).
  */
 export type MediaPhase =
   'idle' | 'connecting' | 'connected' | 'signal-lost' | 'reconnecting' | 'dropped' | 'failed';
@@ -280,9 +271,9 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       if (mine !== generation || phase !== 'connecting') return;
       // The library keeps trying a wrong address: give it up here.
       leaveRoom();
-      phase = 'failed';
+      phase = 'dropped';
       changed();
-      options.signal('closed');
+      options.signal('gone');
     }, JOIN_TIMEOUT_MS);
     changed();
     // The pair goes to the library here and nowhere else.
@@ -304,9 +295,9 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
         if (mine !== generation) return;
         clearTimeout(joinTimer);
         leaveRoom();
-        phase = 'failed';
+        phase = 'dropped';
         changed();
-        options.signal('closed');
+        options.signal('gone');
       },
     );
   }
@@ -394,7 +385,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       const signal = signalForDisconnect(reason);
       if (signal === null) return;
       stopPlaying();
-      report(signal === 'lost' ? 'dropped' : 'failed', signal);
+      report(signal === 'gone' ? 'dropped' : 'failed', signal);
     });
     on('trackSubscribed', (track: LibTrack) => {
       if (!current()) return;

@@ -19,7 +19,7 @@ export default defineCatalog({
   checkTitle: 'Katılmadan önce',
   checkJoin: 'Katıl',
   checkLeave: 'Ayrıl',
-  checkShowAgain: 'Aramalardan önce bu denetimi göster',
+  checkShowAgain: 'Toplantılardan ve süren bir aramaya katılmadan önce bu denetimi göster',
   cameraOffPreview: 'Kamera kapalı',
 
   // Ending for everyone, asked once.
