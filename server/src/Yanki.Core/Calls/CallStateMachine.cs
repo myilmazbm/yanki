@@ -38,8 +38,12 @@ namespace Yanki.Core.Calls;
 /// Accept against the deadline: the server's clock decides. Any event that finds rows still ringing at or past the
 /// deadline first rings them out (they become missed; a ringing call ends missed), so an accept after the deadline of a
 /// call nobody answered ends the call and is answered <see cref="CallAnswer.Ended"/> even before the ring-deadline job
-/// ran; in an active call the accept then takes a free seat like a join (the person may still come in). A decline that
-/// arrives after the deadline is the person's own answer: their row becomes declined, never missed.
+/// ran; in an active call the accept then takes a free seat like a join (the person may still come in).
+/// Decline against the deadline: the same clock decides. A decline (or a leave on a ringing row) at or past the deadline
+/// finds the row missed, either rung out by this event's pre-step or by the ring-deadline job before it, changes nothing
+/// and answers the present state; a call nobody answered ends missed whatever arrives afterwards. Both orders give the
+/// same row and the same outcome, so a person's missed call never depends on a job's timing. A client stops offering
+/// decline at the deadline it was given; only a request already in flight arrives late.
 /// A leave that empties the call ends it: a 1:1 call as soon as fewer than two people are seated; a group call or a
 /// meeting when nobody is seated. A ringing call nobody is seated in any more (the caller left) ends cancelled.
 /// The last decline: a 1:1 call ends declined at the callee's decline; a ringing group call ends declined when its last
@@ -76,17 +80,23 @@ public static class CallStateMachine
         if (call.RingDeadline is { } deadline && now >= deadline &&
             (call.State == CallState.Ringing || draft.CountIn(CallParticipantState.Ringing) > 0))
         {
-            // The ring ran out for every row that still rings: whatever arrived, that comes first (accept against the
-            // deadline). A decline is the person's own answer and is kept: their row becomes declined, not missed.
-            bool declined = callEvent is CallDeclineEvent decline && draft.DeclineRow(decline.UserId);
+            // The ring ran out for every row that still rings: whatever arrived, that comes first (an accept, a decline or
+            // a leave against the deadline), exactly as if the ring-deadline job had run before it.
             bool wasRinging = draft.State == CallState.Ringing;
             draft.RingOut();
-            if (wasRinging || declined || callEvent is CallRingTimeoutEvent)
+            if (callEvent is CallRingTimeoutEvent)
             {
-                return draft.Finish(wasRinging && !declined && callEvent is not CallRingTimeoutEvent ? OnEnded(draft.Call, callEvent) : CallAnswer.Ok);
+                return draft.Finish(CallAnswer.Ok);
             }
 
-            // An active call goes on: the event is decided on the rows as the deadline left them.
+            if (wasRinging)
+            {
+                // The call ended missed: the event gets what it would get from the ended call.
+                return draft.Finish(OnEnded(draft.Call, callEvent));
+            }
+
+            // An active call goes on: the event is decided on the rows as the deadline left them (a late decline or leave
+            // finds its row missed and changes nothing more).
         }
 
         return callEvent switch
@@ -215,7 +225,8 @@ public static class CallStateMachine
             return draft.Finish(CallAnswer.Unchanged);
         }
 
-        draft.DeclineRow(userId);
+        // Only before the deadline: a late decline found its row rung out by the pre-step in Decide.
+        draft.Put(seat with { State = CallParticipantState.Declined }, seatTaken: false);
         if (draft.State == CallState.Ringing &&
             (draft.Call.Kind == CallKind.Direct || draft.CountIn(CallParticipantState.Ringing) == 0))
         {
@@ -535,37 +546,24 @@ public static class CallStateMachine
 
         public void Mute(Guid userId) => _mute = userId;
 
-        /// <summary>The person's own decline: a ringing row becomes declined. False when the row does not ring.</summary>
-        public bool DeclineRow(Guid userId)
-        {
-            if (Seat(userId) is not { State: CallParticipantState.Ringing } seat)
-            {
-                return false;
-            }
-
-            Put(seat with { State = CallParticipantState.Declined }, seatTaken: false);
-            return true;
-        }
-
         /// <summary>
-        /// The deadline passed: every row that still rings becomes missed. A call nobody answered ends: missed when a row
-        /// was rung out, declined when every rung person declined (a decline decided with the deadline).
+        /// The deadline passed: every row that still rings becomes missed, and a call nobody answered ends missed (a call
+        /// ends declined only when its last ringing row was declined before the deadline).
         /// </summary>
         public void RingOut()
         {
-            bool missed = false;
+            if (State == CallState.Ringing)
+            {
+                EndAll(CallOutcome.Missed);
+                return;
+            }
+
             foreach (CallSeat seat in Seats())
             {
                 if (seat.State == CallParticipantState.Ringing)
                 {
                     Put(seat with { State = CallParticipantState.Missed }, seatTaken: false);
-                    missed = true;
                 }
-            }
-
-            if (State == CallState.Ringing)
-            {
-                EndAll(missed ? CallOutcome.Missed : CallOutcome.Declined);
             }
         }
 

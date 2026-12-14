@@ -177,14 +177,39 @@ public sealed class CallStateMachineTests
         Assert.Contains(late.Changes, c => c.UserId == Third && c.To == CallParticipantState.Joined);
         Assert.Contains(late.Changes, c => c.UserId == Fourth && c.To == CallParticipantState.Missed);
 
-        // A decline after the deadline is the person's own answer: declined, never missed.
+        // The server's clock decides a decline too: at the deadline the row is missed and the decline changes nothing more;
+        // a call nobody answered ends missed (one tick earlier the same decline ends it declined).
         CallDecision direct = CallStateMachine.Decide(DirectRinging(), new CallDeclineEvent(Callee), Deadline, CallRules.Default);
-        Assert.Equal((CallAnswer.Ok, CallState.Ended, CallOutcome.Declined), (direct.Answer, direct.State, direct.Outcome));
-        Assert.Contains(direct.Changes, c => c.UserId == Callee && c.To == CallParticipantState.Declined);
-        CallDecision group = CallStateMachine.Decide(GroupRinging(Callee, Third), new CallDeclineEvent(Callee), Deadline, CallRules.Default);
-        Assert.Equal((CallState.Ended, CallOutcome.Missed), (group.State, group.Outcome));
-        Assert.Contains(group.Changes, c => c.UserId == Callee && c.To == CallParticipantState.Declined);
-        Assert.Contains(group.Changes, c => c.UserId == Third && c.To == CallParticipantState.Missed);
+        Assert.Equal((CallAnswer.Unchanged, CallState.Ended, CallOutcome.Missed), (direct.Answer, direct.State, direct.Outcome));
+        Assert.Contains(direct.Changes, c => c.UserId == Callee && c.To == CallParticipantState.Missed);
+        CallDecision early = CallStateMachine.Decide(DirectRinging(), new CallDeclineEvent(Callee), Deadline.AddTicks(-1), CallRules.Default);
+        Assert.Equal((CallAnswer.Ok, CallOutcome.Declined), (early.Answer, early.Outcome));
+    }
+
+    [Fact]
+    public void A_late_decline_or_leave_gives_the_same_row_and_outcome_whether_or_not_the_deadline_step_ran()
+    {
+        CallSnapshot direct = DirectRinging();
+        CallSnapshot group = GroupRinging(Callee, Third);
+        CallSnapshot answered = Apply(group, Decide(group, new CallAcceptEvent(Third, RequestB, SessionB)));
+        foreach (CallSnapshot call in new[] { direct, answered })
+        {
+            CallSnapshot stepRan = Apply(call, CallStateMachine.Decide(call, new CallRingTimeoutEvent(), Deadline, CallRules.Default));
+            foreach (CallEvent late in new CallEvent[] { new CallDeclineEvent(Callee), new CallLeaveEvent(Callee) })
+            {
+                DateTime after = Deadline.AddSeconds(1);
+                CallDecision first = CallStateMachine.Decide(call, late, after, CallRules.Default);
+                CallDecision second = CallStateMachine.Decide(stepRan, late, after, CallRules.Default);
+                Assert.Equal(CallAnswer.Unchanged, first.Answer);
+                Assert.Equal((CallAnswer.Unchanged, false), (second.Answer, second.Write));
+                CallSnapshot viaFirst = Apply(call, first);
+                CallSnapshot viaSecond = stepRan;
+                Assert.Equal(CallParticipantState.Missed, viaFirst.SeatOf(Callee)!.State);
+                Assert.Equal(
+                    (viaSecond.SeatOf(Callee)!.State, viaSecond.State, viaSecond.Outcome),
+                    (viaFirst.SeatOf(Callee)!.State, viaFirst.State, viaFirst.Outcome));
+            }
+        }
     }
 
     [Fact]
