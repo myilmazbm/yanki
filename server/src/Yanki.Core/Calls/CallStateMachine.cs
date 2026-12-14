@@ -523,6 +523,11 @@ public static class CallStateMachine
     // row ends as a hang-up ends it (declined: no missed call for someone no longer in the conversation), and a ringing call
     // with nobody left to ring ends unanswered. The row is not removed: only the membership keeps them out, so a person
     // added back while the call lives may join again. A row that is already out (left, declined, missed, removed) stays.
+    // Open (the lead's, m5-meetings-merge review F1): the revocation is attempted once, by this drop; when the media node
+    // does not answer it is lost, and the reconciliation then only disconnects the LEFT row's connection (MediaJoined), so a
+    // token still held may open the room again until it expires.
+    // Open (the lead's, F4): the outcome of a ringing call whose last ringing row ends here is MISSED, while the protocol's
+    // outcome table defines MISSED as the ring time running out (and Decline ends such a call DECLINED).
     private static CallDecision MembershipEnded(Draft draft, CallMembershipEndedEvent e)
     {
         if (draft.Call.ConversationId is null)

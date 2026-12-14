@@ -188,7 +188,7 @@ public sealed record CallSeatSessionEndedEvent(Guid UserId, Guid SessionId) : Ca
 /// <summary>
 /// P19 (m5-meetings, corrected by the lead): the person stopped being a member of the call's conversation (removed, or
 /// left). The server takes them out the way they would leave: a seated row is left (and dropped from the room with the
-/// revocation written, so a token they still hold opens nothing), a ringing row ends the way a hang-up ends it
+/// revocation written once, so a token they still hold opens nothing if the media node answered), a ringing row ends the way a hang-up ends it
 /// (declined: no missed call for someone no longer in the conversation). The row is not removed: nothing but the
 /// membership keeps them out, so a person added back while the call lives may join it again. Any call bound to a
 /// conversation; a link meeting has no conversation and ignores it. Raised by the membership step's queue (the fast
