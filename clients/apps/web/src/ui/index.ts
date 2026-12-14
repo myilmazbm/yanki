@@ -24,6 +24,18 @@
  * imported from their own modules, not from here, so they stay out of the first load (anything
  * this file exports is in the first load, used there or not): `./RadioGroup.tsx` (`RadioGroup`)
  * and `./Switch.tsx` (`Switch`).
+ *
+ * The call kit (`./call/`, M5) is for lazy parts only and is never exported from here. Each piece
+ * is imported from its own module, so a part takes only what it draws: `./call/IncomingCall.tsx`
+ * (`IncomingCallStack`, `IncomingCallBox`, `isIncomingCallShortcut`), `./call/CallControls.tsx`
+ * (`CallToggle`, `CallAction`), `./call/DeviceSelect.tsx` (`DeviceSelect`, `DeviceMenuGroup`,
+ * `LevelMeter`), `./call/VideoTile.tsx` (`VideoTile`), `./call/TileGrid.tsx` (`TileGrid`) and
+ * `./call/CallStrip.tsx` (`CallStrip`). Its texts are its own catalog (`./call/i18n.{tr,en}.ts`)
+ * and its styles its own lazy stylesheet (`./call/call.css`, imported by each piece), whose
+ * classes carry the `yc:` prefix (`yc:bg-surface`; the reason is in the file). The call kit takes
+ * the kit's first-load pieces (Button, Menu, Avatar...) from this file, never from their own
+ * modules: a lazy part that reaches a first-load module by another path splits it out of the
+ * first load's chunks, and the first load grows (3.4 kB once, measured while this was written).
  */
 export { announce, mountAnnouncer } from './announcer.ts';
 export type { Politeness } from './announcer.ts';

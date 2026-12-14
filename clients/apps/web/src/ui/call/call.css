@@ -1,0 +1,20 @@
+/* The call kit's stylesheet (src/ui/call), loaded with the lazy part that imports a piece of it.
+
+   Tailwind builds one stylesheet per entry from every class it finds in that entry's sources, and
+   the app's stylesheet is in the first load: the call kit's classes must not reach it. They carry
+   their own prefix, `yc:` (`yc:bg-surface`, `yc:hover:bg-hover`). The app's stylesheet scans this
+   folder too but knows no `yc` variant, so it builds nothing from them; this stylesheet builds
+   only prefixed classes, and only from this folder.
+
+   The prefix also keeps the two sets apart: a utility both stylesheets held would come twice, and
+   the copy loaded later would win over every utility of the first stylesheet it was ordered
+   before (a `p-2` loaded after `px-3` would beat it on every element of the app).
+
+   The theme is the app's (`@reference`: its tokens, animations and utilities, nothing emitted
+   twice); the tokens are inlined (`var(--yk-…)`), so nothing here depends on a theme variable the
+   first stylesheet did not happen to emit. A class written in this folder without the prefix
+   builds nothing here, and in the app's stylesheet only if some other file uses it too. */
+@import 'tailwindcss/theme.css' layer(theme) theme(reference) prefix(yc);
+@reference '../../styles/index.css';
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@source './';
