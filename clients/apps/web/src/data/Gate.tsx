@@ -156,6 +156,27 @@ export function DataGate({
         <OtherTabScreen onUseHere={layer.takeOver} busy={state.phase === 'taking-over'} />
         {state.takeoverWaiting ? <Notice>{t('takeoverWaiting', product)}</Notice> : null}
         {state.takeoverFailed ? <Notice>{t('takeoverFailed', product)}</Notice> : null}
+        {/* M5 (T13): a call runs in the active tab; taking over ends it, so the person decides. */}
+        <Dialog
+          open={state.callElsewhere}
+          onOpenChange={(open) => {
+            if (!open) layer.dismissCallQuestion();
+          }}
+          title={t('callElsewhereTitle')}
+          description={t('callElsewhereBody', product)}
+          footer={
+            <>
+              <DialogClose>
+                <Button variant="ghost">{t('callElsewhereStay')}</Button>
+              </DialogClose>
+              <Button variant="danger" onClick={layer.confirmTakeOver}>
+                {t('callElsewhereTake')}
+              </Button>
+            </>
+          }
+        >
+          {null}
+        </Dialog>
       </>
     );
   }
