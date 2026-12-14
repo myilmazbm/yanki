@@ -961,7 +961,8 @@ modülü ayrı bir giriştir (`@yanki/core/calls`, `createCallsClient(options)`)
 kullanır). Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnded`'ı), `baseUrl`, `fetch`, `getToken`,
 `credentials`, isteğe bağlı `timers`, `clock` (monoton saat; varsayılan `performance.now()`), `random`, `logger`.
 
-- **Tek resim.** `getState()` / `subscribe()`: `available` (bağlantının son `Welcome`'ı düzey 5 ve `callsEnabled`;
+- **Tek resim.** `getState()` / `subscribe()`: `available` (sohbet istemcisinin etkin düzeyi, `ChatState.featureLevel`,
+  yani `min(duyurulan, desteklenen)`, en az 5 ve son `Welcome`'da `callsEnabled`: motorun P12 kuralıyla aynı tek kapı;
   değilse hiçbir istek gitmez, hiçbir şey çalmaz), `limits`, `calls` (kişinin canlı aramaları ve üyesi olduğu
   konuşmalardaki canlı aramalar: T11'in bandı), `ringing` (şu an çalanlar, eskiden yeniye), `current` (bu cihazın içinde
   olduğu arama; `out` dolunca cihaz dışarıdadır: `ended`, `elsewhere`, `removed`, `signed-out`; `dismiss()` siler).

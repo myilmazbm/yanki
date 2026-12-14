@@ -278,7 +278,13 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   /** Seat requests of this device not settled yet, by call (or start): their ids are reused. */
   const pendingSeats = new Map<string, string>();
 
-  const available = (): boolean => !disposed && level >= CALLS_FEATURE_LEVEL && callsEnabled;
+  /**
+   * The core's one gate (featureLevel.ts): the chat client's effective level, min(announced,
+   * supported), as the engine's P12 rule reads it; never above this connection's own `Welcome`.
+   */
+  const effectiveLevel = (): number => Math.min(level, chat.store.getState().featureLevel);
+  const available = (): boolean =>
+    !disposed && effectiveLevel() >= CALLS_FEATURE_LEVEL && callsEnabled;
 
   // -------------------------------------------------------------------------------------------
   // The picture

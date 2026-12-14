@@ -243,8 +243,16 @@ describe('calls against the reference server', () => {
         mode: 'ring',
       });
       await w.settle();
-      const id = callee.calls.getState().ringing[0]?.id ?? '';
-      expect(await callee.calls.decline(id)).toMatchObject({ ok: true });
+      if (level === 5) {
+        const id = callee.calls.getState().ringing[0]?.id ?? '';
+        expect(await callee.calls.decline(id)).toMatchObject({ ok: true });
+      } else {
+        // The one gate: a client whose effective level is 4 has no calls, whatever the node says.
+        expect(callee.calls.getState()).toMatchObject({ available: false, ringing: [] });
+        const list = w.server.httpOk(w.bob, 'GET', '/api/v1/calls');
+        const id = (list.calls as { id: string }[])[0]?.id ?? '';
+        w.server.httpOk(w.bob, 'POST', `/api/v1/calls/${id}/decline`);
+      }
       await w.settle();
       const mine = caller.chat.engine.conversation(w.dm);
       const theirs = callee.chat.engine.conversation(w.dm);

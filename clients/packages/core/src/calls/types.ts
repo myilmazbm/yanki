@@ -178,8 +178,11 @@ export interface CallsClientEvents extends Record<string, unknown[]> {
 
 /** Options of {@link createCallsClient}. */
 export interface CallsClientOptions {
-  /** The chat client: its connection (frames, `Welcome`, `ResyncRequired`) and session end. */
-  chat: Pick<ChatClient, 'ws' | 'on'>;
+  /**
+   * The chat client: its connection (frames, `Welcome`, `ResyncRequired`), its session end, and its
+   * store's effective feature level (calls are available only while it is at least 5).
+   */
+  chat: Pick<ChatClient, 'ws' | 'on' | 'store'>;
   /** HTTP origin of the API, as `ChatClientOptions.baseUrl`. */
   baseUrl: string;
   fetch: HttpFetch;

@@ -142,7 +142,9 @@ export function createStub(options: StubOptions = {}): Stub {
       },
     },
     on: (...args: Parameters<typeof chatEvents.on>) => chatEvents.on(...args),
-  } as unknown as Pick<ChatClient, 'ws' | 'on'>;
+    // The effective level of a client that supports 5: the announced one.
+    store: { getState: () => ({ featureLevel: welcome?.featureLevel ?? 0 }) },
+  } as unknown as Pick<ChatClient, 'ws' | 'on' | 'store'>;
   const requests: SeenRequest[] = [];
   const scripted = new Map<string, Scripted[]>();
   const port = new RecordingPort();
