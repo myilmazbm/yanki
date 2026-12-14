@@ -44,6 +44,7 @@ export class FakeCallsClient implements CallsClient {
   private readonly events = createEmitter<CallsClientEvents>();
   private readonly held = new Map<string, CallView>();
   private readonly refusals = new Map<string, CallProblem>();
+  private readonly participants = new Map<string, CallParticipant[]>();
   private available = true;
   private limits: CallLimits | undefined = LIMITS;
   private current: CurrentCall | null = null;
@@ -63,13 +64,20 @@ export class FakeCallsClient implements CallsClient {
     return this.put({ kind: 'direct', state: 'ringing', me: 'ringing', ringing: true, ...call });
   }
 
-  /** The ring stops: its time passed, another device answered, it was declined or cancelled. */
+  /**
+   * The ring stops: its time passed, another device answered, it was declined or cancelled. As the
+   * real entry ends it: a 1:1 call (or a group call nobody answered) leaves the list; a group call
+   * that somebody answered stays `active`, with the person's own place (`missed`) and "join"
+   * offered; a declined group call stays while it goes on for the others (`declined`, "join").
+   */
   stopRinging(
     id: string,
     why: 'deadline' | 'answered-elsewhere' | 'declined' | 'cancelled' = 'deadline',
   ): void {
     const call = this.held.get(id);
     if (call === undefined) return;
+    const goesOn = call.kind === 'group' && call.state === 'active';
+    const goesOnDeclined = call.kind === 'group' && call.state !== 'ended';
     if (why === 'cancelled') {
       this.held.delete(id);
       this.emitMissed({
@@ -82,11 +90,18 @@ export class FakeCallsClient implements CallsClient {
     } else if (why === 'answered-elsewhere') {
       this.put({ ...call, ringing: false, me: 'joined', elsewhere: true, state: 'active' });
     } else if (why === 'declined') {
-      this.held.delete(id);
+      if (goesOnDeclined)
+        this.put({ ...call, ringing: false, silent: false, me: 'declined', canJoin: true });
+      else this.held.delete(id);
     } else {
-      const missed = { ...call, ringing: false, me: 'missed' as const };
-      this.put(missed);
-      this.emitMissed(missed);
+      const missed = { ...call, ringing: false, silent: false, me: 'missed' as const };
+      if (goesOn) {
+        this.put({ ...missed, canJoin: true });
+        this.emitMissed({ ...missed, canJoin: true });
+      } else {
+        this.held.delete(id);
+        this.emitMissed({ ...missed, state: 'ended', outcome: 'missed', canJoin: false });
+      }
     }
     this.changed();
   }
@@ -136,6 +151,11 @@ export class FakeCallsClient implements CallsClient {
     this.held.delete(id);
     if (this.current?.call.id === id && this.current.out === undefined) this.out('ended');
     this.changed();
+  }
+
+  /** The participants `read(id)` answers with (a meeting's list, m5-web-meeting). */
+  setParticipants(id: string, participants: CallParticipant[]): void {
+    this.participants.set(id, participants);
   }
 
   /** The next request named `method` is refused with `problem` (accept, start, join, …). */
@@ -203,9 +223,16 @@ export class FakeCallsClient implements CallsClient {
   decline(callId: string) {
     return this.request('decline', [callId], () => {
       const call = this.held.get(callId) ?? this.staged(callId);
-      this.held.delete(callId);
+      const declined = { ...call, ringing: false, silent: false, me: 'declined' as const };
+      // A group call goes on for the others (the banner offers "join"; the fake assumes another
+      // member still rings or answered); a 1:1 call ends with the decline.
+      const goesOn = call.kind === 'group' && call.state !== 'ended';
+      if (goesOn) this.put({ ...declined, canJoin: true });
+      else this.held.delete(callId);
       this.changed();
-      return { ...call, ringing: false, me: 'declined' as const };
+      return goesOn
+        ? { ...declined, canJoin: true }
+        : { ...declined, state: 'ended' as const, outcome: 'declined' as const, canJoin: false };
     });
   }
   cancel(callId: string) {
@@ -217,8 +244,14 @@ export class FakeCallsClient implements CallsClient {
   end(callId: string) {
     return this.request('end', [callId], () => this.closed(callId, 'completed'));
   }
-  read(callId: string): Promise<CallResult & { participants?: CallParticipant[] }> {
-    return this.request('read', [callId], () => this.held.get(callId) ?? this.staged(callId));
+  async read(callId: string): Promise<CallResult & { participants?: CallParticipant[] }> {
+    const result = await this.request(
+      'read',
+      [callId],
+      () => this.held.get(callId) ?? this.staged(callId),
+    );
+    const participants = this.participants.get(callId);
+    return result.ok && participants !== undefined ? { ...result, participants } : result;
   }
   mute(callId: string, userId: string) {
     return this.request('mute', [callId, userId], () => this.staged(callId));
