@@ -246,9 +246,11 @@ yaklaşıktır):
   `conversation-header`, zaman çizelgesinin hemen üstünde `conversation-banner`, arama kartının satırında `call-back`;
   özellikler birbirini içe aktarmadığı için başlık yuvayı `actions` olarak, satır `MessageSlots.CallBack` olarak alır). Parça
   yüklenmeden ve girişin `available`'ı `false` iken yuvalar boştur. Bant, geldiğinde, gittiğinde ve boyu değiştiğinde altındaki
-  listeyi kendi boyu kadar kaydırır: ekrandaki satırlar yerinde kalır. Bir grubun çaldırılıp çaldırılamayacağı üye sayısına
-  bağlıdır (`ringMaxMembers`); konuşma görünümü sayıyı taşımadığı için üye listesi oturumda grup başına bir kez, üyeler
-  değişince yeniden okunur.
+  listeyi kendi boyu kadar kaydırır: ekrandaki satırlar yerinde kalır. Bant gittiğinde liste sonundaysa kaydırılmaz (tarayıcı
+  onu düzende zaten sona sıkıştırmıştır; geri kaydırmak en yeni satırları ekrandan iter ve listenin yeni mesajları izlemesini
+  keser); konuşma değişince önceki konuşmanın bant boyu yeni listeye uygulanmaz. Bir grubun çaldırılıp çaldırılamayacağı üye
+  sayısına bağlıdır (`ringMaxMembers`); konuşma görünümü sayıyı taşımadığı için üye listesi oturumda grup başına bir kez, üyeler
+  değişince yeniden okunur. Başarısız ilk okuma bir kez daha denenir; başarısız yeniden okuma son bilinen sayıyı korur.
 - **Devralma sorusu** ("öteki sekmede arama sürüyor"; `data/takeover/`) ilk yükte değildir: öteki sekme "aramada" dediğinde
   yüklenir. Yüklenemezse hiçbir şey alınmaz: soru düşer, öteki sekme uygulamayı ve aramayı tutar, bu sekme devrin "açılamadı,
   yeniden deneyin" notunu gösterir; sonraki "burada kullan" yeniden sorar.

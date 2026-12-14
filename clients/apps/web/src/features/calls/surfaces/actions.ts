@@ -8,7 +8,8 @@
 //   offer of a meeting, and the conversation is not offered a call again in this session.
 // - Whether a group may be rung (`ringMaxMembers`, `docs/protocol.md` "Arama uçları") needs its
 //   member count: the conversation view does not carry it, so the member list is read once per
-//   group and session, and again after the store marks the members stale.
+//   group and session, and again after the store marks the members stale. A failed first read is
+//   tried once more; a failed re-read keeps the count last read.
 // - After a start or a join the call belongs to the call window (`openCallWindow`).
 import type { ChatClient } from '@yanki/core';
 import { normalizeId } from '@yanki/hooks';
@@ -26,8 +27,10 @@ export type RingVerdict = 'yes' | 'no' | 'unknown';
 interface Surfaces {
   readonly busy: Set<string>;
   readonly notes: Map<string, SurfaceNote>;
-  /** A group's member count by conversation (`undefined`: being read). */
-  readonly members: Map<string, number | undefined>;
+  /** A group's member count by conversation, as last read. */
+  readonly members: Map<string, number>;
+  /** Groups whose member list is being read (or waits for its one retry). */
+  readonly reading: Set<string>;
   /** Refused with "ring not allowed": offered a meeting from then on. */
   readonly noRing: Set<string>;
   readonly listeners: Set<() => void>;
@@ -45,6 +48,7 @@ function surfacesOf(calls: CallsClient): Surfaces {
       busy: new Set(),
       notes: new Map(),
       members: new Map(),
+      reading: new Set(),
       noRing: new Set(),
       listeners: new Set(),
       version: 0,
@@ -117,10 +121,14 @@ export function ringVerdict(
   return count <= limit ? 'yes' : 'no';
 }
 
+/** How long a failed first read of a group's members waits before its one retry. */
+export const MEMBERS_RETRY_MS = 3000;
+
 /**
  * Reads a group's member count unless it is known or being read; `stale` (the store's word that
- * its members changed since) reads it again. A failed read leaves it unknown: no call is offered
- * (the meeting still is) until the next look.
+ * its members changed since) reads it again. A failed re-read keeps the count last read. A failed
+ * first read is tried once more after {@link MEMBERS_RETRY_MS}; if that fails too the count stays
+ * unknown, so no call is offered (the meeting still is) until the next look.
  */
 export function readMembers(
   calls: CallsClient,
@@ -130,17 +138,27 @@ export function readMembers(
 ): void {
   const surfaces = surfacesOf(calls);
   const id = normalizeId(conversationId);
-  if (surfaces.members.has(id) && !(stale && surfaces.members.get(id) !== undefined)) return;
-  surfaces.members.set(id, undefined);
-  chat.members(id).then(
-    (result) => {
-      surfaces.members.set(id, result.members.length);
-      changed(surfaces);
-    },
-    () => {
-      surfaces.members.delete(id);
-    },
-  );
+  if (surfaces.reading.has(id) || (surfaces.members.has(id) && !stale)) return;
+  surfaces.reading.add(id);
+  const read = (retry: boolean): void => {
+    chat.members(id).then(
+      (result) => {
+        surfaces.reading.delete(id);
+        surfaces.members.set(id, result.members.length);
+        changed(surfaces);
+      },
+      () => {
+        if (retry && !surfaces.members.has(id)) {
+          setTimeout(() => {
+            read(false);
+          }, MEMBERS_RETRY_MS);
+          return;
+        }
+        surfaces.reading.delete(id);
+      },
+    );
+  };
+  read(true);
 }
 
 /** What a surface asks of the entry for a conversation. */

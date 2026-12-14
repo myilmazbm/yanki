@@ -231,19 +231,31 @@ export function LiveBand({ conversationId }: CallSlotProps) {
   const format = useFormatters();
   const live = useCalls();
   const box = useRef<HTMLDivElement>(null);
-  const height = useRef(0);
+  // The band's height at the last layout, and the conversation it was measured in: the band stays
+  // mounted when the column switches conversation, but the timeline below is a new list then.
+  const height = useRef<{ conversationId: string; value: number }>({ conversationId, value: 0 });
   useLayoutEffect(() => {
     const element = box.current;
     if (element === null) return;
     const next = element.offsetHeight;
-    const delta = next - height.current;
-    height.current = next;
+    const previous = height.current;
+    height.current = { conversationId, value: next };
+    // Another conversation's band height says nothing about this conversation's list.
+    if (previous.conversationId !== conversationId) return;
+    const delta = next - previous.value;
     if (delta === 0) return;
     // The timeline is the next element in the conversation's column (shell/ConversationScreen).
     const scroller = element.nextElementSibling?.querySelector<HTMLElement>(
       '[data-virtuoso-scroller]',
     );
-    if (scroller !== null && scroller !== undefined) scroller.scrollTop += delta;
+    if (scroller === null || scroller === undefined) return;
+    // A band that went away made the list taller. A list that is at its end now was clamped there
+    // by the browser during layout (or was within the band's height of it, where the list counts
+    // as at its end anyway): its rows did not move, and scrolling it back would lift the newest
+    // rows off the screen and stop it following new messages.
+    if (delta < 0 && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 1)
+      return;
+    scroller.scrollTop += delta;
   });
 
   let band = null;

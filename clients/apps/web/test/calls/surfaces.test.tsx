@@ -17,6 +17,11 @@ import { CallsRoot } from '../../src/features/calls/root.tsx';
 import type { RingEnvironment } from '../../src/features/calls/ring/RingLayer.tsx';
 import { startCalls, stopCalls } from '../../src/features/calls/session.ts';
 import { CallSlot, registerCallSlot } from '../../src/features/calls/slots.tsx';
+import {
+  MEMBERS_RETRY_MS,
+  readMembers,
+  ringVerdict,
+} from '../../src/features/calls/surfaces/actions.ts';
 import { ConversationTimeline, MessageSlotsContext } from '../../src/features/timeline/index.ts';
 import type { CallBackProps, MessageSlots } from '../../src/features/timeline/index.ts';
 import type { AppServices } from '../../src/platform/services.tsx';
@@ -230,14 +235,25 @@ describe('starting', () => {
     expect(screen.queryByText(sentence)).toBeNull();
   });
 
-  test('a refused join is said in a sentence', async () => {
-    loadChunk();
-    calls.live({ id: CALL, conversationId: CONVERSATION });
-    renderColumn({ type: 'group', title: 'Team' });
-    calls.refuseNext('join', 'ended');
-    await userEvent.click(nth(await screen.findAllByRole('button', { name: 'Join' }), 0));
-    expect(await screen.findByText('The call has ended.')).toBeDefined();
-  });
+  // The refusals whose sentence for a join differs from the start's (the rest are shared).
+  const joinSentences: [CallProblem, string][] = [
+    ['ended', 'The call has ended.'],
+    ['not-found', 'The call has ended.'],
+    ['forbidden', 'You cannot join this call.'],
+    ['answered-elsewhere', 'The call continues on another of your devices.'],
+    ['failed', 'The call could not be joined. Try again.'],
+  ];
+  test.each(joinSentences)(
+    'a refused join (%s) is said in a sentence',
+    async (problem, sentence) => {
+      loadChunk();
+      calls.live({ id: CALL, conversationId: CONVERSATION });
+      renderColumn({ type: 'group', title: 'Team' });
+      calls.refuseNext('join', problem);
+      await userEvent.click(nth(await screen.findAllByRole('button', { name: 'Join' }), 0));
+      expect(await screen.findByText(sentence)).toBeDefined();
+    },
+  );
 });
 
 describe('a live call in the conversation', () => {
@@ -299,39 +315,58 @@ describe('a live call in the conversation', () => {
     expect(screen.getByRole('button', { name: 'Call' })).toBeDefined();
   });
 
-  test('the band comes and goes without moving the timeline: the list is scrolled by its height', async () => {
-    loadChunk();
-    // jsdom has no layout: the band's box is 56 px tall while it holds something.
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      return this.hasAttribute('data-call-band') && this.childElementCount > 0 ? 56 : 0;
-    });
-    let top = 300;
-    const scroller = (element: HTMLElement | null): void => {
-      if (element === null) return;
-      Object.defineProperty(element, 'scrollTop', {
-        configurable: true,
-        get: () => top,
-        set: (value: number) => {
-          top = value;
-        },
+  // jsdom has no layout. The model: the band's box is 56 px tall while it holds something; the
+  // column leaves the list 600 px less the band, the list's content is 1000 px tall, and the
+  // browser keeps scrollTop within [0, scrollHeight - clientHeight] (it clamps during layout,
+  // before the band's layout effect reads anything).
+  test.each([
+    ['in the middle of the list', 300, 356, 300],
+    ['at the end of the list', 400, 456, 400],
+  ])(
+    'the band comes and goes without moving the timeline (%s)',
+    async (_where, initial, withBand, after) => {
+      loadChunk();
+      const band = (): number => {
+        const element = document.querySelector('[data-call-band]');
+        return element !== null && element.childElementCount > 0 ? 56 : 0;
+      };
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this.hasAttribute('data-call-band') ? band() : 0;
       });
-    };
-    renderColumn({ type: 'dm' }, scroller);
-    await screen.findByRole('button', { name: 'Call' });
-    expect(top).toBe(300);
-    act(() => {
-      calls.live({ id: CALL, conversationId: CONVERSATION, kind: 'direct' });
-    });
-    await screen.findByText('A call is running in this conversation.');
-    expect(top).toBe(356);
-    act(() => {
-      calls.close(CALL);
-    });
-    expect(screen.queryByText('A call is running in this conversation.')).toBeNull();
-    expect(top).toBe(300);
-  });
+      let top = initial;
+      const clamp = (value: number): number => Math.max(0, Math.min(value, 1000 - (600 - band())));
+      const scroller = (element: HTMLElement | null): void => {
+        if (element === null) return;
+        Object.defineProperties(element, {
+          scrollHeight: { configurable: true, get: () => 1000 },
+          clientHeight: { configurable: true, get: () => 600 - band() },
+          scrollTop: {
+            configurable: true,
+            get: () => (top = clamp(top)),
+            set: (value: number) => {
+              top = clamp(value);
+            },
+          },
+        });
+      };
+      renderColumn({ type: 'dm' }, scroller);
+      await screen.findByRole('button', { name: 'Call' });
+      expect(top).toBe(initial);
+      act(() => {
+        calls.live({ id: CALL, conversationId: CONVERSATION, kind: 'direct' });
+      });
+      await screen.findByText('A call is running in this conversation.');
+      expect(top).toBe(withBand);
+      act(() => {
+        calls.close(CALL);
+      });
+      expect(screen.queryByText('A call is running in this conversation.')).toBeNull();
+      // At the end the list stays at its end: the newest rows remain on the screen.
+      expect(top).toBe(after);
+    },
+  );
 });
 
 describe('"call back" on a call card', () => {
@@ -394,5 +429,33 @@ describe('"call back" on a call card', () => {
     render(<Screen />, { wrapper: providers(chat) });
     await screen.findByText('message 2');
     expect(screen.queryByRole('button', { name: 'Call back' })).toBeNull();
+  });
+});
+
+describe("a group's member count (whether it may be rung)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('a failed first read is tried once more; a failed re-read keeps the count', async () => {
+    vi.useFakeTimers();
+    const entry = createFakeCallsClient();
+    const read = vi
+      .fn<() => Promise<{ membersRev: bigint; members: ConversationMember[] }>>()
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({ membersRev: 1n, members: members(3) })
+      .mockRejectedValueOnce(new Error('network'));
+    const reader = { members: read };
+    readMembers(entry, reader, CONVERSATION, false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ringVerdict(entry, CONVERSATION, 8)).toBe('unknown');
+    await vi.advanceTimersByTimeAsync(MEMBERS_RETRY_MS);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(ringVerdict(entry, CONVERSATION, 8)).toBe('yes');
+    // The members changed and the re-read fails: the count last read still stands.
+    readMembers(entry, reader, CONVERSATION, true);
+    await vi.advanceTimersByTimeAsync(MEMBERS_RETRY_MS);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(ringVerdict(entry, CONVERSATION, 8)).toBe('yes');
   });
 });
