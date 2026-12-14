@@ -103,8 +103,10 @@ webhook:
   # and Yanki checks the signature with the key it holds for this node.
   api_key: "<yanki>"
   urls:
-    # The Yanki address every api node answers on (the load balancer's name).
-    - "<https://yanki.corp/internal/livekit/webhook>"
+    # The Yanki address every api node answers on (the load balancer's name), ending in
+    # this node's name as Yanki:Media:Nodes writes it (here media-01). Without the name the
+    # route does not exist and every event is lost.
+    - "<https://yanki.corp/internal/livekit/webhook/media-01>"
 
 # RemoveParticipant revokes the removed identity's earlier tokens for that room (LiveKit
 # 1.14.0). Two limits, both seen in the lab: tokens issued in the 60 s before the removal

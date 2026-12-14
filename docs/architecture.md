@@ -199,7 +199,7 @@ v1.1'e bırakılmıştır; `Yanki.Federation` bugün yalnızca sınır arayüzle
   istemciye verir. Bir oda tek bir düğümde yaşar.
 - **Gömülü TURN.** coturn yoktur. UDP 3478 ve TLS 5349; aktarım tahsisleri
   30000–40000/UDP aralığından port alır (bu aralık güvenlik duvarında açık olmalıdır).
-- **Yaşam döngüsü webhook'ları** `https://yanki.corp/internal/livekit/webhook` adresine
+- **Yaşam döngüsü webhook'ları** `https://yanki.corp/internal/livekit/webhook/<düğüm adı>` adresine
   gelir; backend odanın boşaldığını böyle öğrenir (`empty_timeout` 60 sn,
   `departure_timeout` 15 sn).
 - **Windows sınırlaması:** LiveKit'in kendi kapasite yönetimi Windows'ta devre dışıdır

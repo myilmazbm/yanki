@@ -64,7 +64,7 @@ write_files:
       webhook:
         api_key: __API_KEY__
         urls:
-          - https://yanki.corp/internal/livekit/webhook
+          - https://yanki.corp/internal/livekit/webhook/media-01
       room:
         empty_timeout: 60
         departure_timeout: 15
