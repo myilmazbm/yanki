@@ -365,6 +365,13 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   *Ön çalışma bunu yalnız belgeden yanıtlayabildi (2026-12-14):* iki düğme de ön plan etkinleştirmelidir, basış çalışan
   süreçteki olayla gelir ve kurulum paketine ek gerekmez. Gerçek bildirim ve basış CI koşucusundaki yoklamayla görülür
   (`m5-shell-media` yoklamayı `main`'e getirir, lider koşar); olay gelmezse kurulum paketine etkinleştirici kaydı eklenir.
+  *Yoklamanın sonucu (2026-12-14):* GitHub'ın koşucusunda oturum etkileşimlidir ama **orada hiç bildirim
+  gösterilemiyor** (bildirim, üç kayıt biçiminin üçünde de aynı hatayla düştü; Windows'un bildirim arayüzünü taşıyan süreç
+  o oturumda çalışmıyor). Koşucu gerçek bildirim için iki yönde de bir şey söylemez. Karar: `m5-shell-call` belgedeki
+  yolu kurar (kurulum paketine ek yok; ekleneceği yer küçük ve adlı kalır); gerçek bildirim ve düğmesine basış bir kişiye
+  gösterilir: sahip laboratuvardaki istemci makinede oturum açarsa orada, yoksa pilotta (8. satır hangisi olduysa onu
+  adlandırır). Bildirim gerçek makinede de gösterilemeyebilir: kabuk bunu fark eder ve zili sayfaya bırakır; arama sessiz
+  kalmaz.
   (d) Arama, sayfanın var olan "elimde iş var" bildirimiyle güncellemeyi bekletir (köprünün bugünkü komutu; kurulu M4
   kabuklarıyla da çalışır; dört saatlik sınır kalır); çıkışın sorusu yeni kabuk işidir. (e) Köprü sürümü 2 olur (zil
   komutları); eski sayfa ile yeni kabuk ve tersi bozulmadan çalışır. (f) Pencere simge durumunda ya da tepsideyken ses sürer;
@@ -694,6 +701,23 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   `m5-push-relay`, `m5-client-core-calls` ve küçük `m5-late-decline`. Ortak kural: M5'in akış dosyaları
   `api/fixtures`'a `m5-integration`'dan önce girmez (sunucu koşucusu onları 501 gövdelere karşı koşardı); her paket
   taslak akışını kendi testlerinin yanında tutar. Bağlantı açılışındaki M5 duyurularının tamamı `m5-calls`'ındır.
+- **`m5-late-decline` birleşti (2026-12-14, `e66a2100`).** P17 durum makinesinde ve protokolde: süre dolduğu anda ya da
+  sonra gelen ret ve çalan satırdaki ayrılma satırı "cevapsız" bulur ve bir şey değiştirmez; yanıtlanmamış arama, süre
+  işi önce koşsa da koşmasa da "cevapsız" biter. Aynı geç isteğin iki sırada aynı satırı ve aynı sonucu verdiğini bir
+  test sabitler (birebirde ve bir üyesi yanıtlamış grupta). Telde değişiklik yok.
+- **CI, `823eb228`: sunucu işi yine kırmızı, bu kez M4'ün tarama testlerinden biri (2026-12-14).** Geç dönen tarayıcı
+  yanıtlarından sonra beş karar bekleyen test altı karar buldu. Gönderilen değişikliklerin hiçbiri taramaya dokunmuyordu
+  ve yeniden koşturma yeşil bitti; ama bunun yalnız testin zamanlaması mı, yoksa aç kalmış bir düğümde üründe de ortaya
+  çıkabilecek bir yarış mı (bir kararın iki kez yazılması, geç bir yanıtın yazılması) olduğu bilinmiyor. *Liderin kararı:*
+  tahmin edilmez, gevşetilmez: `m5-ci-filecheck` hatayı yavaşlatılmış koşulda yeniden üretir, hangisi olduğunu kanıtıyla
+  söyler ve kaynağında düzeltir. O birleşene dek `main` gönderilmez (aynı test sahibe üçüncü bir kırmızı ileti
+  göndermesin); gönderilmeyi bekleyen işlerin hepsi doğrulanmıştır.
+- **CI koşucusundaki yoklama koştu (2026-12-14).** Sonuç T14 (c)'ye yazıldı: koşucuda bildirim gösterilemiyor. Ekran
+  seçicisi ve WebView2'nin kendi izin sorusu da okunamadı (yoklamanın arayüz araması onları bulamadı; ana çerçevenin
+  yakalama isteğinin seçiciye ilerlediği görüldü). *Liderin kararları:* (1) `m5-shell-call` yoklamayı beklemeden başladı;
+  (2) seçicinin listesi ve ses seçeneği için yoklamanın araması `m5-shell-scenarios`'ta iyileştirilir; (3) gerçek
+  bildirim bir kişiye gösterilir (laboratuvarda sahibin açacağı oturumda ya da pilotta); `m5-shell-call` o kişinin
+  izleyeceği beş dakikalık adımları yazar.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
