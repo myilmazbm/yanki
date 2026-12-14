@@ -23,13 +23,13 @@ export type MeetingLinkRequest =
   | { readonly kind: 'create' }
   | { readonly kind: 'invalid' };
 
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ID = /^\p{AHex}{8}-\p{AHex}{4}-\p{AHex}{4}-\p{AHex}{4}-\p{AHex}{12}$/u;
 
 /** Reads the route's address (`/meet`, `/meet/<id>`, `#<secret>`; a query is ignored). */
 export function parseMeetingLink(href: string): MeetingLinkRequest {
   const hash = href.indexOf('#');
   const secret = hash < 0 ? undefined : href.slice(hash + 1);
-  const path = (hash < 0 ? href : href.slice(0, hash)).split('?')[0] ?? '';
+  const path = (hash < 0 ? href : href.slice(0, hash)).split('?').at(0) ?? '';
   const rest = path.replace(/^\/meet\/?/, '').replace(/\/$/, '');
   if (rest === '') return { kind: 'create' };
   if (!ID.test(rest)) return { kind: 'invalid' };

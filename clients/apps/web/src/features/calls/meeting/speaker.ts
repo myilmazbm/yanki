@@ -41,19 +41,28 @@ export function followSpeaker(
   let { main, since } = state;
   if (main === undefined || !present.includes(main)) {
     // The one shown left (or nobody was shown): the longest speaker, else the first person.
-    const longest = [...speakingSince].sort((a, b) => a[1] - b[1]).at(0)?.[0];
+    let longest: string | undefined;
+    let longestSince = Infinity;
+    for (const [id, from] of speakingSince)
+      if (from < longestSince) {
+        longest = id;
+        longestSince = from;
+      }
     const next = longest ?? present.at(0);
     if (next !== main) {
       main = next;
       since = now;
     }
   } else if (!speaking.has(main) && now - since >= STAY_AT_LEAST_MS) {
-    let best: [string, number] | undefined;
-    for (const entry of speakingSince)
-      if (now - entry[1] >= TAKE_AFTER_MS && (best === undefined || entry[1] < best[1]))
-        best = entry;
+    let best: string | undefined;
+    let bestSince = Infinity;
+    for (const [id, from] of speakingSince)
+      if (now - from >= TAKE_AFTER_MS && from < bestSince) {
+        best = id;
+        bestSince = from;
+      }
     if (best !== undefined) {
-      main = best[0];
+      main = best;
       since = now;
     }
   }
