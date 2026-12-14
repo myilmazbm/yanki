@@ -28,8 +28,9 @@ namespace Yanki.Server.Endpoints.Calls;
 /// secret and a meeting that does not exist cost the same (the same seek, the same comparison against a stand-in of the
 /// same length) and answer the same <c>404</c>.</para>
 /// <para><b>LiveKit down during a control.</b> Remove and co-host are SQL's decision first: the answer is <c>200</c> with
-/// the new state; the room is caught up by the reconciliation (a removed person found in the room is removed again; a
-/// viewer found publishing loses it, P28). Mute has no state of ours to carry it out later: it answers
+/// the new state; the room is caught up by the reconciliation (a removed person found in the room is removed again; P28's
+/// second shield, a viewer found publishing losing it, is not built yet: a demotion whose drop was lost leaves the person
+/// publishing, CallMembershipBackstopTests). Mute has no state of ours to carry it out later: it answers
 /// <c>503 media_unavailable</c> when the media node does not take it.</para>
 /// </remarks>
 internal sealed partial class CallRequests
@@ -150,22 +151,14 @@ internal sealed partial class CallRequests
             return await RepeatStartAsync(created.Call.CallId, principal, body.RequestId, cancellationToken);
         }
 
-        // P20: placed first, announced after; a meeting no node takes fails and only its end is announced.
-        CallSnapshot call = created.Call;
-        Placed placed = await PlaceAsync(call, expectedNode: null, cancellationToken);
-        if (placed.Ended)
+        // P20, the start's own path: placed first, announced after with the placement (a created call's hints without one
+        // tell nobody); a meeting no node takes ends FAILED, announced to nobody, and answers 503.
+        (CallSnapshot? call, ProblemHttpResult? unplaced) = await PlaceAndAnnounceAsync(created.Call, cancellationToken);
+        if (call is null)
         {
-            return CallProblem(CallAnswer.Ended);
+            return unplaced!;
         }
 
-        if (placed.Placement is null)
-        {
-            await _transitions.RunAsync(call.CallId, static _ => new CallPlacementFailedEvent(ExpectedNode: null), cancellationToken);
-            return MediaUnavailable();
-        }
-
-        await _transitions.PublishCreatedAsync(call, cancellationToken);
-        call = call with { MediaNode = placed.Placement.NodeName, MediaRoomId = placed.Placement.RoomId };
         (MediaSeat? seat, ProblemHttpResult? problem) = await IssueAsync(call, principal.UserId, cancellationToken);
         return seat is null
             ? problem!
@@ -222,9 +215,9 @@ internal sealed partial class CallRequests
     /// after the same work.
     /// </summary>
     /// <remarks>
-    /// Not settled: the protocol's join row orders "cannot see → 404" before "call bucket → 429", and this answers 429
-    /// first for such a person. Which order holds, and whether link joins get a bucket of their own instead of the shared
-    /// call request bucket (<c>CallRequestsPerSecond</c>, <c>CallRequestBurst</c>), are the lead's to decide.
+    /// The protocol's join row (the lead's decision): for a person who cannot see the call the bucket answers 429 before
+    /// the 404, since a 404 that costs nothing would leave guessing unlimited; link joins share the call request bucket
+    /// (<c>CallRequestsPerSecond</c>, <c>CallRequestBurst</c>) and have no setting of their own.
     /// </remarks>
     private async Task<Results<Ok<CallJoinResponse>, ProblemHttpResult>> JoinBySecretAsync(
         Guid callId,
@@ -277,6 +270,19 @@ internal sealed partial class CallRequests
                 static (user, request, session) => new CallJoinEvent(user, request, session),
                 cancellationToken,
                 acceptWhenRinging: true);
+        }
+
+        // P20, as the call routes do it (TakeSeatAsync): a meeting left unplaced by its creation's request that died is
+        // placed and announced before a seat is taken in it.
+        if (NeedsPlacement(call) && MediaConfigured && AnyHealthy())
+        {
+            (CallSnapshot? placed, ProblemHttpResult? unplaced) = await PlaceAndAnnounceAsync(call, cancellationToken);
+            if (placed is null)
+            {
+                return unplaced!;
+            }
+
+            call = placed;
         }
 
         Guid user = principal.UserId;
