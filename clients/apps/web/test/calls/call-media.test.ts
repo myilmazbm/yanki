@@ -118,6 +118,14 @@ describe('the library and the entry', () => {
     expect(media.getSnapshot().phase).toBe('dropped');
   });
 
+  test("a refused join is one gone (the library's disconnect, then its rejection)", async () => {
+    media.port.connect({ url: URL_A, token: TOKEN });
+    library.room.joined(new Error('refused'), 7);
+    await vi.advanceTimersByTimeAsync(JOIN_TIMEOUT_MS);
+    expect(signals).toEqual(['gone']);
+    expect(media.getSnapshot().phase).toBe('dropped');
+  });
+
   test('a real end: the entry disconnects; nothing is reported and every device is released', async () => {
     await inCall();
     const remote = library.room.addRemote('u2');

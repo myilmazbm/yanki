@@ -294,7 +294,11 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
         // The error's text is the library's and may name the address: it goes nowhere.
         if (mine !== generation) return;
         clearTimeout(joinTimer);
+        // livekit-client emits `disconnected` (with the refusal's reason) before it rejects: that
+        // event already reported this join, and one refused join is one report.
+        const reported = phase === 'dropped' || phase === 'failed';
         leaveRoom();
+        if (reported) return;
         phase = 'dropped';
         changed();
         options.signal('gone');
