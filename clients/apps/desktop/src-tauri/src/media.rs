@@ -14,7 +14,10 @@
 //!   view's event cannot be told from a frame's and is refused.
 //! - No answer is saved in the profile (`SavesInProfile(false)`, WebView2 saves by default): with a saved answer the event
 //!   never comes again, a grant is no longer logged and a policy turned off later has no effect. Answers an older build or
-//!   WebView2's own question left in the profile are cleared at every start, before the first navigation.
+//!   WebView2's own question left in the profile are cleared at every start, before the first navigation. Whether
+//!   WebView2 keeps the person's answer to its own question (policy off) is not shown yet: the CI probe's `ask` step.
+//! - Both fail closed: while the clear has not completed (for good in this web view when it failed or is not
+//!   supported), or when an answer would be saved, camera and microphone are refused, without a question either.
 //!
 //! Screen capture: only the pinned origin's main frame may start one; it then goes to WebView2's own picker, which the
 //! shell does not replace. Every other request is cancelled before the picker opens (the page sees `NotAllowedError`).
@@ -23,8 +26,8 @@ use crate::address::POLICY_KEY;
 use crate::registry::{Hive, Registry};
 
 /// The REG_DWORD under `address::POLICY_KEY` (machine, then user) that says whether camera and microphone are given to
-/// the organization's own server without a question: absent or 1 = yes (K6's default), 0 = no (WebView2's own question,
-/// every time).
+/// the organization's own server without a question: absent or 1 = yes (K6's default), 0 = no (WebView2's own question
+/// for every request that reaches the shell; see the module's note on what is not shown yet).
 pub const AUTO_GRANT_VALUE: &str = "AutoGrantCameraMicrophone";
 
 /// What the policy says about the automatic grant, where it came from, and the values that were ignored on the way.
@@ -76,14 +79,34 @@ impl MediaAnswer {
     }
 }
 
-/// The web view's event (the main frame's request once the frame guard holds). `on_pinned`: the request's origin is the
-/// pinned one; `frames_guarded`: every frame's own event is handled by the shell; `auto_grant`: the policy.
-pub fn media_answer(on_pinned: bool, frames_guarded: bool, auto_grant: bool) -> (MediaAnswer, &'static str) {
-    if !on_pinned {
+/// What the web view's event knows about a camera or microphone request.
+#[derive(Debug, Clone, Copy)]
+pub struct MediaRequest {
+    /// The request's origin is the pinned one.
+    pub on_pinned: bool,
+    /// Every frame's own event is handled by the shell.
+    pub frames_guarded: bool,
+    /// The saved camera and microphone answers were cleared at this start (none can be left in the profile).
+    pub cleared: bool,
+    /// This answer will not be saved in the profile (`SavesInProfile(false)` was accepted).
+    pub not_saved: bool,
+    /// The policy.
+    pub auto_grant: bool,
+}
+
+/// The web view's event (the main frame's request once the frame guard holds). Every guarantee the grant rests on
+/// fails closed: without the frame guard, without a completed clear, or when the answer would be saved, nothing is
+/// granted and no question is left to WebView2 either (a saved answer would keep the event away from then on).
+pub fn media_answer(r: MediaRequest) -> (MediaAnswer, &'static str) {
+    if !r.on_pinned {
         (MediaAnswer::Deny, "origin")
-    } else if !frames_guarded {
+    } else if !r.frames_guarded {
         (MediaAnswer::Deny, "frames-unguarded")
-    } else if auto_grant {
+    } else if !r.cleared {
+        (MediaAnswer::Deny, "uncleared")
+    } else if !r.not_saved {
+        (MediaAnswer::Deny, "unsaved")
+    } else if r.auto_grant {
         (MediaAnswer::Grant, "policy-on")
     } else {
         (MediaAnswer::Ask, "policy-off")
@@ -136,13 +159,23 @@ mod tests {
 
     #[test]
     fn camera_and_microphone_go_only_to_the_pinned_main_frame() {
-        assert_eq!(media_answer(true, true, true), (MediaAnswer::Grant, "policy-on"));
-        assert_eq!(media_answer(true, true, false), (MediaAnswer::Ask, "policy-off"));
-        assert_eq!(media_answer(false, true, true).0, MediaAnswer::Deny);
-        assert_eq!(media_answer(false, true, false).0, MediaAnswer::Deny);
-        // Without the frames' own events a frame's request would arrive here under the page's origin.
-        assert_eq!(media_answer(true, false, true), (MediaAnswer::Deny, "frames-unguarded"));
-        assert_eq!(media_answer(true, false, false).0, MediaAnswer::Deny);
+        let ok =
+            MediaRequest { on_pinned: true, frames_guarded: true, cleared: true, not_saved: true, auto_grant: true };
+        assert_eq!(media_answer(ok), (MediaAnswer::Grant, "policy-on"));
+        assert_eq!(media_answer(MediaRequest { auto_grant: false, ..ok }), (MediaAnswer::Ask, "policy-off"));
+        for auto_grant in [true, false] {
+            let r = MediaRequest { auto_grant, ..ok };
+            assert_eq!(media_answer(MediaRequest { on_pinned: false, ..r }), (MediaAnswer::Deny, "origin"));
+            // Without the frames' own events a frame's request would arrive here under the page's origin.
+            assert_eq!(
+                media_answer(MediaRequest { frames_guarded: false, ..r }),
+                (MediaAnswer::Deny, "frames-unguarded")
+            );
+            // A saved "allow" may still be in the profile, or this answer would be saved: either keeps the event away
+            // from then on, so neither a grant nor a question.
+            assert_eq!(media_answer(MediaRequest { cleared: false, ..r }), (MediaAnswer::Deny, "uncleared"));
+            assert_eq!(media_answer(MediaRequest { not_saved: false, ..r }), (MediaAnswer::Deny, "unsaved"));
+        }
     }
 
     #[test]

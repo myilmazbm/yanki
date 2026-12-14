@@ -71,9 +71,18 @@ thread_local! {
     /// Every frame of this web view has the shell's own permission handler (media.rs): set once `FrameCreated` is
     /// registered, cleared for good when a frame's handler cannot be added. Without it no camera or microphone is given.
     static FRAMES_GUARDED: Cell<bool> = const { Cell::new(false) };
-    /// The first navigation while the saved camera and microphone answers are cleared (`clear_saved_media`).
-    static CLEAR_GATE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    /// The first navigation while the saved camera and microphone answers are cleared (`clear_saved_media`), with the
+    /// clear's generation: a timer or a late completion of an earlier web view's clear never opens a later one's gate.
+    static CLEAR_GATE: RefCell<Option<(u64, Deferred)>> = const { RefCell::new(None) };
+    /// The generation of the current web view's clear (`clear_saved_media` counts it up).
+    static CLEAR_GEN: Cell<u64> = const { Cell::new(0) };
+    /// The current web view's clear completed and every saved camera and microphone answer was reset. Until then (and
+    /// for good when the clear failed, could not run or was not supported) camera and microphone are refused (media.rs).
+    static MEDIA_CLEARED: Cell<bool> = const { Cell::new(false) };
 }
+
+/// Work held back until an event (`CLEAR_GATE`).
+type Deferred = Box<dyn FnOnce()>;
 
 /// The policy `AutoGrantCameraMicrophone` as read when the window was built (media.rs).
 static MEDIA_AUTO_GRANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -274,6 +283,7 @@ unsafe fn register(app: &AppHandle, core: &ICoreWebView2) -> windows::core::Resu
         }
         Err(_) => app_log(app, "capture.unsupported", json!({})),
     }
+    media_runtime_check(app, core);
     Ok(())
 }
 
@@ -740,6 +750,38 @@ pub fn open_path(app: &AppHandle, path: String) {
 
 // ---- permissions -----------------------------------------------------------------------------------------------------
 
+/// The oldest WebView2 runtime that has every interface the media rules use: `ICoreWebView2_27` (the start of a screen
+/// capture) came last, with SDK 1.0.2903.40; `ICoreWebView2Frame3`, `ICoreWebView2Profile4` and
+/// `ICoreWebView2PermissionRequestedEventArgs3` are older (docs/operations.md 16).
+const MEDIA_MIN_RUNTIME: &str = "130.0.2903.40";
+
+/// One line at start when the runtime lacks an interface the media rules need. Camera and microphone then fail closed
+/// (media.rs); a screen capture is not watched at all (`capture.unsupported`): any frame reaches WebView2's picker.
+unsafe fn media_runtime_check(app: &AppHandle, core: &ICoreWebView2) {
+    let mut missing = Vec::new();
+    if core.cast::<ICoreWebView2_4>().is_err() {
+        missing.push("ICoreWebView2_4");
+    }
+    if core
+        .cast::<ICoreWebView2_13>()
+        .and_then(|c| c.Profile())
+        .and_then(|p| p.cast::<ICoreWebView2Profile4>())
+        .is_err()
+    {
+        missing.push("ICoreWebView2Profile4");
+    }
+    if core.cast::<ICoreWebView2_27>().is_err() {
+        missing.push("ICoreWebView2_27");
+    }
+    if !missing.is_empty() {
+        app_log(
+            app,
+            "media.runtime-too-old",
+            json!({ "severity": "warning", "missing": missing, "needs": MEDIA_MIN_RUNTIME }),
+        );
+    }
+}
+
 fn media_kind(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {
     match kind {
         COREWEBVIEW2_PERMISSION_KIND_CAMERA => Some("camera"),
@@ -749,7 +791,7 @@ fn media_kind(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {
 }
 
 /// The answer is for this request only: WebView2 would otherwise save it in the profile, and the event would not come
-/// again (media.rs). False: the runtime cannot be told (the answer may be kept until the next start clears it).
+/// again (media.rs). False: the runtime cannot be told, and camera and microphone are refused (`unsaved`).
 unsafe fn not_saved(args: &ICoreWebView2PermissionRequestedEventArgs) -> bool {
     args.cast::<ICoreWebView2PermissionRequestedEventArgs3>().and_then(|a3| a3.SetSavesInProfile(false)).is_ok()
 }
@@ -768,13 +810,20 @@ unsafe fn on_permission(
     let pinned = shell.pinned();
     let on_pinned = origin.is_some() && origin == pinned;
     if let Some(name) = media_kind(kind) {
-        let guarded = FRAMES_GUARDED.with(|g| g.get());
-        let (answer, reason) = media::media_answer(on_pinned, guarded, MEDIA_AUTO_GRANT.load(Ordering::Relaxed));
         let not_saved = not_saved(args);
+        let (answer, reason) = media::media_answer(media::MediaRequest {
+            on_pinned,
+            frames_guarded: FRAMES_GUARDED.with(|g| g.get()),
+            cleared: MEDIA_CLEARED.with(|c| c.get()),
+            not_saved,
+            auto_grant: MEDIA_AUTO_GRANT.load(Ordering::Relaxed),
+        });
         match answer {
             media::MediaAnswer::Grant => args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?,
             media::MediaAnswer::Deny => args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?,
-            // WebView2's own question, as in a browser; its answer is not kept either.
+            // WebView2's own question, as in a browser. `SavesInProfile(false)` is set for it too; whether WebView2
+            // keeps the person's answer to its own question is what the CI probe's `ask` step settles. Until then the
+            // clear at every start is what is shown to hold.
             media::MediaAnswer::Ask => {}
         }
         shell.log.event(
@@ -846,18 +895,27 @@ unsafe fn on_frame_permission(
 }
 
 /// Clears the camera and microphone answers the profile holds (an older build, WebView2's own question), then runs
-/// `then` (the first navigation): once every clear completed, or after `CLEAR_BOUND_MS` whatever happened.
+/// `then` (the first navigation): once every clear completed, or after `CLEAR_BOUND_MS` whatever happened. Camera and
+/// microphone are refused until the clear completed with every answer reset, and for good in this web view when it
+/// failed, could not be listed or is not supported (`permission.clear-failed`): a saved "allow" that may still be there
+/// would otherwise let the page and its frames past the shell's rule.
 unsafe fn clear_saved_media(app: &AppHandle, core: &ICoreWebView2, then: impl FnOnce(&ICoreWebView2) + 'static) {
+    let gen = CLEAR_GEN.with(|g| {
+        g.set(g.get() + 1);
+        g.get()
+    });
+    MEDIA_CLEARED.with(|c| c.set(false));
     let c = core.clone();
-    CLEAR_GATE.with(|g| *g.borrow_mut() = Some(Box::new(move || then(&c))));
+    CLEAR_GATE.with(|g| *g.borrow_mut() = Some((gen, Box::new(move || then(&c)))));
     let a = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(CLEAR_BOUND_MS));
         let b = a.clone();
         let _ = a.run_on_main_thread(move || {
-            if CLEAR_GATE.with(|g| g.borrow().is_some()) {
+            if CLEAR_GATE.with(|g| g.borrow().as_ref().is_some_and(|(g, _)| *g == gen)) {
+                // The navigation goes on; camera and microphone wait for the clear (MEDIA_CLEARED).
                 app_log(&b, "permission.clear-timeout", json!({ "boundMs": CLEAR_BOUND_MS }));
-                open_clear_gate();
+                open_clear_gate(gen);
             }
         });
     });
@@ -865,56 +923,85 @@ unsafe fn clear_saved_media(app: &AppHandle, core: &ICoreWebView2, then: impl Fn
         core.cast::<ICoreWebView2_13>().and_then(|c| c.Profile()).and_then(|p| p.cast::<ICoreWebView2Profile4>());
     let Ok(profile) = profile else {
         app_log(app, "permission.clear-unsupported", json!({}));
-        open_clear_gate();
+        clear_failed(app, gen, "unsupported");
         return;
     };
-    if test_saved_allow(app, &profile) {
+    if test_saved_allow(app, &profile, gen) {
         return;
     }
     let a = app.clone();
     let p = profile.clone();
     let listed = profile.GetNonDefaultPermissionSettings(&GetNonDefaultPermissionSettingsCompletedHandler::create(
         Box::new(move |hr, list| {
+            let list = match (hr, list) {
+                (Ok(()), Some(list)) => list,
+                _ => {
+                    app_log(&a, "permission.saved", json!({ "error": "list" }));
+                    clear_failed(&a, gen, "list");
+                    return Ok(());
+                }
+            };
             let mut found = Vec::new();
-            if let (Ok(()), Some(list)) = (hr, list) {
-                let mut n = 0u32;
-                let _ = list.Count(&mut n);
-                for i in 0..n {
-                    let Ok(item) = list.GetValueAtIndex(i) else { continue };
-                    let mut kind = COREWEBVIEW2_PERMISSION_KIND(0);
-                    let _ = item.PermissionKind(&mut kind);
-                    if media_kind(kind).is_some() {
-                        found.push((kind, read_str(|p| item.PermissionOrigin(p))));
-                    }
+            let mut n = 0u32;
+            let mut whole = list.Count(&mut n).is_ok();
+            for i in 0..n {
+                let Ok(item) = list.GetValueAtIndex(i) else {
+                    whole = false;
+                    continue;
+                };
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND(0);
+                if item.PermissionKind(&mut kind).is_err() {
+                    whole = false;
+                    continue;
+                }
+                if media_kind(kind).is_some() {
+                    found.push((kind, read_str(|p| item.PermissionOrigin(p))));
                 }
             }
             app_log(&a, "permission.saved", json!({ "media": found.len() }));
+            if !whole {
+                // An entry that could not be read may be a saved camera or microphone answer.
+                clear_failed(&a, gen, "list");
+                return Ok(());
+            }
             if found.is_empty() {
-                open_clear_gate();
+                clear_done(gen);
                 return Ok(());
             }
             let left = std::rc::Rc::new(Cell::new(found.len()));
+            let failed = std::rc::Rc::new(Cell::new(false));
+            let finish = {
+                let (a, left, failed) = (a.clone(), left.clone(), failed.clone());
+                move |ok: bool| {
+                    if !ok {
+                        failed.set(true);
+                    }
+                    left.set(left.get() - 1);
+                    if left.get() == 0 {
+                        if failed.get() {
+                            clear_failed(&a, gen, "cleared");
+                        } else {
+                            clear_done(gen);
+                        }
+                    }
+                }
+            };
+            let finish = std::rc::Rc::new(finish);
             for (kind, origin) in found {
-                let (b, n) = (a.clone(), left.clone());
+                let (b, f) = (a.clone(), finish.clone());
                 let started = p.SetPermissionState(
                     kind,
                     &HSTRING::from(origin.as_str()),
                     COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
                     &SetPermissionStateCompletedHandler::create(Box::new(move |hr| {
                         app_log(&b, "permission.cleared", json!({ "device": media_kind(kind), "ok": hr.is_ok() }));
-                        n.set(n.get() - 1);
-                        if n.get() == 0 {
-                            open_clear_gate();
-                        }
+                        f(hr.is_ok());
                         Ok(())
                     })),
                 );
                 if started.is_err() {
                     app_log(&a, "permission.cleared", json!({ "device": media_kind(kind), "ok": false }));
-                    left.set(left.get() - 1);
-                    if left.get() == 0 {
-                        open_clear_gate();
-                    }
+                    finish(false);
                 }
             }
             Ok(())
@@ -922,29 +1009,52 @@ unsafe fn clear_saved_media(app: &AppHandle, core: &ICoreWebView2, then: impl Fn
     ));
     if listed.is_err() {
         app_log(app, "permission.saved", json!({ "error": "list" }));
-        open_clear_gate();
+        clear_failed(app, gen, "list");
     }
 }
 
-/// Starts what `clear_saved_media` held back, once.
-fn open_clear_gate() {
-    let go = CLEAR_GATE.with(|g| g.borrow_mut().take());
-    if let Some(go) = go {
+/// The clear of generation `gen` completed and nothing saved is left: camera and microphone follow the rule again.
+fn clear_done(gen: u64) {
+    if CLEAR_GEN.with(|g| g.get()) == gen {
+        MEDIA_CLEARED.with(|c| c.set(true));
+    }
+    open_clear_gate(gen);
+}
+
+/// The clear of generation `gen` did not complete: this web view gives camera and microphone to nobody.
+fn clear_failed(app: &AppHandle, gen: u64, reason: &str) {
+    if CLEAR_GEN.with(|g| g.get()) == gen {
+        app_log(app, "permission.clear-failed", json!({ "reason": reason, "media": "refused" }));
+    }
+    open_clear_gate(gen);
+}
+
+/// Starts what `clear_saved_media` of generation `gen` held back, once; a later web view's gate is left alone.
+fn open_clear_gate(gen: u64) {
+    let go = CLEAR_GATE.with(|g| {
+        let mut g = g.borrow_mut();
+        if g.as_ref().is_some_and(|(held, _)| *held == gen) {
+            g.take()
+        } else {
+            None
+        }
+    });
+    if let Some((_, go)) = go {
         go();
     }
 }
 
 /// A test run's older build (`--test-media-saved-allow`): instead of clearing, camera and microphone are saved as
 /// allowed for the configured address's origin, as WebView2 saved a person's "allow" before m5-shell-media. True: the
-/// gate opens when that is done.
+/// gate opens when that is done (the run then counts as cleared: the scenario shows that no event comes at all).
 #[cfg(feature = "test-run")]
-unsafe fn test_saved_allow(app: &AppHandle, profile: &ICoreWebView2Profile4) -> bool {
+unsafe fn test_saved_allow(app: &AppHandle, profile: &ICoreWebView2Profile4, gen: u64) -> bool {
     let shell = app.state::<Shell>();
     if !shell.config.test_media.saved_allow {
         return false;
     }
     let Some(origin) = shell.configured().and_then(|(a, _)| origin::origin_of(&a)) else {
-        open_clear_gate();
+        clear_done(gen);
         return true;
     };
     let left = std::rc::Rc::new(Cell::new(2usize));
@@ -958,7 +1068,7 @@ unsafe fn test_saved_allow(app: &AppHandle, profile: &ICoreWebView2Profile4) -> 
                 app_log(&b, "test.media-saved", json!({ "device": media_kind(kind), "ok": hr.is_ok() }));
                 n.set(n.get() - 1);
                 if n.get() == 0 {
-                    open_clear_gate();
+                    clear_done(gen);
                 }
                 Ok(())
             })),
@@ -968,14 +1078,14 @@ unsafe fn test_saved_allow(app: &AppHandle, profile: &ICoreWebView2Profile4) -> 
         }
     }
     if left.get() == 0 {
-        open_clear_gate();
+        clear_done(gen);
     }
     true
 }
 
 #[cfg(not(feature = "test-run"))]
 #[inline(always)]
-unsafe fn test_saved_allow(_app: &AppHandle, _profile: &ICoreWebView2Profile4) -> bool {
+unsafe fn test_saved_allow(_app: &AppHandle, _profile: &ICoreWebView2Profile4, _gen: u64) -> bool {
     false
 }
 
