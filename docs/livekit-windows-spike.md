@@ -452,7 +452,13 @@ kendisi doğruladı ve kaydetti; 159 istek):
 **Kalanlar ve sınırlar.** Anahtar değişimi (iki anahtarla) laboratuvarda denenmedi, `docs/operations.md` 4.2'deki
 yol kaynağa (#5088) ve yapılandırmanın yalnız başlarken okunmasına dayanır. Süresi dolmuş sertifika tarayıcıyla
 denenmedi (Windows'un el sıkışmasındaki yargısı ve güvenilmeyen kökteki davranış yazılı). arm64 arşivi denenmedi
-(özeti betikte sabittir). Sinyal vekili, YARP ve gerçek bir arama bu turun konusu değildi.
+(özeti betikte sabittir). Sinyal vekili, YARP ve gerçek bir arama bu turun konusu değildi. Kabul koşularının üçü de
+`Get-LiveKit.ps1 -SourceDir` ile koştu; çevrim içi yol (indirme ve iki özet denetimi) ayrıca geliştirme makinesinde,
+betiğin açma ve kurma adımlarından önceki satırlarıyla (kurma adımı `livekit-server.exe --version`'ı çalıştırır;
+LiveKit orada çalıştırılmaz) Windows PowerShell 5.1'de denendi: `checksums.txt` ve arşiv indirildi, arşivin özeti
+hem `checksums.txt`'e hem sabitlenmiş değere uydu; ikinci koşu önbelleği kullandı; önbellekteki arşive bir bayt
+eklenince betik `SHA-256 mismatch` ile durdu ve arşivi sildi. `Install-LiveKitService.ps1 -SourceDir` (WinSW'yi
+klasörden alan yol, bu turdan sonra eklendi) yalnız `-WhatIf` ile denendi.
 
 ---
 
