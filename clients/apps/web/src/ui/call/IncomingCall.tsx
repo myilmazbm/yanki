@@ -49,13 +49,18 @@ const Stack = createContext<StackContext | null>(null);
 export interface IncomingCallStackProps {
   /** The ringing calls' boxes, oldest first: a new call is added below, nothing moves. */
   readonly children: ReactNode;
+  /**
+   * The region's name (m5-web-ring's addition): default "Incoming calls"; the ring passes another
+   * while the stack holds only notes about a call (`IncomingCallNote`).
+   */
+  readonly label?: string;
 }
 
 /**
  * Fixed at the top end of the window, above the page (it is rendered into `document.body`, so no
  * scrolling pane clips it). Mount it while at least one call rings; it handles the key.
  */
-export function IncomingCallStack({ children }: IncomingCallStackProps) {
+export function IncomingCallStack({ children, label }: IncomingCallStackProps) {
   const t = useT(callMessages);
   const region = useRef<HTMLElement>(null);
   // The element that had the focus before it entered the stack (by the key, Tab or a click).
@@ -104,7 +109,7 @@ export function IncomingCallStack({ children }: IncomingCallStackProps) {
   return createPortal(
     <section
       ref={region}
-      aria-label={t('incomingRegion')}
+      aria-label={label ?? t('incomingRegion')}
       // pointer-events: a modal dialog turns them off on the body; the box stays clickable.
       className="yc:pointer-events-auto yc:fixed yc:inset-x-4 yc:top-4 yc:z-(--yk-z-toast) yc:flex yc:max-h-full yc:flex-col yc:gap-2 yc:overflow-y-auto yc:sm:start-auto yc:sm:w-(--yk-layout-dialog-sm)"
     >
@@ -274,6 +279,34 @@ export function IncomingCallBox({
         </Button>
       </div>
       {quiet ? null : <p className="yc:text-xs yc:text-fg-muted">{t('shortcutHint', { key })}</p>}
+    </div>
+  );
+}
+
+export interface IncomingCallNoteProps {
+  /** The first line (a call's or a conversation's name); absent: the text alone. */
+  readonly title?: string;
+  /** What happened, in a sentence ("Answered on another device"). */
+  readonly children: ReactNode;
+  /** Buttons at the end (close, leave). */
+  readonly actions?: ReactNode;
+}
+
+/**
+ * A short note about a call in the stack (m5-web-ring's addition): what happened to a ring
+ * ("answered on another device", a refusal) or the call this device is in. Not a live region and
+ * never focused by itself: the caller announces what must be heard.
+ */
+export function IncomingCallNote({ title, children, actions }: IncomingCallNoteProps) {
+  return (
+    <div className="yc:flex yc:flex-col yc:gap-2 yc:rounded-lg yc:border yc:border-line yc:bg-raised yc:p-3 yc:text-fg yc:shadow-dialog yc:animate-pop-in">
+      {title === undefined ? null : <p className="yc:truncate yc:font-semibold">{title}</p>}
+      <p className="yc:text-sm yc:text-fg-muted">{children}</p>
+      {actions === undefined ? null : (
+        <div className="yc:flex yc:flex-wrap yc:items-center yc:justify-end yc:gap-2">
+          {actions}
+        </div>
+      )}
     </div>
   );
 }
