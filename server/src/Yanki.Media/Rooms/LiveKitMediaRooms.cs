@@ -195,6 +195,11 @@ public sealed class LiveKitMediaRooms : IMediaRooms
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Not yet a revocation: LiveKit refuses afterwards only the person's tokens issued more than a minute before
+    /// (<see cref="LiveKitRoomService.UpdatePermissionAsync"/>), so a seat token or refreshed token of the last minute
+    /// still grants publish on a reconnect. The guard for that is open (the lead's decision).
+    /// </remarks>
     public Task SetCanPublishAsync(MediaRoomRef room, Guid userId, bool canPublish, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(room);
@@ -208,6 +213,10 @@ public sealed class LiveKitMediaRooms : IMediaRooms
         ArgumentNullException.ThrowIfNull(room);
         // One second ahead: a token whose nbf is this very second (LiveKit's refresh at a join just before) is revoked too;
         // a token we issue for the person afterwards is at most this second late to be accepted.
+        // Every removal revokes, whatever its cause: the seam does not say whether the person was removed (who must stay
+        // out) or only left or lost their session (who may join again at once). A seat token issued for them up to the
+        // next whole second after this call is refused by LiveKit ("invalid token: revoked") and the client must ask for
+        // another. Revoking only a real removal needs the seam to carry the cause (the lead's decision).
         return _service.RemoveParticipantAsync(
             room.NodeName, MediaNames.RoomName(room.CallId), userId.ToString("D"), _time.GetUtcNow() + RevocationMargin, cancellationToken);
     }

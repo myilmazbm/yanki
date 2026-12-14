@@ -579,7 +579,9 @@ public sealed class FakeLiveKitNode
 
             if (RevocationEnabled)
             {
-                // LiveKit revokes the older tokens on a permission change (the client was sent a refreshed one).
+                // LiveKit 1.14.0 (pkg/service/roomservice.go, UpdateParticipant) revokes with the cutoff "now" and its minute of
+                // leeway (pkg/service/auth.go, isTokenRevoked): only tokens whose nbf is more than sixty seconds old are
+                // refused; one issued in the last minute keeps its grants (also seen against the real 1.14.0 on loopback).
                 _revoked[(name, identity)] = _owner.Time.GetUtcNow().ToUnixTimeSeconds() - 60;
             }
         }

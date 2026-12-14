@@ -81,6 +81,12 @@ public sealed class MediaPlacements(
     /// Whether a call on <paramref name="placement"/> must move (T6): not placed yet, its node no longer configured, or
     /// its node not healthy by this node's probe.
     /// </summary>
+    /// <remarks>
+    /// Not covered: a media node that restarts faster than <see cref="MediaNodeRegistry.FailuresToUnhealthy"/> probe periods
+    /// (a service restart, an update) is never unhealthy here, but its rooms are gone (<c>room.auto_create</c> is off), so
+    /// every reconnect is refused and this answers "stay" until the reconciliation ends the call. Checking that the room
+    /// still exists with the recorded id changes T6's rule and m5-calls' use of this class: the lead's decision.
+    /// </remarks>
     public bool NeedsMove(CallPlacement? placement) =>
         placement is null || !nodes.IsHealthy(placement.NodeName);
 

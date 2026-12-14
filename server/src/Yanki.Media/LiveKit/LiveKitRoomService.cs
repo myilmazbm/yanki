@@ -203,9 +203,17 @@ public sealed class LiveKitRoomService
 
     /// <summary>
     /// <c>UpdateParticipant</c> with the whole permission written out (LiveKit replaces it): what the connected participant
-    /// may do from now on. With token revocation on, LiveKit also revokes the participant's older tokens and sends it a
-    /// refreshed one. A participant that is not in the room is success (its next token carries the same grants).
+    /// may do from now on; LiveKit sends it a refreshed token with the new grants. A participant that is not in the room is
+    /// success (its next token carries the same grants).
     /// </summary>
+    /// <remarks>
+    /// With token revocation on, LiveKit 1.14.0 then revokes the identity's tokens for the room with the cutoff "now" and
+    /// no <c>revoke_token_ts</c> (pkg/service/roomservice.go, UpdateParticipant; the check in pkg/service/auth.go,
+    /// isTokenRevoked, subtracts its minute of leeway): only a token whose <c>nbf</c> is more than sixty seconds before the
+    /// update is refused. A token issued in the last minute keeps the grants it was signed with, so a demoted webinar
+    /// participant can reconnect with it and publish until it expires. No server-side guard closes that gap here: which
+    /// one is the lead's decision.
+    /// </remarks>
     public async Task UpdatePermissionAsync(string node, string roomName, string identity, MediaGrants grants, CancellationToken cancellationToken)
     {
         LiveKitAnswer answer = await CallAsync(node, "UpdateParticipant", LiveKitServiceGrant.RoomAdmin, roomName, writer =>
