@@ -299,7 +299,7 @@ public sealed class DeliveryTests
         Assert.Equal(PresenceStatus.Offline, Assert.Single(snapshot!).Status);
 
         ClientConnection userConnection = kit.ConnectLive(user);
-        kit.Presence.OnPeerPresence("peer-1", snapshot: true, [user], []);
+        kit.Presence.OnPeerPresence("peer-1", snapshot: true, ClusterPresence.Users([user], []));
         kit.Delivery.OnConnectionClosed(userConnection);
         Assert.Equal(PresenceStatus.Online, kit.Presence.GetStatus(user));
 

@@ -28,11 +28,14 @@ public interface IClusterBus
     void Publish(ClusterEvent clusterEvent);
 
     /// <summary>
-    /// Publishes this node's presence transitions (users whose first connection here authenticated, users
-    /// whose last connection here closed) as a non-ephemeral <c>NodePresence</c> delta. The full snapshot
-    /// after every link handshake is the mesh's, from <see cref="IClusterReceiver.GetLocalOnlineUsers"/>.
+    /// Publishes this node's presence transitions as one non-ephemeral <c>NodePresence</c> delta: users whose first
+    /// connection here went live and users whose last connection here closed, and (M5, P22) sessions whose first
+    /// connection here went live and sessions whose last connection here closed. One event is one frame: a connection
+    /// that is both its user's first and its session's first here is one delta with both. Nothing is sent when every
+    /// list is empty. The full snapshot after every link handshake is the mesh's, from
+    /// <see cref="IClusterReceiver.GetLocalPresence"/>.
     /// </summary>
-    void PublishPresence(IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds);
+    void PublishPresence(ClusterPresence presence);
 
     /// <summary>
     /// The catch-up runner started reading the window of <paramref name="linkEvent"/> (an event this bus raised) at
@@ -86,23 +89,56 @@ public interface IClusterReceiver
     void OnPeerEvent(string peerNodeId, ClusterEvent clusterEvent);
 
     /// <summary>
-    /// A peer's presence (<c>NodePresence</c>): with <paramref name="snapshot"/> the complete online list of
-    /// that incarnation, replacing what was held for it; otherwise a delta.
+    /// A peer's presence (<c>NodePresence</c>): with <paramref name="snapshot"/> the complete lists of that
+    /// incarnation's online users and connected sessions (<see cref="ClusterPresence.OnlineUserIds"/>,
+    /// <see cref="ClusterPresence.ConnectedSessionIds"/>), replacing what was held for it; otherwise a delta. A peer of
+    /// a build before M5's P22 sends no sessions: its sessions are not connected for this node.
     /// </summary>
-    void OnPeerPresence(string peerIncarnation, bool snapshot, IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds);
+    void OnPeerPresence(string peerIncarnation, bool snapshot, ClusterPresence presence);
 
     /// <summary>
     /// A peer incarnation is gone: it said <c>NodeBye</c>, or it is no longer alive in <c>cluster_nodes</c>,
     /// or a new incarnation of that node replaced it. Its presence entries are removed (its users go
-    /// <c>OFFLINE</c> unless online elsewhere).
+    /// <c>OFFLINE</c> unless online elsewhere). May come again for an incarnation already gone (a snapshot of its
+    /// ended link delivered after the first report): removing what is no longer held does nothing.
     /// </summary>
     void OnPeerGone(string peerIncarnation);
 
     /// <summary>A link event; catch-up runs when <see cref="ClusterLinkEvent.CatchUp"/> is set (T3 i).</summary>
     void OnLinkEvent(ClusterLinkEvent linkEvent);
 
-    /// <summary>Users with at least one authenticated connection on this node, for the snapshot after a link handshake.</summary>
-    IReadOnlyCollection<Guid> GetLocalOnlineUsers();
+    /// <summary>
+    /// The users and the sessions with at least one live connection on this node, read together, for the snapshot
+    /// after a link handshake (<see cref="ClusterPresence.OfflineUserIds"/> and
+    /// <see cref="ClusterPresence.DisconnectedSessionIds"/> are empty).
+    /// </summary>
+    ClusterPresence GetLocalPresence();
+}
+
+/// <summary>
+/// The content of a <c>NodePresence</c> frame (docs/protocol.md "Mesh (M2)", its presence bullet): a delta, or with the
+/// frame's <c>snapshot</c> flag the complete lists of the sender (then both "off" lists are empty).
+/// </summary>
+/// <param name="OnlineUserIds">Users whose first connection on the sender went live (snapshot: every online user).</param>
+/// <param name="OfflineUserIds">Users whose last connection on the sender closed.</param>
+/// <param name="ConnectedSessionIds">M5 (P22): sessions whose first connection on the sender went live (snapshot: every
+/// connected session).</param>
+/// <param name="DisconnectedSessionIds">M5 (P22): sessions whose last connection on the sender closed.</param>
+public sealed record ClusterPresence(
+    IReadOnlyCollection<Guid> OnlineUserIds,
+    IReadOnlyCollection<Guid> OfflineUserIds,
+    IReadOnlyCollection<Guid> ConnectedSessionIds,
+    IReadOnlyCollection<Guid> DisconnectedSessionIds)
+{
+    /// <summary>Nothing at all.</summary>
+    public static ClusterPresence Empty { get; } = new([], [], [], []);
+
+    /// <summary>Whether every list is empty (nothing to send).</summary>
+    public bool IsEmpty =>
+        OnlineUserIds.Count == 0 && OfflineUserIds.Count == 0 && ConnectedSessionIds.Count == 0 && DisconnectedSessionIds.Count == 0;
+
+    /// <summary>A user-only delta (users without sessions: a peer of an older build, a test).</summary>
+    public static ClusterPresence Users(IReadOnlyCollection<Guid> online, IReadOnlyCollection<Guid> offline) => new(online, offline, [], []);
 }
 
 /// <summary>What happened to a link.</summary>

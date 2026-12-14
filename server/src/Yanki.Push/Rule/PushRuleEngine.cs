@@ -17,9 +17,12 @@ internal interface IPushQueue
 /// Candidates come from a time-ordered read of new messages (the search feed's pattern; the send path is not touched)
 /// and from the call rows (a row that rings; a person's own row that ended missed, P13). Per device
 /// (docs/protocol.md "Push kuralı (T15 a)"): a subscription of an ended session is never read; a session with an open
-/// connection here gets nothing (one connected to another api node is not known as such: see <see cref="IPushPresence"/>); while another device of the person is connected anywhere (<see cref="IPushPresence"/>),
-/// a message waits <see cref="PushContract.OtherDeviceDelay"/> and is not pushed if read meanwhile; a ring is not delayed
-/// and ignores mute and level; a missed call honours them. Not thread-safe: one pass at a time.
+/// connection on any api node gets nothing of any kind, asked when the push is decided and again when a delayed one is
+/// due (P22; how fresh that answer is, and the upgrade case: <see cref="IPushPresence"/>); while another device of the
+/// person is connected anywhere, a message waits <see cref="PushContract.OtherDeviceDelay"/> and is not pushed if read
+/// meanwhile; a ring is not delayed and ignores mute and level; a missed call honours them. A new owner continues from the
+/// stored cursor when it was stored less than <see cref="MaxReplay"/> ago by SQL Server's clock, and otherwise starts from
+/// now (P33 b). Not thread-safe: one pass at a time.
 /// </summary>
 internal sealed class PushRuleEngine(
     IPushRuleSource source,
@@ -44,7 +47,11 @@ internal sealed class PushRuleEngine(
     /// <summary>Message ids the eager read passed and the late read has not yet; beyond it the late read skips the window.</summary>
     public const int MaxSeen = 200_000;
 
-    /// <summary>The oldest message a new owner still pushes (a cursor older than this starts here instead).</summary>
+    /// <summary>
+    /// The oldest stored cursor a new owner continues from (P33 b): a cursor stored longer ago than this (push was off, or the
+    /// job had no owner) is dropped with the rows it handed over, and the rule starts from SQL Server's clock. Also the
+    /// floor of every read.
+    /// </summary>
     public static readonly TimeSpan MaxReplay = TimeSpan.FromMinutes(1);
 
     /// <summary>Messages read per page.</summary>
@@ -68,6 +75,8 @@ internal sealed class PushRuleEngine(
     private readonly Queue<Guid> _seenOrder = new();
     private Guid? _settled;
     private long _delayOverflow;
+    private bool _checkStored;
+    private DateTimeOffset? _storedAt;
 
     /// <summary>The message id the next read starts after; null before the first pass.</summary>
     public Guid? Cursor { get; private set; }
@@ -78,15 +87,24 @@ internal sealed class PushRuleEngine(
     /// <summary>Messages the late read found that the eager read had passed, since the last reset (diagnostic, tests).</summary>
     public long LateFound { get; private set; }
 
+    /// <summary>Whether the last ownership found its stored cursor too old and started from now (diagnostic, tests).</summary>
+    public bool StartedFromNow { get; private set; }
+
     /// <summary>
     /// Starts over from <paramref name="cursor"/> (a new ownership): nothing delayed, nothing behind the cursor read again,
     /// and only the <paramref name="ringing"/> rows the previous owner handed over followed (already told of their ring;
-    /// their end is told as missed if it is).
+    /// their end is told as missed if it is). <paramref name="storedAt"/> is when the cursor was stored; the first pass
+    /// compares it with SQL Server's clock and starts from now when it is more than <see cref="MaxReplay"/> old (P33 b).
+    /// A payload of a build before P33 has no such time and continues, as it did then (an upgrade is a planned hand-over;
+    /// the cursor's own message time says nothing about when it was stored: it moves only when a message is read).
     /// </summary>
-    public void Reset(Guid? cursor, IReadOnlyCollection<(Guid CallId, Guid UserId)>? ringing = null)
+    public void Reset(Guid? cursor, IReadOnlyCollection<(Guid CallId, Guid UserId)>? ringing = null, DateTimeOffset? storedAt = null)
     {
         Cursor = cursor;
         _settled = cursor;
+        _checkStored = cursor is not null && storedAt is not null;
+        _storedAt = storedAt;
+        StartedFromNow = false;
         _seen.Clear();
         _seenOrder.Clear();
         _delayed.Clear();
@@ -123,6 +141,21 @@ internal sealed class PushRuleEngine(
         {
             Cursor = await source.ReadStartCursorAsync(SettleMargin, cancellationToken);
             _settled = Cursor;
+            _checkStored = false;
+        }
+        else if (_checkStored)
+        {
+            // P33 b: SQL Server's clock is the bound's time plus the margin it was read with.
+            Guid now = await source.ReadStartCursorAsync(SettleMargin, cancellationToken);
+            _checkStored = false;
+            DateTimeOffset stored = _storedAt!.Value;
+            if (MessageTime(now) + SettleMargin - stored > MaxReplay)
+            {
+                Cursor = now;
+                _settled = now;
+                _ringing.Clear();
+                StartedFromNow = true;
+            }
         }
 
         int total = 0;
@@ -252,7 +285,7 @@ internal sealed class PushRuleEngine(
             DateTimeOffset origin = MessageTime(row.MessageId);
             foreach (PushTarget target in targets[user])
             {
-                if (presence.IsSessionConnectedHere(target.SessionId))
+                if (presence.IsSessionConnected(target.SessionId))
                 {
                     metrics.Decision(PushPayloadKind.Message, PushMetrics.Decisions.Connected);
                 }
@@ -320,7 +353,7 @@ internal sealed class PushRuleEngine(
             {
                 metrics.Decision(PushPayloadKind.Message, PushMetrics.Decisions.SessionEnded);
             }
-            else if (presence.IsSessionConnectedHere(target.SessionId))
+            else if (presence.IsSessionConnected(target.SessionId))
             {
                 metrics.Decision(PushPayloadKind.Message, PushMetrics.Decisions.Connected);
             }
@@ -353,10 +386,10 @@ internal sealed class PushRuleEngine(
             ILookup<Guid, PushTarget> targets = await TargetsAsync(fresh.Select(r => r.UserId), now, cancellationToken);
             foreach (RingingRow row in fresh)
             {
-                // A ring is a call rule: no delay, mute and level do not stop it (P16); only an open connection here does.
+                // A ring is a call rule: no delay, mute and level do not stop it (P16); only an open connection on any node does.
                 foreach (PushTarget target in targets[row.UserId])
                 {
-                    if (presence.IsSessionConnectedHere(target.SessionId))
+                    if (presence.IsSessionConnected(target.SessionId))
                     {
                         metrics.Decision(PushPayloadKind.IncomingCall, PushMetrics.Decisions.Connected);
                         continue;
@@ -413,7 +446,7 @@ internal sealed class PushRuleEngine(
         {
             foreach (PushTarget target in missedTargets[state.UserId])
             {
-                if (presence.IsSessionConnectedHere(target.SessionId))
+                if (presence.IsSessionConnected(target.SessionId))
                 {
                     metrics.Decision(PushPayloadKind.MissedCall, PushMetrics.Decisions.Connected);
                     continue;

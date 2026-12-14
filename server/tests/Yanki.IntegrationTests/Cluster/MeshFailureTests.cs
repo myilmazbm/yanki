@@ -252,7 +252,7 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
         await LinkedAsync(b, c);
 
         // Presence: the snapshot after the handshake, then a delta.
-        c.Mesh.PublishPresence([laterUserOfC], []);
+        c.Mesh.PublishPresence(ClusterPresence.Users([laterUserOfC], []));
         Assert.True(await MeshTestCluster.EventuallyAsync(
             () => a.Receiver.PresenceOf(c.Incarnation).Order().SequenceEqual(new[] { userOfC, laterUserOfC }.Order()), Settle));
         Assert.Equal([userOfB], a.Receiver.PresenceOf(b.Incarnation));

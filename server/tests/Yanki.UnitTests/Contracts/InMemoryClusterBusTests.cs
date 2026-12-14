@@ -18,7 +18,7 @@ public sealed class InMemoryClusterBusTests
         using IDisposable subscription = bus.Subscribe(receiver);
 
         bus.Publish(Event());
-        bus.PublishPresence([Guid.NewGuid()], []);
+        bus.PublishPresence(ClusterPresence.Users([Guid.NewGuid()], []));
 
         Assert.Empty(receiver.Events);
         Assert.Empty(receiver.Presence);
@@ -80,8 +80,8 @@ public sealed class InMemoryClusterBusTests
 
         public void OnPeerEvent(string peerNodeId, ClusterEvent clusterEvent) => Events.Add((peerNodeId, clusterEvent));
 
-        public void OnPeerPresence(string peerIncarnation, bool snapshot, IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds) =>
-            Presence.Add((peerIncarnation, snapshot, onlineUserIds));
+        public void OnPeerPresence(string peerIncarnation, bool snapshot, ClusterPresence presence) =>
+            Presence.Add((peerIncarnation, snapshot, presence.OnlineUserIds));
 
         public void OnPeerGone(string peerIncarnation) => Gone.Add(peerIncarnation);
 
@@ -89,6 +89,6 @@ public sealed class InMemoryClusterBusTests
         {
         }
 
-        public IReadOnlyCollection<Guid> GetLocalOnlineUsers() => LocalOnline;
+        public ClusterPresence GetLocalPresence() => ClusterPresence.Users(LocalOnline, []);
     }
 }

@@ -285,8 +285,8 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
     }
 
     /// <inheritdoc />
-    public void OnPeerPresence(string peerIncarnation, bool snapshot, IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds) =>
-        _presence.OnPeerPresence(peerIncarnation, snapshot, onlineUserIds, offlineUserIds);
+    public void OnPeerPresence(string peerIncarnation, bool snapshot, ClusterPresence presence) =>
+        _presence.OnPeerPresence(peerIncarnation, snapshot, presence);
 
     /// <inheritdoc />
     public void OnPeerGone(string peerIncarnation) => _presence.OnPeerGone(peerIncarnation);
@@ -304,7 +304,7 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
     }
 
     /// <inheritdoc />
-    public IReadOnlyCollection<Guid> GetLocalOnlineUsers() => _presence.GetLocalOnlineUsers();
+    public ClusterPresence GetLocalPresence() => _presence.GetLocalPresence();
 
     /// <summary>A message read by catch-up: through the conversation's sequencer, which drops what it delivered.</summary>
     internal void PostCatchUp(ChatMessageRecord message, long membersRev) =>
@@ -375,7 +375,8 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
         }
 
         Guid userId = client.UserId ?? throw new InvalidOperationException("ActivateLive needs an authenticated connection.");
-        var target = new DeliveryTarget(client, userId) { FocusValidatedTicks = TimeProvider.GetUtcNow().UtcTicks };
+        Guid sessionId = client.Principal?.SessionId ?? throw new InvalidOperationException("ActivateLive needs an authenticated connection.");
+        var target = new DeliveryTarget(client, userId, sessionId) { FocusValidatedTicks = TimeProvider.GetUtcNow().UtcTicks };
 
         ReplayGate? gate = null;
         if (gatedConversationIds.Count > 0)
@@ -399,7 +400,7 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
 
         // Gate first, index second: no live event can reach the connection before its gate is closed.
         Targets.Add(target);
-        _presence.LocalConnectionActivated(userId);
+        _presence.LocalConnectionActivated(userId, sessionId);
         return gate;
     }
 
@@ -412,7 +413,7 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
         }
 
         target.Gate?.Dispose();
-        _presence.LocalConnectionClosed(connection, target.UserId);
+        _presence.LocalConnectionClosed(connection.ConnectionId, target.UserId, target.SessionId);
     }
 
     // ----------------------------------------------------------------------------------------------

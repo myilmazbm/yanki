@@ -16,7 +16,8 @@ namespace Yanki.Push.Rule;
 /// runs the rule, renews its claim every <see cref="RenewInterval"/>, and every <see cref="RollInterval"/> completes it and
 /// writes a new one carrying the rule's cursor, which it claims again; a node that stops hands the job (with the cursor)
 /// over the same way, and a node that dies leaves a claim that the others release after <see cref="StaleClaim"/>. The new
-/// owner continues from the cursor (never more than <see cref="PushRuleEngine.MaxReplay"/> back). With
+/// owner continues from the cursor when it was stored less than <see cref="PushRuleEngine.MaxReplay"/> ago, and otherwise
+/// starts from now (P33 b; the payload carries when it was written). With
 /// <c>Yanki:Push:Enabled</c> off nothing runs: no job is written, nothing is read, nothing is sent (K4).
 /// </summary>
 internal sealed class PushRuleWorker(
@@ -154,7 +155,7 @@ internal sealed class PushRuleWorker(
 
         _claim = claimed[0];
         RuleState state = ReadState(_claim.Payload);
-        engine.Reset(state.After, state.Ringing);
+        engine.Reset(state.After, state.Ringing, state.At);
         PushLog.RuleOwned(logger, transports.Route.ToString());
         return true;
     }
@@ -217,35 +218,41 @@ internal sealed class PushRuleWorker(
     /// <summary>The ringing rows handed to the next owner at most (a ring past it may be pushed again by the next owner).</summary>
     internal const int MaxHandedRinging = 5_000;
 
-    /// <summary>The job's payload: the rule's cursor and the ringing rows already told (their end is told as missed).</summary>
-    internal static string WriteState(PushRuleEngine engine) => WriteState(engine.Cursor, engine.RingingSnapshot(MaxHandedRinging));
+    /// <summary>
+    /// The job's payload: the rule's cursor, the ringing rows already told (their end is told as missed) and when it was
+    /// written (P33 b: a cursor stored more than a minute ago is not continued).
+    /// </summary>
+    private string WriteState(PushRuleEngine engine) => WriteState(engine.Cursor, engine.RingingSnapshot(MaxHandedRinging), time.GetUtcNow());
 
-    internal static string WriteState(Guid? cursor, IReadOnlyList<(Guid CallId, Guid UserId)> ringing) =>
+    internal static string WriteState(Guid? cursor, IReadOnlyList<(Guid CallId, Guid UserId)> ringing, DateTimeOffset at) =>
         cursor is null && ringing.Count == 0
             ? "{}"
-            : JsonSerializer.Serialize(new StatePayload(cursor, ringing.Count == 0 ? null : [.. ringing.Select(r => new RingKey(r.CallId, r.UserId))]));
+            : JsonSerializer.Serialize(new StatePayload(cursor, ringing.Count == 0 ? null : [.. ringing.Select(r => new RingKey(r.CallId, r.UserId))], at));
 
     internal static RuleState ReadState(string? payload)
     {
         if (string.IsNullOrEmpty(payload))
         {
-            return new RuleState(null, []);
+            return new RuleState(null, [], null);
         }
 
         try
         {
             StatePayload? state = JsonSerializer.Deserialize<StatePayload>(payload);
-            return new RuleState(state?.After, [.. (state?.Ringing ?? []).Select(r => (r.C, r.U))]);
+            return new RuleState(state?.After, [.. (state?.Ringing ?? []).Select(r => (r.C, r.U))], state?.At);
         }
         catch (JsonException)
         {
-            return new RuleState(null, []);
+            return new RuleState(null, [], null);
         }
     }
 
-    internal sealed record RuleState(Guid? After, IReadOnlyList<(Guid CallId, Guid UserId)> Ringing);
+    /// <param name="After">The cursor.</param>
+    /// <param name="Ringing">The ringing rows already told.</param>
+    /// <param name="At">When the payload was written; null in a payload of a build before P33.</param>
+    internal sealed record RuleState(Guid? After, IReadOnlyList<(Guid CallId, Guid UserId)> Ringing, DateTimeOffset? At);
 
-    private sealed record StatePayload(Guid? After, RingKey[]? Ringing);
+    private sealed record StatePayload(Guid? After, RingKey[]? Ringing, DateTimeOffset? At);
 
     private sealed record RingKey(Guid C, Guid U);
 }

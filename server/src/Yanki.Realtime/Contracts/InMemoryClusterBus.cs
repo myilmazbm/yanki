@@ -66,13 +66,12 @@ public sealed class InMemoryClusterBus : IClusterBus
     }
 
     /// <inheritdoc />
-    public void PublishPresence(IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds)
+    public void PublishPresence(ClusterPresence presence)
     {
-        ArgumentNullException.ThrowIfNull(onlineUserIds);
-        ArgumentNullException.ThrowIfNull(offlineUserIds);
+        ArgumentNullException.ThrowIfNull(presence);
         foreach (InMemoryClusterBus peer in _network.PeersOf(this))
         {
-            peer.Handler?.OnPeerPresence(Incarnation, snapshot: false, onlineUserIds, offlineUserIds);
+            peer.Handler?.OnPeerPresence(Incarnation, snapshot: false, presence);
         }
     }
 
@@ -128,8 +127,8 @@ public sealed class InMemoryClusterNetwork
         {
             if (other.Handler is { } existing && joined is not null)
             {
-                existing.OnPeerPresence(bus.Incarnation, snapshot: true, joined.GetLocalOnlineUsers(), []);
-                joined.OnPeerPresence(other.Incarnation, snapshot: true, existing.GetLocalOnlineUsers(), []);
+                existing.OnPeerPresence(bus.Incarnation, snapshot: true, joined.GetLocalPresence());
+                joined.OnPeerPresence(other.Incarnation, snapshot: true, existing.GetLocalPresence());
             }
         }
     }

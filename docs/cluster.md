@@ -157,15 +157,52 @@ süresini kapsar. Yerel sıralayıcı kendi teslim ettiğini ikinci kez teslim e
 
 ## Presence
 
-- Bağlantı kurulunca her iki taraf da yerel çevrimiçi listesini (`GetLocalOnlineUsers`) numaralı bir anlık görüntü
-  olarak gönderir. Alıcı kendi kilidini tutarken yayın yapabildiği için liste mesh kilitlerinin dışında, bağlantı açıldıktan
-  sonra okunur; bu arada bağlantıya bir delta kuyruklanmışsa liste yeniden okunur, böylece görüntü daha yeni bir geçişi
-  geride bırakmaz (görüntüden önce kuyruklanan deltalar taşıdığı listeden eskidir). Yeniden okuma en çok 8 denemeyle
-  sınırlıdır; 8. denemede liste olduğu gibi gönderilir (sürekli geçiş yağmurunda çok kısa süren bir eskilik mümkündür,
-  sonraki delta düzeltir). Sonraki geçişler `PublishPresence` ile numaralı delta olarak gider.
+- Bağlantı kurulunca her iki taraf da yerel listelerini (`GetLocalPresence`: çevrimiçi kişiler ve M5'ten beri bağlı oturumlar,
+  aynı kilit altında birlikte okunur) numaralı bir anlık görüntü olarak gönderir. Alıcı kendi kilidini tutarken yayın
+  yapabildiği için liste mesh kilitlerinin dışında, bağlantı açıldıktan sonra okunur; bu arada bağlantıya bir delta
+  kuyruklanmışsa liste yeniden okunur, böylece görüntü daha yeni bir geçişi geride bırakmaz (görüntüden önce kuyruklanan
+  deltalar taşıdığı listeden eskidir). Okuma en çok 9 kez denenir. Hiçbiri deltasız geçmezse (bağlantı bir yeniden bağlanma
+  dalgasının ortasında kuruluyorsa) bağlantının ilk görüntüsü okunduğu gibi gönderilir, çünkü görüntüsü olmayan bağlantının
+  deltaları atılır. Bu görüntü, deltası kendisinden önce kuyruğa girmiş bir geçişi örtebilir: alıcı deltayı uygular, sonra
+  daha eski liste onun yerini alır. Bunu yalnız o oturumun (ya da kişinin) o düğümdeki bir sonraki geçişi düzeltirdi, gitmiş
+  bir cihazın böyle bir geçişi olmaz. Bu yüzden bağlantı işaretlenir ve bakım döngüsü (`Maintain`) bir saniye sonra görüntüyü
+  yeniden okur; deltasız geçen bir okuma kuyruğa girene dek bu her saniye tekrarlanır. Görüntü listeleri bütünüyle
+  değiştirdiği için sonraki görüntü her zaman güvenlidir; deltasız geçmeyen yeniden deneme hiçbir şey göndermez. Sonraki
+  geçişler `PublishPresence` ile numaralı delta olarak gider.
+- **Oturumlar (M5, `docs/m5-plan.md` P22).** Push kuralı tek bir `api` düğümünde koşar ve "bu oturum herhangi bir düğüme bağlı
+  mı" diye sorar (`IPresenceDirectory.IsSessionConnected`). Bunun için `NodePresence` oturum kimliklerini de taşır (ham 16 bayt,
+  ağ sırası). Yerelde bir oturum, bağlantılarından biri canlı hedef olduğu andan (`ActivateLive`, `Welcome`'dan hemen sonra)
+  son bağlantısı kapanana dek bağlıdır; aynı oturumun aynı düğümdeki ikinci bağlantısı yeni bir şey yayınlamaz. Bir bağlantı
+  hem kişinin hem oturumun o düğümdeki ilk (ya da son) bağlantısıysa ikisi tek deltadadır; kişisi zaten çevrimiçi olan
+  ikinci bir cihaz yalnız oturumunu taşıyan bir delta gönderir (M5'ten önce hiçbir şey göndermezdi). Alıcı oturumları kişilerle
+  aynı biçimde, gönderen enkarnasyon başına tutar: anlık görüntü yerini alır, delta ekler ya da çıkarır, `OnPeerGone` siler,
+  boşluktan ya da kopmadan sonra yeni bağlantının anlık görüntüsü onarır. İki düğüme bağlı oturum, ikisinden de kopana dek
+  bağlıdır. Oturum alanlarını yazmayan eski sürüm peer'in oturumları "bağlı değil" sayılır. Oturumlar istemciye gitmez.
+- **Kilitler.** Kişiler ve abonelikler tek kilit altındadır (abonelere bildirim kuyruklama dahil); oturumların ayrı kilidi
+  vardır: yerel bir geçişte birinci kilidin içinde alınır (kişinin ve oturumun geçişi tek deltaya böyle girer), peer'in
+  oturumları ve kuralın sorusu için tek başına alınır, yani kural ve peer deltaları abone bildirimlerini beklemez. Peer'in anlık
+  görüntüsündeki küme kilit dışında kurulur, kilit altında yalnız yerine konur.
+- **Anlık görüntüsü olmayan enkarnasyonun deltası atılır** (kişiler ve oturumlar). Her bağlantının durum bilgisi anlık
+  görüntüyle başlar ve ondan önce kuyruğa giren delta onun listesinden eskidir; böylece bitmiş bir bağlantının geç kalan deltası,
+  `OnPeerGone`'dan sonra o enkarnasyonu geri getiremez. Anlık görüntü ise girdiyi yeniden kurar: bağlantı okuyucusunu
+  beklemeden biter, bu yüzden biten bağlantının teslim edilmekte olan görüntüsü `OnPeerGone`'dan sonra gelebilir. Mesh her
+  görüntüyü teslim ettikten sonra o enkarnasyonun yerini yenisinin alıp almadığına ya da gitmiş sayılıp sayılmadığına bakar;
+  öyleyse `OnPeerGone`'u bir kez daha çağırır (bayrak ilk çağrıdan önce konduğu için ikisinden biri en sona kalır).
+- **Bedeli.** Oturum başına bellek: yerelde bir sözlük girdisi, her peer enkarnasyonunda bir küme girdisi (kimlik 16 bayt,
+  .NET yapısıyla girdi başına 30–40 bayt dolayı; 50.000 bağlı oturumda düğüm başına birkaç MB). Kuralın sorusu yerel sözlükte ve
+  her peer'in kümesinde birer aramadır. Kablo: oturum kimliği çerçevede 18 bayttır (16 bayt artı alan başlığı); kişinin de
+  geçişi olan bir delta 43 yerine 61 bayttır (gRPC çerçevesi hariç). Kişi başına tek cihazda çerçeve sayısı değişmez; kişinin
+  aynı düğümdeki her ek cihazı bağlanırken ve koparken birer yalnız-oturum deltası ekler, yani kişi başına iki cihazla bir
+  dalga, M5'ten öncekinin iki katına kadar çerçeve gönderir (50.000 oturumlu bir düğümde dalga başına 100.000 çerçeveye kadar,
+  6 MB dolayı), peer kuyruğunun sınırı ise 16.384 çerçevedir (`PeerQueueCapacity`; dolan kuyruk bağlantıyı bitirir, yeni
+  bağlantının görüntüsü onarır). 10.000 oturumlu bir düğümün anlık görüntüsü oturumlar için 180 kB büyür (kişiler 380 kB); en
+  büyük mesh iletisi 16 MiB'dir. İki düğümlü yeniden bağlanma fırtınası ölçümü (6.000 bağlantı, kişi başına tek oturum, iki
+  saniyeye yayılan yeniden bağlanma) `m5-push-presence`'ın raporundadır; kişi başına birden çok cihazla dalga ve peer
+  kuyruğunun en yüksek doluluğu ölçülmedi.
 - `OnPeerGone(enkarnasyon)`: peer `NodeBye` deyip temiz kapandığında, yeni enkarnasyonu eskisinin yerini aldığında, ya da
   bağlantısı yokken `cluster_nodes`'tan düştüğünde (ölen düğüm, `NodeAliveWindowMs` + bir yenileme aralığı içinde).
-  Yalnız bölünme (peer canlı ama erişilemiyor) presence'ı silmez; yeniden kurulmadaki anlık görüntü düzeltir.
+  Yalnız bölünme (peer canlı ama erişilemiyor) presence'ı silmez; yeniden kurulmadaki anlık görüntü düzeltir. Bu yüzden
+  `NodeBye` demeden ölen düğümün oturumları o süre (varsayılanla 20 sn kadar) bağlı sayılır ve onlara push gitmez.
 
 ## Kontrollü ayrılma
 
@@ -214,7 +251,10 @@ veritabanındaki gerçek `cluster_nodes`. Düğümlerin "commit ettikleri" ortak
 düğümün alıcısı canlı gelenleri kaydeder ve pencereli her bağlantı olayında günlüğü `ReadRecentAsync` gibi, olabilecek en
 erken anda okur (en katı durum). Senaryolar: bağlantı kopması ve yeniden kurulma, `link_seq` boşluğu (tek çerçeve kaybı),
 süren bölünme (üç düğüm), yavaş peer, `NodeBye` ile ayrılma ↔ süreç ölümü (presence dahil), yeni enkarnasyon ve izin
-listesinde olmayan peer. Her birinde her düğüm öbürlerinin yazdığı her mesajı almıştır; pencerelerin alt sınırları
+listesinde olmayan peer. `MeshSessionPresenceTests` (M5) aynı düzenekte her düğümün gerçek presence dizinini kullanır: başka
+düğümdeki oturumun son bağlantısına dek bağlı sayılması ve düğümler arası taşınması, kaybolan delta ve kopan bağlantıdan sonra
+anlık görüntünün onarması, ölen düğüm ve oturum taşımayan peer, iki düğüme yayılan yeniden bağlanma dalgasından sonra
+üçüncüde oturum kalmaması. Her birinde her düğüm öbürlerinin yazdığı her mesajı almıştır; pencerelerin alt sınırları
 filigrana ya da önceki koşuya bağlıdır ve kesinti süresiyle büyümez.
 
 Gerçek bileşenlerle (`server/tests/Yanki.IntegrationTests/Integration/`): `MultiNodeSeamTests` üç üretim kompozisyon

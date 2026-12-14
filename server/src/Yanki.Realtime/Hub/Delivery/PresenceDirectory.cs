@@ -13,13 +13,22 @@ namespace Yanki.Realtime.Hub.Delivery;
 /// users with an activated connection here, plus every live peer incarnation's online list. A user is online
 /// while any of those sources holds them. Transitions (offline to online and back) go to the subscribers on
 /// this node as single-entry ephemeral <c>PresenceUpdate</c>s, and this node's own transitions to the mesh.
+/// M5 (P22): the same for sessions, for the push rule only (<see cref="IsSessionConnected"/>): the sessions with an
+/// activated connection here and every live peer incarnation's connected sessions, kept per incarnation exactly as
+/// its users are. No client sees them.
 /// </summary>
 /// <remarks>
-/// One lock for all of it: transitions are rare (a connect or a disconnect), and holding it while queueing
-/// (never blocks) keeps a subscriber's snapshot ahead of every later transition. Deltas for the mesh are
-/// numbered under the lock and published outside it, in order, so the mesh never sees a user's offline before
-/// that user's online, and no lock of this node is held while a peer's receiver runs (in-process buses call
-/// it synchronously).
+/// One lock for the users and the subscriptions: transitions are rare (a connect or a disconnect), and holding it
+/// while queueing (never blocks) keeps a subscriber's snapshot ahead of every later transition. Deltas for the mesh
+/// are made under the lock (a user's and a session's transition of one connection in one delta) and published
+/// outside it, in order, so the mesh never sees a user's offline before that user's online, and no lock of this node
+/// is held while a peer's receiver runs (in-process buses call it synchronously). The sessions have their own lock,
+/// taken inside the first for a local transition and alone for a peer's sessions and for the push rule's question:
+/// neither waits for a subscriber fan-out, and a peer's snapshot set is built before the lock is taken. A delta for
+/// an incarnation this node holds nothing for is dropped: every link's presence starts with a snapshot, and a delta
+/// queued before it is older than the lists it carries; so a late delta of a link that already ended cannot bring a
+/// gone incarnation back. A late snapshot does create the entry again; the mesh reports that incarnation gone once
+/// more after delivering it (<c>MeshNode.DeliverPresence</c>), which removes it.
 /// </remarks>
 internal sealed class PresenceDirectory : IPresenceDirectory
 {
@@ -37,7 +46,11 @@ internal sealed class PresenceDirectory : IPresenceDirectory
     private readonly Dictionary<Guid, List<IRealtimeConnection>> _subscribers = [];
     private readonly Dictionary<Guid, int> _subscriptionsPerUser = [];
 
-    private readonly Queue<(Guid UserId, bool Online)> _outgoing = new();
+    private readonly Queue<ClusterPresence> _outgoing = new();
+
+    private readonly Lock _sessionGate = new();
+    private readonly Dictionary<Guid, int> _localSessions = [];
+    private readonly Dictionary<string, HashSet<Guid>> _peerSessions = new(StringComparer.Ordinal);
 
     public PresenceDirectory(IClusterBus bus, DeliveryMetrics metrics, IOptions<RealtimeOptions> options)
     {
@@ -103,25 +116,77 @@ internal sealed class PresenceDirectory : IPresenceDirectory
         }
     }
 
-    /// <summary>Users with at least one activated connection here.</summary>
-    public IReadOnlyCollection<Guid> GetLocalOnlineUsers()
+    /// <inheritdoc />
+    public bool IsSessionConnected(Guid sessionId)
     {
-        lock (_gate)
+        lock (_sessionGate)
         {
-            return [.. _localConnections.Keys];
+            if (_localSessions.ContainsKey(sessionId))
+            {
+                return true;
+            }
+
+            foreach (HashSet<Guid> sessions in _peerSessions.Values)
+            {
+                if (sessions.Contains(sessionId))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 
-    /// <summary>A connection of <paramref name="userId"/> became a live target here.</summary>
-    public void LocalConnectionActivated(Guid userId)
+    /// <summary>Sessions held: connected here, and summed over the peer incarnations (diagnostic, tests).</summary>
+    internal (int Local, int Peers) SessionCounts
+    {
+        get
+        {
+            lock (_sessionGate)
+            {
+                return (_localSessions.Count, _peerSessions.Values.Sum(static s => s.Count));
+            }
+        }
+    }
+
+    /// <summary>Users and sessions with at least one activated connection here, read together (the mesh's snapshot).</summary>
+    public ClusterPresence GetLocalPresence()
+    {
+        lock (_gate)
+        {
+            lock (_sessionGate)
+            {
+                return new ClusterPresence([.. _localConnections.Keys], [], [.. _localSessions.Keys], []);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A connection of <paramref name="userId"/> in <paramref name="sessionId"/> became a live target here. The user's
+    /// first connection here and the session's first here go to the mesh as one delta.
+    /// </summary>
+    public void LocalConnectionActivated(Guid userId, Guid sessionId)
     {
         lock (_gate)
         {
             int count = _localConnections.GetValueOrDefault(userId);
             _localConnections[userId] = count + 1;
+            bool sessionFirst;
+            lock (_sessionGate)
+            {
+                int sessions = _localSessions.GetValueOrDefault(sessionId);
+                _localSessions[sessionId] = sessions + 1;
+                sessionFirst = sessions == 0;
+            }
+
+            if (count == 0 || sessionFirst)
+            {
+                _outgoing.Enqueue(new ClusterPresence(count == 0 ? [userId] : [], [], sessionFirst ? [sessionId] : [], []));
+            }
+
             if (count == 0)
             {
-                _outgoing.Enqueue((userId, true));
                 AddSourceLocked(userId);
             }
         }
@@ -129,43 +194,77 @@ internal sealed class PresenceDirectory : IPresenceDirectory
         PublishOutgoing();
     }
 
-    /// <summary>A live connection of <paramref name="userId"/> closed; its subscriptions are dropped.</summary>
-    public void LocalConnectionClosed(IRealtimeConnection connection, Guid userId)
+    /// <summary>
+    /// A live connection (<paramref name="connectionId"/>) of <paramref name="userId"/> in <paramref name="sessionId"/>
+    /// closed; its subscriptions are dropped. The user's last connection here and the session's last here go to the
+    /// mesh as one delta.
+    /// </summary>
+    public void LocalConnectionClosed(Guid connectionId, Guid userId, Guid sessionId)
     {
         lock (_gate)
         {
-            RemoveSubscriptionLocked(connection.ConnectionId);
-            if (!_localConnections.TryGetValue(userId, out int count))
+            RemoveSubscriptionLocked(connectionId);
+            bool sessionLast = false;
+            lock (_sessionGate)
+            {
+                if (_localSessions.TryGetValue(sessionId, out int sessions))
+                {
+                    if (sessions > 1)
+                    {
+                        _localSessions[sessionId] = sessions - 1;
+                    }
+                    else
+                    {
+                        _localSessions.Remove(sessionId);
+                        sessionLast = true;
+                    }
+                }
+            }
+
+            bool userLast = false;
+            if (_localConnections.TryGetValue(userId, out int count))
+            {
+                if (count > 1)
+                {
+                    _localConnections[userId] = count - 1;
+                }
+                else
+                {
+                    _localConnections.Remove(userId);
+                    userLast = true;
+                }
+            }
+
+            if (!userLast && !sessionLast)
             {
                 return;
             }
 
-            if (count > 1)
+            _outgoing.Enqueue(new ClusterPresence([], userLast ? [userId] : [], [], sessionLast ? [sessionId] : []));
+            if (userLast)
             {
-                _localConnections[userId] = count - 1;
-                return;
+                RemoveSourceLocked(userId);
             }
-
-            _localConnections.Remove(userId);
-            _outgoing.Enqueue((userId, false));
-            RemoveSourceLocked(userId);
         }
 
         PublishOutgoing();
     }
 
     /// <summary>A peer's <c>NodePresence</c>.</summary>
-    public void OnPeerPresence(string peerIncarnation, bool snapshot, IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds)
+    public void OnPeerPresence(string peerIncarnation, bool snapshot, ClusterPresence presence)
+    {
+        ArgumentNullException.ThrowIfNull(presence);
+        OnPeerUsers(peerIncarnation, snapshot, presence.OnlineUserIds, presence.OfflineUserIds);
+        OnPeerSessions(peerIncarnation, snapshot, presence.ConnectedSessionIds, presence.DisconnectedSessionIds);
+    }
+
+    private void OnPeerUsers(string peerIncarnation, bool snapshot, IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds)
     {
         lock (_gate)
         {
-            if (!_peers.TryGetValue(peerIncarnation, out HashSet<Guid>? held))
-            {
-                _peers[peerIncarnation] = held = [];
-            }
-
             if (snapshot)
             {
+                HashSet<Guid> held = _peers.GetValueOrDefault(peerIncarnation) ?? [];
                 var next = new HashSet<Guid>(onlineUserIds);
                 foreach (Guid user in held)
                 {
@@ -187,9 +286,15 @@ internal sealed class PresenceDirectory : IPresenceDirectory
                 return;
             }
 
+            if (!_peers.TryGetValue(peerIncarnation, out HashSet<Guid>? current))
+            {
+                // No snapshot of this incarnation (it is gone, or its link's snapshot is still on the way): see the remarks.
+                return;
+            }
+
             foreach (Guid user in onlineUserIds)
             {
-                if (held.Add(user))
+                if (current.Add(user))
                 {
                     AddSourceLocked(user);
                 }
@@ -197,7 +302,7 @@ internal sealed class PresenceDirectory : IPresenceDirectory
 
             foreach (Guid user in offlineUserIds)
             {
-                if (held.Remove(user))
+                if (current.Remove(user))
                 {
                     RemoveSourceLocked(user);
                 }
@@ -205,11 +310,47 @@ internal sealed class PresenceDirectory : IPresenceDirectory
         }
     }
 
-    /// <summary>A peer incarnation is gone: its users go offline unless online elsewhere.</summary>
+    private void OnPeerSessions(string peerIncarnation, bool snapshot, IReadOnlyCollection<Guid> connected, IReadOnlyCollection<Guid> disconnected)
+    {
+        if (snapshot)
+        {
+            // Built before the lock: a large node's snapshot holds tens of thousands of sessions.
+            var next = new HashSet<Guid>(connected);
+            lock (_sessionGate)
+            {
+                _peerSessions[peerIncarnation] = next;
+            }
+
+            return;
+        }
+
+        if (connected.Count == 0 && disconnected.Count == 0)
+        {
+            return;
+        }
+
+        lock (_sessionGate)
+        {
+            if (!_peerSessions.TryGetValue(peerIncarnation, out HashSet<Guid>? held))
+            {
+                return;
+            }
+
+            held.UnionWith(connected);
+            held.ExceptWith(disconnected);
+        }
+    }
+
+    /// <summary>A peer incarnation is gone: its users go offline unless online elsewhere; its sessions are no longer connected.</summary>
     public void OnPeerGone(string peerIncarnation)
     {
         lock (_gate)
         {
+            lock (_sessionGate)
+            {
+                _peerSessions.Remove(peerIncarnation);
+            }
+
             if (!_peers.Remove(peerIncarnation, out HashSet<Guid>? held))
             {
                 return;
@@ -312,7 +453,7 @@ internal sealed class PresenceDirectory : IPresenceDirectory
         {
             while (true)
             {
-                (Guid UserId, bool Online) delta;
+                ClusterPresence? delta;
                 lock (_gate)
                 {
                     if (!_outgoing.TryDequeue(out delta))
@@ -321,7 +462,7 @@ internal sealed class PresenceDirectory : IPresenceDirectory
                     }
                 }
 
-                _bus.PublishPresence(delta.Online ? [delta.UserId] : [], delta.Online ? [] : [delta.UserId]);
+                _bus.PublishPresence(delta);
             }
         }
     }

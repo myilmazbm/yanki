@@ -20,6 +20,9 @@ internal sealed class MeshFaults
     /// <summary>Awaited by the dialler after it read the peer's NodeHello and before it attaches its link.</summary>
     public Func<string, CancellationToken, Task>? BeforeAttach { get; set; }
 
+    /// <summary>Called after each read of the local lists for a presence snapshot to that peer, before the read is judged.</summary>
+    public Action<string>? AfterSnapshotRead { get; set; }
+
     /// <summary>Whether links with the peer are refused and dropped.</summary>
     public bool IsPartitioned(string peerNodeId)
     {

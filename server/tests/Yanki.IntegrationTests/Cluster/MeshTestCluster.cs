@@ -18,7 +18,10 @@ using Yanki.Core.Data;
 using Yanki.Core.Hosting;
 using Yanki.Core.Ids;
 using Yanki.Realtime.Cluster;
+using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Contracts;
+using Yanki.Realtime.Diagnostics;
+using Yanki.Realtime.Hub.Delivery;
 
 namespace Yanki.IntegrationTests.Cluster;
 
@@ -271,7 +274,13 @@ internal sealed class MeshTestNode : IAsyncDisposable
 
         var mesh = (MeshNode)app.Services.GetRequiredService<IClusterBus>();
         mesh.Faults = new MeshFaults();
-        var receiver = new MeshTestReceiver(cluster.Truth, nodeId, onlineUsers ?? []);
+        // M5 (P22): the node's real presence directory, publishing through this mesh, so that tests can ask a node
+        // whether a session connected to another node is connected.
+        var directory = new PresenceDirectory(
+            mesh,
+            new DeliveryMetrics(app.Services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>()),
+            Microsoft.Extensions.Options.Options.Create(new RealtimeOptions()));
+        var receiver = new MeshTestReceiver(cluster.Truth, nodeId, onlineUsers ?? [], directory);
         IDisposable subscription = mesh.Subscribe(receiver);
         var node = new MeshTestNode(app, mesh, receiver, subscription, name, nodeId, port, Guid.NewGuid());
         await app.StartAsync();
@@ -437,8 +446,11 @@ internal sealed class TruthLog
 }
 
 /// <summary>A node's receiver: what its local clients got, by which path, and every link event.</summary>
-internal sealed class MeshTestReceiver(TruthLog truth, string nodeId, IEnumerable<Guid> onlineUsers) : IClusterReceiver
+internal sealed class MeshTestReceiver(TruthLog truth, string nodeId, IEnumerable<Guid> onlineUsers, PresenceDirectory directory) : IClusterReceiver
 {
+    /// <summary>The node's real presence directory (M5, P22): peers' users and sessions as the push rule's node holds them.</summary>
+    public PresenceDirectory Directory { get; } = directory;
+
     private readonly Lock _gate = new();
     private readonly HashSet<Guid> _localOnline = [.. onlineUsers];
     private readonly Dictionary<string, HashSet<Guid>> _presence = new(StringComparer.Ordinal);
@@ -478,7 +490,7 @@ internal sealed class MeshTestReceiver(TruthLog truth, string nodeId, IEnumerabl
         }
     }
 
-    public void OnPeerPresence(string peerIncarnation, bool snapshot, IReadOnlyCollection<Guid> onlineUserIds, IReadOnlyCollection<Guid> offlineUserIds)
+    public void OnPeerPresence(string peerIncarnation, bool snapshot, ClusterPresence presence)
     {
         lock (_gate)
         {
@@ -488,9 +500,11 @@ internal sealed class MeshTestReceiver(TruthLog truth, string nodeId, IEnumerabl
                 _presence[peerIncarnation] = set;
             }
 
-            set.UnionWith(onlineUserIds);
-            set.ExceptWith(offlineUserIds);
+            set.UnionWith(presence.OnlineUserIds);
+            set.ExceptWith(presence.OfflineUserIds);
         }
+
+        Directory.OnPeerPresence(peerIncarnation, snapshot, presence);
     }
 
     public void OnPeerGone(string peerIncarnation)
@@ -500,14 +514,16 @@ internal sealed class MeshTestReceiver(TruthLog truth, string nodeId, IEnumerabl
             _presence.Remove(peerIncarnation);
         }
 
+        Directory.OnPeerGone(peerIncarnation);
         Gone.Enqueue(peerIncarnation);
     }
 
-    public IReadOnlyCollection<Guid> GetLocalOnlineUsers()
+    public ClusterPresence GetLocalPresence()
     {
+        ClusterPresence local = Directory.GetLocalPresence();
         lock (_gate)
         {
-            return [.. _localOnline];
+            return new ClusterPresence([.. _localOnline.Union(local.OnlineUserIds)], [], local.ConnectedSessionIds, []);
         }
     }
 

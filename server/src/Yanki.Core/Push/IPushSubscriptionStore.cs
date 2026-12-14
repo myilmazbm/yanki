@@ -6,20 +6,18 @@ namespace Yanki.Core.Push;
 /// </summary>
 /// <remarks>
 /// <para><b>Implemented by</b> m5-schema (<c>Yanki.Data.Push.SqlPushSubscriptionStore</c>). <b>Called by</b>
-/// m5-push-core: the registration endpoints (<see cref="PutAsync"/>, <see cref="RemoveAsync"/>), the sender
-/// (<see cref="RemoveGoneAsync"/> when the push service answers 404 or 410), the push rule
-/// (<see cref="ReadForUsersAsync"/>) and the session-end hooks (<see cref="RemoveForSessionsAsync"/>,
-/// <see cref="RemoveForUserAsync"/>).</para>
-/// <para><b>Where a session ends today</b> (the places m5-push-core calls from; this package edits none of them): every
-/// revocation goes through <c>Yanki.Identity.Sessions.SessionRevoker</c> (<c>ISessionRevoker</c>):
-/// <c>RevokeSessionAsync</c> (sign-out from <c>SessionEndpoints</c>, an administrator's single revocation from
-/// <c>SessionAdmin</c>) and <c>RevokeUserSessionsAsync</c> (an administrator's "all sessions" from <c>SessionAdmin</c>,
-/// a user disabled or removed in the directory from <c>DirectorySessionRevocation</c>). The call belongs right after the
-/// store's revocation returned rows: <see cref="RemoveForSessionsAsync"/> with the revoked session, and
-/// <see cref="RemoveForUserAsync"/> for the user-wide revocation. Expiry has no call site (the end poll only finds it:
-/// <c>SessionEndDispatcher.DispatchExpired</c>); it needs none: <see cref="ReadForUsersAsync"/> never returns a
-/// subscription whose session is revoked or expired, and the session sweeper's delete removes the rows by cascade.
-/// So a missed removal call can never make a push reach a session that ended.</para>
+/// m5-push-core: the registration endpoints (<see cref="PutAsync"/>, <see cref="RemoveAsync"/>, and
+/// <see cref="RemoveForSessionsAsync"/> for the calling session's own <c>DELETE</c>), the sender
+/// (<see cref="RemoveGoneAsync"/> when the push service answers 404 or 410) and the push rule
+/// (<see cref="ReadForUsersAsync"/>).</para>
+/// <para><b>Where a session's subscriptions end</b> (M5, P25): not through this interface. Each revocation statement of
+/// the session store (<c>Yanki.Identity.Sessions.SqlSessionStore</c>: a single session, as in a sign-out or an
+/// administrator's single revocation, and all of a user's sessions, as in an administrator's "all sessions" or a user
+/// disabled or removed in the directory) deletes the revoked sessions' subscriptions inside its own transaction; a device
+/// that changes hands loses its subscriptions in the device registry's statement (<c>Yanki.Data.Push.SqlDeviceRegistry</c>).
+/// So no subscription can outlive its session's revocation. <see cref="RemoveForUserAsync"/> lost its caller with P25 and
+/// is left in place. Expiry needs no call: <see cref="ReadForUsersAsync"/> never returns a subscription whose session is
+/// revoked or expired, and the session sweeper's delete removes the rows by cascade.</para>
 /// <para><b>What it may log.</b> Counts and result kinds. Never an endpoint, a key, or a user–subscription pair.</para>
 /// </remarks>
 public interface IPushSubscriptionStore
