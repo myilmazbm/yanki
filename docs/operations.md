@@ -789,7 +789,9 @@ betiğinin çalışan düğümü durdurduğu dört yerin hepsinde (ikinci kurulu
 LocalSystem kurulumundan önce eski betiklerin açtığı `LiveKit - TURN over TLS (TCP 5349)` kuralını koyar ve kurulumun
 onu kaldırmasını bekler; TCP 443'ün LiveKit tarafından dinlendiğini denetler.
 2026-11-25'te bir laboratuvar VM'inde (Windows Server 2025) LiveKit 1.13.6 ve 1.13.11 ile, 2026-12-14'te bugünkü
-haliyle LiveKit 1.14.0 ile tüm denetimler geçti (`docs/livekit-windows-spike.md` §1.5 ve §1.9).
+haliyle LiveKit 1.14.0 ile tüm denetimler geçti (`docs/livekit-windows-spike.md` §1.5 ve §1.9); o koşularda şablon tek
+UDP portuydu (7882). Test aralıklı şablonda da yalnız UDP 7882'nin bağlı olduğunu denetler: aralığın öteki portlarını
+ve medya kuralının portlarını denetlemez.
 
 `Invoke-LiveKitLoadTest.ps1` odayı kendisi oluşturur (`room.auto_create: false`) ve
 sonra siler; anahtar ve sır `lk`'ya yalnızca ortam değişkenleriyle (`LIVEKIT_URL`,

@@ -865,6 +865,12 @@ Her iki yolda da aynı portlar gerekir.
 | 443 | TCP | İstemciler | TURN over TLS (LiveKit istemciye her zaman 443'ü bildirir; 2026-12-14'e kadar 5349'du) |
 | 30000–40000 | UDP | İstemciler | TURN aktarım tahsisleri — **unutulursa medya akmaz** |
 
+Aralık kararı (§4) şablona ve `docs/operations.md`'ye girdi; `docs/plan-v1.md` §3, `docs/architecture.md` ve yedek
+yolun `deploy/hyperv/cloud-init/user-data`'sı (`udp_port: 7882`, ufw 7882/udp) henüz tek portu yazar. Onların
+güncellenmesi ve yedek yolun şimdi mi, kendi paketi açıldığında mı izleyeceği liderin kararıdır. Kabul testi
+(`Test-LiveKitInstall.ps1`) de yalnız UDP 7882'nin bağlı olduğunu ve gruptaki kural sayısını denetler; aralığın öteki
+portlarını ve medya kuralının portlarının `rtc.udp_port`'a eşitliğini denetlemez (sonraki bir dağıtım paketinin işi).
+
 ---
 
 ## 7. Tedarik zinciri notu
