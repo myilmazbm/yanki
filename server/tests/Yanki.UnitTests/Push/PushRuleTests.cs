@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using Yanki.Core.Data;
 using Yanki.Core.Domain;
 using Yanki.Core.Push;
 using Yanki.Push;
@@ -158,9 +159,9 @@ public sealed class PushRuleTests
         var engine = new PushRuleEngine(source, new ListSubscriptions([phone]), new SetPresence(), queue, new PushMetrics(), time, NullLogger<PushRuleEngine>.Instance);
 
         // The previous owner told the ring and handed the row over with its cursor.
-        PushRuleWorker.RuleState handed = PushRuleWorker.ReadState(PushRuleWorker.WriteState(Guid.Empty, [(call, bob)], time.GetUtcNow()));
-        Assert.Equal(time.GetUtcNow(), handed.At);
-        engine.Reset(handed.After, handed.Ringing, handed.At);
+        PushRuleWorker.RuleState handed = PushRuleWorker.ReadState(PushRuleWorker.WriteState(Guid.Empty, [(call, bob)], time.GetUtcNow(), TimeSpan.FromSeconds(-3)));
+        Assert.Equal(TimeSpan.FromSeconds(-3), handed.Offset);
+        engine.Reset(handed.After, handed.Ringing);
         await engine.RunPassAsync(CancellationToken.None);
         Assert.Empty(queue.Work);
 
@@ -173,7 +174,7 @@ public sealed class PushRuleTests
     }
 
     [Fact]
-    public async Task A_cursor_stored_more_than_a_minute_ago_starts_from_now_and_a_younger_one_continues()
+    public async Task A_job_without_an_owner_for_more_than_a_minute_starts_from_now_and_a_change_of_owner_continues()
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));
         DateTimeOffset sqlNow = time.GetUtcNow();
@@ -186,30 +187,35 @@ public sealed class PushRuleTests
         var queue = new ListQueue();
         var engine = new PushRuleEngine(source, new ListSubscriptions([phone]), new SetPresence(), queue, new PushMetrics(), time, NullLogger<PushRuleEngine>.Instance);
         Guid stored = Guid.CreateVersion7(sqlNow.AddMinutes(-5));
+        static ClaimedJob Claim(string payload, TimeSpan? idle) => new(Guid.NewGuid(), PushRuleWorker.JobType, payload, 2, 1_000) { Idle = idle };
 
-        // A change of owner: the cursor was stored 40 s ago (by SQL Server's clock); the rule continues where it stopped,
-        // and the ring the previous owner handed over is followed to its miss.
-        engine.Reset(stored, [(call, bob)], storedAt: sqlNow.AddSeconds(-40));
+        // A change of owner: the previous owner, its clock 30 s behind SQL Server's, last renewed 25 s ago; its stamp reads
+        // as 55 s old and its offset brings it back to 25 s. The rule continues where it stopped, and the ring the
+        // previous owner handed over is followed to its miss. (The payload's write time, two minutes old, is not read.)
+        PushRuleWorker.RuleStart start = PushRuleWorker.StartOf(Claim(
+            PushRuleWorker.WriteState(stored, [(call, bob)], sqlNow.AddMinutes(-2), TimeSpan.FromSeconds(-30)), TimeSpan.FromSeconds(55)));
+        Assert.Equal(TimeSpan.FromSeconds(25), start.Unowned);
+        Assert.False(start.StartedFromNow);
+        engine.Reset(start.After, start.Ringing);
         await engine.RunPassAsync(CancellationToken.None);
-        Assert.False(engine.StartedFromNow);
         Assert.Equal(stored, source.ReadFrom[^1]);
         Assert.Equal(PushPayloadKind.MissedCall, Assert.Single(queue.Work).Payload.Kind);
 
-        // Push was off, or nobody owned the job: stored 61 s ago. Nothing is replayed, from the cursor or from the rings.
+        // Push was off, or nobody owned the job: 61 s. Nothing is replayed, from the cursor or from the rings.
         queue.Work.Clear();
-        engine.Reset(stored, [(call, bob)], storedAt: sqlNow.AddSeconds(-61));
+        start = PushRuleWorker.StartOf(Claim(PushRuleWorker.WriteState(stored, [(call, bob)], sqlNow, TimeSpan.Zero), TimeSpan.FromSeconds(61)));
+        Assert.True(start.StartedFromNow);
+        engine.Reset(start.After, start.Ringing);
         await engine.RunPassAsync(CancellationToken.None);
-        Assert.True(engine.StartedFromNow);
         Assert.Equal(source.Start, source.ReadFrom[^1]);
         Assert.Empty(queue.Work);
 
-        // A payload of an older build has no time: an upgrade is a hand-over, so it continues, however old its cursor's
-        // message is (on a quiet system the cursor stands still for hours), and follows the handed-over ring.
-        engine.Reset(stored, [(call, bob)], storedAt: null);
-        await engine.RunPassAsync(CancellationToken.None);
-        Assert.False(engine.StartedFromNow);
-        Assert.Equal(stored, source.ReadFrom[^1]);
-        Assert.Equal(PushPayloadKind.MissedCall, Assert.Single(queue.Work).Payload.Kind);
+        // A payload of an earlier build (a write time and no offset, or neither) is read on SQL Server's clock; a claim that
+        // says nothing continues, as before P33.
+        const string Earlier = "{\"After\":\"0193c3f0-0000-7000-8000-000000000000\",\"At\":\"2026-12-14T11:00:00+00:00\"}";
+        Assert.False(PushRuleWorker.StartOf(Claim(Earlier, TimeSpan.FromSeconds(40))).StartedFromNow);
+        Assert.True(PushRuleWorker.StartOf(Claim(Earlier, TimeSpan.FromSeconds(70))).StartedFromNow);
+        Assert.False(PushRuleWorker.StartOf(Claim(Earlier, null)).StartedFromNow);
     }
 
     private static MessageCandidate Row(Guid message, Guid conversation, long seq, Guid recipient) =>

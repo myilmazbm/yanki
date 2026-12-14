@@ -16,8 +16,9 @@ namespace Yanki.Push.Rule;
 /// runs the rule, renews its claim every <see cref="RenewInterval"/>, and every <see cref="RollInterval"/> completes it and
 /// writes a new one carrying the rule's cursor, which it claims again; a node that stops hands the job (with the cursor)
 /// over the same way, and a node that dies leaves a claim that the others release after <see cref="StaleClaim"/>. The new
-/// owner continues from the cursor when it was stored less than <see cref="PushRuleEngine.MaxReplay"/> ago, and otherwise
-/// starts from now (P33 b; the payload carries when it was written). With
+/// owner continues from the cursor when the job was without an owner for less than <see cref="PushRuleEngine.MaxReplay"/>
+/// by SQL Server's clock, and otherwise starts from now (P33 b, P39 a: <see cref="StartOf"/>); a new owner writes its own
+/// job right after its first pass, so that the job's stamps and the clock offset it carries are of one node. With
 /// <c>Yanki:Push:Enabled</c> off nothing runs: no job is written, nothing is read, nothing is sent (K4).
 /// </summary>
 internal sealed class PushRuleWorker(
@@ -56,6 +57,9 @@ internal sealed class PushRuleWorker(
 
     private ClaimedJob? _claim;
 
+    /// <summary>This node's clock less SQL Server's, as last read (written into the job with the cursor).</summary>
+    private TimeSpan _offset;
+
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A background loop must log and continue; an escaping exception would stop the host.")]
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -82,7 +86,10 @@ internal sealed class PushRuleWorker(
                         if (await TryTakeAsync(stoppingToken))
                         {
                             nextRenew = now + RenewInterval;
-                            nextRoll = now + RollInterval;
+
+                            // The job taken carries the previous owner's offset while this node stamps it: written anew
+                            // after the first pass (P39 a).
+                            nextRoll = now;
                         }
                     }
 
@@ -154,16 +161,38 @@ internal sealed class PushRuleWorker(
         }
 
         _claim = claimed[0];
-        RuleState state = ReadState(_claim.Payload);
-        engine.Reset(state.After, state.Ringing, state.At);
+        RuleStart start = StartOf(_claim);
+        engine.Reset(start.After, start.Ringing);
         PushLog.RuleOwned(logger, transports.Route.ToString());
         return true;
+    }
+
+    /// <summary>
+    /// Where a new ownership starts (P33 b, P39 a): the stored cursor and the ringing rows it handed over when the job was
+    /// without an owner for at most <see cref="PushRuleEngine.MaxReplay"/>, otherwise nothing (from SQL Server's clock,
+    /// nothing replayed). How long is read in the claim itself (<see cref="ClaimedJob.Idle"/>: SQL Server's clock less
+    /// the previous owner's last renewal, or the hand-over's write) and corrected by the clock offset the previous owner
+    /// wrote into the job, so neither node's clock nor its difference from SQL Server's counts. An ordinary change of
+    /// owner after a node's death arrives at about 22 s (the last renewal, the 20 s stale claim, the 2 s offer). A
+    /// payload without the offset (an earlier build) counts as written on SQL Server's clock; a claim that says nothing
+    /// (a queue without <see cref="ClaimedJob.Idle"/>) continues.
+    /// </summary>
+    internal static RuleStart StartOf(ClaimedJob claim)
+    {
+        RuleState state = ReadState(claim.Payload);
+        TimeSpan? unowned = claim.Idle + (state.Offset ?? TimeSpan.Zero);
+        return state.After is not null && unowned > PushRuleEngine.MaxReplay
+            ? new RuleStart(null, [], unowned, StartedFromNow: true)
+            : new RuleStart(state.After, state.Ringing, unowned, StartedFromNow: false);
     }
 
     /// <summary>Writes the cursor into a new job and claims it again (another node may take it in between: then it owns).</summary>
     private async Task RollAsync(CancellationToken cancellationToken)
     {
         ClaimedJob claim = _claim!;
+
+        // Read before the job is completed: a failed read leaves the claim held (renewed or rolled at the next pass).
+        _offset = await engine.ReadClockOffsetAsync(cancellationToken);
         if (!await jobs.CompleteAsync(claim, cancellationToken))
         {
             Lose();
@@ -219,15 +248,21 @@ internal sealed class PushRuleWorker(
     internal const int MaxHandedRinging = 5_000;
 
     /// <summary>
-    /// The job's payload: the rule's cursor, the ringing rows already told (their end is told as missed) and when it was
-    /// written (P33 b: a cursor stored more than a minute ago is not continued).
+    /// The job's payload: the rule's cursor, the ringing rows already told (their end is told as missed), this node's clock
+    /// offset from SQL Server's (P39 a) and when it was written. The write time is no longer read (P39 a replaced it); it
+    /// is still written for a node of an earlier build during a rolling upgrade, whose own rule (P33 b) reads it.
     /// </summary>
-    private string WriteState(PushRuleEngine engine) => WriteState(engine.Cursor, engine.RingingSnapshot(MaxHandedRinging), time.GetUtcNow());
+    private string WriteState(PushRuleEngine engine) =>
+        WriteState(engine.Cursor, engine.RingingSnapshot(MaxHandedRinging), time.GetUtcNow(), _offset);
 
-    internal static string WriteState(Guid? cursor, IReadOnlyList<(Guid CallId, Guid UserId)> ringing, DateTimeOffset at) =>
+    internal static string WriteState(Guid? cursor, IReadOnlyList<(Guid CallId, Guid UserId)> ringing, DateTimeOffset at, TimeSpan offset) =>
         cursor is null && ringing.Count == 0
             ? "{}"
-            : JsonSerializer.Serialize(new StatePayload(cursor, ringing.Count == 0 ? null : [.. ringing.Select(r => new RingKey(r.CallId, r.UserId))], at));
+            : JsonSerializer.Serialize(new StatePayload(
+                cursor,
+                ringing.Count == 0 ? null : [.. ringing.Select(r => new RingKey(r.CallId, r.UserId))],
+                at,
+                (long)offset.TotalMilliseconds));
 
     internal static RuleState ReadState(string? payload)
     {
@@ -239,7 +274,10 @@ internal sealed class PushRuleWorker(
         try
         {
             StatePayload? state = JsonSerializer.Deserialize<StatePayload>(payload);
-            return new RuleState(state?.After, [.. (state?.Ringing ?? []).Select(r => (r.C, r.U))], state?.At);
+            return new RuleState(
+                state?.After,
+                [.. (state?.Ringing ?? []).Select(r => (r.C, r.U))],
+                state?.OffsetMs is { } ms ? TimeSpan.FromMilliseconds(ms) : null);
         }
         catch (JsonException)
         {
@@ -249,10 +287,20 @@ internal sealed class PushRuleWorker(
 
     /// <param name="After">The cursor.</param>
     /// <param name="Ringing">The ringing rows already told.</param>
-    /// <param name="At">When the payload was written; null in a payload of a build before P33.</param>
-    internal sealed record RuleState(Guid? After, IReadOnlyList<(Guid CallId, Guid UserId)> Ringing, DateTimeOffset? At);
+    /// <param name="Offset">The writing node's clock less SQL Server's; null in a payload of an earlier build.</param>
+    internal sealed record RuleState(Guid? After, IReadOnlyList<(Guid CallId, Guid UserId)> Ringing, TimeSpan? Offset);
 
-    private sealed record StatePayload(Guid? After, RingKey[]? Ringing, DateTimeOffset? At);
+    /// <param name="After">The cursor to continue from; null: from SQL Server's clock.</param>
+    /// <param name="Ringing">The handed-over ringing rows followed.</param>
+    /// <param name="Unowned">How long the job was without an owner by SQL Server's clock; null when the claim did not say.</param>
+    /// <param name="StartedFromNow">A stored cursor was dropped as too old (diagnostic, tests).</param>
+    internal sealed record RuleStart(Guid? After, IReadOnlyList<(Guid CallId, Guid UserId)> Ringing, TimeSpan? Unowned, bool StartedFromNow);
+
+    /// <param name="After">The cursor.</param>
+    /// <param name="Ringing">The ringing rows already told.</param>
+    /// <param name="At">When it was written (read by the P33 b rule of an earlier build only).</param>
+    /// <param name="OffsetMs">The writing node's clock less SQL Server's, in milliseconds (P39 a).</param>
+    private sealed record StatePayload(Guid? After, RingKey[]? Ringing, DateTimeOffset? At, long? OffsetMs);
 
     private sealed record RingKey(Guid C, Guid U);
 }
