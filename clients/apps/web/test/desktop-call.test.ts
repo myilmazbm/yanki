@@ -141,6 +141,41 @@ describe('desktop call module', () => {
     });
   });
 
+  it('waits inside the shell for a late hello, then rings, ends and reports the call in order', async () => {
+    const shell = fakeShell(2);
+    let granted = false;
+    const invoke = shell.internals.invoke.bind(shell.internals);
+    // The shell grants the bridge only after the page loaded: until then the hello is refused.
+    shell.internals.invoke = (cmd: string, args?: Record<string, unknown>) =>
+      cmd === 'desktop_hello' && !granted
+        ? Promise.reject(new Error('not allowed'))
+        : invoke(cmd, args);
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = shell.internals;
+    desktop.startDesktop(vi.fn());
+    call.desktopSetInCall(REQUEST.callId);
+    const ringing = call.desktopRing(REQUEST);
+    call.desktopRingEnd(REQUEST.callId, 'cancelled');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(shell.calls.some((c) => c.cmd.startsWith('desktop_'))).toBe(false);
+
+    granted = true;
+    dispatchEvent(new Event('yanki-desktop-ready'));
+    await expect(ringing).resolves.toEqual({ owner: 'shell', reason: 'raised' });
+    await vi.waitFor(() => {
+      expect(shell.calls).toContainEqual({
+        cmd: 'desktop_ring_end',
+        args: { callId: REQUEST.callId, reason: 'cancelled' },
+      });
+      expect(shell.calls).toContainEqual({
+        cmd: 'desktop_set_in_call',
+        args: { callId: REQUEST.callId },
+      });
+      expect(shell.calls).toContainEqual({ cmd: 'desktop_set_pending', args: { pending: true } });
+    });
+    const at = (cmd: string) => shell.calls.findIndex((c) => c.cmd === cmd);
+    expect(at('desktop_ring')).toBeLessThan(at('desktop_ring_end'));
+  });
+
   it('falls back to the page when the shell answers nothing usable', async () => {
     await inShell(2, null);
     await expect(call.desktopRing(REQUEST)).resolves.toEqual({ owner: 'page', reason: 'error' });
