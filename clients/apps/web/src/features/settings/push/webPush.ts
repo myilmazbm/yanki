@@ -117,12 +117,36 @@ export interface WebPushDeps {
 const PUSH_FEATURE_LEVEL = 5;
 /** Who the browser's subscription was made for (a user id, as the settings' own keys hold it). */
 export const OWNER_KEY = 'yanki.push.owner';
-/** How long the server's `DELETE` is waited for at sign-out. */
+/**
+ * The announced key the browser's subscription was made with: compared when the browser does not
+ * report `options.applicationServerKey` (docs/protocol.md "Ömür": a different key, a new one).
+ */
+export const SUBSCRIBED_KEY = 'yanki.push.key';
+/**
+ * The announced key under which the server answered `422 push_endpoint_refused` (permanent in the
+ * protocol's table): no subscription is made again while the same key is announced. Removed at
+ * sign-out, at the session's end and when the person turns notifications off.
+ */
+export const REFUSED_KEY = 'yanki.push.refused';
+/** How long each step of leaving (the server's `DELETE`, the unsubscribe, ...) is waited for. */
 const SIGN_OUT_WAIT_MS = 3_000;
-/** How long the worker's activation is waited for. */
+/** How long a running attempt is waited for at sign-out before it is left to drop what it makes. */
+const SETTLE_WAIT_MS = 3_000;
+/** How long the worker's registration and activation are waited for. */
 const READY_WAIT_MS = 10_000;
+/** How long the browser vendor's push service is waited for (subscribe, unsubscribe). */
+const PUSH_SERVICE_WAIT_MS = 20_000;
+/** How long one request to our own server is waited for. */
+const REQUEST_WAIT_MS = 15_000;
 const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 600_000;
+
+/** A run that a sign-out or the session's end overtook: it stops and keeps nothing it made. */
+class Overtaken extends Error {
+  constructor() {
+    super('overtaken by leaving');
+  }
+}
 
 function decodeKey(key: string): Uint8Array<ArrayBuffer> | null {
   try {
@@ -137,10 +161,19 @@ function decodeKey(key: string): Uint8Array<ArrayBuffer> | null {
   }
 }
 
-function sameKey(subscription: SubscriptionLike, key: Uint8Array): boolean {
+/**
+ * Whether `subscription` was made with the announced key. A browser that does not report the key
+ * it subscribed with is judged by the key recorded at subscription time (`recorded`); with no
+ * record the subscription is taken as made with another key and made anew.
+ */
+function sameKey(
+  subscription: SubscriptionLike,
+  key: Uint8Array,
+  announced: string,
+  recorded: string | null,
+): boolean {
   const current = subscription.options?.applicationServerKey;
-  // A browser that does not say which key it subscribed with: taken as the announced one.
-  if (current === undefined || current === null) return true;
+  if (current === undefined || current === null) return recorded === announced;
   const bytes = new Uint8Array(current);
   return bytes.length === key.length && bytes.every((byte, index) => byte === key[index]);
 }
@@ -170,10 +203,13 @@ export class WebPush {
   private readonly listeners = new Set<() => void>();
   private running: Promise<void> | null = null;
   private again = false;
+  /**
+   * Raised by every sign-out and every end of a session: a run started under an older value was
+   * overtaken by leaving and keeps nothing it makes (it neither stores, nor writes, nor tells).
+   */
+  private generation = 0;
   /** The `Welcome` whose connection's server answered `push_disabled`: not asked again on it. */
   private disabledOn: object | null = null;
-  /** The server refused this browser's push service (`422`): kept for the page's life. */
-  private refused = false;
   /** The endpoint and key the server was told of in this page (once each). */
   private told: string | null = null;
   private failures = 0;
@@ -229,19 +265,32 @@ export class WebPush {
 
   /**
    * The sign-out step: the server deletes the session's subscriptions, the browser drops its own,
-   * the worker's record and its notifications go. Never fails the sign-out: when the request
-   * cannot be made, the server's own rule (a subscription dies with its session) still holds and
-   * the browser's side goes anyway.
+   * the worker's record and its notifications go. Never fails the sign-out and never waits
+   * unbounded: a running attempt is waited for a short while and then left behind (it drops what
+   * it makes when it ends); when the request cannot be made, the server's own rule (a
+   * subscription dies with its session) still holds and the browser's side goes anyway.
    */
   async signOut(): Promise<void> {
-    await this.settled().catch(() => undefined);
+    await this.overtake();
     await this.leave(true);
   }
 
   /** The session ended without a sign-out here (revoked, expired): the browser's side goes. */
   async sessionEnded(): Promise<void> {
-    await this.settled().catch(() => undefined);
+    await this.overtake();
     await this.leave(false);
+  }
+
+  /** Marks every running attempt as overtaken, waits for it a bounded while, then detaches it. */
+  private async overtake(): Promise<void> {
+    this.generation += 1;
+    this.cancelRetry?.();
+    this.cancelRetry = null;
+    await timeout(this.settled(), SETTLE_WAIT_MS, this.deps.setTimer).catch(() => undefined);
+    // A run still waiting (on the push service, on our server) ends on its own; the next sign-in
+    // of this page starts afresh instead of queueing behind it.
+    this.running = null;
+    this.again = false;
   }
 
   private set(status: PushStatus): void {
@@ -255,25 +304,38 @@ export class WebPush {
       this.again = true;
       return;
     }
-    this.running = (async () => {
+    const generation = this.generation;
+    // Assigned before the loop's first await returns: its `finally` always sees it.
+    let loop: Promise<void> | null = null;
+    loop = (async () => {
       try {
         do {
           this.again = false;
           try {
-            await this.run();
+            await this.run(generation);
           } catch {
-            this.fail();
+            if (generation === this.generation) this.fail();
           }
-        } while (this.rerun());
+        } while (generation === this.generation && this.rerun());
       } finally {
-        this.running = null;
+        if (this.running === loop) this.running = null;
       }
     })();
+    this.running = loop;
   }
 
   /** Whether a change came in while the last run ran (read through a call: the loop's flag). */
   private rerun(): boolean {
     return this.again;
+  }
+
+  /** Throws when a sign-out or the session's end overtook the run of `generation`. */
+  private check(generation: number): void {
+    if (generation !== this.generation) throw new Overtaken();
+  }
+
+  private bounded<T>(promise: Promise<T>, ms: number): Promise<T> {
+    return timeout(promise, ms, this.deps.setTimer);
   }
 
   private fail(): void {
@@ -287,7 +349,7 @@ export class WebPush {
     }, delay);
   }
 
-  private async run(): Promise<void> {
+  private async run(generation: number): Promise<void> {
     if (this.deps.inShell()) {
       this.set('desktop');
       return;
@@ -312,10 +374,13 @@ export class WebPush {
       this.set('not-offered');
       return;
     }
-    if (this.refused) {
+    const refusedUnder = this.deps.storage.get(REFUSED_KEY);
+    if (refusedUnder === key) {
       this.set('refused');
       return;
     }
+    // A refusal under a key the server no longer announces: its settings changed, asked once more.
+    if (refusedUnder !== null) this.deps.storage.remove(REFUSED_KEY);
     if (!person.enabled || person.permission !== 'granted') {
       this.set(
         person.permission === 'denied' || (person.enabled && person.permission !== 'granted')
@@ -327,32 +392,52 @@ export class WebPush {
       return;
     }
     if (this.current !== 'on') this.set('pending');
-    await container.register(WORKER_URL, { scope: WORKER_SCOPE, updateViaCache: 'none' });
-    const registration = await timeout(container.ready, READY_WAIT_MS, this.deps.setTimer);
+    await this.bounded(
+      container.register(WORKER_URL, { scope: WORKER_SCOPE, updateViaCache: 'none' }),
+      READY_WAIT_MS,
+    );
+    const registration = await this.bounded(container.ready, READY_WAIT_MS);
+    this.check(generation);
     let subscription = await registration.pushManager.getSubscription();
+    this.check(generation);
     // Never inherited: a subscription made for someone else on this browser profile, or with a
     // key the server no longer has, is dropped and made anew.
     if (
       subscription !== null &&
-      (this.deps.storage.get(OWNER_KEY) !== person.userId || !sameKey(subscription, keyBytes))
+      (this.deps.storage.get(OWNER_KEY) !== person.userId ||
+        !sameKey(subscription, keyBytes, key, this.deps.storage.get(SUBSCRIBED_KEY)))
     ) {
-      await subscription.unsubscribe().catch(() => false);
+      await this.bounded(subscription.unsubscribe(), PUSH_SERVICE_WAIT_MS).catch(() => false);
+      this.check(generation);
       subscription = null;
       this.told = null;
     }
-    subscription ??= await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: keyBytes,
-    });
+    if (subscription === null) {
+      const made = await this.bounded(
+        registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: keyBytes,
+        }),
+        PUSH_SERVICE_WAIT_MS,
+      );
+      if (generation !== this.generation) {
+        // Made after the person left: dropped, never kept or told.
+        await this.bounded(made.unsubscribe(), SIGN_OUT_WAIT_MS).catch(() => false);
+        throw new Overtaken();
+      }
+      subscription = made;
+    }
     this.deps.storage.set(OWNER_KEY, person.userId);
+    this.deps.storage.set(SUBSCRIBED_KEY, key);
     await this.deps.prefs.write({
       content: person.content,
       locale: person.locale,
       ringSeconds: server.ringSeconds,
     });
+    this.check(generation);
     const told = `${subscription.endpoint}\n${key}`;
     if (this.told !== told) {
-      const outcome = await this.tell(subscription);
+      const outcome = await this.tell(subscription, generation);
       if (outcome === 'disabled') {
         this.disabledOn = server.welcome;
         await this.leave(false, false);
@@ -360,8 +445,9 @@ export class WebPush {
         return;
       }
       if (outcome === 'refused') {
-        this.refused = true;
         await this.leave(false, false);
+        // Kept across page loads (permanent in the protocol's table) under the announced key.
+        this.deps.storage.set(REFUSED_KEY, key);
         this.set('refused');
         return;
       }
@@ -376,18 +462,27 @@ export class WebPush {
   /** `PUT /api/v1/push/web`, the device first (docs/protocol.md: `409 device_required` otherwise). */
   private async tell(
     subscription: SubscriptionLike,
+    generation: number,
   ): Promise<'ok' | 'disabled' | 'refused' | 'failed'> {
     const keys = subscription.toJSON().keys ?? {};
     const body = { endpoint: subscription.endpoint, p256dh: keys.p256dh, auth: keys.auth };
     for (let attempt = 0; attempt < 2; attempt++) {
       const device = this.deps.device();
-      const registered = await this.deps.request('PUT', `/api/v1/devices/${device.id}`, {
-        platform: 'web',
-        name: device.name,
-        appVersion: device.appVersion,
-      });
+      const registered = await this.bounded(
+        this.deps.request('PUT', `/api/v1/devices/${device.id}`, {
+          platform: 'web',
+          name: device.name,
+          appVersion: device.appVersion,
+        }),
+        REQUEST_WAIT_MS,
+      );
+      this.check(generation);
       if (registered.status !== 200 && registered.status !== 201) return 'failed';
-      const answer = await this.deps.request('PUT', '/api/v1/push/web', body);
+      const answer = await this.bounded(
+        this.deps.request('PUT', '/api/v1/push/web', body),
+        REQUEST_WAIT_MS,
+      );
+      this.check(generation);
       if (answer.status === 200 || answer.status === 201) return 'ok';
       if (answer.status === 409 && answer.code === 'push_disabled') return 'disabled';
       if (answer.status === 422 && answer.code === 'push_endpoint_refused') return 'refused';
@@ -401,39 +496,52 @@ export class WebPush {
    * Drops what this browser holds for push: the server's subscriptions of the session (`server`,
    * when the server speaks level 5 and the browser has something to drop), the browser's
    * subscription, the worker's record, its notifications (`all`) and its registration, and the
-   * note of whom it was for.
+   * notes of whom and with which key it was made and of a refusal. Every step that leaves the
+   * page is bounded; the notes go first, so that nothing a later step waits on can keep them.
    */
   private async leave(server: boolean, all = true): Promise<void> {
     this.cancelRetry?.();
     this.cancelRetry = null;
     this.registration = null;
     this.told = null;
+    const owned = this.deps.storage.get(OWNER_KEY) !== null;
+    this.deps.storage.remove(OWNER_KEY);
+    this.deps.storage.remove(SUBSCRIBED_KEY);
+    this.deps.storage.remove(REFUSED_KEY);
     const container = this.deps.inShell() ? undefined : this.deps.container();
     let registration: RegistrationLike | undefined;
     try {
-      registration = await container?.getRegistration(WORKER_SCOPE);
+      registration =
+        container === undefined
+          ? undefined
+          : await this.bounded(container.getRegistration(WORKER_SCOPE), SIGN_OUT_WAIT_MS);
     } catch {
       registration = undefined;
     }
-    const owned = this.deps.storage.get(OWNER_KEY) !== null;
     if (registration === undefined && !owned) return;
-    const subscription = await registration?.pushManager.getSubscription().catch(() => null);
+    const subscription =
+      registration === undefined
+        ? null
+        : await this.bounded(registration.pushManager.getSubscription(), SIGN_OUT_WAIT_MS).catch(
+            () => null,
+          );
     const level = this.server?.level ?? 0;
-    if (server && level >= PUSH_FEATURE_LEVEL && (subscription != null || owned)) {
-      await timeout(
-        this.deps.request('DELETE', '/api/v1/push/web'),
-        SIGN_OUT_WAIT_MS,
-        this.deps.setTimer,
-      ).catch(() => undefined);
+    if (server && level >= PUSH_FEATURE_LEVEL && (subscription !== null || owned)) {
+      await this.bounded(this.deps.request('DELETE', '/api/v1/push/web'), SIGN_OUT_WAIT_MS).catch(
+        () => undefined,
+      );
     }
-    await subscription?.unsubscribe().catch(() => false);
+    if (subscription !== null)
+      await this.bounded(subscription.unsubscribe(), SIGN_OUT_WAIT_MS).catch(() => false);
     if (all && registration !== undefined) {
-      const shown = await registration.getNotifications().catch(() => []);
+      const shown = await this.bounded(registration.getNotifications(), SIGN_OUT_WAIT_MS).catch(
+        () => [],
+      );
       for (const notification of shown) notification.close();
     }
-    await registration?.unregister().catch(() => false);
-    await this.deps.prefs.clear().catch(() => undefined);
-    this.deps.storage.remove(OWNER_KEY);
+    if (registration !== undefined)
+      await this.bounded(registration.unregister(), SIGN_OUT_WAIT_MS).catch(() => false);
+    await this.bounded(this.deps.prefs.clear(), SIGN_OUT_WAIT_MS).catch(() => undefined);
   }
 }
 
