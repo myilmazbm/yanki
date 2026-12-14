@@ -558,6 +558,18 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   bağlantının kapatılması. Son ikisinde kişi hemen yeniden katılabilmelidir; iptal, o saniyede üretilen yeni belirteci
   bir kez reddettiriyordu. Dikişe iptal yazmayan ikinci bir çağrı eklenir (lider izin verir); çıkarma çağrısı değişmez.
   `m5-calls-jobs` kurar; `m5-meetings` yalnız çıkarma çağrısını kullanır.
+- **P31. Arama kartıyla ilgili iki açıklık (2026-12-14).** (a) Kart arşivlenmiş konuşmaya da yazılır: kart olanın
+  kaydıdır, arşivleme geçmişi değiştirmez. (b) Kartı tek yapan, aramanın satırına kartın mesajının aynı işlemde
+  yazılmasıdır; başlatan ile aramadan türetilen anahtar boşsa kullanılır, başlatanın istemcisi o anahtarı kullanmışsa
+  kart yeni bir anahtar alır (protokolün cümlesi buna göre düzeltilir). (c) Yayın hakkı geri alınan kişinin iptali
+  (P28) geçişin "odadan düşür" listesinden geçmez: o liste koltuğu duran kişiyi iptal yazmadan düşürür (P30). İptal
+  yazan çağrıyı, SQL kararından sonra toplantı paketinin kendisi yapar.
+- **P32. Bayrak bir koşu içindir, bir oturum için değil (2026-12-14; P27'ye ek).** Bugün öğleden sonra iki paket
+  bayrağı yarım saati aşan ölçüm oturumları boyunca tuttu; arkalarında liderin doğrulaması ve iki paketin bütün takım
+  koşuları bir saatten uzun bekledi, biri hiç koşamadan bitti. Kural: bayrak tek bir koşu (bütün takımlar ya da bir yük
+  koşusu) için alınır ve koşular arasında bırakılır; aynı anda yalnız bir paket ölçüm yapar (lider sıralar); paketler
+  sınama veritabanını yalnız adından kendisinin olduğunu bildiğinde siler (bugün bir paket iki veritabanını yalnız
+  oluşturulma zamanına bakarak sildi; başkasının olabilirdi).
 
 ## 4. İş paketleri
 
@@ -930,6 +942,24 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   modülünün kayıt satırı arama deposunu ister; webhook'un 413 (gövde 64 kB'yi aşar) ve 503 (anahtar okunamıyor, kuyruk
   dolu) yanıtları protokolün webhook paragrafına yazılır. *Birleştirmede:* iki paketin komutları birlikte kayıtlı;
   akışların kancası önce push'u, sonra sahte medya düğümünü kurar; iki eski belge webhook adresini düğüm adıyla verir.
+- **`m5-calls-jobs` birleşti (2026-12-14, `968d4f1f`).** İstek gelmeden olanlar: iş kuyruğunda `api` düğümlerinin
+  koşturduğu iki zincir (her geçiş ardılını tekilleştirme anahtarıyla kuyruğa koyar; küme başına tek zincir; düğümü ölen
+  geçiş 9 sn içinde devralınır, en kısa çalma 10 sn'dir). **Zil geçişi** (3 sn'de bir): süresi dolan çalmayı durum
+  makinesinden geçirir, süren çalmayı yeniden duyurur. **Mutabakat** (30 sn'de bir): oturumu biten koltuğu kaldırır
+  (P1); her sağlıklı medya düğümünün odalarını ve katılımcılarını koltuklarla karşılaştırıp farkı webhook'un getireceği
+  olay olarak bildirir; çıkarılmış kişiyi yeniden çıkarır; kaybolan odayı yeniden kurar (P29); biten aramanın odasını ve
+  iki geçişte görülen sahipsiz odayı siler; yabancı odaya dokunmaz; eksik kartı tamamlar. **Kart:** üyelik istemeyen
+  kendi yazma girişi; mesajını aynı işlemde aramanın satırına yazar (ikinci yazan sıra numarası harcamaz); kimsenin
+  okuma yerini oynatmaz; hiç yerleştirilmemiş başarısız arama kart almaz (P20). **Düzenleme toplu işi kartı reddeder**
+  (tek satır). P30 kuruldu. Okuyucunun on bulgusundan beşi düzeltildi (bir aramanın hatası geçişi durdurmaz; akış
+  düzeneği iş koşturucusunu başlatmaz; LiveKit'in iki listelemesi arasında kaybolan oda boş oda sayılmaz; kartlar
+  medya karşılaştırmasından önce tamamlanır; kart geçmişi akışının taslağı yazıldı). Liderin kararları P31'dir; ayrıca:
+  medya dikişine tek odayı soran bir çağrı eklenir ve "aramam nerede" onunla odayı yeniden kurar (P29'un ikinci
+  yarısı); katılımcı listesi yayın hakkını da taşır ve mutabakat izleyici koltuğunda açık görülen hakkı kapatır (P28'in
+  ikinci kalkanı). **Borçlu kalanlar (`m5-calls-jobs-finish`):** paket bütün .NET takımlarını ve ölçümlerini (boş
+  geçiş, çalan aramalarla geçiş, kartın gönderimin yanındaki bedeli, düzenlemenin önce/sonrası) koşamadı: bayrak baştan
+  sona başka paketlerdeydi (P32). Hedefli takımlar geçti (43 test); bütün takımları lider `main`'de koşar.
+  *`m5-integration`'a:* iş koşturucusunun kayıt satırı; akış düzeneği onu başlatmaz.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
