@@ -358,6 +358,36 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   ölçümünün CI'da güvenilmez olduğu için uygulanmaz, süreler ölçüm düzeneğinde ve laboratuvardadır. Kabuğun sınama derlemesi
   bildirimi göstermez, kaydeder; bu makinede kabuk bildirim göstermez ve öne gelmez (var olan kurallar).
 
+### Dalga 0 başlarken liderin ek kararları (2026-12-14)
+- **P1. Koltuğun ardındaki oturum.** Katılımcı satırı, aramadaki yerini (koltuğunu) tutan oturumu kaydeder. O oturum
+  bitince (çıkış, iptal, süre dolması, hesabın kapatılması) kişiyi aramadan yalnız iyi niyetli istemci değil sunucu
+  çıkarır; en geç T4'ün mutabakatı yapar.
+- **P2. Telde cihaz kimliği yoktur.** Kabul ve katılım, istemcinin ürettiği bir istek kimliği taşır; katılımcı satırı
+  koltuğu tutan isteği hatırlar. Aynı istek yinelenirse aynı koltuk için yeni belirteç döner; başka bir istek koltuğu
+  devralır (T5). Kişinin kendi cihazlarına giden ipucu koltuğu tutan isteğin kimliğini taşır (kendi isteğini görmeyen
+  cihaz susar ya da "başka cihazda sürüyor" der); başkalarına giden ipucu bunu taşımaz.
+- **P3. Başlatan ne istediğini söyler.** Başlatma isteği "çaldır" ya da "toplantı" der. "Çaldır" yalnız birebirde ve üye
+  sayısı sınırı aşmayan grupta kabul edilir (K8); öteki yerde kendi koduyla reddedilir ve istemci orada sunmaz. Süren
+  araması olan konuşmada başlatma hata değildir: o aramayı döner (T3).
+- **P4. Bağlantı sırrı** olduğu gibi saklanır (parola değildir; oturum açmış kurum kullanıcıları arasında bir yetenektir),
+  sabit zamanlı karşılaştırılır, günlüğe yazılmaz ve yalnız toplantının içindekilere geri verilir. Bağlantılı toplantının
+  isteğe bağlı bir başlığı vardır.
+- **P5. Sözleşme ile şema aynı sözlükten yazılır.** `m5-contracts` ve `m5-schema` paralel yazıldığı için adlar, kümeler ve
+  sınırlar (durum, sonuç, katılımcı durumu, rol, işlemlerin listesi, cihaz ve abonelik alanları, aktarıcı çağrısı, ayar
+  bölümleri) liderin ortak sözlüğünde sabitlendi. Sözlük iki paketin görevinin ekidir; paketler birleşince içeriği
+  `docs/protocol.md` ve `docs/data-model.md`'de durur ve orası geçerlidir.
+- **P6. Günlük olay numaraları**: 5000–5099 aramalar; 5100–5199 arama işleri ve arama kartı; 5200–5299 toplantılar;
+  5300–5399 LiveKit bütünleşmesi; 5400–5499 sinyal vekili; 5500–5599 push; 5600–5699 aktarıcı; 5700–5799 admin medya
+  ekranları.
+- **P7. Ön çalışmaların belgeleri.** `m5-media-spike` `docs/spike-media.md`'yi, `m5-shell-spike`
+  `docs/spike-shell-media.md`'yi yazar; atılır dallardan `main`'e yalnız bu belgeler alınır. Gerçek bildirim ve WebView2'nin
+  ekran seçicisi geliştirme makinesinde gösterilmez (sahibin ekranıdır): kabuk ön çalışması bunlar için CI koşucusunda elle
+  başlatılacak bir yoklama hazırlar, lider koşar.
+- **P8. Geliştirme makinesinde medya sınamaları** yalnız sahte aygıtla yapılır; ekran ve başka programların pencereleri
+  yakalanmaz (ekran paylaşımı sınaması kendi sekmesini ya da penceresini paylaşır), ses kapalıdır, bildirim gösterilmez.
+  `m5-livekit-qualify` laboratuvara ürünü kurmaz; ilk işi M4'ten kalan dosya paylaşımı kurallarını kayıttaki listelere göre
+  geri almaktır (K2).
+
 ## 4. İş paketleri
 
 Yönetim M4'teki gibidir: lider planlar ve birleştirir; Opus ajanları yazar, bağımsız bir Opus okuyucusu inceler, tek düzeltme
