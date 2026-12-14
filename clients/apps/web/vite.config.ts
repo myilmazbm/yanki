@@ -236,9 +236,13 @@ export default defineConfig({
         // speed in two passes of web-perf (likely the lost parallel compile); the two scripts
         // measured even with the old split in two passes. Lazy parts import what they
         // share with the first load from these chunks, already loaded; what only lazy parts share
-        // stays in shared lazy chunks. The tag is read before tree-shaking: a module that a
-        // first-load barrel re-exports joins the first load as soon as any part uses it, so a
-        // module only lazy parts use is imported from its own path, never through a barrel.
+        // stays in shared lazy chunks. A module reached from the entry by a chain of static imports
+        // ships whole in the entry's chunk, exports only lazy parts use included. For the app's own
+        // barrels (no `sideEffects: false`) a re-export counts as reaching the module, so a module
+        // only lazy parts use is imported from its own path, never through `ui/` or `data/`. For
+        // @yanki/core and @yanki/hooks (`sideEffects: false`) a barrel's re-export does not count;
+        // an import from first-load code does, even of a constant that gets inlined (this is how
+        // core's sync/featureLevel.ts came in). Lazy-only code is not added to such a module.
         codeSplitting: {
           groups: [
             { name: 'vendor', tags: ['$initial'], test: /[\\/]node_modules[\\/]/, priority: 1 },

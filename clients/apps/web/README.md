@@ -231,12 +231,24 @@ yükseltilmez: ilk yüke bir şey ekleyen önce yer açar.
 | lucide-react                                |  6,31 | kalan (eşleşmeyen, zustand, …)         | 3,37 |
 | `features/sidebar`                          |  6,05 |                                        |      |
 
-- **Dizin dosyası ilk yüke çekebilir.** `ui/index.ts` ya da `data/index.ts`'in dışa aktardığı bir modül, ilk yükte kullanılmasa
-  da herhangi bir parça (tembel olsa da) onu kullanınca ilk yüke girer: etiket ağaç sallamadan önce okunur. Yalnız tembel
-  parçaların kullandığı modül kendi yolundan içe aktarılır: `ui/RadioGroup.tsx`, `ui/Switch.tsx`, `data/people/UserPicker.tsx`,
-  `data/paged.ts`, `data/messageLink.ts` (`m5-web-diet`'te taşındı, 0,29 kB). Çekirdeğin girişi de böyledir:
-  `@yanki/core`'un dışa aktardığı `sync/featureLevel.ts` (`YankiFeatureLevelError`, 0,27 kB) yalnız tembel parçalarda kullanılır,
-  ama ilk yüktedir (çekirdek bu paketin değil; liderin listesinde).
+- **Girişten statik içe aktarma zinciriyle ulaşılan modül ilk yüke bütünüyle girer**, yalnız tembel parçaların kullandığı
+  dışa aktarımlarıyla birlikte. Neyin "ulaşmak" sayıldığı pakete göre değişir:
+  - Uygulamanın kendi dizin dosyaları (`ui/index.ts`, `data/index.ts`; `sideEffects: false` yok): dizin dosyasının dışa aktarması
+    ulaşmak sayılır. Dışa aktardığı bir modül, ilk yükte kullanılmasa da herhangi bir parça (tembel olsa da) onu kullanınca ilk
+    yüke girer: etiket ağaç sallamadan önce okunur. Yalnız tembel parçaların kullandığı modül kendi yolundan içe aktarılır:
+    `ui/RadioGroup.tsx`, `ui/Switch.tsx`, `data/people/UserPicker.tsx`, `data/paged.ts`, `data/messageLink.ts`
+    (`m5-web-diet`'te taşındı, 0,29 kB).
+  - `@yanki/core` ve `@yanki/hooks` (`sideEffects: false`): girişin dışa aktarması ulaşmak sayılmaz; çekirdeğin girişinin
+    dışa aktardığı `text/foldName.ts`, `text/emoji.ts`, `api/admin.ts` tembel parçalardadır. Sayılan, ilk yük kodunun modülden bir
+    şey içe aktarmasıdır, derlemede satır içine alınan bir sabit bile. `sync/featureLevel.ts` böyle girdi: ilk yükteki
+    `data/featureGate.ts` ve `features/timeline/Timeline.tsx` `FEATURE_LEVEL_M3`'ü içe aktarır; önceki bölmede sabit satır içine
+    alınıyor, modülün kendisi tembel bir parçada kalıyordu, şimdi ilk yükün betiğinde olduğundan bütünüyle girer, yalnız tembel
+    parçaların kullandığı `YankiFeatureLevelError` ile (0,27 kB). Tembel kullanıcıların modülü kendi yolundan alması bir şey
+    değiştirmez (ilk yük ona zaten ulaşır; çekirdeğin `exports`'u o yolu sunmaz da). O 0,27 kB ancak çekirdek
+    `YankiFeatureLevelError` ve `isYankiFeatureLevelError`'ı kendi modüllerine taşırsa geri gelir: çekirdeğin sahibinin işi,
+    lider üzerinden.
+  - Tuzak: ilk yük kodunun bir şey (bir sabit bile) içe aktardığı bir modüle eklenen yalnız tembel kod ilk yükü uyarısız
+    büyütür. Böyle modüllere tembel kod eklenmez; ayrı bir modüle konur.
 - **Yalnız bir etkileşimden sonra gereken tembel parçadır**: "Sohbete git" (`features/sidebar/parts.ts`, kendi kataloğu
   `jump/`; kısayol kapısının ilk boş anında, her bölümde yüklenir; kodu beklenen bir istekte Enter tutulur, yazılan gönderilmez)
   ve sekmenin mesaj bildirimleri (`features/settings/parts.ts`, sayfanın ilk boş anında yüklenir, kodu gelince çizilir;
@@ -250,8 +262,8 @@ yükseltilmez: ilk yüke bir şey ekleyen önce yer açar.
   içe aktarılırsa aktarılsın ilk yükün iki betiğinden birinde kalır (denendi: "Sohbete git" `Dialog`'u ve `data/hooks.ts`'i kendi
   yollarından alınca ilk yük aynı kaldı). Önceden bölünüyordu (M3'te "Sohbete git" ve bildirimler 13 yerine 16 parça yapmıştı);
   o yüzden kurulan props köprüleri (`openConversation`, `open`, `lines`, `FilesBridge`, `CallsContext`) yerinde kalır,
-  zararsızdır. `pnpm size`'ın listesinde ilk yükte `index`, `vendor` ve `rolldown-runtime` dışında bir betik görünürse kural
-  bozulmuştur.
+  zararsızdır. İlk yükte `index`, `vendor` ve `rolldown-runtime` dışında bir betik görünürse kural bozulmuştur: `pnpm size`
+  bunu hata sayar ve başarısız olur.
 - **Aramalar (M5, `features/calls`)**: ilk yükte yalnız yükleyici (`loader.tsx`, kabuk kapısı) ve yuva kaydı (`slots.tsx`)
   durur. Çekirdeğin arama girişi, zil, arama penceresinin yeri ve sonraki paketlerin başlık düğmeleri ile "sürüyor, katıl"
   bandı tek bir parçadadır (`calls.lazy.tsx`, bütçesi "calls: idle chunk"): sohbet bağlantısını taşıyan sekmede, istemci
