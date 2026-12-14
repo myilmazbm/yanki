@@ -218,6 +218,20 @@ public sealed class PushSenderTests
     }
 
     [Fact]
+    public void The_topic_is_the_protocols_construction_exactly()
+    {
+        // A known answer computed once outside .NET (RFC 5869 HKDF and RFC 2104 HMAC by hand, RFC 4648 base64url) from
+        // docs/protocol.md "Yük": the info label, the 0x00 separator, the UUID's network-order bytes and the cut to 32 are
+        // what M6's phones and the relay rest on.
+        byte[] privateKey = [.. Enumerable.Range(1, 32).Select(static b => (byte)b)];
+        byte[] key = PushTopic.DeriveKey(new WebPushKeyPair(new byte[65], privateKey));
+
+        Assert.Equal(
+            "7-sQ4OP7w0fDTipjas-d4a7nd5ufABsF",
+            PushTopic.Of(key, "https://fcm.googleapis.com/fcm/send/known-answer", Guid.Parse("0190f3a2-7b1c-7def-8a12-3456789abcde")));
+    }
+
+    [Fact]
     public async Task Every_kind_has_one_ciphertext_length_and_opens_to_the_protocols_payload()
     {
         PushSender sender = Sender();
