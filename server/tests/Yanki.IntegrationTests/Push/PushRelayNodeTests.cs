@@ -59,6 +59,7 @@ public sealed class PushRelayNodeTests : IAsyncLifetime
         {
             [PushHost] = [IPAddress.Loopback],
             ["notify.windows.com"] = [IPAddress.Loopback],
+            [PushRelayDoctorCheck.DocumentedHosts["notify.windows.com"]] = [IPAddress.Loopback],
         });
     }
 
@@ -132,6 +133,13 @@ public sealed class PushRelayNodeTests : IAsyncLifetime
             Assert.DoesNotContain(rows, static r => r.Name is "sql" or "clock");
             DoctorCheckOutcome relayRow = Assert.Single(rows, static r => r.Name == "push-relay");
             Assert.NotEqual(DoctorSeverity.Error, relayRow.Result.Severity);
+
+            // The row says that it reaches the internet, probes the documented push host under the default suffix (judged
+            // as a push is, name included) and finds the relay port answering.
+            IReadOnlyDictionary<string, string> details = relayRow.Result.Details!;
+            Assert.Equal(PushRelayDoctorCheck.EgressNotice, details["egressProbe"]);
+            Assert.StartsWith("probed at cloud.notify.windows.com: resolved and TLS handshake", details["egress notify.windows.com"], StringComparison.Ordinal);
+            Assert.StartsWith("answers on 127.0.0.1:", details["listener"], StringComparison.Ordinal);
             await app.StopAsync();
         }
 
@@ -296,6 +304,8 @@ public sealed class PushRelayNodeTests : IAsyncLifetime
                 await AssertNotServedAsync(meshPeer, new Uri(mesh, RelayPath));
             }
 
+            // The relay's certificate is on no mesh list here (start-up refuses that on this node), so this refusal is the
+            // allow-list's; the RelayIdentity verdict over a matching list is pinned by PushRelayRulesTests.
             using (HttpClient asRelay = TlsClient(_relay, _inner.Thumbprint))
             {
                 await Assert.ThrowsAsync<HttpRequestException>(() => asRelay.SendAsync(GrpcRequest(new Uri(mesh, SearchPath))));
@@ -306,6 +316,50 @@ public sealed class PushRelayNodeTests : IAsyncLifetime
         finally
         {
             Environment.SetEnvironmentVariable(meshVariable, null);
+        }
+    }
+
+    [Fact]
+    public async Task An_api_node_sends_through_the_relay_unless_DirectSend_is_on()
+    {
+        // K4 and T15 c: with DirectSend off an inner node never sends to the internet itself. The relay client and the
+        // direct sender are registered by two modules; this pins which one a real api node resolves.
+        string password = Guid.NewGuid().ToString("N");
+        string innerPfx = Path.Combine(_dataDirectory, "inner.pfx");
+        await File.WriteAllBytesAsync(innerPfx, _inner.Export(X509ContentType.Pfx, password));
+        string innerVariable = _passwordVariable + "_INNER";
+        Environment.SetEnvironmentVariable(innerVariable, password);
+        try
+        {
+            foreach (bool directSend in new[] { false, true })
+            {
+                await using WebApplication app = RoleHost.Build(
+                    "api",
+                    _dataDirectory,
+                    "Yanki:Push:Enabled=true",
+                    $"Yanki:Push:DirectSend={(directSend ? "true" : "false")}",
+                    "Yanki:Push:AllowedHosts:0=notify.windows.com",
+                    "Yanki:Push:Relay:Url=https://relay.corp.example:9445",
+                    $"Yanki:Push:Relay:AllowedThumbprints:0={_relay.Thumbprint}",
+                    "Yanki:Cluster:Certificate:Source=Pfx",
+                    $"Yanki:Cluster:Certificate:PfxPath={innerPfx}",
+                    $"Yanki:Cluster:Certificate:PfxPasswordEnvVar={innerVariable}");
+
+                IPushTransport? transport = app.Services.GetService<IPushTransport>();
+                if (directSend)
+                {
+                    Assert.IsNotType<PushRelayClient>(transport);
+                }
+                else
+                {
+                    Assert.IsType<PushRelayClient>(transport);
+                    Assert.Single(app.Services.GetServices<IPushTransport>());
+                }
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(innerVariable, null);
         }
     }
 

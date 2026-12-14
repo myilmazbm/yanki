@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using Grpc.Core;
 using Microsoft.Extensions.Options;
@@ -14,13 +15,18 @@ namespace Yanki.Server.Diagnostics;
 
 /// <summary>
 /// <c>push-relay</c> (M5, m5-push-relay): on a node with the relay port, what the relay stands on: the mode, the port and
-/// its address, the relay certificate (loads, private key usable by the account doctor runs as, server authentication,
-/// validity, expiry within 30 days a warning), the inner nodes it accepts, and for each allowed suffix a name lookup at
-/// the relay (an inward address is an error) and a TLS handshake to the suffix's own name on 443, with nothing sent after
-/// the handshake. A suffix whose own name has no address is a warning (push services use names under it; the first real
-/// push is the test). A certificate for another name is accepted here (only the chain is judged): the suffix's own name
-/// is not a push host, a broken chain (an inspecting proxy in the DMZ, say) breaks every push.
+/// its address (and whether something answers there), the relay certificate (loads, private key usable by the account
+/// doctor runs as, server authentication, validity, expiry within 30 days a warning, client authentication as well a
+/// warning), the inner nodes it accepts, and for each allowed suffix a name lookup at the relay (an inward address is an
+/// error) and a TLS handshake on 443, with nothing sent after the handshake. <b>This row reaches the internet</b>: it
+/// says so in its details, and the installation text tells a site without granted egress to skip doctor.
 /// </summary>
+/// <remarks>
+/// A default suffix is probed at a push host the vendor documents under it (<see cref="DocumentedHosts"/>), judged like a
+/// real push (the platform's verdict, name included); an unresolved documented host is an error. A suffix an operator
+/// added is probed at its own name: no address there is a warning (push hosts are names under it; the first real push is
+/// the test) and a certificate for another name is accepted (only the chain is judged).
+/// </remarks>
 internal sealed class PushRelayDoctorCheck(
     HostingPlan plan,
     IOptions<PushOptions> push,
@@ -29,6 +35,25 @@ internal sealed class PushRelayDoctorCheck(
 {
     /// <summary>Longest wait for one suffix's lookup and handshake together.</summary>
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(8);
+
+    /// <summary>Longest wait for the local connect to the relay port.</summary>
+    private static readonly TimeSpan ListenerTimeout = TimeSpan.FromSeconds(3);
+
+    /// <summary>What <c>details["egressProbe"]</c> says: this row contacts the internet.</summary>
+    internal const string EgressNotice =
+        "reaches the internet: a name lookup and a TLS handshake on TCP 443 with each allowed push host, nothing sent";
+
+    /// <summary>
+    /// The push host probed for a default suffix: an address the vendor documents under it (docs/operations.md 19.3).
+    /// <c>cloud.notify.windows.com</c> is the send address of Microsoft Learn's WNS overview ("Sending a notification");
+    /// Google's push service is <c>fcm.googleapis.com</c> itself (Firebase, "Configure your Network for FCM").
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> DocumentedHosts =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["notify.windows.com"] = "cloud.notify.windows.com",
+            ["fcm.googleapis.com"] = "fcm.googleapis.com",
+        };
 
     /// <inheritdoc />
     public string Name => "push-relay";
@@ -64,10 +89,12 @@ internal sealed class PushRelayDoctorCheck(
             CultureInfo.InvariantCulture,
             $"{(relay.AllowedClientThumbprints ?? []).Length} pinned thumbprint(s), {(relay.AllowedClientSubjects ?? []).Length} subject(s)");
         details["allowedHosts"] = string.Join(", ", options.AllowedHosts ?? []);
+        details["egressProbe"] = EgressNotice;
 
         var errors = new List<string>();
         var warnings = new List<string>();
         CheckCertificate(details, errors, warnings);
+        details["listener"] = await ProbeListenerAsync(PushRelayHosting.ListenAddress(options), plan.RelayPort, warnings, cancellationToken);
         if ((relay.AllowedClientThumbprints ?? []).Length == 0 && (relay.AllowedClientSubjects ?? []).Length == 0)
         {
             errors.Add("no inner node is allowed (Yanki:Push:Relay:AllowedClientThumbprints/AllowedClientSubjects)");
@@ -88,7 +115,10 @@ internal sealed class PushRelayDoctorCheck(
 
         return warnings.Count > 0
             ? DoctorResult.Warning(string.Join("; ", warnings), details)
-            : DoctorResult.Ok("The relay's certificate, its inner nodes and the way out to every allowed push host are in order.", details);
+            : DoctorResult.Ok(
+                "The relay's certificate, its port, its inner nodes and the way out to every allowed push host are in order " +
+                "(this row reached the push hosts on the internet).",
+                details);
     }
 
     private void CheckCertificate(Dictionary<string, string> details, List<string> errors, List<string> warnings)
@@ -102,6 +132,12 @@ internal sealed class PushRelayDoctorCheck(
             if (!MeshPeerCertificatePolicy.HasUsage(certificate, MeshCertificatePurpose.Server))
             {
                 errors.Add("the relay certificate does not allow TLS server authentication");
+            }
+
+            if (MeshPeerCertificatePolicy.HasUsage(certificate, MeshCertificatePurpose.Client))
+            {
+                warnings.Add("the relay certificate also allows TLS client authentication: with server authentication only, " +
+                    "every mesh listener refuses it (docs/operations.md 19.1)");
             }
 
             DateTime now = timeProvider.GetUtcNow().UtcDateTime;
@@ -120,30 +156,64 @@ internal sealed class PushRelayDoctorCheck(
         }
     }
 
+    /// <summary>
+    /// One local TCP connect to the relay port (at its listen address, or loopback when it listens on every address): nothing
+    /// answering there is a warning (the service is not running, or doctor runs on another machine than the relay).
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A doctor check reports every failure as a row and never throws.")]
+    private static async Task<string> ProbeListenerAsync(IPAddress? listenAddress, int port, List<string> warnings, CancellationToken cancellationToken)
+    {
+        IPAddress address = listenAddress is null || listenAddress.Equals(IPAddress.Any) || listenAddress.Equals(IPAddress.IPv6Any)
+            ? IPAddress.Loopback
+            : listenAddress;
+        string where = string.Create(CultureInfo.InvariantCulture, $"{address}:{port}");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ListenerTimeout);
+        try
+        {
+            using var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+            await socket.ConnectAsync(new IPEndPoint(address, port), timeout.Token);
+            return $"answers on {where}";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            warnings.Add($"nothing answers on the relay port {where} ({ex.GetType().Name}): is the service running?");
+            return $"no answer on {where}";
+        }
+    }
+
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A doctor check reports every failure as a row and never throws.")]
     private static async Task<(DoctorSeverity Severity, string Text)> ProbeAsync(PushRelayEgress egress, string suffix, CancellationToken cancellationToken)
     {
+        bool documented = DocumentedHosts.TryGetValue(suffix, out string? documentedHost);
+        string host = documented ? documentedHost! : suffix;
+        string probed = documented ? $"probed at {host}: " : string.Empty;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(ProbeTimeout);
         IPAddress[] addresses;
         try
         {
-            addresses = await egress.ResolveAsync(suffix, timeout.Token);
+            addresses = await egress.ResolveAsync(host, timeout.Token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            return (DoctorSeverity.Warning, $"the name itself does not resolve here ({ex.GetType().Name}); push hosts are names under it, not judged");
+            return documented
+                ? (DoctorSeverity.Error, $"{probed}the name does not resolve here ({ex.GetType().Name}): check the DMZ's DNS and its way out")
+                : (DoctorSeverity.Warning, $"the name itself does not resolve here ({ex.GetType().Name}); push hosts are names under it, not judged");
         }
 
         if (addresses.Length == 0)
         {
-            return (DoctorSeverity.Warning, "the name itself has no address; push hosts are names under it, not judged");
+            return documented
+                ? (DoctorSeverity.Error, $"{probed}the name has no address here: check the DMZ's DNS and its way out")
+                : (DoctorSeverity.Warning, "the name itself has no address; push hosts are names under it, not judged");
         }
 
         if (addresses.Any(address => !egress.IsPermitted(address)))
         {
-            return (DoctorSeverity.Error, "the name resolves to a private, loopback or reserved address here; the relay would refuse it (check the DMZ's DNS)");
+            return (DoctorSeverity.Error, $"{probed}the name resolves to a private, loopback or reserved address here; the relay would refuse it (check the DMZ's DNS)");
         }
 
         try
@@ -154,21 +224,26 @@ internal sealed class PushRelayDoctorCheck(
             await tls.AuthenticateAsClientAsync(
                 new SslClientAuthenticationOptions
                 {
-                    TargetHost = suffix,
+                    TargetHost = host,
                     RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
                     {
                         seen = errors;
-                        return egress.ValidateServerCertificate(certificate, chain, errors & ~SslPolicyErrors.RemoteCertificateNameMismatch);
+
+                        // A documented push host is judged as a push is; a suffix's own name may carry another name's certificate.
+                        return egress.ValidateServerCertificate(
+                            certificate,
+                            chain,
+                            documented ? errors : errors & ~SslPolicyErrors.RemoteCertificateNameMismatch);
                     },
                 },
                 timeout.Token);
-            return (DoctorSeverity.Ok, (seen & SslPolicyErrors.RemoteCertificateNameMismatch) != 0
+            return (DoctorSeverity.Ok, !documented && (seen & SslPolicyErrors.RemoteCertificateNameMismatch) != 0
                 ? "resolved and TLS handshake on 443 completed (certificate for another name under it; chain trusted)"
-                : "resolved and TLS handshake on 443 completed");
+                : $"{probed}resolved and TLS handshake on 443 completed");
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            return (DoctorSeverity.Error, $"no TLS handshake on 443 ({ex.GetType().Name}): a firewall, a proxy or an untrusted chain is in the way");
+            return (DoctorSeverity.Error, $"{probed}no TLS handshake on 443 ({ex.GetType().Name}): a firewall, a proxy, a missing root certificate or an untrusted chain is in the way");
         }
     }
 }
