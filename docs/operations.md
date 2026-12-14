@@ -3959,7 +3959,9 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
   kaybolan cihaz da çalar). Geçişin ortasında ölen düğümün geçişini başka bir `api` düğümü en geç dokuz saniyede alır.
 - *Mutabakat* (`call-reconcile`, otuz saniyede bir): sağlıklı her medya düğümünün odaları ve katılımcıları kayıtlarla
   karşılaştırılır; kaybolan webhook'un yapacağı uygulanır (katılım, ayrılış), oturumu biten koltuk boşaltılır, çıkarılmış ama
-  odaya dönmüş kişi iptal anı yazılarak yeniden çıkarılır, kaybolan oda yeniden kurulur (arama bitmez), biten aramanın odası
+  odaya dönmüş kişi ve aramanın konuşmasının artık üyesi olmayan kişinin koltuksuz bağlantısı iptal anı yazılarak yeniden
+  çıkarılır (konuşmadan çıkıştaki iptal medya düğümüne ulaşmadıysa böyle yeniden yazılır), koltuğu olmayan başka bir bağlantı
+  (aramadan ayrılmış üye) yalnız düşürülür ve kişi hemen geri dönebilir, kaybolan oda yeniden kurulur (arama bitmez), biten aramanın odası
   ve başka düğüme taşınmış aramanın iki geçişte görülen hayalet odası silinir. **Adı Yankı'nın bir araması olmayan oda
   sayılır, günlüğe yazılır ve olduğu gibi bırakılır**; `doctor`'ın sınama odaları sayılmaz. Yanıt vermeyen düğümün aramaları
   bu yüzden bitmez (taşıma ve sağlık yoklamasının işidir). Aynı geçiş, düğümüyle kaybolmuş arama kartlarını da yazar.
@@ -3991,7 +3993,8 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
 `room_recreated`, `room_deleted`, `foreign_room`, `viewer_publish_off`, `unplaced_ended`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
 
 **Toplantılar ve konuşmadan çıkanlar** (`m5-meetings`; `Yanki.Server.Endpoints.Meetings`). Bir konuşmadan çıkan ya da çıkarılan
-kişi o konuşmanın süren aramasından çıkar (P19): koltuğu varsa ayrılmış sayılır, çalıyorsa çalması reddedilmiş gibi biter.
+kişi o konuşmanın süren aramasından çıkar (P19): koltuğu varsa ayrılmış sayılır, çalıyorsa çalması reddedilmiş gibi biter
+(çalan kimse kalmadıysa arama son retteki gibi "reddedildi" biter).
 Bunu önce değişikliği yazan düğüm hemen yapar; o düğüm arada durduysa ya da kuyruğu dolduysa mutabakat geçişi (`call-reconcile`)
 üyesi olmadığı konuşmanın aramasında hâlâ çalan ya da oturan herkesi bulur ve çıkarır (geçiş başına en çok 500 satır ve
 geçişin süresinden kendi payı; kalanı sonraki geçişler alır). Bu yüzden aramaların bir kısmı, kimse kapatmadan, katılımcıları
