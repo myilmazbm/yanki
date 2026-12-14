@@ -106,6 +106,7 @@ internal sealed class RunMetrics
         StartedTicks = Stopwatch.GetTimestamp();
         Timeline = new ArrivalTimeline(StartedTicks, span ?? TimeSpan.FromHours(1));
         WireDuplicates = new ArrivalTimeline(StartedTicks, span ?? TimeSpan.FromHours(1));
+        ReplayBoundRepeatTimeline = new ArrivalTimeline(StartedTicks, span ?? TimeSpan.FromHours(1));
         UnmovedTimeline = new ArrivalTimeline(StartedTicks, span ?? TimeSpan.FromHours(1));
     }
 
@@ -117,6 +118,9 @@ internal sealed class RunMetrics
     /// start, by arrival time (events file: the chaos verdict counts them per kill and rehome interval).
     /// </summary>
     public ArrivalTimeline WireDuplicates { get; }
+
+    /// <summary>The <see cref="ReplayBoundRepeats"/> by path per 100 ms since the start, by arrival time (events file).</summary>
+    public ArrivalTimeline ReplayBoundRepeatTimeline { get; }
 
     /// <summary>
     /// The <see cref="Timeline"/> without the clients that a rehome is moving (from its schedule until the recovery
@@ -177,9 +181,17 @@ internal sealed class RunMetrics
 
     /// <summary>
     /// Duplicates by path that arrived over the WebSocket for a seq whose first arrival was not the client's own HTTP
-    /// fill: the server sent the seq twice (for example replay overlapping live). Must be 0.
+    /// fill: the server sent the seq twice. Must be 0. The repeats the protocol allows are not here: see
+    /// <see cref="ReplayBoundRepeats"/>.
     /// </summary>
     public long[] WsDuplicates { get; } = new long[DeliveryPaths.Count];
+
+    /// <summary>
+    /// Server duplicates by path that the protocol allows (docs/protocol.md "Kapı ve tampon"): the first repeat of a seq at
+    /// or below the bound that the connection's own <c>ReplayComplete</c> announced for its conversation, on a live path
+    /// (<see cref="ReplayRepeats"/>). Counted and reported, never a failed check.
+    /// </summary>
+    public long[] ReplayBoundRepeats { get; } = new long[DeliveryPaths.Count];
 
     public long IdMismatches;
     public long ResyncFull;
@@ -265,6 +277,21 @@ internal sealed class RunMetrics
         StartedUtc + TimeSpan.FromSeconds((ticks - StartedTicks) / (double)Stopwatch.Frequency);
 
     public void CountError(string code) => ErrorCodes.AddOrUpdate(code, 1, static (_, n) => n + 1);
+
+    /// <summary>A decided server duplicate: the allowed repeat goes to <see cref="ReplayBoundRepeats"/>, every other to <see cref="WsDuplicates"/>.</summary>
+    public void Repeat(int path, long at, RepeatVerdict verdict)
+    {
+        if (verdict == RepeatVerdict.Expected)
+        {
+            Interlocked.Increment(ref ReplayBoundRepeats[path]);
+            ReplayBoundRepeatTimeline.Add(path, at);
+        }
+        else
+        {
+            Interlocked.Increment(ref WsDuplicates[path]);
+            WireDuplicates.Add(path, at);
+        }
+    }
 }
 
 /// <summary>

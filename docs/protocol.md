@@ -235,7 +235,8 @@ v2"); thread sayfası hiçbir su işaretini ilerletmez ("Thread (T1)").
   mesh) aynı olayı alan herkes aynı `id`'yi görür. SQL'den okunarak üretilen çerçeveler (oynatma, boşluk doldurma, yakalama, tekrar
   gönderimin yeniden yayını) yeni bir `id` taşır; istemci bunları `(conversationId, seq)` ve `rev` ile tekilleştirir.
 - Bir bağlantıda bir konuşmanın `MessageAppended` çerçeveleri **çoğunlukla** `seq` sırasıyla gelir (düğüm sıralayıcısı, T2) ama
-  bu garanti değildir; istemci sıra dışılığa ve tekrara dayanıklıdır (su işareti kuralları).
+  bu garanti değildir; istemci sıra dışılığa ve tekrara dayanıklıdır (su işareti kuralları; yeniden bağlanmadan sonra oynatma
+  sınırının altındaki tekrar: "Kapı ve tampon", sınırın altında bir kez daha).
 - `MessageAppended.path` / `MessageChanged.path` çerçevenin hangi yoldan geldiğini söyler (`DeliveryPath`); canlı yolda alan
   yoktur. Yalnız tanı ve ölçüm içindir; istemci davranışı ona bağlanmaz.
 - Yalnız konuşma üyelerine gidenler: mesaj olayları, `MembershipChanged` (çıkarılan kullanıcıya da), `TypingIndicator` (yalnız o
@@ -385,6 +386,19 @@ Tampondaki olaylar C'nin oynatma çerçevelerinden sonra ve `ReplayComplete`'ten
 C'nin tampondaki olayları ve taşmaya yol açan olayın kendisi atılır, hemen `ResyncRequired{conversationIds:[C]}` gönderilir, C'nin oynatması bırakılır (C için başka
 oynatma çerçevesi ve imleç gelmez) ve C'nin kapısı açılır: sonraki canlı olayları beklemeden teslim edilir. Konuşma kapsamlı her
 `ResyncRequired{C}` aynı biçimde C'nin kapısını açar. Typing, okundu ve üyelik ipuçları kapıdan geçmez.
+
+**Sınırın altında bir kez daha.** Kapı açıldıktan sonra, konuşmanın oynatma sınırının (`throughSeq`, `throughRev`) altındaki ya
+da ona eşit bir canlı olay bir kez daha gelebilir. Açık kapı canlı olaylara sınıra bakmadan geçirir; sınır okunmadan önce yazılmış
+bir mesajın olayı iki yoldan kapıya oynatmadan sonra da ulaşabilir: düğümde yayını henüz bitmemiş canlı olay (konuşmanın
+sıralayıcısında ya da mesh'te yolda bekleyen `MessageAppended` ya da `MessageChanged`) ve sıralayıcının SQL'den okuduğu satır
+(boşluk doldurma `GAP_FILL`, bağlantı kopmasından sonraki yakalama `CATCH_UP`; T2). Böyle bir olay oynatmadaydı ya da istemcide
+zaten vardı; istemci onu imlecinin altındaki her olay gibi işler: `seq` su işareti onu kapsar, mesaj `id` ile aynı kalır, durumu
+`rev` kuralıyla aynıdır ya da yok sayılır ("İstemcinin imleçleri", "Olayları uygulama"). C'nin kapısı bağlantının
+`ReplayComplete`'inden önce açılır (başka konuşmaların oynatması sürebilir), bu yüzden tekrar `ReplayComplete`'ten önce de
+gelebilir. Sınırın üstündeki bir olay bu yoldan iki kez teslim edilmez: kapı kapalıyken gelen tampondan bir kez çıkar, açıldıktan
+sonra gelen bir kez geçer. Protokol bu tekrarın gelebileceği süreyi sınırlamaz. Plandaki `ResyncRequired` ya da tampon taşmasıyla
+açılan kapının sınırı yoktur ve o konuşma için bu kural işlemez: canlı olayları istemcinin HTTP okumasıyla örtüşebilir, istemci
+tekrara dayanıklıdır ("Abonelik ve teslim").
 
 **Akış denetimi.** Oynatma sayfa sayfa okur ve çıkış kuyruğunun en çok yarısını doldurur, kuyruk boşaldıkça devam eder;
 kuyruğu kendi çerçeveleriyle "kuyruk dolunca hepsini at" yoluna (`ResyncRequired{full}`) sürüklemez (aynı anda canlı çerçeveler

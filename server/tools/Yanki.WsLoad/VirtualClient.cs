@@ -32,6 +32,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     private readonly HashSet<Guid> _filling = [];
     private readonly Dictionary<Guid, PendingSend> _pending = [];
     private readonly HashSet<(Guid Conversation, long Seq)> _httpFirst = [];
+    private readonly ReplayRepeats _repeats = new();
     private readonly ServerFrameView _view = new();
     private Guid[] _recentBySync = [];
     private Guid[] _syncIds = [];
@@ -1216,6 +1217,15 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         {
             ArrayPool<byte>.Shared.Return(buffer);
             welcome.TrySetResult(false);
+
+            // A repeat still waiting for this connection's ReplayComplete had none to allow it.
+            var decided = new List<DecidedRepeat>();
+            lock (_gate)
+            {
+                _repeats.End(decided);
+            }
+
+            CountRepeats(decided);
         }
     }
 
@@ -1246,6 +1256,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                     // Created here, in the receive loop, so a replay frame of this connection can never land on the last one.
                     _current = new ConnectionRecord(Volatile.Read(ref _endpoint), now, Volatile.Read(ref _helloResume));
                     _connections.Add(_current);
+                    _repeats.Welcome(_current.Resume > 0);
                 }
 
                 UserId = frame.UserId;
@@ -1298,6 +1309,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
         bool first;
         bool serverDuplicate = false;
+        RepeatVerdict verdict = RepeatVerdict.Failure;
         bool exempt;
         lock (_gate)
         {
@@ -1323,6 +1335,10 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             {
                 // A WebSocket copy of a seq the client fetched itself is the client's overlap, not the server's.
                 serverDuplicate = !_httpFirst.Contains((conversation, seq));
+                if (serverDuplicate)
+                {
+                    verdict = _repeats.Repeat(conversation, seq, path, now, _replaying.Contains(conversation));
+                }
             }
 
             if (ledger.HasHole)
@@ -1334,10 +1350,9 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         if (!first)
         {
             Interlocked.Increment(ref metrics.Duplicates[path]);
-            if (serverDuplicate)
+            if (serverDuplicate && verdict != RepeatVerdict.Pending)
             {
-                Interlocked.Increment(ref metrics.WsDuplicates[path]);
-                metrics.WireDuplicates.Add(path, now);
+                metrics.Repeat(path, now, verdict);
             }
 
             return;
@@ -1735,6 +1750,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
     private void OnReplayComplete(ServerFrameView frame, long now)
     {
+        var decided = new List<DecidedRepeat>();
         lock (_gate)
         {
             foreach ((Guid conversation, long? through) in frame.Cursors)
@@ -1745,8 +1761,12 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 }
             }
 
+            // The bounds of the conversations whose cursor the client applies: still replaying (no ResyncRequired named them).
+            _repeats.ReplayComplete(frame.Cursors, _replaying.Contains, decided);
             _replaying.Clear();
         }
+
+        CountRepeats(decided);
 
         lock (_gate)
         {
@@ -1759,6 +1779,14 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
 
         _awaitingReplay = false;
+    }
+
+    private void CountRepeats(List<DecidedRepeat> decided)
+    {
+        foreach (DecidedRepeat repeat in decided)
+        {
+            context.Metrics.Repeat(repeat.Path, repeat.At, repeat.Verdict);
+        }
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
