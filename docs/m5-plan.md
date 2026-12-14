@@ -436,6 +436,34 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   açmadan önce belirtecin imzasını ve süresini o düğümün anahtarıyla denetler; tutmayan istek hemen yanıtlanır ve
   sayılır. İmzasız bir istek ikiliye medya düğümüne bağlantı açtıramaz. Her isteğin asıl kararını yine medya düğümü
   verir; vekil izinlerin anlamına bakmaz.
+- **P10. Zil kişinindir (2026-12-14).** Çalan aramada her üyenin satırı, o kişi kabul edene, reddedene ya da çalma süresi
+  dolana dek "çalıyor"dur. Grupta ilk kabul aramayı "sürüyor" yapar ve **ötekiler süre dolana dek çalmaya devam eder**;
+  süre dolunca satırları "cevapsız" olur, arama sürer; satırı cevapsız ya da reddetmiş olan da süren aramaya sonradan
+  katılabilir. İstemci, türü birebir ya da grup olan, kendi durumu "çalıyor" olan ve bitmemiş aramada çalar. Arayan yalnız
+  kimse yanıtlamamışken iptal edebilir; sonra herkes gibi ayrılır. (Sözleşmenin okuyucusu protokolde iki ayrı kural buldu.
+  Öteki seçenek, ilk kabulde herkesin susması, grubun kalanına yanıt verme fırsatı bırakmıyordu.)
+- **P11. Koltuk (P2'nin düzeltilmiş yazımı; 2026-12-14).** Kabul boş koltuğu alır ve ilk kabul kazanır; başka bir istek
+  kimliğiyle gelen kabul "başka cihazda yanıtlandı" yanıtını alır: ikinci cihazın zilini susturan budur. Koltuğu yalnız
+  katılım (kişinin açık "burada sürdür" eylemi) devralır; yer sorma isteği devralmaz. Sözleşme ve şema bunu ayrı ayrı,
+  sözlüğün yazımına karşı böyle kurmuştu; kural budur.
+- **P12. Arama kartı kimsenin okuma yerini oynatmaz (2026-12-14).** Kart başlatanın adına yazılır (T10) ama başlatanın
+  okuma imlecini ve anma sayacını değiştirmez; "kendi gönderdiğim okunmuştur" istemci kuralı arama türündeki mesaja
+  uygulanmaz (düzey 5'ten; düzey 4 sekme bir sonraki eşitlemeye dek ayrışır, kabul edildi). Aksi halde uzun bir
+  toplantının sonunda başlatan, o arada yazılan her şeyin okunmamış işaretini sessizce yitirirdi.
+- **P13. Cevapsız arama kişinindir (2026-12-14; T10'un "bildirimi ve sayacı bu mesajdan doğar" cümlesi düzeltilir).** Push
+  kuralının cevapsız araması kişinin kendi satırının "cevapsız" bitmesinden doğar; açık istemci bunu kendi cihazlarına
+  giden ipucundan öğrenir. Kartın metni aramayı anlatır (şu kadar sürdü; yanıtlanmadı; arayan vazgeçti), okuyanı değil.
+  Ayrı bir cevapsız arama sayacı yoktur: kart her mesaj gibi okunmamış sayılır.
+- **P14. Herkes için bitirme (2026-12-14).** Birebir aramada arayan; toplantıda sahip ve ortak sahipler; grup aramasında
+  kimse: arayan çalarken ve yanıtlanmamışken iptal eder, arama sürerken ayrılır ve arama kalanlarla sürer.
+- **P15. Kart mesaj satırında durur (2026-12-14).** Arama türündeki mesaj kartını (aramanın kimliği, türü, sonucu,
+  başlangıcı, süresi) satırın kendisinde, Core'da bir kez tanımlanmış kısa bir biçimde taşır: geçmiş, eşitleme ve zaman
+  çizelgesi onu birleştirme yapmadan okur ve okuma yollarının SQL'i değişmez. Arama dizini kartın içeriğini dizinlemez.
+- **P16. Küçükler (2026-12-14).** Tele ya da HTTP yanıtına çıkan her sınırın tek yeri sözleşme sabitleridir; ayarların
+  doğrulaması onlara bakar. Arama başlatmanın ve öteki arama isteklerinin hız sınırı kovaları `Yanki:Media` altında
+  ayarlanır. Zil ve gelen arama push'u konuşmanın sessize alınmasını ve bildirim düzeyini gözetmez (arama, mesaj
+  değildir). Bağlantı sırrı, satırı "çıkarıldı" olmayan her katılımcıya verilir. M5'in göçü hiçbir kalıcı veritabanına
+  uygulanmadığı için dalga 0 içinde yerinde düzeltilebilir; ikinci göç yazılmaz.
 
 ## 4. İş paketleri
 
@@ -581,6 +609,14 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   girişi onları da kayıtla karşılaştırır ve kayıt yetiyorsa geri alır; (5) düğümde ağ hizmeti hesabına verilmiş "hizmet
   olarak oturum açma" hakkının kaynağı bilinmiyor (hizmet sarmalayıcısı verir; M0'dan kalmış olabilir): dokunulmadı,
   sahibe bildirilir.
+- **`m5-contracts` bitti (2026-12-14); `m5-wave0-unify` ile birlikte girecek.** Tel: küçük arama ipucu çerçevesi,
+  mesajda arama kartı, sınırlar; HTTP: on sekiz istemci ucu (aramalar, toplantılar, cihaz, abonelik), üç admin okuması,
+  LiveKit'in çağırdığı webhook yolu, hepsi 501 gövdeli; kümeye aktarıcının tek çağrısı; `docs/protocol.md`'nin M5 bölümü;
+  düzey 5 akış biçimi ve koşucuların sunucu eylemleri. İlk yük değişmedi (247,08 kB): çerçeve tanımları ilk yükte değil,
+  tembel bir parçadadır (T13'ün varsayımı yanlıştı; bütçe riski bu kadar azaldı). Kendi dalında bütün takımlar ve akışlar
+  geçti. Okuyucunun sekiz bulgusundan ikisi düzeltildi, beşi liderin kararıydı: P10–P14 ve P16. Şema ile aynı sözlükten
+  paralel yazıldığı için iki paketin ayrıştığı yerleri `m5-wave0-unify` tek metne indirir (protokol, durum makinesi,
+  sabitler, ayarlar) ve kartın satırdaki biçimini getirir (P15); dalga 1'in kalanı ondan sonra kesilir.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
