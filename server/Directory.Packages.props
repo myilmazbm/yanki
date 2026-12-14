@@ -62,5 +62,8 @@
          the direct reference in Yanki.Identity, so only in graphs that reference Yanki.Identity; a project
          that brings in the token library without it restores 10.0.2, and NuGet's audit fails it. Drop both when the token library references a fixed version itself. -->
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <!-- M5 (m5-media-proxy): appended, keep alphabetical inside this block. YARP is a library inside yanki.exe (T7),
+         not a proxy product; the signalling proxy uses its direct forwarding only. -->
+    <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
   </ItemGroup>
 </Project>

@@ -29,7 +29,7 @@ namespace Yanki.Server.Hosting;
 /// return fails is sent to the application's <c>/signin</c> page with a fixed error code.</para>
 /// <para>The SPA fallback answers <c>index.html</c> only for a GET or HEAD that no endpoint matched, outside the
 /// server's own paths (<c>/api</c>, <c>/ws</c> and the configured realtime path, <c>/healthz</c>, <c>/readyz</c>,
-/// <c>/openapi</c>, and any path whose first segment contains a dot, such as gRPC service paths and
+/// <c>/openapi</c>, <c>/media</c>, and any path whose first segment contains a dot, such as gRPC service paths and
 /// <c>/.well-known</c>), outside <c>/assets</c>, and only when the last segment has no dot (a missing file stays a
 /// 404 and never turns into HTML). Everything it declines falls through to the pipeline's 404 with the API's
 /// problem details.</para>
@@ -60,7 +60,12 @@ internal static class WebAppHosting
     private static readonly PathString IndexPath = new("/" + IndexFile);
 
     /// <summary>Server paths the fallback never answers for, whatever follows them.</summary>
-    private static readonly string[] ServerPrefixes = ["/api", "/ws", "/healthz", "/readyz", "/openapi"];
+    /// <remarks>
+    /// <c>/media</c> (M5, T7): the signalling proxy's prefix. Its endpoint answers everything under it; listed here as
+    /// well so that a <c>/media</c> address never turns into <c>index.html</c> or a <c>PublicUrl</c> redirect, which would
+    /// carry the media token of its query out in a <c>Location</c> header.
+    /// </remarks>
+    private static readonly string[] ServerPrefixes = ["/api", "/ws", "/healthz", "/readyz", "/openapi", "/media"];
 
     /// <summary>
     /// Registers the security headers on every node, and on an api node with a built application the static files,

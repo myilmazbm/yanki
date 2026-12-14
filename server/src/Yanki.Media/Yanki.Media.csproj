@@ -1,11 +1,26 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
+  <PropertyGroup>
+    <Description>Media (M5): the LiveKit integration and the signalling proxy that puts LiveKit's signalling behind the binary's own address.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Yanki.Core\Yanki.Core.csproj" />
     <ProjectReference Include="..\Yanki.Data\Yanki.Data.csproj" />
   </ItemGroup>
 
-  <PropertyGroup>
-  </PropertyGroup>
+  <!-- m5-media-proxy (T7): YARP's direct forwarding (IHttpForwarder) carries the signalling WebSocket to a media node. -->
+  <ItemGroup>
+    <PackageReference Include="Yarp.ReverseProxy" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Yanki.UnitTests" />
+    <InternalsVisibleTo Include="Yanki.IntegrationTests" />
+  </ItemGroup>
 
 </Project>

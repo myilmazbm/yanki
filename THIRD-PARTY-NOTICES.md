@@ -138,9 +138,11 @@ The runtime's exact patch level is the one `yanki version` prints. The packages:
 | `System.Configuration.ConfigurationManager` | 9.0.21 | MIT |
 | `System.DirectoryServices.Protocols` | 10.0.16 | MIT |
 | `System.IdentityModel.Tokens.Jwt` | 8.23.0 | MIT |
+| `System.IO.Hashing` | 8.0.0 | MIT |
 | `System.Memory.Data` | 8.0.1 | MIT |
 | `System.Security.Cryptography.ProtectedData` | 9.0.21 | MIT |
 | `System.ServiceProcess.ServiceController` | 10.0.16 | MIT |
+| `Yarp.ReverseProxy` | 2.3.0 | MIT |
 
 ## The web application
 
@@ -7405,7 +7407,7 @@ SOFTWARE.
 
 ### Licence: MIT
 
-Applies to: `Azure.Core` 1.50.0, `Azure.Identity` 1.17.1, `Microsoft.AspNetCore.Authentication.Negotiate` 10.0.16, `Microsoft.AspNetCore.Authentication.OpenIdConnect` 10.0.16, `Microsoft.AspNetCore.OpenApi` 10.0.16, `Microsoft.Bcl.AsyncInterfaces` 8.0.0, `Microsoft.Bcl.Cryptography` 10.0.16, `Microsoft.Data.SqlClient` 6.1.8, `Microsoft.EntityFrameworkCore` 10.0.16, `Microsoft.EntityFrameworkCore.Abstractions` 10.0.16, `Microsoft.EntityFrameworkCore.Relational` 10.0.16, `Microsoft.EntityFrameworkCore.SqlServer` 10.0.16, `Microsoft.Extensions.DependencyModel` 10.0.0, `Microsoft.Extensions.Hosting.WindowsServices` 10.0.16, `Microsoft.Identity.Client` 4.84.2, `Microsoft.Identity.Client.Broker` 4.84.2, `Microsoft.Identity.Client.Extensions.Msal` 4.78.0, `Microsoft.IdentityModel.Abstractions` 8.23.0, `Microsoft.IdentityModel.JsonWebTokens` 8.23.0, `Microsoft.IdentityModel.Logging` 8.23.0, `Microsoft.IdentityModel.Protocols` 8.23.0, `Microsoft.IdentityModel.Protocols.OpenIdConnect` 8.23.0, `Microsoft.IdentityModel.Tokens` 8.23.0, `Microsoft.OpenApi` 2.13.0, `Microsoft.SqlServer.Server` 1.0.0, `System.ClientModel` 1.8.0, `System.CommandLine` 2.0.11, `System.Configuration.ConfigurationManager` 9.0.21, `System.DirectoryServices.Protocols` 10.0.16, `System.IdentityModel.Tokens.Jwt` 8.23.0, `System.Memory.Data` 8.0.1, `System.Security.Cryptography.ProtectedData` 9.0.21, `System.ServiceProcess.ServiceController` 10.0.16.
+Applies to: `Azure.Core` 1.50.0, `Azure.Identity` 1.17.1, `Microsoft.AspNetCore.Authentication.Negotiate` 10.0.16, `Microsoft.AspNetCore.Authentication.OpenIdConnect` 10.0.16, `Microsoft.AspNetCore.OpenApi` 10.0.16, `Microsoft.Bcl.AsyncInterfaces` 8.0.0, `Microsoft.Bcl.Cryptography` 10.0.16, `Microsoft.Data.SqlClient` 6.1.8, `Microsoft.EntityFrameworkCore` 10.0.16, `Microsoft.EntityFrameworkCore.Abstractions` 10.0.16, `Microsoft.EntityFrameworkCore.Relational` 10.0.16, `Microsoft.EntityFrameworkCore.SqlServer` 10.0.16, `Microsoft.Extensions.DependencyModel` 10.0.0, `Microsoft.Extensions.Hosting.WindowsServices` 10.0.16, `Microsoft.Identity.Client` 4.84.2, `Microsoft.Identity.Client.Broker` 4.84.2, `Microsoft.Identity.Client.Extensions.Msal` 4.78.0, `Microsoft.IdentityModel.Abstractions` 8.23.0, `Microsoft.IdentityModel.JsonWebTokens` 8.23.0, `Microsoft.IdentityModel.Logging` 8.23.0, `Microsoft.IdentityModel.Protocols` 8.23.0, `Microsoft.IdentityModel.Protocols.OpenIdConnect` 8.23.0, `Microsoft.IdentityModel.Tokens` 8.23.0, `Microsoft.OpenApi` 2.13.0, `Microsoft.SqlServer.Server` 1.0.0, `System.ClientModel` 1.8.0, `System.CommandLine` 2.0.11, `System.Configuration.ConfigurationManager` 9.0.21, `System.DirectoryServices.Protocols` 10.0.16, `System.IdentityModel.Tokens.Jwt` 8.23.0, `System.IO.Hashing` 8.0.0, `System.Memory.Data` 8.0.1, `System.Security.Cryptography.ProtectedData` 9.0.21, `System.ServiceProcess.ServiceController` 10.0.16, `Yarp.ReverseProxy` 2.3.0.
 
 ```text
 MIT License
@@ -15708,7 +15710,7 @@ THE SOFTWARE.
 
 ### Notice
 
-Applies to: `Microsoft.Bcl.AsyncInterfaces` 8.0.0.
+Applies to: `Microsoft.Bcl.AsyncInterfaces` 8.0.0, `System.IO.Hashing` 8.0.0.
 
 ```text
 .NET Runtime uses third-party libraries or other resources that may be
