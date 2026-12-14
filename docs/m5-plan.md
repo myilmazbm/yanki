@@ -504,6 +504,39 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   (yeniden abone olunur). Düğümün anahtarı SQL'den ilk okuyuşu başarısız olursa o birkaç saniyede bağlanan herkes
   aboneliğini bırakıp uygulamayı yeniden açana dek bildirim alamaz kalıyordu; kullanılmayan bir abonelik ise zararsızdır
   (push kapalıyken sunucu dışarı istek atmaz).
+- **P22. Bağlı cihaza push gitmez: hangi `api` düğümüne bağlı olursa olsun (2026-12-14).** Push kuralı tek bir `api`
+  düğümünde koşar ve bugün bir oturumun bağlı olduğunu yalnız kendi düğümü için bilir; düğümler arası durum bilgisi kişi
+  kimliği taşır, oturum taşımaz. Birden çok `api` düğümünde (her gerçek kurulum) açık ve zaten çalan bir sekmeye ayrıca
+  işletim sistemi bildirimi gidiyordu. Karar: düğümler arası durum bilgisi **oturum kimliklerini de taşır** (küme
+  sözleşmesine ekleme; anlık görüntüde tam liste, sonrasında oturumun o düğümdeki ilk bağlantısı ve son kopuşu); kural
+  "bu oturum herhangi bir düğüme bağlı mı" diye sorar. Bağlantı açılışına dokunduğu için önce/sonra ölçülür. Oturum
+  kimliği göndermeyen eski sürüm düğümün oturumları "bağlı değil" sayılır (yalnız sürüm yükseltme sırasında).
+  `m5-push-presence` kurar.
+- **P23. Push hizmetlerine giden iletişim adresi ayardır (2026-12-14).** İmzalı kimliğin (VAPID) iletişim alanı için
+  sunucunun kendi adresi kullanılmaz: kurumun iç sunucu adı her istekte Google, Microsoft, Mozilla ve Apple'a giderdi.
+  `Yanki:Push:Subject` (bir `mailto:` ya da `https:` adresi) push açıkken zorunludur; yoksa push "çalışamaz" durumdadır,
+  `doctor` söyler, açılışta anahtar duyurulmaz. Safari ilke olarak desteklenir (Apple bu alanı zorunlu tutar); görülene
+  dek "belgeden" sayılır.
+- **P24. Push hizmetine bizden kimlik gitmez (2026-12-14; protokolün "Yük" maddesi düzeltilir).** `Topic` başlığı
+  konuşmanın ya da aramanın kimliğini taşımaz: aynı konuşmanın üyelerine giden isteklerde aynı değer, push hizmetine
+  hangi cihazların aynı konuşmada olduğunu kalıcı bir kimlikle söylerdi. Başlık, aboneliğe özgü anahtarlı bir özettir
+  (abonelik ile konuşma ya da aramadan türetilir; anahtar sunucunun push anahtarından): aynı abonelikte aynı konuşmanın
+  bekleyen bildirimleri yine birbirinin yerine geçer, abonelikler arasında hiçbir şey eşleşmez. Şifreli yükler tek
+  uzunluğa doldurulur (tür uzunluktan okunmasın).
+- **P25. Abonelik, oturumun iptaliyle aynı işlemde silinir (2026-12-14).** Protokol böyle yazıyor; kod iptalden sonra ayrı
+  bir ifadeyle siliyor ve silme başarısız olursa yalnız günlüğe yazıyordu (ortak bilgisayarda bir sonraki kişi aynı
+  adresi kaydederken eski satırla karşılaşabilirdi). Silme iptalin SQL işlemine girer. Akış çıkışı HTTP ile yapar;
+  protokolün akış tablosundaki satır buna göre düzeltilir; yöneticinin iptali ve dizinden devre dışı bırakma
+  bütünleştirme testindedir.
+- **P26. Masaüstünde kişinin kapattığı bildirim sessiz kalır (2026-12-14; T14 a'ya ek).** Kabuğun gösterdiği arama
+  bildirimini kişi kendisi kapattıysa zil sayfaya geçmez: o cihazda kişi zili susturmuştur (pencere açıksa sessiz kutu
+  kalır, arama oradan yine yanıtlanabilir). Zil sayfaya yalnız Windows bildirimi gösteremediğinde geçer. Tepsideki "çık"
+  sorusu, tepsi menüsü gibi kabuğun dilinde (Windows'un görüntü dili) sorulur; K7'nin "kişinin dili" yazımı buna göre
+  okunur (kabuğun kendi arayüzü M4'ten beri böyledir).
+- **P27. Bayrak hiçbir zaman üzerine yazılmaz (2026-12-14; ölçüm kurallarına ek).** Bütün takımların ve yük koşularının
+  sırasını tutan bayrak yalnız yokken oluşturulur. Bugün bir paket bayrağı başkası tutarken üzerine yazdı: iki paketin yük
+  ölçümleri üst üste bindi ve ikisi de yeniden koşmak zorunda kaldı (biri koştu, öteki `m5-calls-finish`'te). Bundan
+  sonra her görev dosyası bayrağın alınış biçimini (var olanın üzerine yazmayan tek komut) açıkça yazar.
 
 ## 4. İş paketleri
 
@@ -825,6 +858,38 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   `m5-web-surfaces` (düğmeler, bant) ve `m5-web-call` `m5-web-ring`'den sonra, `m5-web-push` `m5-push-core`'dan sonra,
   akış paketleri `m5-integration` ve `m5-level5`'ten sonra başlar. Dalga 2 tablosundaki "cevapsız arama sayacı" yoktur
   (P13).
+- **`m5-push-core` birleşti (2026-12-14, `ec4b6251`).** Push yazıldı, varsayılanı kapalı (K4). Kural gönderim yolunun
+  dışında, tek bir `api` düğümünün sahiplendiği iş olarak koşar: yeni mesajları arama akışının sınırıyla ve geç işlenen
+  ya da saati geri kalmış düğümden gelen mesaj için ikinci, gecikmeli bir okumayla okur; çalan satırları izler. Bağlı
+  cihaza gitmez; başka yerde çevrimiçi olan kişiye okuması için on saniye verir; sessize alma ve bildirim düzeyi mesaja
+  ve cevapsız aramaya uygulanır, zile uygulanmaz; sistem mesajı ve arama kartı push edilmez. Gönderici yalnız
+  platformun şifrelemesiyle şifreler ve imzalar (iki RFC'nin örnekleriyle bayt bayt sınandı), izinli adres listesini her
+  yolda yeniden denetler, gelen aramanın her denemesinden önce satırı yeniden okur (yanıtlanmış arama duyurulmaz), push
+  hizmetinin "yok" dediği aboneliği siler, süresi geçmiş bildirimi göndermez. Kayıt uçları dolu; oturumun bitişi
+  aboneliklerini siler; anahtar komutu, `doctor` satırı, sahte push hizmeti ve işletim belgesinin 19. bölümü geldi.
+  Ölçüm (tek başına, bayrak altında): gönder→onay p99 push kapalı 3,96 / açık 3,03 ms (sohbet); kural saniyede ~487
+  karar verdi; şifreleme ve imza ayrı ölçüldü: bildirim başına ~330 µs işlemci. Okuyucunun sekiz bulgusundan dördü
+  düzeltildi; dördü liderin kararıdır: P22, P23, P25 ve gerçek şifrelemeyle yük koşusu (küme aracına sahte push
+  hizmetini ve bellekte bir anahtarı açan bir seçenek gerekir). Liderin kendi bulgusu P24'tür. *Bilinen sınır (M6'ya
+  girdi):* kuralın sahibi çökerse son yenilemeden beri (en çok 30 sn) çalmaya başlayan arama iki kez bildirilebilir, o
+  aralıkta başlayıp biten aramanın cevapsız bildirimi kaybolur; düzenli devirde ikisi de olmaz. Telefonlar gelmeden önce
+  cevapsız arama bildirimi, geçişle birlikte yazılan kalıcı bir kayıttan üretilir. *Birleştirmede:* iskelet testinde iki
+  paketin doldurduğu uçlar tek test altında toplandı; paketin akış dosyası `api/fixtures/chat`'ten hiçbir koşucunun
+  okumadığı `api/fixtures/drafts`'a taşındı (istemcinin başvuru sunucusu düzey 5'i konuşuyor ama push uçlarını
+  konuşmuyor; kural zaten akışların `m5-integration`'dan önce girmemesiydi). *`m5-integration`'a:* açılış duyurusu
+  anahtarı push'un "çalışabilir" yanıtından alır; `Yanki.Push` ölçer adı ortak listeye girer.
+- **`m5-shell-call` birleşti (2026-12-14, `b686fd2a`).** Köprü sürüm 2: sayfa zili kabuktan ister, kabuk zil başına bir
+  kez kimin çalacağını söyler (pencere etkinse ya da Windows bildirim gösteremiyorsa sayfa; yoksa kabuk, Windows'un gelen
+  arama bildirimiyle); ikisi birlikte çalmaz; kabuk zil için öne geçmez. Yanıtla ya da bildirime basış pencereyi kişinin
+  eylemi olarak gösterir; Reddet yalnız sayfaya söyler; zil bitince gösterilmiş her bildirim geri alınır. Arama
+  sürerken tepsideki "çık" bir kez sorar; ikinci başlatma, güncelleme, oturum kapanışı ve kurulum paketinin kapatması
+  soramaz, önce sayfaya "aramadan ayrıl" der (ölçülen pay ~290–300 ms); güncelleme aramayı bekler. Sürüm 1 iki yönde
+  değişmedi; ilk yük değişmedi (247,08 kB). Beş senaryo sınama derlemesinde, kayıtlı dikişlerle geçti; bu makinede
+  ekranda bir şey gösterilmedi. Okuyucunun altı bulgusundan dördü düzeltildi (yinelenen zil isteği "şu an kim çalıyor"u
+  yanıtlar; sayfa yanı köprü hazır olmadan "kabuk yok" demez); ikisi P26'dır. Masaüstü iş akışına beş senaryoyu koşan
+  adım eklendi (koşucuda yeşil görülene dek işi düşürmez). *Açık:* gerçek bildirimi bir kişinin görmesi (README'de beş
+  dakikalık adımlar; sahibe soruldu); "Rahatsız etmeyin" bildirimi gizler ve Windows haber vermezse arama o cihazda
+  yalnız pencerede, sessiz görünür (üretici belgesinden; görülmedi).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
