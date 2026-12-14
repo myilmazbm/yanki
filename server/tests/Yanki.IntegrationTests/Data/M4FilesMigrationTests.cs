@@ -55,14 +55,14 @@ public sealed partial class M4FilesMigrationTests(YankiDatabaseFixture fixture) 
             ct,
             new SqlParameter("@c", conversationId),
             new SqlParameter("@u", userId));
-        SqlException refused = await Assert.ThrowsAsync<SqlException>(() => MigrateToAsync(target: null, ct));
+        SqlException refused = await Assert.ThrowsAsync<SqlException>(() => MigrateToAsync(M4Files.Id, ct));
         Assert.Equal(50000, refused.Number);
         Assert.Equal(tablesBefore, await ListAsync("SELECT name FROM sys.tables;", ct));
         Assert.Equal(1, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE mime_type = N'text/plain';", ct));
         await ExecuteAsync("DELETE FROM attachments;", ct);
 
         // Up: the new tables and the M4 attachments; the hot tables are unchanged, their row is still there.
-        await MigrateToAsync(target: null, ct);
+        await MigrateToAsync(M4Files.Id, ct);
         Assert.Equal(AddedTables, (await ListAsync("SELECT name FROM sys.tables;", ct)).Except(tablesBefore).Order(StringComparer.Ordinal));
         Assert.Equal(hotSchemaBefore, await HotSchemaAsync(ct));
         Assert.Equal(1, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM messages WHERE body = N'kept';", ct));
@@ -78,7 +78,7 @@ public sealed partial class M4FilesMigrationTests(YankiDatabaseFixture fixture) 
         Assert.Equal(1, await fixture.ScalarAsync<int>(
             "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID(N'attachments') AND name = N'mime_type';", ct));
 
-        await MigrateToAsync(target: null, ct);
+        await MigrateToAsync(M4Files.Id, ct);
         Assert.Equal(AddedTables, (await ListAsync("SELECT name FROM sys.tables;", ct)).Except(tablesBefore).Order(StringComparer.Ordinal));
         Assert.Equal(M3MemberIncludes + ",joined_at", await MemberIndexIncludesAsync(ct));
 
