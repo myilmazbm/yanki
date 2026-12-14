@@ -122,7 +122,10 @@ public sealed record CallDeclineEvent(Guid UserId) : CallEvent;
 /// <summary>The caller gives up while the call rings and nobody answered; once somebody answered it changes nothing.</summary>
 public sealed record CallCancelEvent(Guid UserId) : CallEvent;
 
-/// <summary>A person leaves (hangs up).</summary>
+/// <summary>
+/// A person leaves (hangs up). A seated row is left; a row that still rings is declined (hanging up on a ringing call
+/// rejects it, docs/protocol.md "/leave" and the state table's decline row); any other row changes nothing.
+/// </summary>
 public sealed record CallLeaveEvent(Guid UserId) : CallEvent;
 
 /// <summary>

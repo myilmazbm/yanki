@@ -41,6 +41,7 @@ namespace Yanki.Core.Calls;
 /// meeting when nobody is seated. A ringing call nobody is seated in any more (the caller left) ends cancelled.
 /// The last decline: a 1:1 call ends declined at the callee's decline; a ringing group call ends declined when its last
 /// rung member declines and nobody answered. A decline in an active group call changes only the decliner's row.
+/// A leave on a row that still rings is that person's decline (hanging up on a ringing call rejects it).
 /// Ending for everyone: the caller of a 1:1 call (cancelled while it rings, completed once active) and a meeting's host
 /// or co-host; nobody in a group call (its caller cancels while it rings and nobody answered, and leaves once it is
 /// active, like anyone else).</para>
