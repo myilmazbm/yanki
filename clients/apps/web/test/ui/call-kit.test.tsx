@@ -4,17 +4,18 @@
 // also after a resize; and every class of the folder carries the kit's prefix (an unprefixed one
 // builds no CSS: the element would quietly lose its style).
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { mountAnnouncer } from '../../src/ui/announcer.ts';
-import { CallToggle } from '../../src/ui/call/CallControls.tsx';
+import { CallAction, CallToggle } from '../../src/ui/call/CallControls.tsx';
 import { DeviceSelect } from '../../src/ui/call/DeviceSelect.tsx';
 import { IncomingCallBox, IncomingCallStack } from '../../src/ui/call/IncomingCall.tsx';
 import { TileGrid } from '../../src/ui/call/TileGrid.tsx';
-import { UiProvider } from '../../src/ui/index.ts';
+import { Menu, MenuItem, UiProvider } from '../../src/ui/index.ts';
 
 beforeEach(() => {
   setLocalePreference('tr');
@@ -128,6 +129,34 @@ test('a toggle exposes on, busy and disabled, and ignores presses while busy or 
   expect(screen.getByRole('button', { description: 'İzleyiciler yayın yapamaz.' })).toBe(button);
   fireEvent.click(button);
   expect(onToggle).toHaveBeenCalledTimes(1);
+});
+
+test('a disabled "more" button does not open its menu, by pointer or by key', async () => {
+  const user = userEvent.setup();
+  const more = (disabledReason?: string) => (
+    <UiProvider>
+      <Menu
+        trigger={
+          <CallAction kind="more" {...(disabledReason === undefined ? {} : { disabledReason })} />
+        }
+      >
+        <MenuItem onSelect={() => undefined}>Kayıt</MenuItem>
+      </Menu>
+    </UiProvider>
+  );
+  const { rerender } = render(more('Arama bitiyor.'));
+  const button = screen.getByRole('button', { name: 'Diğer işlemler' });
+  await user.click(button);
+  expect(screen.queryByRole('menuitem')).toBeNull();
+  button.focus();
+  for (const key of ['{Enter}', '{ArrowDown}', ' ']) {
+    await user.keyboard(key);
+    expect(screen.queryByRole('menuitem')).toBeNull();
+  }
+
+  rerender(more());
+  await user.click(button);
+  expect(screen.getByRole('menuitem', { name: 'Kayıt' })).toBeDefined();
 });
 
 test('a device state that appears later is announced, or takes the focus the field had', () => {

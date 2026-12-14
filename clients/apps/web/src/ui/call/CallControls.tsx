@@ -10,6 +10,10 @@
  *   `disabled`: a disabled button drops the focus it had);
  * - disabled with a reason (a webinar viewer cannot publish): a dashed outline, `aria-disabled`,
  *   the reason as its description and its tooltip; still focusable, so the reason can be read.
+ *
+ * Busy or disabled, a button also cancels the pointer press and the keys (Enter, Space, Arrow
+ * Down) a menu opens on: `aria-disabled` does not stop Radix's menu trigger, but its handlers skip
+ * an event that was already cancelled, so `CallAction kind="more"` stays shut too.
  */
 import {
   Ellipsis,
@@ -23,7 +27,13 @@ import {
   VideoOff,
 } from 'lucide-react';
 import { useId } from 'react';
-import type { ComponentPropsWithRef, MouseEvent, ReactElement } from 'react';
+import type {
+  ComponentPropsWithRef,
+  KeyboardEvent,
+  MouseEvent,
+  PointerEvent,
+  ReactElement,
+} from 'react';
 import { cx, Tooltip, useT } from '../index.ts';
 import './call.css';
 import { callMessages } from './messages.ts';
@@ -58,6 +68,9 @@ function TooltipTarget({
   return <button {...props} type="button" aria-describedby={describedBy} />;
 }
 
+/** The keys a menu trigger opens on. */
+const opensMenu = new Set(['Enter', ' ', 'ArrowDown']);
+
 function ControlButton({
   label,
   icon,
@@ -69,6 +82,8 @@ function ControlButton({
   tip,
   shortcut,
   onClick,
+  onPointerDown,
+  onKeyDown,
   className,
   ...rest
 }: ControlButtonProps) {
@@ -90,6 +105,14 @@ function ControlButton({
           return;
         }
         onClick?.(event);
+      }}
+      onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
+        if (inert) event.preventDefault();
+        onPointerDown?.(event);
+      }}
+      onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+        if (inert && opensMenu.has(event.key)) event.preventDefault();
+        onKeyDown?.(event);
       }}
       className={cx(
         'yc:inline-flex yc:h-(--yk-size-control-lg) yc:shrink-0 yc:items-center yc:justify-center yc:gap-2 yc:rounded-full yc:border-2 yc:font-semibold yc:whitespace-nowrap yc:select-none yc:transition-colors yc:duration-(--yk-duration-fast) yc:[&_svg]:size-(--yk-size-icon-md) yc:[&_svg]:shrink-0',
