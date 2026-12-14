@@ -647,6 +647,26 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   paylaşım kuralı değişiklikleri kayıtla eşleştirilemedi (Windows o kuralları sonradan yeniden adlandırmış) ve olduğu
   gibi bırakıldı: sahibe bildirilir. Okuyucunun altı bulgusundan dördü düzeltildi; ikisi planın sonucu taşımasıydı
   (yukarıda).
+- **`m5-media-proxy` birleşti (2026-12-14, `fa82027d`).** `/media` altındaki her şey sunucunundur: vekil yalnız
+  kitaplığın dört sinyal yolunu, yalnız ayarlarda adı geçen medya düğümüne iletir; önekin `HEAD`'ini kendi yanıtlar;
+  gerisini yerinde reddeder. Üst akışa bir şey açmadan önce belirtecin biçimini, imzasını ve süresini o düğümün
+  anahtarıyla, LiveKit 1.14.0'ın yaptığı gibi denetler (P9). Başlıklar iki yönde izin listesinden geçer. Belirteç günlüğe
+  ulaşamaz: vekil kitaplığının kategorileri her düzeyde susturuldu, istek satırı sorgusuz yazılır ve günlük en ayrıntılı
+  düzeydeyken bütün çıkışları arayan bir test vardır. Boşaltma başlayınca vekilli bağlantılar kapanır; ölü düğüm 502,
+  SQL yokken 503'tür. Tanı: vekilli bağlantı doğrudan bağlantıdan ~32 kB fazla yönetilen bellek tutar, iş parçacığı
+  tutmaz (1000 bağlantı, loopback). YARP 2.3.0 bildirimiyle geldi; `docs/operations.md` 18. bölüm. Okuyucunun dört
+  bulgusundan üçü düzeltildi (SQL yokken 500 yerine 503; HTTP/2 üzerinden WebSocket sınandı; uzunluğu yazılmamış gövde
+  reddedilir). *Liderin kararları:* (1) medya düğümünün anahtarı arama yokken değiştirilir; iki anahtarın bir süre
+  birlikte geçerli olması M7'nin izleme listesine (kabul koşusundaki kararla aynı); (2) kayıt ve eşleme satırlarını
+  `m5-integration` ekler; (3) kitaplık katılım isteğini adresin sorgusunda taşır ve sunucunun istek satırı sınırı 8 kB'dir:
+  gerçek bir teklifin sığıp sığmadığını `m5-e2e-rig` ölçer, sınır gerekirse lider tarafından yükseltilir.
+- **CI, `20b0f770`: sunucu işi kırmızı, tek test, zamanlama (2026-12-14).** Aramanın düzenleme ve silmeyi sonuçlara
+  yansıtma süresini sınayan M3 testi on örneğin her birini 2 sn altında istiyordu; koşucuda iki örnek 4,5 ve 2,5 sn
+  sürdü (2026-12-08'deki düşüşün aynısı), öteki sekizi 0,1–1,3 sn. Gönderilen değişikliklerin hiçbiri aramaya
+  dokunmuyordu. *Liderin kararı:* doğruluk takımı aç kalmış bir koşucunun kuyruğunda düşmez: test doğruluğu aynen sınar,
+  süreyi beş düzenleme ve beş silme örneğinin ortancasında ister (`823eb228`; kuyruk M3 kaydında ölçülüdür). Arama
+  testlerindeki beş başka üst sınır (bir zaman aşımı artı pay) listelendi ve bırakıldı; biri koşucuda düşerse payı
+  genişletilir.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
