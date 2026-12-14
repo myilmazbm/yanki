@@ -1049,6 +1049,29 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   okuması aynı 1.000 kişide eski ve yeni biçimde 38,9 / 39,5 okuma, 0,03 ms. Dalgadaki yinelenen teslimler tabanda
   da var: P34. Okuyucunun beş bulgusundan ikisi düzeltildi; üçü liderin kararıdır (P20'nin düzeltmesi; ikisi
   `m5-calls-jobs-finish`'e yazıldı).
+- **`m5-web-ring` birleşti (2026-12-14, `0aa589f5`).** Web çalıyor ve web'in arama yanının yeri kuruldu. İlk yükte
+  yalnız küçük bir yükleyici ile adlı yuvaların kayıt defteri var; sohbet bağlantısını tutan sekmede, istemci
+  başladıktan, etkin düzey 5 olduktan ve sayfa boşa çıktıktan sonra tek bir parça yüklenir (çekirdeğin arama girişi ve
+  zil: 20,03 / 24 kB); düzey 5'in altında hiçbir şey yüklenmez ve çizilmez. Zil, girişin durumundan çizilir ve süreyi
+  kendi saymaz; sessiz zil (K8) sessiz kutudur; "başka cihazda yanıtlandı" kısa bir notla söylenir. Masaüstü kabuğunda
+  sayfa zil başına bir kez kimin çalacağını sorar ve uyar (P26 dahil). Sayfanın kendi zili: Web Audio ile iki tonlu ses
+  (tarayıcı reddederse hata vermez, zil sürerken ilk tıklamada başlar), sayfa görülmüyorken aramanın kimliğiyle
+  etiketli bildirim, sekme başlığında işaret; zilin gösterdiği ad kişinin bildirim içeriği tercihine uyar. Cevapsız
+  arama bir kez, sessize alma ve bildirim düzeyi gözetilerek bildirilir. Aramadaki sekmeden uygulamayı almak isteyen
+  sekmeye "orada arama sürüyor" denir ve kişiye sorulur; eski sürüm sekme soramaz, bekler. İstemci denetimlerinin tamamı
+  ve 45 web akışı paketin ucunda geçti. Okuyucunun beş bulgusundan üçü düzeltildi. *Liderin kararları:* (1) **ilk yük
+  birleşik hâlde 249,59 / 250 kB**: paket payını aştı (yükleyici ve kayıt defteri 0,59 kB; devralma sorusunun
+  iletişim kutusu ve metinleri 0,80 kB). Soru ilk yükten çıkarılır (yalnız öteki sekme "arama sürüyor" dediğinde
+  gerekir): `m5-web-surfaces`'ın ilk işi; yuvalar için 0,3 kB kalır; (2) kabuğun içinde sayfa, zili için kabuğun
+  mesaj bildirimini kullanmaz (zil bitince geri alınamıyor ve Windows'un sesini çalıyor): kutu ve ses yeter, bildirim
+  kabuğun gelen arama bildirimidir; (3) eski sürüm sekme arama bitince uygulamayı sorusuz alır: bu, kişinin o sekmede
+  bastığı "burada kullan"dır ve yalnız yükseltme penceresinde olur; kalır; (4) zil, ayarlardaki bildirim anahtarına
+  bağlı bir bildirim değildir: bildirimler kapalıyken de arama çalar (kutu, ses, kabuğun gelen arama bildirimi);
+  anahtara yalnız gizli sekmedeki tarayıcı bildirimi uyar; (5) zilin metni "arıyor" der, "sesli arama" demez
+  (sözleşmede aramanın sesli/görüntülü türü yoktur); (6) boşta yüklenen parçanın bütçesi 24 kB'dir; düğmeler ve bant
+  eklenince `m5-web-surfaces` yeni sayıyı ölçümüyle önerir; (7) çekirdeğin arama görünümüne zilin kalan süresi
+  eklenmez (kabuğa üst sınır olarak çalma süresi verilir; zili her zaman sayfa bitirir). (2), (4) ve (5)
+  `m5-web-surfaces`'a yazıldı. Bu paketle birlikte `m5-web-surfaces` ve `m5-web-call` başladı.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
