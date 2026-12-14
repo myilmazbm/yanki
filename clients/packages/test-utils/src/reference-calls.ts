@@ -268,9 +268,13 @@ export class ReferenceCalls {
     const repeated = this.starts.get(`${userId}|${requestId}`);
     if (repeated !== undefined) {
       const call = this.require(repeated);
+      this.expireIfDue(call);
       if (call.state === 'ended') throw ended();
       return { status: 200, json: this.seated(call, userId) };
     }
+    // A ring past its deadline ends first (MISSED); the conversation then has no live call.
+    for (const c of [...this.calls.values()])
+      if (c.conversationId === conversationId) this.expireIfDue(c);
     const live = [...this.calls.values()].find(
       (c) => c.conversationId === conversationId && c.state !== 'ended',
     );
@@ -345,6 +349,7 @@ export class ReferenceCalls {
     const repeated = this.starts.get(`${userId}|${requestId}`);
     if (repeated !== undefined) {
       const call = this.require(repeated);
+      this.expireIfDue(call);
       if (call.state === 'ended') throw ended();
       return { status: 200, json: this.seated(call, userId) };
     }
@@ -440,6 +445,7 @@ export class ReferenceCalls {
   private locate(call: Call, userId: string, requestId: string): Json {
     const row = call.rows.get(userId);
     if (row?.state === 'removed') throw removed();
+    this.expireIfDue(call);
     if (call.state === 'ended') throw ended();
     if (row?.state !== 'joined' || row.seat !== requestId) throw seatMoved();
     if (this.nodes.get(call.node) !== true) {
@@ -450,34 +456,28 @@ export class ReferenceCalls {
   }
 
   private decline(call: Call, userId: string): Json {
+    // "Ret ile çalma bitişi" (P17): a decline at or after the deadline finds the row MISSED (the
+    // deadline is applied first, in the same update) and changes nothing.
+    this.expireIfDue(call);
     const row = call.rows.get(userId);
     if (row?.state === 'ringing') this.declineRow(call, row);
     return this.answer(call, userId);
   }
 
+  /** A ringing row declines before its deadline (the caller applied the deadline first). */
   private declineRow(call: Call, row: Row): void {
-    const late = call.ringDeadline !== undefined && this.host.now() >= call.ringDeadline;
     row.state = 'declined';
-    const changed = [row.userId];
-    if (late) {
-      // "Ret ile çalma bitişi": the others' rings end in the same update.
-      for (const other of call.rows.values())
-        if (other.state === 'ringing') {
-          other.state = 'missed';
-          changed.push(other.userId);
-        }
-    }
     const ringing = [...call.rows.values()].some((r) => r.state === 'ringing');
     if (call.state === 'ringing' && (call.kind === 'direct' || !ringing)) {
-      const missed = [...call.rows.values()].some((r) => r.state === 'missed');
-      this.finish(call, missed ? 'missed' : 'declined');
+      this.finish(call, 'declined');
       return;
     }
-    this.transition(call, changed);
+    this.transition(call, [row.userId]);
   }
 
   private cancel(call: Call, userId: string): Json {
     if (call.startedBy !== userId) throw forbidden('Only the caller may cancel.');
+    this.expireIfDue(call);
     if (call.state === 'ringing') this.finish(call, 'cancelled');
     return this.answer(call, userId);
   }
@@ -515,6 +515,7 @@ export class ReferenceCalls {
         ? call.startedBy === userId
         : call.kind === 'meeting' && (role === 'host' || role === 'cohost');
     if (!allowed) throw forbidden('You may not end this call for everyone.');
+    this.expireIfDue(call);
     if (call.state !== 'ended')
       this.finish(
         call,
@@ -605,7 +606,9 @@ export class ReferenceCalls {
   /** `media-event` ("M5 ekleri"): the call's media node reports an event. */
   mediaEvent(event: FlowMediaEvent, callId: string, userId?: string): void {
     const call = this.calls.get(callId.toLowerCase());
-    if (call === undefined || call.state === 'ended') return;
+    if (call === undefined) return;
+    this.expireIfDue(call);
+    if (call.state === 'ended') return;
     if (event === 'room-finished') {
       this.finish(call, this.seats(call) === 0 ? 'completed' : 'failed');
       return;
@@ -619,6 +622,9 @@ export class ReferenceCalls {
   /** P1: the session behind seats ended (sign-out, revocation): the server takes them out. */
   sessionEnded(token: string): void {
     for (const call of [...this.calls.values()]) {
+      if (![...call.rows.values()].some((r) => r.state === 'joined' && r.session === token))
+        continue;
+      this.expireIfDue(call);
       if (call.state === 'ended') continue;
       for (const row of [...call.rows.values()])
         if (row.state === 'joined' && row.session === token) this.leaveRow(call, row);

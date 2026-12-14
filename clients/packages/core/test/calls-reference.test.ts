@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { CallKind, CallOutcome, MessageKind } from '@yanki/protocol/v1';
 import { createFakeClock, flush, startFakeChatServer } from '@yanki/test-utils';
 import type { FakeChatServer, FakeClock } from '@yanki/test-utils';
 import { createCallsClient } from '../src/calls/index.js';
 import type { CallsClient } from '../src/calls/index.js';
-import { createChatClient, MemoryStorage } from '../src/index.js';
-import type { ChatClient, HttpFetch } from '../src/index.js';
+import { createChatApi, createChatClient, MemoryStorage } from '../src/index.js';
+import type { ChatClient, HttpFetch, StoredCallCard } from '../src/index.js';
 import { RecordingPort } from './calls/stub.js';
 
 /**
  * The calls entry against the reference server (the protocol taken literally) behind the fake chat
  * server: two devices of one person, the races of "Durum makinesi ve yarışlar", a lost hint, a
- * request whose answer is lost, and the call card's read-cursor rule (P12).
+ * request whose answer is lost, a decline or leave around the ring's deadline (P17), the call
+ * card on its way into the store, and the card's read-cursor rule (P12).
  */
 
 interface Device {
@@ -233,16 +235,51 @@ describe('calls against the reference server', () => {
     expect(ringing(callee, id)).toBe(false);
   });
 
-  it('a leave on a ring past its deadline finds the row missed and changes nothing', async () => {
-    const w = createWorld();
-    const id = w.ring(w.alice, w.dm);
-    await w.advance(31_000); // no deadline job ran: the leave itself meets the deadline first
-    const answer = w.server.httpOk(w.bob, 'POST', `/api/v1/calls/${id}/leave`);
-    expect(answer.call).toMatchObject({
+  it('a decline or a leave one tick before, at and after the deadline (P17), with the deadline job run first or not', async () => {
+    const declined = {
+      state: 'CALL_STATE_ENDED',
+      outcome: 'CALL_OUTCOME_DECLINED',
+      seat: { state: 'CALL_PARTICIPANT_STATE_DECLINED' },
+    };
+    const missed = {
       state: 'CALL_STATE_ENDED',
       outcome: 'CALL_OUTCOME_MISSED',
       seat: { state: 'CALL_PARTICIPANT_STATE_MISSED' },
-    });
+    };
+    const cases = [
+      { tick: -1, job: false, expected: declined },
+      { tick: 0, job: false, expected: missed },
+      { tick: 1, job: false, expected: missed },
+      { tick: 0, job: true, expected: missed },
+      { tick: 1, job: true, expected: missed },
+    ];
+    for (const action of ['decline', 'leave'])
+      for (const { tick, job, expected } of cases) {
+        const what = `${action} at deadline${tick >= 0 ? '+' : ''}${tick.toString()} ms, job ${String(job)}`;
+        const w = createWorld();
+        const id = w.ring(w.alice, w.dm);
+        const read = w.server.httpOk(w.bob, 'GET', `/api/v1/calls/${id}`);
+        const deadline = Date.parse((read.call as { ringDeadline: string }).ringDeadline);
+        await w.clock.advanceAsync(deadline + tick - w.clock.time);
+        if (job) w.server.reference.calls.ringExpire(id);
+        const before = (
+          w.server.httpOk(w.bob, 'GET', `/api/v1/calls/${id}`).call as Record<string, unknown>
+        ).version;
+        const answer = w.server.httpOk(w.bob, 'POST', `/api/v1/calls/${id}/${action}`);
+        expect(answer.call, what).toMatchObject(expected);
+        const version = (answer.call as Record<string, unknown>).version;
+        // One transition when the job has not run: the decline before the deadline, or the
+        // deadline itself applied by the request (the request then changes nothing); none after the job.
+        if (tick < 0 || !job)
+          expect(BigInt(String(version)), what).toBe(BigInt(String(before)) + 1n);
+        else expect(version, what).toBe(before);
+        // One card, with the outcome the protocol gives.
+        const page = w.server.httpOk(w.bob, 'GET', `/api/v1/conversations/${w.dm}/messages`);
+        const cards = (page.messages as { call?: { outcome: string } }[]).map(
+          (m) => m.call?.outcome,
+        );
+        expect(cards, what).toEqual([expected.outcome]);
+      }
   });
 
   it('the starter’s own call card moves no read cursor from level 5 (P12); level 4 keeps the old rule', async () => {
@@ -258,6 +295,16 @@ describe('calls against the reference server', () => {
       if (level === 5) {
         const id = callee.calls.getState().ringing[0]?.id ?? '';
         expect(await callee.calls.decline(id)).toMatchObject({ ok: true });
+        await w.settle();
+        // The rule holds with the card's content in the store (it arrived as a frame).
+        for (const device of [caller, callee]) {
+          const [card] = await device.chat.listMessages(w.dm, { limit: 10 });
+          expect(card).toMatchObject({
+            kind: MessageKind.CALL,
+            senderId: w.alice,
+            call: { callId: id, kind: CallKind.DIRECT, outcome: CallOutcome.DECLINED },
+          });
+        }
       } else {
         // The one gate: a client whose effective level is 4 has no calls, whatever the node says.
         expect(callee.calls.getState()).toMatchObject({ available: false, ringing: [] });
@@ -274,6 +321,70 @@ describe('calls against the reference server', () => {
       expect(theirs?.lastReadSeq).toBe(0n);
       const row = caller.chat.store.getState().conversations.find((c) => c.id === w.dm);
       expect(Number(row?.unread ?? 0)).toBe(0);
+    }
+  });
+
+  it('the card reaches the store from a frame and from every HTTP read; a deleted card keeps its kind and loses its content', async () => {
+    const w = createWorld();
+    const caller = await w.device(w.alice);
+    const callee = await w.device(w.bob);
+    const startedAt = w.clock.time;
+    const id = w.ring(w.alice, w.dm);
+    await w.settle();
+    expect(await callee.calls.accept(id)).toMatchObject({ ok: true });
+    await w.advance(12_400);
+    expect(await caller.calls.leave(id)).toMatchObject({ ok: true });
+    await w.settle();
+    const expected: StoredCallCard = {
+      callId: id,
+      kind: CallKind.DIRECT,
+      outcome: CallOutcome.COMPLETED,
+      startedAt,
+      durationSeconds: 12,
+    };
+
+    // The live frame, on both sides.
+    const [live] = await caller.chat.listMessages(w.dm, { limit: 10 });
+    expect(live?.call).toEqual(expected);
+    expect((await callee.chat.listMessages(w.dm, { limit: 10 }))[0]?.call).toEqual(expected);
+    const cardId = live?.id ?? '';
+
+    // History, read through the engine by a device that was not there.
+    const late = await w.device(w.bob);
+    for (let i = 0; i < 20 && late.chat.engine.conversation(w.dm) === undefined; i += 1)
+      await w.advance(250);
+    await late.chat.loadOlder(w.dm);
+    expect((await late.chat.listMessages(w.dm, { limit: 10 }))[0]?.call).toEqual(expected);
+
+    // Each HTTP read that returns messages: history, the card as a thread's root, changes.
+    const api = createChatApi({
+      baseUrl: 'https://yanki.corp.example',
+      fetch: w.server.fetch,
+      getToken: () => Promise.resolve(w.server.reference.issueToken(w.bob)),
+    });
+    expect((await api.history(w.dm)).messages[0]?.call).toEqual(expected);
+    await callee.chat.send(w.dm, 'about the call', '', { parentId: cardId });
+    await callee.chat.addReaction(w.dm, { messageId: cardId }, '👍');
+    await w.settle();
+    expect((await api.thread(w.dm, cardId)).root?.call).toEqual(expected);
+    const changed = (await api.changes(w.dm, 0n)).changes.find((m) => m.id === cardId);
+    expect(changed).toMatchObject({ rev: 1n, call: expected });
+    expect((await caller.chat.listMessages(w.dm, { limit: 10 }))[0]).toMatchObject({
+      rev: 1n,
+      call: expected,
+    });
+
+    // A delete empties the card; the kind stays ("Mesaj işlemleri"), on every path.
+    await caller.chat.deleteMessage(w.dm, cardId);
+    await w.settle();
+    for (const message of [
+      (await caller.chat.listMessages(w.dm, { limit: 10 }))[0],
+      (await callee.chat.listMessages(w.dm, { limit: 10 }))[0],
+      (await api.changes(w.dm, 1n)).changes.find((m) => m.id === cardId),
+    ]) {
+      expect(message).toMatchObject({ id: cardId, kind: MessageKind.CALL });
+      expect(message?.deletedAt).toBeDefined();
+      expect(message && 'call' in message).toBe(false);
     }
   });
 });

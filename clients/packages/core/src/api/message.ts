@@ -32,7 +32,8 @@ const KNOWN_KIND_NAMES: ReadonlySet<string> = new Set(
  * The M3 fields ("Mesaj nesnesinin M3 alanları") follow "absent = default": `parentId` only on a
  * reply, `kind` only when not the text kind, `editedAt` only once edited, `mentions` only when it
  * lists someone or everyone, `reactions` only when not empty, `deletedByModerator` only when
- * `true`; M4's `attachments` only when the message has files. `thread` is set exactly when the source carried a summary (`{}` on the wire is
+ * `true`; M4's `attachments` only when the message has files; M5's `call` only when the source
+ * carried a card. `thread` is set exactly when the source carried a summary (`{}` on the wire is
  * `{replyCount: 0, lastReplySeq: 0n}`); absent means "not carried", never "no replies". Every id
  * is lowercased.
  */
@@ -83,6 +84,17 @@ export function messageFromProto(message: ChatMessage): ChatMessageRecord {
       if (a.hasPreview) file.hasPreview = true;
       return file;
     });
+  }
+  // M5 (T10): the call card, as the wire carries it; a deleted card arrives without it.
+  const card = message.call;
+  if (card !== undefined) {
+    stored.call = {
+      callId: card.callId.toLowerCase(),
+      kind: card.kind,
+      outcome: card.outcome,
+      startedAt: card.startedAt === undefined ? 0 : timestampMs(card.startedAt),
+    };
+    if (card.durationSeconds > 0) stored.call.durationSeconds = card.durationSeconds;
   }
   const thread = message.thread;
   if (thread !== undefined) {

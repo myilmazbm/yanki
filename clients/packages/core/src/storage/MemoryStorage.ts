@@ -334,6 +334,7 @@ export function copyMessage(row: StoredMessage): StoredMessage {
   if (row.mentions !== undefined) copy.mentions = copyMentions(row.mentions);
   if (row.reactions !== undefined) copy.reactions = copyReactions(row.reactions);
   if (row.attachments !== undefined) copy.attachments = row.attachments.map((a) => ({ ...a }));
+  if (row.call !== undefined) copy.call = { ...row.call };
   return copy;
 }
 

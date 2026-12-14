@@ -16,6 +16,7 @@ import type {
   StoredOperationKind,
   StoredOperationState,
   StoredAttachment,
+  StoredCallCard,
   ValueSpan,
 } from '@yanki/core';
 
@@ -121,6 +122,9 @@ export interface ConversationRow {
 /** v3: an attachment carries no `bigint` (its size is at most 128 MiB); stored as it is. */
 export type AttachmentRow = StoredAttachment;
 
+/** M5: a call card carries no `bigint`; stored as it is. */
+export type CallCardRow = StoredCallCard;
+
 export interface MessageRow {
   id: string;
   conversationId: string;
@@ -143,6 +147,8 @@ export interface MessageRow {
   deletedByModerator?: boolean;
   // v3
   attachments?: AttachmentRow[];
+  /** M5: the call card; added to v3 without an upgrade (a row written before has none). */
+  call?: CallCardRow;
 }
 
 export interface MessageLocalRow {
@@ -230,6 +236,18 @@ function copyAttachments(list: readonly StoredAttachment[]): AttachmentRow[] {
     if (a.hasPreview !== undefined) row.hasPreview = a.hasPreview;
     return row;
   });
+}
+
+/** Field by field, like the attachments. */
+function copyCallCard(card: StoredCallCard): CallCardRow {
+  const row: CallCardRow = {
+    callId: card.callId,
+    kind: card.kind,
+    outcome: card.outcome,
+    startedAt: card.startedAt,
+  };
+  if (card.durationSeconds !== undefined) row.durationSeconds = card.durationSeconds;
+  return row;
 }
 
 export function conversationToRow(c: StoredConversation): ConversationRow {
@@ -347,6 +365,7 @@ export function messageToRow(m: StoredMessage): MessageRow {
   if (m.reactions !== undefined) row.reactions = copyReactions(m.reactions);
   if (m.deletedByModerator !== undefined) row.deletedByModerator = m.deletedByModerator;
   if (m.attachments !== undefined) row.attachments = copyAttachments(m.attachments);
+  if (m.call !== undefined) row.call = copyCallCard(m.call);
   return row;
 }
 
@@ -370,6 +389,7 @@ export function rowToMessage(row: MessageRow): StoredMessage {
   if (row.reactions !== undefined) m.reactions = copyReactions(row.reactions);
   if (row.deletedByModerator !== undefined) m.deletedByModerator = row.deletedByModerator;
   if (row.attachments !== undefined) m.attachments = copyAttachments(row.attachments);
+  if (row.call !== undefined) m.call = copyCallCard(row.call);
   return m;
 }
 

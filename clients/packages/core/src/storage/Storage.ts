@@ -315,6 +315,31 @@ export interface StoredMessage {
   // ---- v3 (M4, docs/protocol.md "Dosya mesajı (T10)"); absent = none.
   /** The files of a `MESSAGE_KIND_FILE` message, in the send's order; emptied by a delete. */
   attachments?: StoredAttachment[];
+
+  // ---- M5 (docs/protocol.md "Arama kartı ve konuşmada süren arama (T10, T11)"); still v3, additive.
+  /**
+   * The card of a `MESSAGE_KIND_CALL` message. Absent when the source carried none: a deleted
+   * card (a delete empties it, `kind` stays), or a row stored before this field existed (draw
+   * such a row as a plain "call" line). The core turns no card into text.
+   */
+  call?: StoredCallCard;
+}
+
+/**
+ * The card of an ended call (`yanki.v1.CallCard`): what the call was, never who read it. No
+ * `bigint`, so it is stored as it is.
+ */
+export interface StoredCallCard {
+  /** The call's id (lowercase); `GET /api/v1/calls/{id}` reads it. */
+  callId: string;
+  /** `yanki.v1.CallKind` value; 0 = a kind this build does not know (a later level). */
+  kind: number;
+  /** `yanki.v1.CallOutcome` value; 0 = an outcome this build does not know (a later level). */
+  outcome: number;
+  /** When the call started (server time); `0` when the source did not carry it. */
+  startedAt: number;
+  /** Seconds the call was active; absent when it never became active. */
+  durationSeconds?: number;
 }
 
 /**

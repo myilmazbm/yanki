@@ -255,6 +255,7 @@ export type {
   Storage,
   StoredActivity,
   StoredAttachment,
+  StoredCallCard,
   StoredConversation,
   StoredMessage,
   StoredMessageLocal,
