@@ -1,5 +1,6 @@
 import type { CallParticipant, CallsClient } from '../../src/calls/client.js';
 import type {
+  CallEntry,
   CallLimits,
   CallMediaPort,
   CallMediaSignal,
@@ -117,8 +118,15 @@ export class FakeCallsClient implements CallsClient {
     return this.put({ kind: 'group', state: 'active', me: 'none', canJoin: true, ...call });
   }
 
-  /** This device is in `id` (as after an accept or a join). */
-  enter(id: string, call: Partial<CallView> = {}): CallView {
+  /**
+   * This device is in `id` (as after a join unless `via` says otherwise: an accept is `answer`);
+   * `beganAt` is the call's start on the monotonic clock (`performance.now()`).
+   */
+  enter(
+    id: string,
+    call: Partial<CallView> = {},
+    seat: { via?: CallEntry; beganAt?: number } = {},
+  ): CallView {
     const view = this.put({
       ...(this.held.get(id) ?? { kind: 'direct' }),
       ...call,
@@ -130,7 +138,12 @@ export class FakeCallsClient implements CallsClient {
       elsewhere: false,
       canJoin: false,
     });
-    this.current = { call: view, locating: false };
+    this.current = {
+      call: view,
+      via: seat.via ?? 'join',
+      locating: false,
+      ...(seat.beganAt === undefined ? {} : { beganAt: seat.beganAt }),
+    };
     this.changed();
     return view;
   }
@@ -141,7 +154,7 @@ export class FakeCallsClient implements CallsClient {
     const call = { ...this.current.call, here: false, elsewhere: reason === 'elsewhere' };
     if (reason === 'ended') this.held.delete(call.id);
     else this.held.set(call.id, call);
-    this.current = { call, out: reason, locating: false };
+    this.current = { call, via: this.current.via, out: reason, locating: false };
     this.changed();
   }
 
@@ -199,29 +212,37 @@ export class FakeCallsClient implements CallsClient {
   start(conversationId: string, mode: 'ring' | 'meeting', options?: { webinar?: boolean }) {
     return this.request('start', [conversationId, mode, options], () => {
       const id = `fake-call-${(this.requests.length + 1).toString()}`;
-      return this.enter(id, {
-        conversationId,
-        kind: mode === 'meeting' ? 'meeting' : 'direct',
-        startedByMe: true,
-        canEnd: true,
-        webinar: options?.webinar === true,
-      });
+      return this.enter(
+        id,
+        {
+          conversationId,
+          kind: mode === 'meeting' ? 'meeting' : 'direct',
+          startedByMe: true,
+          canEnd: true,
+          webinar: options?.webinar === true,
+        },
+        { via: mode },
+      );
     });
   }
   createMeeting(options?: { title?: string; webinar?: boolean }) {
     return this.request('createMeeting', [options], () => {
       const id = `fake-meeting-${(this.requests.length + 1).toString()}`;
-      return this.enter(id, {
-        kind: 'meeting',
-        startedByMe: true,
-        role: 'host',
-        canEnd: true,
-        ...(options?.title === undefined ? {} : { title: options.title }),
-      });
+      return this.enter(
+        id,
+        {
+          kind: 'meeting',
+          startedByMe: true,
+          role: 'host',
+          canEnd: true,
+          ...(options?.title === undefined ? {} : { title: options.title }),
+        },
+        { via: 'meeting' },
+      );
     });
   }
   accept(callId: string) {
-    return this.request('accept', [callId], () => this.enter(callId));
+    return this.request('accept', [callId], () => this.enter(callId, {}, { via: 'answer' }));
   }
   join(callId: string, options?: { secret?: string }) {
     return this.request('join', [callId, options], () => this.enter(callId));

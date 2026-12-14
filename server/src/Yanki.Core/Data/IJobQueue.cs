@@ -10,7 +10,17 @@ namespace Yanki.Core.Data;
 /// <param name="Payload">Handler input as JSON.</param>
 /// <param name="Attempts">Attempt number of this claim, starting at 1.</param>
 /// <param name="MaxAttempts">Attempts after which the job is dead-lettered.</param>
-public sealed record ClaimedJob(Guid Id, string JobType, string Payload, int Attempts, int MaxAttempts);
+public sealed record ClaimedJob(Guid Id, string JobType, string Payload, int Attempts, int MaxAttempts)
+{
+    /// <summary>
+    /// How long before this claim the row was last held or written, read in the claim's own statement: SQL Server's clock
+    /// at the claim less the row's last stamp, which is the last renewal of the claim before it when that claim was
+    /// released as stale (a release keeps it), and otherwise the row's last write (its enqueue, or a failed attempt). The
+    /// stamp was written with the clock of the node that wrote it, so this is off by that node's difference from SQL
+    /// Server's clock (M5 P39 a: the push rule's job carries it to correct for). Null when the queue does not say.
+    /// </summary>
+    public TimeSpan? Idle { get; init; }
+}
 
 /// <summary>
 /// Durable background job queue backed by a single SQL Server table. Claims use
@@ -127,6 +137,7 @@ public interface IJobQueue
     /// Releases jobs whose worker died once their claim is older than <paramref name="lockTimeout"/>:
     /// back to <see cref="JobState.Pending"/>, or to <see cref="JobState.Dead"/> when the lost claim
     /// was already the last allowed attempt, so a job that kills its worker is not retried forever.
+    /// The released row keeps its <c>locked_at</c> (the lost claim's last renewal, <see cref="ClaimedJob.Idle"/>).
     /// Returns the number of jobs released.
     /// </summary>
     Task<int> RequeueStaleAsync(TimeSpan lockTimeout, CancellationToken cancellationToken = default);

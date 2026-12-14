@@ -164,10 +164,18 @@ export class FakeRoom implements LibRoom {
       this.settle = { resolve, reject };
     });
   }
-  /** The join succeeds (or fails with `error`). */
-  joined(error?: unknown): void {
-    if (error === undefined) this.settle?.resolve();
-    else this.settle?.reject(error);
+  /**
+   * The join succeeds (or fails with `error`). As livekit-client 2.26.3 does (`connect`'s
+   * `failAttempt` -> `handleDisconnect`), a failed join first emits `disconnected` with its reason
+   * (`UNKNOWN_REASON`, 0, unless given), then rejects.
+   */
+  joined(error?: unknown, reason = 0): void {
+    if (error === undefined) {
+      this.settle?.resolve();
+      return;
+    }
+    this.emit('disconnected', reason);
+    this.settle?.reject(error);
   }
   /** The disconnect finishes only when the test says (`finishDisconnect`). */
   holdDisconnect = false;

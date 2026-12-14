@@ -1,6 +1,6 @@
 // The call's media wrapper (features/calls/room/callMedia.ts) over a fake library: the library's
-// events as the entry's four signals (the study's table), the two "dropped while the seat stays"
-// cases and a real end, the token reaching nothing but the library, the join's own time limit,
+// events as the entry's five signals (the study's table), a connection gone while the seat stays
+// and a real end, the token reaching nothing but the library, the join's own time limit,
 // the tracks moving to a new room and the server's copy checked, a host's mute, and the release of
 // every device.
 import type { CallMediaSignal } from '@yanki/core/calls';
@@ -67,16 +67,18 @@ describe('the library and the entry', () => {
     ['reconnecting', [], 'reconnecting', 'reconnecting'],
     // ours: a leave, or the room a new pair replaced
     ['disconnected', [1], null, 'connected'],
-    // the right to publish taken back (P28) or a removal: the entry asks where the call is
-    ['disconnected', [4], 'lost', 'dropped'],
-    // the room made again after a node restart (P29), or the call ended: the entry asks
-    ['disconnected', [5], 'lost', 'dropped'],
-    ['disconnected', [3], 'lost', 'dropped'],
-    // another device of the person joined
+    // gone while the seat may stay (P40 a): the entry places the next pair, whatever its address
+    // the right to publish taken back (P28) or a removal
+    ['disconnected', [4], 'gone', 'dropped'],
+    // the room made again after a node restart (P29), or the call ended
+    ['disconnected', [5], 'gone', 'dropped'],
+    ['disconnected', [3], 'gone', 'dropped'],
+    // a state mismatch
+    ['disconnected', [6], 'gone', 'dropped'],
+    // the library gave up (2.26.3 gives no reason then)
+    ['disconnected', [], 'gone', 'dropped'],
+    // another device of the person joined: out
     ['disconnected', [2], 'closed', 'failed'],
-    // the library gave up
-    ['disconnected', [0], 'closed', 'failed'],
-    ['disconnected', [], 'closed', 'failed'],
   ] as const)('%s %j -> %s', async (event, args, signal, phase) => {
     await inCall();
     library.room.emit(event, ...args);
@@ -106,14 +108,22 @@ describe('the library and the entry', () => {
     expect(old.disconnects).toEqual([false]);
   });
 
-  test('a join that does not connect in time is given up: closed', async () => {
+  test('a join that does not connect in time is given up: gone', async () => {
     media.port.connect({ url: URL_A, token: TOKEN });
     await vi.advanceTimersByTimeAsync(JOIN_TIMEOUT_MS - 1);
     expect(signals).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(signals).toEqual(['closed']);
+    expect(signals).toEqual(['gone']);
     expect(library.room.disconnects).toEqual([false]);
-    expect(media.getSnapshot().phase).toBe('failed');
+    expect(media.getSnapshot().phase).toBe('dropped');
+  });
+
+  test("a refused join is one gone (the library's disconnect, then its rejection)", async () => {
+    media.port.connect({ url: URL_A, token: TOKEN });
+    library.room.joined(new Error('refused'), 7);
+    await vi.advanceTimersByTimeAsync(JOIN_TIMEOUT_MS);
+    expect(signals).toEqual(['gone']);
+    expect(media.getSnapshot().phase).toBe('dropped');
   });
 
   test('a real end: the entry disconnects; nothing is reported and every device is released', async () => {
@@ -142,7 +152,7 @@ describe('the token', () => {
     // The library refuses, with an error that names the address and its query.
     library.room.joined(new Error(`could not connect to ${URL_A}/rtc/v1?access_token=${TOKEN}`));
     await vi.advanceTimersByTimeAsync(0);
-    expect(signals).toEqual(['closed']);
+    expect(signals).toEqual(['gone']);
     const seen = JSON.stringify([media.getSnapshot(), Object.keys(media)]);
     expect(seen).not.toContain(TOKEN);
     for (const spy of spies) expect(JSON.stringify(spy.mock.calls)).not.toContain(TOKEN);

@@ -45,9 +45,9 @@ function setUp(
     notifications: (tag) =>
       Promise.resolve(
         shown
-          .filter((entry) => !entry.closed && entry.options.tag === tag)
+          .filter((entry) => !entry.closed && (tag === '' || entry.options.tag === tag))
           .map((entry) => ({
-            tag,
+            tag: entry.options.tag ?? '',
             data: entry.options.data,
             close: () => {
               entry.closed = true;
@@ -152,6 +152,25 @@ test("tags: the conversation's id for a message, the call's for a call; a ring c
   await handlePush(missed, deps);
   expect(shown[2]?.options).toMatchObject({ tag: CALL, data: { kind: 'missed_call' } });
   expect(shown[2]?.closed).toBe(false);
+});
+
+test('a push closes the rings pages showed that are over; the live one and the rest stay', async () => {
+  const { deps, shown } = setUp(full, { status: 401 });
+  const page = (tag: string, ringEndsAt: number) =>
+    deps.show('ring', {
+      tag,
+      data: { kind: 'incoming_call', callId: tag, ringEndsAt, shownAt: 0 },
+    });
+  // A tab showed two rings and went away; one of them could still ring.
+  await page('ended', 1_000);
+  await page('live', 3_000);
+  const later = { ...deps, now: () => 2_000 };
+  await handlePush(missed, later);
+  expect(shown.map((entry) => [entry.options.tag, entry.closed])).toEqual([
+    ['ended', true],
+    ['live', false],
+    [CALL, false],
+  ]);
 });
 
 function windowClient(focused: boolean, visible: boolean) {

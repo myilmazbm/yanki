@@ -685,6 +685,18 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   gerektirmez. (d) RED'in gerçekten seçildiği bu pakette doğrulanamadı (gerçek sunucu ve istatistik ister):
   doğrulama `m5-e2e-media`'nındır; seçilemiyorsa T17'nin cümlesi "RED istenir" olur. (a), (b), (c) ve artık
   kullanılmayan yer tutucunun kaldırılması `m5-call-relocate`'tedir.
+- **P41. Arama işlerinin zincirleri iş tablosunda iz bırakmaz ve arama olamayacakken dinlenir (2026-12-14).**
+  `m5-integration`'ın incelemesinden (yüksek önemde). Arama işlerinin her geçişi iş satırını tamamlayıp ardılını
+  ekliyor: zil zinciri üç saniyede, mutabakat otuz saniyede bir. Üründe kayıtlı olunca bu, medya düğümü olmayan ve
+  aramaların kapalı olduğu kurulumda da çalışır: iş tablosuna günde ~31.700 tamamlanmış satır, tamamlanan işlerin
+  saklandığı yedi günde ~220.000; yöneticinin iş listesi (en yeni önce) başka bir şey göstermez; bir web akışı bu
+  yüzden düşer. Karar: (1) iş tablosunda zincir başına her an en çok bir satır bulunur; biten geçiş ardılından (ya da
+  yenilediği satırdan) başka bir şey bırakmaz (push kuralının sürekli işindeki kalıp koddadır); geçişin ne yaptığı
+  bugünkü gibi ölçülerde ve günlüktedir; kümede tek koşucu, düğüm ölünce devralma ve yeniden duyurunun sınırı aynı
+  kalır. (2) Medya düğümü yapılandırılmamışken ve çalan ya da süren arama yokken koşucu geçiş koşmaz ve satır tutmaz
+  (dakikada bir yeniden bakar; yapılandırma değişmeden önce kalmış bir arama önce sonuna getirilir). (3) Aramaları
+  kullanan kurulumda yöneticinin listesinin bu sürekli satırları nasıl göstereceği `m5-admin-media`'nındır.
+  `m5-integration-merge` (1) ve (2)'yi kurar ve bütünleştirmeyi `main`'in ucuna getirir.
 
 ## 4. İş paketleri
 
@@ -1337,8 +1349,8 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
 - **`main` doğrulandı ve gönderildi (2026-12-14 18:36Z, `644254dd`).** Arama penceresi, aramaların kalkanları ve
   vekil testinin düzeltmesi birleşmiş hâliyle: .NET 2.349 test ve 21 atlanan (sözleşme 159, bütünleştirme 1.026, arama
   103, birim 977, yük araçları 84); istemci denetimleri; web 45 akış; ilk yük 249,81 / 250 kB; kabuk 90 ve 90 test.
-  Kalan yok. `6be6474f` gönderiminin CI'ı yeşildi. Bu commit'ten `m5-call-relocate` (P40), `m5-web-diet` (ilk yükte en
-  az 3 kB yer; hız ölçümüyle) ve `m5-spike-a` başladı.
+  Kalan yok. `6be6474f` gönderiminin CI'ı yeşildi. `m5-call-relocate` (P40) ve `m5-spike-a` bir önceki commit'ten
+  (`a432f7a1`), `m5-web-diet` (ilk yükte en az 3 kB yer; hız ölçümüyle) bu commit'ten başladı.
 - **Sahibin üç yanıtı (2026-12-14) ve liderin okuyuşu.** (1) Spike A, önerilen boyutla sınama düğümünde koşar: düğüm
   ölçüm süresince 8 işlemci ve 16 GB'tır (lider uyguladı; ölçüm bitince eski boyutuna döner); sahibin adını vermediği
   istemci makinesi olduğu gibi kalır ve yük üretecidir (üreteç dar boğaz olursa kayıt bunu söyler). (2) Geliştirme
@@ -1347,6 +1359,64 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   kişilerle yapılacak pilotta ilk kez görülür (T14 c "belgeden" kalır); sahip daha önce görmek isterse istemci
   makinesinde beş dakikalık bir oturum yeter. Açık kalanlar: push için laboratuvardan dışarı çıkış (`m5-lab` günü),
   pilotun yeri ve kişileri.
+- **`m5-integration` bitti; `main`'e alınması ayrı pakettir (2026-12-14).** İkili M5'i kaydediyor: ayarlar
+  modüllerde bağlanır; aramalar ve toplantılar (gerçek zamanlı modülden ve sohbet uçlarından sonra), medya (arama
+  deposundan sonra), sinyal vekili (`api` düğümünde), arama işleri, push ve açılış duyurusunun tek kaynağı. Roller:
+  `api` M5'in bütün uçlarını, webhook'u ve vekili sunar ve işleri koşar; `worker` ve `search` M5'ten hiçbir şey
+  koşmaz; `push-relay` yalnız aktarıcı kapısıdır (tek rolse SQL'siz); her rol için bir açılış testi neyin etkin ve
+  eşlenmiş olduğunu sabitler. Açılış duyurusu: aramalar yalnız arama modülünün koştuğu ve medya düğümünün
+  yapılandırıldığı yerde, push anahtarı yalnız push "çalışabilir" olduğunda duyurulur ("push açık, iletişim adresi
+  yok: anahtar yok" testle sabit). M5'in on üç akışı `api/fixtures/chat`'tedir (dokuz taslak taşındı, dördü yazıldı)
+  ve iki koşucuda da geçer; kilit testinde "henüz dondurulmadı" listesindedir. Başvuru sunucusu çıkışı, cihaz ve push
+  uçlarını ve bildirim içeriğini öğrendi. Protokol: düzey 5 duyuruları, cihaz kaydı (P38 a), webhook'un 413 ve 503'ü,
+  "M5 ekleri". Dalında .NET 2.376 test geçti (21 atlanan), istemci denetimleri geçti; **web'in 45 akışından biri
+  düşüyor** (yöneticinin iş listesi; P41). **Üç ağaçlı dalga ölçümü** (iki `api` düğümü, küme bağlantısı açık, 6.000
+  istemci, sohbet 300/sn; sıra önce–taban–baş–baş–taban–önce; 32 çekirdekli paylaşılan makine, bayrak ölçüm boyunca
+  tutuldu): mesaj onayı p99 1,47–1,51 ms, yayın onayı p99 1,32–1,47 ms, karşılama p50 1.002–1.043 ms; dalganın ilk on
+  saniyesinde iki düğümün işlemci süresi oturumlardan önceki ağaçta 2,82 / 2,84, tabanda 3,07 / 2,78, başta 2,84 /
+  2,59 çekirdek; düğüm başına 12.001 varlık çerçevesi. **Hiçbir ağaç koşudan koşuya yayılımın ötesinde yavaş değil:**
+  P39 b'nin sorusu (oturumların varlık bedeli) ve "modüller kayıtlı ve boşta" sorusu bu koşullarda kapanmıştır; sayılar
+  `docs/m5-measurements.md`'dedir (birleşince). Aynı ağaç içinde kararlı durum işlemcisi 1 ile 1,9 çekirdek arasında
+  oynadı: makine paylaşılıyordu; çıkış satırlarının ölçümü `m5-measure`'dadır. *Açık, M5'ten eski:* iki taban
+  koşusunda birer sohbet gönderimi 15 saniyede onay almadı (başta yok; incelenmedi): `m5-measure` bakar. *Liderin
+  kararları:* P41; push açıkken aktarıcı ayarlarını her rolde isteyen ayar kuralı kalır (yapılandırma belgesi söyler).
+  *`m5-level5`'e:* düzeyi okuyan kapılar ve dondurulacak on üç akış paketin raporundadır. *`m5-e2e-rig`'e:* gerçek
+  medyalı düğümün ayarları paketin raporundadır.
+- **`m5-push-notices` birleşti (2026-12-14); P38 c ve P39 a kuruldu.** Web push açıkken zilin ve cevapsız aramanın
+  bildirimi hizmet işçisinin kaydı üzerinden, aramanın kimliğiyle etiketli gösterilir: aynı aramanın push'u sayfanın
+  kutusunun yerine geçer, zilin bitişi doğru kutuyu kapatır; böyle gösterilen zil kutusu zilin bitiş anını taşır ve o
+  an geçince sayfa ya da işçi onu kapatır (kaydın bildirimi sekmesinden uzun yaşar); cevapsız aramanın bildirimi
+  konuşmasını taşır, tıklanınca konuşma açılır. Push kapalıyken, kayıt yokken ve kabukta hiçbir şey değişmez.
+  Sunucuda işin sahiplenilmesi, satırın ne kadar süredir sahipsiz kaldığını söyler (kaybedilen sahipliğin son
+  yenilemesinden beri, SQL saatiyle; bayatlamış sahipliği bırakan adım o damgayı artık silmez); push kuralının işinin
+  her sahibi kendi saatinin SQL saatinden farkını yüke yazar; kural ancak iş gerçekten bir dakikadan uzun sahipsiz
+  kaldıysa şimdiden başlar: yenilemeden hemen önce ölen sahibin yerine ~25. saniyede geçilir ve kural imlecinden
+  sürer, düğümlerin saatleri ne derse desin. Öteki işler için sahiplenme ifadesinin planı ve okuması önce ve sonra
+  aynıdır. Dalında bütün .NET takımları (sözleşme 159, bütünleştirme 1.028, arama 103, birim 977, yük araçları 84),
+  istemci denetimleri ve 45 web akışı geçti; birleşik ağaçta derleme uyarısız, push, iş ve arama testleri (108 ve 88)
+  ile web'in 444 testi geçti; ilk yük 249,83 / 250 kB, boşta yüklenen parça 24,79 / 25 kB, hizmet işçisi 7,62 / 9 kB.
+  Okuyucunun beş bulgusundan dördü düzeltildi. *Liderin kararı:* iş kuyruğunun sahiplenme kaydına eklenen alan
+  (`Idle`) ve bırakma adımının son yenilemeyi saklaması kabul edildi: ikisi de eklemedir, başka okuyanı yoktur.
+  *Bilinen:* iş kuyruğunun bayatlama kuralı düğüm saatleriyle çalışmaya devam eder; düğümlerin saatleri birbirinden
+  ~15 saniyeden az sapmalıdır (etki alanı saat eşitlemesi yeter); işletim belgesi söyler.
+- **`m5-call-relocate` birleşti (2026-12-14); P40 a, b ve c kuruldu.** Çekirdeğin arama girişinde medya kapısının
+  beşinci sinyali vardır: "bağlantım gitti" ("kopuk, deniyorum"dan ayrı). Giriş o andan sonra aramasının yerini sorar
+  ve dönen ilk çifti adresi yerindekiyle aynı olsa da yerleştirir: rapor başına tek çift; belirteçlerin reddedildiği
+  iki saniye boyunca saniyede bir, sonra üç saniyede bir; 503 ve 429 aramanın sonu değildir ve onlardan sonra bekleme
+  büyür (30 saniyeye dek, sapmayla). Başka bir arama için verilen koltuğun çifti önceki aramanın kapısına gitmez;
+  çift başka kapıya gittikten sonra bağlanan kapı yenisini alır. Sarmalayıcı, koltuğun akıbetini açık bırakan her
+  kopuşu ve reddedilen ya da zaman aşımına uğrayan katılmayı "gitti" diye bildirir (başarısız katılma başına bir kez).
+  Geçerli arama nasıl girildiğini ve girişin tekdüze saatinde ne zaman başladığını taşır (sunucu saatinden
+  hesaplanır): pencere süreyi ondan sayar. Çalan arama ("ara" ile başlatılan ya da yanıtlanan) mikrofon açık ve
+  kamera kapalı hemen bağlanır; aygıt sorunu söylenir, katılmayı durdurmaz; katılmadan önceki denetim toplantıda ve
+  banttan katılmada gösterilir. Pencerenin yer tutucusu kaldırıldı. İstemci denetimlerinin tamamı ve 45 web akışı
+  paketin ucunda geçti; birleşik ağaçta bütçeler içinde (ilk yük 249,82 / 250 kB, boşta yüklenen parça 24,72 / 25 kB,
+  arama girişi 6,45 / 7 kB, pencere 18,22 / 20 kB), biçim, tür, lint ve testler geçti. Okuyucunun dört bulgusundan
+  üçü düzeltildi; biri tutmadı (gösterildi). *`m5-e2e-media`'ya:* gerçek sunucuyla gösterilecek durumlar paketin
+  raporundadır (webinar'da geri alınanın izleyici olarak dönmesi, aynı düğümde yeniden başlama, reddedilen katılma,
+  kitaplığın vazgeçmesi ve toparlanma; RED). *`m5-web-meeting`'e:* geri almada sarmalayıcı "gitti" der ve pencere
+  "yeniden bağlanıyor" gösterir; rol ipucunda değil okumadadır. Düzey 5'in üç ön koşulundan biri tamam; ötekiler
+  `m5-integration-merge` ve ondan sonra `m5-push-names`.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama

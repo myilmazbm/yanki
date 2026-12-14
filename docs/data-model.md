@@ -746,7 +746,11 @@ istemcinin bu okumayı HTTP ile yapması T1'in ölçümüyle seçildi (`docs/m5-
   başarısız sayamaz. `FailAsync` tek bir `UPDATE ... OUTPUT`'tur.
 - Bayat talep süpürmesi (`RequeueStaleAsync`) işi `Pending`'e döndürür; kaybedilen talep zaten son
   izinli deneme idiyse (`attempts >= max_attempts`) işi `Dead` yapar. İşçisini öldüren bir iş bu
-  sayede sonsuza kadar yeniden talep edilmez.
+  sayede sonsuza kadar yeniden talep edilmez. Süpürme `locked_at`'i silmez (M5, P39): satırda kaybedilen
+  talebin son yenilemesi kalır ve sonraki talep, `ClaimedJob.Idle` olarak, SQL Server'ın saatine göre
+  ondan (yoksa satırın son yazılışından, `updated_at`) bu yana geçen süreyi aynı deyimde döndürür; talebin
+  planı ve okumaları değişmez (çıktıda tek bir hesaplanan değer). Push kuralının işi bununla sahipsiz
+  kaldığı süreyi ölçer (`docs/operations.md` §19).
 - Kilit kiralaması yenileme ve iptal API'si yoktur (`JobState.Cancelled` değeri ayrılmıştır, henüz
   yazan kod yoktur).
 

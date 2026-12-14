@@ -33,9 +33,7 @@ export default defineCatalog({
   problemFailed: 'Arama yanıtlanamadı. Yeniden deneyin.',
   declineFailed: 'Arama reddedilemedi; öteki cihazlarınızda çalmaya devam edebilir.',
 
-  // The call window's stand-in (m5-web-call replaces it).
-  standInBody: 'Aramadasınız. Ses ve görüntü bu sürümde henüz yok.',
-  standInLeave: 'Ayrıl',
+  // Why this device is out of its call (the call window's note), and the window's own words.
   outEnded: 'Arama bitti.',
   outElsewhere: 'Arama başka bir cihazınızda sürüyor.',
   outRemoved: 'Aramadan çıkarıldınız.',

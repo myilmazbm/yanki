@@ -156,13 +156,13 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
         """;
 
     // The typed sweep adds "AND type = @type"; both seek the running-jobs index on locked_at (the type is a residual:
-    // running jobs are few).
+    // running jobs are few). The released row keeps locked_at, the lost claim's last renewal: the next claim reads how long
+    // ago that was (ClaimedJob.Idle; M5 P39 a). The index is filtered on state = 1, so the row leaves it all the same.
     private const string RequeueStaleSqlHead = """
         SET NOCOUNT ON;
         UPDATE dbo.jobs
            SET state = CASE WHEN attempts >= max_attempts THEN 3 ELSE 0 END,
                locked_by = NULL,
-               locked_at = NULL,
                last_error = CASE WHEN attempts >= max_attempts
                                  THEN N'Claim went stale on the last allowed attempt (worker lost).'
                                  ELSE last_error END,
@@ -246,7 +246,10 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
                 reader.GetString(1),
                 reader.GetString(2),
                 reader.GetInt32(3),
-                reader.GetInt32(4)));
+                reader.GetInt32(4))
+            {
+                Idle = TimeSpan.FromMilliseconds(reader.GetInt64(5)),
+            });
         }
 
         return claimed;
@@ -405,7 +408,10 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
 
     /// <summary>
     /// Builds the claim statement. Only the number of type placeholders varies; every value is still
-    /// a parameter, so there is no string concatenation of user data anywhere.
+    /// a parameter, so there is no string concatenation of user data anywhere. The last output column is
+    /// <see cref="ClaimedJob.Idle"/>: SQL Server's clock less the row's last stamp before the claim (the lost claim's
+    /// last renewal that a release kept, else the row's last write), from the claimed row itself; it adds one scalar
+    /// over the claimed rows and changes neither the plan's access nor its reads (M5 P39 a).
     /// </summary>
     private static string BuildClaimSql(int typeCount)
     {
@@ -437,7 +443,8 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
                    locked_by = @worker,
                    locked_at = @now,
                    updated_at = @now
-            OUTPUT inserted.id, inserted.type, inserted.payload, inserted.attempts, inserted.max_attempts;
+            OUTPUT inserted.id, inserted.type, inserted.payload, inserted.attempts, inserted.max_attempts,
+                   DATEDIFF_BIG(millisecond, COALESCE(deleted.locked_at, deleted.updated_at), SYSUTCDATETIME());
             """;
     }
 }

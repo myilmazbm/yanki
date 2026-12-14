@@ -76,13 +76,29 @@ export type CallOutReason =
   /** The session ended (sign-out, revocation, expiry) or the connection was closed for good. */
   | 'signed-out';
 
+/**
+ * How this device took its seat in the call: `ring` (the person started it with "call"), `answer`
+ * (the person answered its ring), `join` (a live call joined, or the seat brought here from another
+ * device), `meeting` (a meeting started or opened). A call that rang (`ring`, `answer`) connects at
+ * once; the check before joining is for the others (docs/m5-plan.md P40 c).
+ */
+export type CallEntry = 'ring' | 'answer' | 'join' | 'meeting';
+
 /** The call this device is in. */
 export interface CurrentCall {
   readonly call: CallView;
+  readonly via: CallEntry;
   /** Set once this device is out of it; the media has been released. */
   readonly out?: CallOutReason;
   /** The media is being re-placed (T6): show "reconnecting". */
   readonly locating: boolean;
+  /**
+   * When the call began (its `answeredAt`, else its `startedAt`) on the entry's monotonic clock
+   * ({@link CallsClientOptions.clock}: `performance.now()` by default), worked out from the server's
+   * own time in each answer, so the device's wall clock plays no part: the call's length is
+   * `clock() - beganAt`. Absent until the call was read over HTTP (a hint does not carry it).
+   */
+  readonly beganAt?: number;
 }
 
 /** The limits of `Welcome` (docs/protocol.md "Sınırlar (M5)"). */
@@ -153,10 +169,11 @@ export interface CallMedia {
 
 /**
  * The narrow port between this entry and the media library (wrapped by the web's media chunk).
- * The entry calls `connect` with every new address and token (a seat taken, a room moved) and
- * `disconnect` when this device leaves the call (left, ended, removed, continued elsewhere,
- * signed out). It tells the entry what the library reports through
- * {@link CallsClient.mediaSignal}.
+ * The entry calls `connect` with every new address and token (a seat taken, a room moved, a
+ * connection gone) and `disconnect` when this device leaves the call (left, ended, removed,
+ * continued elsewhere, signed out). It tells the entry what the library reports through
+ * {@link CallsClient.mediaSignal}. A port attached while a pair is in place on another port gets a
+ * fresh pair (the earlier port's connection went with it).
  */
 export interface CallMediaPort {
   connect(media: CallMedia): void;
@@ -164,14 +181,21 @@ export interface CallMediaPort {
 }
 
 /**
- * What the media library reports (T6, T1 e):
- * - `lost`: the signal connection dropped (the library's "signal reconnecting");
+ * What the media library reports (T6, T1 e, P40 a):
+ * - `lost`: the signal connection dropped and the library is trying (its "signal reconnecting"):
+ *   after two seconds the entry asks where the call is; the same address is waited on;
  * - `back`: the signal connection works again (reconnected). Not owed after a `connect`: handing
  *   over a new pair ends the locating, and the new connection's own events start the rule again;
- * - `reconnecting`: the library itself began a full reconnect;
- * - `closed`: the room closed or the library gave up: the entry reads the call.
+ * - `reconnecting`: the library itself began a full reconnect: the entry asks at once;
+ * - `gone`: this connection is over and the library will not try again, while the seat's fate is
+ *   open (the server dropped it: removed from the room, room deleted, server shutting down; the
+ *   join was refused or timed out; the library gave up). The entry asks where the call is and
+ *   hands over the next pair it gets whatever its address (one pair per report), asking again at
+ *   its usual pace until a pair is placed or the call says the person is out;
+ * - `closed`: this device is out (another device took the seat): the entry reads the call (if the
+ *   read still shows this device's seat, it is taken as `gone`).
  */
-export type CallMediaSignal = 'lost' | 'back' | 'reconnecting' | 'closed';
+export type CallMediaSignal = 'lost' | 'back' | 'reconnecting' | 'gone' | 'closed';
 
 export interface CallsClientEvents extends Record<string, unknown[]> {
   /** The state changed: read {@link CallsClient.getState}. */

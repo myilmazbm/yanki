@@ -8,8 +8,9 @@ import {
   registerSignOutStep,
   subscribeSession,
 } from '../../../platform/lifecycle.ts';
+import { registerNoticeRegistration } from '../../../platform/notifyPolicy.ts';
 import { deviceId } from '../../../platform/webPlatform.ts';
-import { OPEN_MESSAGE } from '../../../sw/shared.ts';
+import { closeStaleRings, OPEN_MESSAGE } from '../../../sw/shared.ts';
 import { idOf } from '../../../sw/shared.ts';
 import { useLocale } from '../../../ui/index.ts';
 import { useNotifyPermission, useNotifyPrefs } from '../notifyPrefs.ts';
@@ -26,6 +27,23 @@ export function pagePush(): WebPush {
   if (instance !== null) return instance;
   const push = new WebPush(browserDeps(deviceId));
   instance = push;
+  // The calls' ring and missed call show through the registration while push is on (P38 c).
+  registerNoticeRegistration(() => push.activeRegistration());
+  // A ring box an earlier page of this browser showed through the registration outlives that page
+  // (closed or reloaded during the ring): closed when push first turns on here. A ring still going
+  // is shown again by this page; one that is over has nothing else to close it (P38 c).
+  const pageStart = performance.timeOrigin;
+  const stopSweep = push.subscribe(() => {
+    const registration = push.activeRegistration();
+    if (registration === null) return;
+    stopSweep();
+    void registration
+      .getNotifications()
+      .then((open) => {
+        closeStaleRings(open, Date.now(), pageStart);
+      })
+      .catch(() => undefined);
+  });
   // After the data layer's steps (its warning may cancel; lifecycle.ts): the server's session
   // still exists while the steps run, so the subscription is deleted with it.
   registerSignOutStep(async () => {

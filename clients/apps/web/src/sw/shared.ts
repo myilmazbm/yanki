@@ -10,6 +10,29 @@ export const WORKER_SCOPE = '/';
  */
 export const OPEN_MESSAGE = 'yanki.push.open';
 
+/**
+ * Closes the incoming-call notifications a page showed through the worker's registration
+ * (docs/m5-plan.md P38 c) that nothing else will close: such a notification outlives its tab, and
+ * no push comes to close it for a person who was connected. Closed: one whose `ringEndsAt` (the
+ * longest the ring could last) is past `now` (the worker, at every push), and one an earlier page
+ * showed (`shownAt` before `shownBefore`: a page whose push turns on; a ring still going is shown
+ * again by that page). A push's own incoming call carries neither and is closed by its own timer.
+ */
+export function closeStaleRings(
+  open: readonly { readonly data?: unknown; close(): void }[],
+  now: number,
+  shownBefore = Number.NEGATIVE_INFINITY,
+): void {
+  for (const shown of open) {
+    const data = shown.data as
+      { kind?: unknown; ringEndsAt?: unknown; shownAt?: unknown } | null | undefined;
+    if (data?.kind !== 'incoming_call') continue;
+    const ended = typeof data.ringEndsAt === 'number' && data.ringEndsAt <= now;
+    const earlier = typeof data.shownAt === 'number' && data.shownAt < shownBefore;
+    if (ended || earlier) shown.close();
+  }
+}
+
 /** A canonical UUID, the form every id of the protocol has (lower case on the wire). */
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/;
 

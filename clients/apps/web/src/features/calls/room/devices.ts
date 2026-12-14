@@ -31,17 +31,16 @@ export interface DevicePrefs {
   readonly speaker?: string;
   /** Join with the camera on. */
   readonly cameraOn: boolean;
-  /** Show the check before a call (the person can turn it off). */
+  /** Show the check before a meeting or a joined call (the person can turn it off). */
   readonly check: boolean;
 }
 
 /**
  * The `localStorage` key of the choice. Ids only: a browser's device ids are already scoped to
- * the site and reset when the person clears its data. A test rig sets `{"check": false}` here to
- * join without the check; that is not what a person gets by default (the check is shown, the
- * camera is off), so a timing measured that way is said to be measured without the check (OPEN
- * for the lead: whether an answered ring skips the check and a video call starts with the camera
- * on).
+ * the site and reset when the person clears its data. `check` is the person's switch for the check
+ * before a meeting or a live call joined from the band; a call that rang (started with "call", or
+ * answered) never waits for it and starts with the camera off (docs/m5-plan.md P40 c), so an
+ * answered call is measured as shipped, with no setting here.
  */
 export const DEVICE_PREFS_KEY = 'yanki.call.devices';
 
