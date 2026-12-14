@@ -212,8 +212,8 @@ export function RingLayer({
                 title: words('ringNoticeTitle', { name: caller(names) }),
                 body:
                   names.conversation === undefined
-                    ? kitWords('incomingAudio')
-                    : `${kitWords('incomingAudio')} · ${names.conversation}`,
+                    ? words('ringNoticeBody')
+                    : words('ringNoticeGroupBody', { conversation: names.conversation }),
               }),
           answer: kitWords('answer'),
           decline: kitWords('decline'),
@@ -397,7 +397,6 @@ function RingBox({
     <IncomingCallBox
       callerName={caller}
       {...(group ? { conversationName: conversation } : {})}
-      media="audio"
       quiet={call.silent}
       busy={busy}
       onAnswer={onAnswer}

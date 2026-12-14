@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { CallSlot } from '../features/calls/slots.tsx';
 import { Composer } from '../features/composer/index.ts';
 import { FileDropZone } from '../files/index.ts';
 import { ReactionBar, ReactionDetail } from '../features/reactions/index.ts';
@@ -11,7 +12,7 @@ import {
   OperationFailureAnnouncer,
   TypingIndicator,
 } from '../features/timeline/index.ts';
-import type { MessageSlots } from '../features/timeline/index.ts';
+import type { CallBackProps, MessageSlots } from '../features/timeline/index.ts';
 import {
   useConnectionState,
   useConversation,
@@ -40,12 +41,18 @@ const ReactButton = reactButtonPart.Component;
 const MessageList = messageListPart.Component;
 const MessageEditor = messageEditorPart.Component;
 
+/** "Call back" on a call card: drawn by the calls once their chunk is there (M5). */
+function CallBack(props: CallBackProps) {
+  return <CallSlot name="call-back" {...props} />;
+}
+
 /** The parts of a row inside the thread panel: no thread summary and no "reply in thread". */
 const THREAD_SLOTS: MessageSlots = {
   Reactions: ReactionBar,
   ReactButton,
   ReactionDetail,
   Editor: MessageEditor,
+  CallBack,
 };
 
 /**
@@ -123,7 +130,12 @@ export function ConversationScreen({
           enabled={drops}
           className="flex min-w-0 flex-1 flex-col"
         >
-          <ConversationHeader conversationId={conversationId} />
+          <ConversationHeader
+            conversationId={conversationId}
+            actions={<CallSlot name="conversation-header" conversationId={conversationId} />}
+          />
+          {/* The calls' "live, join" band (M5): directly before the timeline, which it keeps still. */}
+          <CallSlot name="conversation-banner" conversationId={conversationId} />
           <div className="min-h-0 flex-1">
             <ConversationTimeline
               conversationId={conversationId}

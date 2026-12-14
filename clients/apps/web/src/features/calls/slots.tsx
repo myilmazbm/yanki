@@ -9,13 +9,16 @@ import type { ComponentType } from 'react';
  * Where a first-load screen leaves room for calls:
  * - `conversation-header`: in a conversation's header, beside its actions (the call and meeting
  *   buttons);
- * - `conversation-banner`: above a conversation's timeline (the "live, join" band, T11).
+ * - `conversation-banner`: above a conversation's timeline (the "live, join" band, T11);
+ * - `call-back`: on a call card's row ("call back").
  */
-export type CallSlotName = 'conversation-header' | 'conversation-banner';
+export type CallSlotName = 'conversation-header' | 'conversation-banner' | 'call-back';
 
 /** What a slot's renderer gets. */
 export interface CallSlotProps {
   readonly conversationId: string;
+  /** A control inside a list row: the row's tab stop (`0` on the active row, else `-1`). */
+  readonly tabIndex?: number;
 }
 
 const renderers = new Map<CallSlotName, ComponentType<CallSlotProps>>();
@@ -46,10 +49,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 /** A place for calls in a first-load screen: nothing until the calls chunk draws there. */
-export function CallSlot({
-  name,
-  conversationId,
-}: CallSlotProps & { readonly name: CallSlotName }) {
+export function CallSlot({ name, ...props }: CallSlotProps & { readonly name: CallSlotName }) {
   const Renderer = useSyncExternalStore(subscribe, () => renderers.get(name));
-  return Renderer === undefined ? null : createElement(Renderer, { conversationId });
+  return Renderer === undefined ? null : createElement(Renderer, props);
 }

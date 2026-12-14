@@ -18,6 +18,7 @@ export { OperationFailureAnnouncer } from './FailureAnnouncer.tsx';
 export { preloadTimelineParts } from './parts.ts';
 export { MessageSlotsContext } from './slots.ts';
 export type {
+  CallBackProps,
   EditorProps,
   MessageSlots,
   ReactButtonProps,

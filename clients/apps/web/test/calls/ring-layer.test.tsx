@@ -9,8 +9,9 @@ import type { CallProblem } from '@yanki/core/calls';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { brand } from '@yanki/tokens';
 import { useState } from 'react';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CallsRoot } from '../../src/features/calls/root.tsx';
+import { showNotice } from '../../src/features/calls/ring/notices.ts';
 import type { RingEnvironment } from '../../src/features/calls/ring/RingLayer.tsx';
 import { startCalls, stopCalls } from '../../src/features/calls/session.ts';
 import type { DesktopRingRequest } from '../../src/platform/desktopCall.ts';
@@ -75,7 +76,9 @@ describe('the ring on the screen', () => {
       calls.ring({ id: CALL, conversationId: CONVERSATION, startedBy: CALLER });
     });
     const box = await screen.findByRole('dialog', { name: 'Ayşe Yılmaz' });
-    expect(box.textContent).toContain('Audio call');
+    // A call has no audio or video kind in the contract: the box says "incoming call".
+    expect(box.textContent).toContain('Incoming call');
+    expect(box.textContent).not.toContain('Audio');
     await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
     expect(calls.requests.map((r) => r.method)).toEqual(['accept']);
     const leave = await screen.findByRole('button', { name: 'Leave' });
@@ -151,6 +154,58 @@ describe("the shell's notification", () => {
     });
     expect(asked[0]).toMatchObject({ title: brand.name, body: 'Incoming call' });
     expect(JSON.stringify(asked[0])).not.toContain('Ayşe');
+  });
+});
+
+describe('a ring is not subject to the notification switch', () => {
+  test('notifications off: the box, the sound and the shell still ring; only the browser notification stays away', async () => {
+    const asked: DesktopRingRequest[] = [];
+    const tone = { starts: 0 };
+    const made: string[] = [];
+    class FakeNotification {
+      onclick: (() => void) | null = null;
+      constructor(title: string) {
+        made.push(title);
+      }
+      close(): void {
+        // nothing
+      }
+    }
+    vi.stubGlobal('Notification', FakeNotification);
+    renderCalls(undefined, {
+      ...environment,
+      shell: {
+        ...environment.shell,
+        ring: (request) => {
+          asked.push(request);
+          return Promise.resolve({ owner: 'page', reason: 'no-shell' });
+        },
+      },
+      tone: {
+        start: () => {
+          tone.starts += 1;
+        },
+        stop: () => undefined,
+      },
+      // The application's own path, with the person's switch off.
+      show: showNotice,
+      policy: () => Promise.resolve({ allowed: () => false, content: () => 'full' }),
+      // The person does not see the page: a notification would be shown if the switch allowed it.
+      seen: () => false,
+    });
+    act(() => {
+      calls.ring({ id: CALL, conversationId: CONVERSATION, startedBy: CALLER });
+    });
+    expect(await screen.findByRole('dialog', { name: 'Ayşe Yılmaz' })).toBeDefined();
+    await waitFor(() => {
+      expect(tone.starts).toBeGreaterThan(0);
+    });
+    expect(asked).toHaveLength(1);
+    // What the shell shows follows the content choice, and names the call as a call.
+    expect(asked[0]).toMatchObject({ title: 'Ayşe Yılmaz is calling', body: 'Incoming call' });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(made).toEqual([]);
+    vi.unstubAllGlobals();
   });
 });
 

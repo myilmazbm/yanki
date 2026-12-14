@@ -27,6 +27,10 @@ export default defineCatalog({
   announceGroupAudio: '{conversation}: {name} sesli arıyor. Yanıtlamak için {key}.',
   announceGroupVideo: '{conversation}: {name} görüntülü arıyor. Yanıtlamak için {key}.',
   announceQuiet: 'Başka bir arama.',
+  // A call of no stated kind (the M5 contract's calls have none).
+  incomingCall: 'Gelen arama',
+  announceCall: '{name} arıyor. Yanıtlamak için {key}.',
+  announceGroupCall: '{conversation}: {name} arıyor. Yanıtlamak için {key}.',
   answer: 'Yanıtla',
   answerWithoutVideo: 'Görüntüsüz yanıtla',
   decline: 'Reddet',

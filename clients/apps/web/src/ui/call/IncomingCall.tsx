@@ -135,7 +135,11 @@ export interface IncomingCallBoxProps {
   readonly callerName: string;
   /** The group's name for a call in a group; absent for a 1:1 call. */
   readonly conversationName?: string;
-  readonly media: 'audio' | 'video';
+  /**
+   * The call's media, when the caller knows it; absent: a call of no stated kind ("incoming
+   * call", "is calling"), as a call of the M5 contract (it has no audio or video kind).
+   */
+  readonly media?: 'audio' | 'video';
   /** Seconds the call still rings, from the caller's clock; not shown when absent. */
   readonly remainingSeconds?: number;
   /**
@@ -171,12 +175,22 @@ export function IncomingCallBox({
 
   const sentence =
     conversationName === undefined
-      ? t(media === 'video' ? 'announceVideo' : 'announceAudio', { name: callerName, key })
-      : t(media === 'video' ? 'announceGroupVideo' : 'announceGroupAudio', {
-          name: callerName,
-          conversation: conversationName,
-          key,
-        });
+      ? t(
+          media === 'video'
+            ? 'announceVideo'
+            : media === 'audio'
+              ? 'announceAudio'
+              : 'announceCall',
+          { name: callerName, key },
+        )
+      : t(
+          media === 'video'
+            ? 'announceGroupVideo'
+            : media === 'audio'
+              ? 'announceGroupAudio'
+              : 'announceGroupCall',
+          { name: callerName, conversation: conversationName, key },
+        );
   const announcement = quiet ? `${t('announceQuiet')} ${sentence}` : sentence;
 
   // Once per box: a new remaining time, or a name resolved later, is not announced again.
@@ -206,7 +220,9 @@ export function IncomingCallBox({
     if (!busy) action();
   };
   const size = quiet ? 'sm' : 'md';
-  const kindText = t(media === 'video' ? 'incomingVideo' : 'incomingAudio');
+  const kindText = t(
+    media === 'video' ? 'incomingVideo' : media === 'audio' ? 'incomingAudio' : 'incomingCall',
+  );
 
   return (
     <div

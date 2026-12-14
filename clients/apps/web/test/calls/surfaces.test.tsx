@@ -1,0 +1,398 @@
+// The calls in a conversation's screens (features/calls/surfaces, m5-web-surfaces), against the
+// calls entry's fake: the header's buttons by the kind of conversation and the announced ring
+// limit, "ring not allowed" turning into the offer of a meeting, one request at a time, a sentence
+// for each refusal, "join" / "move here" / "return to call" for a live call, the band above the
+// timeline (and the timeline kept still when it comes and goes), "call back" on a call card, and
+// nothing at all while calls are not available or the chunk has not drawn its slots.
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ConversationMember, ConversationView, StoredMessage } from '@yanki/core';
+import type { CallProblem, CallResult } from '@yanki/core/calls';
+import { createFakeCallsClient } from '@yanki/core/testing/calls';
+import type { FakeCallsClient } from '@yanki/core/testing/calls';
+import { setLocalePreference } from '@yanki/i18n/web';
+import { useState } from 'react';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { CallsRoot } from '../../src/features/calls/root.tsx';
+import type { RingEnvironment } from '../../src/features/calls/ring/RingLayer.tsx';
+import { startCalls, stopCalls } from '../../src/features/calls/session.ts';
+import { CallSlot, registerCallSlot } from '../../src/features/calls/slots.tsx';
+import { ConversationTimeline, MessageSlotsContext } from '../../src/features/timeline/index.ts';
+import type { CallBackProps, MessageSlots } from '../../src/features/timeline/index.ts';
+import type { AppServices } from '../../src/platform/services.tsx';
+import * as timeline from '../timeline/chat.tsx';
+import { CONVERSATION, FakeChat, providers } from '../timeline/chat.tsx';
+
+const CALL = '0193a2b4-0000-7000-8000-0000000000e1';
+
+const environment: RingEnvironment = {
+  shell: {
+    ring: () => Promise.resolve({ owner: 'page', reason: 'no-shell' }),
+    end: () => undefined,
+    events: () => () => undefined,
+  },
+  tone: { start: () => undefined, stop: () => undefined },
+  show: () => null,
+  policy: () => new Promise(() => undefined),
+  seen: () => true,
+  onSeenChange: () => () => undefined,
+};
+
+let calls: FakeCallsClient;
+let chat: FakeChat;
+
+/** The element at `index` of a found list (`-1`: the last). */
+function nth(list: readonly HTMLElement[], index: number): HTMLElement {
+  const found = list.at(index);
+  if (found === undefined) throw new Error(`no element at ${String(index)}`);
+  return found;
+}
+
+function members(count: number): ConversationMember[] {
+  return Array.from({ length: count }, (_, index) => ({
+    userId: `0193a2b4-0000-7000-8000-${index.toString().padStart(12, '0')}`,
+    role: 'member',
+  }));
+}
+
+/** The calls chunk has loaded: the entry is created and the surfaces are registered. */
+function loadChunk(): void {
+  calls = createFakeCallsClient();
+  startCalls(
+    {
+      chat: chat.client,
+      services: {} as AppServices,
+      router: { navigate: () => Promise.resolve() },
+      registerCallSlot,
+    },
+    () => calls,
+  );
+}
+
+/** The conversation's column as the shell lays it out: header slot, band slot, the timeline. */
+function Column({ scroller }: { readonly scroller?: (element: HTMLElement | null) => void }) {
+  return (
+    <>
+      <header>
+        <CallSlot name="conversation-header" conversationId={CONVERSATION} />
+      </header>
+      <CallSlot name="conversation-banner" conversationId={CONVERSATION} />
+      <div>
+        <div data-virtuoso-scroller="" ref={scroller} />
+      </div>
+      <CallsRoot environment={environment} />
+    </>
+  );
+}
+
+function renderColumn(
+  view: Partial<ConversationView> = {},
+  scroller?: (e: HTMLElement | null) => void,
+) {
+  chat.patch(view);
+  render(<Column {...(scroller === undefined ? {} : { scroller })} />, {
+    wrapper: providers(chat),
+  });
+}
+
+beforeEach(() => {
+  setLocalePreference('en');
+  chat = new FakeChat();
+});
+
+afterEach(async () => {
+  cleanup();
+  await stopCalls(false, false);
+});
+
+test('nothing is drawn before the calls chunk has registered its surfaces', () => {
+  renderColumn();
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(document.querySelector('[data-call-band]')).toBeNull();
+});
+
+describe('the header offers what the server accepts', () => {
+  test('a direct conversation: call, no meeting', async () => {
+    loadChunk();
+    renderColumn({ type: 'dm' });
+    expect(await screen.findByRole('button', { name: 'Call' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Start a meeting' })).toBeNull();
+  });
+
+  test('a group within the ring limit: call and meeting (its members read once)', async () => {
+    loadChunk();
+    chat.members = members(8);
+    const read = vi.spyOn(chat.client, 'members');
+    renderColumn({ type: 'group', title: 'Team' });
+    expect(await screen.findByRole('button', { name: 'Call' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Start a meeting' })).toBeDefined();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  test('a group above the ring limit: a meeting only', async () => {
+    loadChunk();
+    chat.members = members(9);
+    renderColumn({ type: 'group', title: 'Team' });
+    expect(await screen.findByRole('button', { name: 'Start a meeting' })).toBeDefined();
+    await act(() => Promise.resolve());
+    expect(screen.queryByRole('button', { name: 'Call' })).toBeNull();
+  });
+
+  test('a channel: a meeting only; an archived conversation: nothing', async () => {
+    loadChunk();
+    renderColumn({ type: 'channel', title: 'general' });
+    expect(await screen.findByRole('button', { name: 'Start a meeting' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Call' })).toBeNull();
+    act(() => {
+      chat.patch({ archived: true });
+    });
+    expect(screen.queryByRole('button', { name: 'Start a meeting' })).toBeNull();
+  });
+
+  test('calls not announced by the node (or below level 5): no button, no band', async () => {
+    loadChunk();
+    calls.setAvailable(false);
+    calls.live({ id: CALL, conversationId: CONVERSATION });
+    renderColumn({ type: 'dm' });
+    await act(() => Promise.resolve());
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(document.querySelector('[data-call-band]')?.childElementCount).toBe(0);
+  });
+});
+
+describe('starting', () => {
+  test('a press starts the call once, however often it is pressed; the call window takes it', async () => {
+    loadChunk();
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const start = calls.start.bind(calls);
+    const starts = vi.fn((...args: Parameters<typeof calls.start>): Promise<CallResult> =>
+      held.then(() => start(...args)),
+    );
+    calls.start = starts;
+    renderColumn({ type: 'dm' });
+    const button = await screen.findByRole('button', { name: 'Call' });
+    await userEvent.click(button);
+    await userEvent.click(button);
+    expect(starts).toHaveBeenCalledTimes(1);
+    expect(starts).toHaveBeenCalledWith(CONVERSATION, 'ring');
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    release();
+    // The call window (its stand-in) is opened: its control takes the focus.
+    const leave = await screen.findByRole('button', { name: 'Leave' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(leave);
+    });
+  });
+
+  test('"ring not allowed" offers a meeting instead: no error, and no call button any more', async () => {
+    loadChunk();
+    chat.members = members(3);
+    renderColumn({ type: 'group', title: 'Team' });
+    calls.refuseNext('start', 'ring-not-allowed');
+    await userEvent.click(await screen.findByRole('button', { name: 'Call' }));
+    expect(
+      await screen.findByText(
+        'Nobody can be rung in this conversation. You can start a meeting: the members see it above the conversation and join.',
+      ),
+    ).toBeDefined();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Call' })).toBeNull();
+    const offers = screen.getAllByRole('button', { name: 'Start a meeting' });
+    // The note's own offer starts the meeting.
+    await userEvent.click(nth(offers, -1));
+    expect(calls.requests.map((r) => [r.method, r.args[1]])).toEqual([
+      ['start', 'ring'],
+      ['start', 'meeting'],
+    ]);
+  });
+
+  const sentences: [CallProblem, string][] = [
+    ['media-unavailable', 'Calls are not available right now. Messaging keeps working.'],
+    ['rate-limited', 'Too many attempts. Wait a moment and try again.'],
+    ['network', 'The server could not be reached. Check your connection and try again.'],
+    ['forbidden', 'A call cannot be started in this conversation.'],
+    ['not-found', 'This conversation was not found, or you are no longer a member.'],
+    ['removed', 'You were removed from this call.'],
+    ['full', 'The call is full; you cannot join right now. You can try again a little later.'],
+    ['unavailable', 'Calls are not available on this server.'],
+    ['failed', 'The call could not be started. Try again.'],
+  ];
+  test.each(sentences)('a refused start (%s) is said in a sentence', async (problem, sentence) => {
+    loadChunk();
+    renderColumn({ type: 'dm' });
+    calls.refuseNext('start', problem);
+    await userEvent.click(await screen.findByRole('button', { name: 'Call' }));
+    expect(await screen.findByText(sentence)).toBeDefined();
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+    expect(screen.queryByText(sentence)).toBeNull();
+  });
+
+  test('a refused join is said in a sentence', async () => {
+    loadChunk();
+    calls.live({ id: CALL, conversationId: CONVERSATION });
+    renderColumn({ type: 'group', title: 'Team' });
+    calls.refuseNext('join', 'ended');
+    await userEvent.click(nth(await screen.findAllByRole('button', { name: 'Join' }), 0));
+    expect(await screen.findByText('The call has ended.')).toBeDefined();
+  });
+});
+
+describe('a live call in the conversation', () => {
+  test('not in it: the band says what runs and since when; join from the band or the header', async () => {
+    loadChunk();
+    const started = new Date(timeline.T0);
+    calls.live({
+      id: CALL,
+      conversationId: CONVERSATION,
+      kind: 'meeting',
+      startedAt: started.toISOString(),
+    });
+    renderColumn({ type: 'channel', title: 'general' });
+    expect(await screen.findByText('A meeting is running in this conversation.')).toBeDefined();
+    expect(screen.getByText(/^Started /)).toBeDefined();
+    // No start is offered while one runs.
+    expect(screen.queryByRole('button', { name: 'Start a meeting' })).toBeNull();
+    const joins = screen.getAllByRole('button', { name: 'Join' });
+    expect(joins).toHaveLength(2);
+    await userEvent.click(nth(joins, 1));
+    expect(calls.requests.map((r) => r.method)).toEqual(['join']);
+    // In it now, on this device.
+    expect(await screen.findByText('You are in this call (on this device).')).toBeDefined();
+  });
+
+  test('in it on another device: "move here" is said before it is pressed', async () => {
+    loadChunk();
+    calls.live({
+      id: CALL,
+      conversationId: CONVERSATION,
+      kind: 'direct',
+      me: 'joined',
+      elsewhere: true,
+    });
+    renderColumn({ type: 'dm' });
+    expect(
+      await screen.findByText(
+        'You are in this call on another of your devices. Joining here moves the call to this device.',
+      ),
+    ).toBeDefined();
+    expect(screen.getAllByRole('button', { name: 'Move here' })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Call' })).toBeNull();
+  });
+
+  test('in it here: "return to call" opens the call window, no request; it goes when the call ends', async () => {
+    loadChunk();
+    renderColumn({ type: 'dm' });
+    act(() => {
+      calls.enter(CALL, { conversationId: CONVERSATION });
+    });
+    expect(await screen.findByText('You are in this call (on this device).')).toBeDefined();
+    const back = screen.getAllByRole('button', { name: 'Return to call' });
+    await userEvent.click(nth(back, 0));
+    expect(calls.requests).toEqual([]);
+    act(() => {
+      calls.close(CALL);
+    });
+    expect(screen.queryByText('You are in this call (on this device).')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Call' })).toBeDefined();
+  });
+
+  test('the band comes and goes without moving the timeline: the list is scrolled by its height', async () => {
+    loadChunk();
+    // jsdom has no layout: the band's box is 56 px tall while it holds something.
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.hasAttribute('data-call-band') && this.childElementCount > 0 ? 56 : 0;
+    });
+    let top = 300;
+    const scroller = (element: HTMLElement | null): void => {
+      if (element === null) return;
+      Object.defineProperty(element, 'scrollTop', {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+    };
+    renderColumn({ type: 'dm' }, scroller);
+    await screen.findByRole('button', { name: 'Call' });
+    expect(top).toBe(300);
+    act(() => {
+      calls.live({ id: CALL, conversationId: CONVERSATION, kind: 'direct' });
+    });
+    await screen.findByText('A call is running in this conversation.');
+    expect(top).toBe(356);
+    act(() => {
+      calls.close(CALL);
+    });
+    expect(screen.queryByText('A call is running in this conversation.')).toBeNull();
+    expect(top).toBe(300);
+  });
+});
+
+describe('"call back" on a call card', () => {
+  const card = (kind: number): Partial<StoredMessage> => ({
+    kind: 3,
+    body: '',
+    call: { callId: CALL, kind, outcome: 2, startedAt: timeline.T0 },
+  });
+
+  beforeAll(timeline.loadParts);
+
+  function Screen() {
+    const [slots] = useState<MessageSlots>(() => ({
+      CallBack: (props: CallBackProps) => <CallSlot name="call-back" {...props} />,
+    }));
+    return (
+      <MessageSlotsContext value={slots}>
+        <ConversationTimeline conversationId={CONVERSATION} />
+        <CallsRoot environment={environment} />
+      </MessageSlotsContext>
+    );
+  }
+
+  beforeEach(() => {
+    window.scrollTo = () => undefined;
+    HTMLElement.prototype.scrollBy = () => undefined;
+    HTMLElement.prototype.scrollTo = () => undefined;
+    HTMLElement.prototype.scrollIntoView = () => undefined;
+  });
+
+  test('on a call of a direct conversation; not on a meeting, an unreadable card or while a call is live', async () => {
+    loadChunk();
+    chat.add(
+      timeline.message(1, card(1)),
+      timeline.message(2, card(3)),
+      timeline.message(3, { kind: 3, body: '' }),
+      timeline.message(4, {
+        ...card(1),
+        call: { callId: CALL, kind: 1, outcome: 9, startedAt: 0 },
+      }),
+    );
+    render(<Screen />, { wrapper: providers(chat) });
+    const back = await screen.findAllByRole('button', { name: 'Call back' });
+    expect(back).toHaveLength(1);
+    expect(back[0]?.closest('[data-call-card]')).not.toBeNull();
+    await userEvent.click(nth(back, 0));
+    expect(calls.requests.map((r) => [r.method, r.args[0], r.args[1]])).toEqual([
+      ['start', CONVERSATION, 'ring'],
+    ]);
+    // A call is live in the conversation now: no "call back".
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Call back' })).toBeNull();
+    });
+  });
+
+  test('not in a channel, nor in a group above the ring limit', async () => {
+    loadChunk();
+    chat.patch({ type: 'channel', title: 'general' });
+    chat.add(timeline.message(1, card(2)), timeline.message(2));
+    render(<Screen />, { wrapper: providers(chat) });
+    await screen.findByText('message 2');
+    expect(screen.queryByRole('button', { name: 'Call back' })).toBeNull();
+  });
+});

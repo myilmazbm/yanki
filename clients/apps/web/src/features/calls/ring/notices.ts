@@ -3,7 +3,12 @@
 // notification path and permission (the person's choice and the browser's permission, owned by
 // `features/settings` and reached through `platform/notifyPolicy.ts`; inside the desktop shell its
 // native notification): no new question is asked.
-import { desktopNotify } from '../../../platform/desktop.ts';
+//
+// Inside the desktop shell a ring raises no notification of the page (the lead's decision on
+// m5-web-ring): the shell's message notification cannot be withdrawn when the ring ends and plays
+// Windows' sound. There the shell's own incoming-call notification is the notification, and a ring
+// the page owns is its box and its sound. The missed call still goes through the shell.
+import { desktopActive, desktopNotify } from '../../../platform/desktop.ts';
 import type { NotifyPolicy } from '../../../platform/notifyPolicy.ts';
 
 /** A notification shown (or nothing to close, inside the shell). */
@@ -21,6 +26,8 @@ export interface Notice {
   readonly tag: string;
   /** No sound of its own (a silent ring, K8, and the missed call). */
   readonly silent: boolean;
+  /** A ring's notification (not a missed call's): never raised inside the desktop shell. */
+  readonly ring: boolean;
   /** A click: the tab comes forward (nothing is answered). */
   readonly onClick: () => void;
 }
@@ -37,9 +44,9 @@ export function showNotice(
   notice: Notice,
 ): Shown | null {
   if (policy?.allowed(userId) !== true) return null;
-  // Known gap, not settled: inside the shell this is a message notification. The page cannot
-  // close it, the shell's end of a ring does not withdraw it, and it has Windows' default sound
-  // (`silent` is not carried). Only a later notification with the same tag replaces it.
+  if (notice.ring && desktopActive()) return null;
+  // The missed call, inside the shell: a message notification (a later one with the same tag
+  // replaces it).
   if (desktopNotify(notice.tag, notice.title, notice.body)) return NOTHING;
   if (typeof Notification === 'undefined') return null;
   let shown: Notification;

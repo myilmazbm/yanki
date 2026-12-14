@@ -53,13 +53,14 @@ const LAZY_BUDGETS = [
   },
   // The calls' idle chunk (docs/m5-plan.md T13, "Dalga 2'nin sırası"; m5-web-ring): the core's
   // calls entry, the ring and the call kit's stylesheet, loaded when the page is idle at feature
-  // level 5; the conversation header's buttons and the band join it (m5-web-surfaces). Script and
-  // stylesheet together: 19.95 kB measured with the ring only (17.42 + 2.53); 24 kB proposed.
+  // level 5; the conversation header's buttons, the band and "call back" join it
+  // (m5-web-surfaces). Script and stylesheet together: 19.95 kB measured with the ring only
+  // (17.42 + 2.53); 23.22 kB with the surfaces (20.69 + 2.53); 25 kB proposed (the lead confirms).
   {
     label: 'calls: idle chunk',
     chunks: /^assets\/calls(\.lazy)?-[\w-]+\.(js|css)$/,
     count: 2,
-    budget: 24 * 1024,
+    budget: 25 * 1024,
   },
 ];
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
