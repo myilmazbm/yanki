@@ -42,7 +42,19 @@ public enum MeshPeerVerdict
 
     /// <summary>The thumbprint matched, but the chain reports a defect a pin does not excuse (revoked, bad signature, ...).</summary>
     InvalidChain = 7,
+
+    /// <summary>
+    /// The push relay's identity (M5, T15 c: <c>Yanki:Push:Relay:AllowedThumbprints</c> or <c>AllowedSubjects</c> of this
+    /// node's configuration): recognised for the relay connection only, never as a mesh peer, whatever the mesh's own
+    /// allow-lists say.
+    /// </summary>
+    RelayIdentity = 8,
 }
+
+/// <summary>A list of certificate identities: SHA-1 thumbprints (pins) and full subjects.</summary>
+/// <param name="Thumbprints">Thumbprints, any separators.</param>
+/// <param name="Subjects">Full distinguished names.</param>
+public sealed record PeerIdentityList(IReadOnlyList<string> Thumbprints, IReadOnlyList<string> Subjects);
 
 /// <summary>
 /// The one mesh certificate policy (decision K4, docs/configuration.md "Karşılıklı TLS (K4)", docs/cluster.md
@@ -86,25 +98,35 @@ public sealed class MeshPeerCertificatePolicy
 
     private readonly HashSet<string> _thumbprints;
     private readonly HashSet<string> _subjects;
+    private readonly HashSet<string> _refusedThumbprints;
+    private readonly HashSet<string> _refusedSubjects;
     private readonly TimeProvider _timeProvider;
 
     /// <summary>Creates the policy from the allow-lists of <paramref name="options"/>.</summary>
     public MeshPeerCertificatePolicy(ClusterOptions options, TimeProvider timeProvider)
+        : this(options, timeProvider, refused: null)
+    {
+    }
+
+    /// <summary>
+    /// Creates the policy from the allow-lists of <paramref name="options"/>, refusing every certificate that
+    /// <paramref name="refused"/> names (<see cref="MeshPeerVerdict.RelayIdentity"/>) before the allow-lists are read: the
+    /// mesh's policy is built with the push relay's identity here (M5, T15 c), so a relay certificate that an allow-list
+    /// also happens to match (a shared subject, a shared pin) is still no peer.
+    /// </summary>
+    /// <param name="options">The allow-lists.</param>
+    /// <param name="timeProvider">The clock.</param>
+    /// <param name="refused">The identities never accepted (thumbprints and full subjects), or null.</param>
+    public MeshPeerCertificatePolicy(ClusterOptions options, TimeProvider timeProvider, PeerIdentityList? refused)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
         _timeProvider = timeProvider;
-        _thumbprints = new HashSet<string>(
-            options.AllowedPeerThumbprints
-                .Select(static value => ValidateServerOptions.NormalizeThumbprint(value ?? string.Empty))
-                .Where(static value => value.Length > 0),
-            StringComparer.OrdinalIgnoreCase);
-        _subjects = new HashSet<string>(
-            options.AllowedPeerSubjects
-                .Where(static value => !string.IsNullOrWhiteSpace(value))
-                .Select(NormalizeSubject),
-            StringComparer.OrdinalIgnoreCase);
+        _thumbprints = Thumbprints(options.AllowedPeerThumbprints);
+        _subjects = Subjects(options.AllowedPeerSubjects);
+        _refusedThumbprints = Thumbprints(refused?.Thumbprints ?? []);
+        _refusedSubjects = Subjects(refused?.Subjects ?? []);
     }
 
     /// <summary>True for the two accepting verdicts.</summary>
@@ -126,6 +148,12 @@ public sealed class MeshPeerCertificatePolicy
         if (certificate is null || (errors & SslPolicyErrors.RemoteCertificateNotAvailable) != 0)
         {
             return MeshPeerVerdict.Missing;
+        }
+
+        if (_refusedThumbprints.Contains(certificate.Thumbprint) ||
+            (_refusedSubjects.Count > 0 && _refusedSubjects.Contains(NormalizeSubject(certificate.Subject))))
+        {
+            return MeshPeerVerdict.RelayIdentity;
         }
 
         DateTime now = _timeProvider.GetUtcNow().UtcDateTime;
@@ -236,6 +264,28 @@ public sealed class MeshPeerCertificatePolicy
 
         return hasEku;
     }
+
+    /// <summary>True when <paramref name="subject"/> and <paramref name="other"/> name the same distinguished name (spacing and attribute case aside).</summary>
+    public static bool SameSubject(string subject, string other)
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        ArgumentNullException.ThrowIfNull(other);
+        return string.Equals(NormalizeSubject(subject), NormalizeSubject(other), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static HashSet<string> Thumbprints(IEnumerable<string> values) =>
+        new(
+            values
+                .Select(static value => ValidateServerOptions.NormalizeThumbprint(value ?? string.Empty))
+                .Where(static value => value.Length > 0),
+            StringComparer.OrdinalIgnoreCase);
+
+    private static HashSet<string> Subjects(IEnumerable<string> values) =>
+        new(
+            values
+                .Where(static value => !string.IsNullOrWhiteSpace(value))
+                .Select(NormalizeSubject),
+            StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Canonical form of a distinguished name for comparison: encoded and decoded again, so spacing and the case of

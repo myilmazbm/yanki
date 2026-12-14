@@ -136,7 +136,7 @@ rolüne göre başlar (`AddHostedServiceForRole`), uçlar rolüne göre eşlenir
 | `api` | `/ws`, `/api/v1/auth/**`, `/api/v1/admin/**`, sohbet API'si (`/api/v1/sync`, konuşmalar); web uygulaması (M3, `Yanki:Web`); `Yanki:Cluster:Enabled` ise mesh portu | realtime süpürme ve drain, oturum bitişi yoklaması, oturum etkinliği yazıcısı; M2 teslim ve mesh işleri |
 | `worker` | — | dizin (AD) eşitlemesi ve `jobs` tüketimi, biten oturumların silinmesi, OIDC devir kodlarının temizliği; (M3) `message_changes`'in süpürülmesi |
 | `search` (M3) | — (sorgu hizmeti mesh dinleyicisinde, `m3-search-query`) | indeksin SQL'den beslenmesi, ilk açılışta ve saklama süresinin gerisinde kalınca yeniden kurma, `search_nodes` satırı (`docs/operations.md` 4.5) |
-| `push-relay` | — | M5'te gelir |
+| `push-relay` (M5) | aktarıcı portu (`Yanki:Push:Relay:Port`), yalnız aktarıcı çağrısı | yok. Tek rol ise SQL'siz düğüm: veri katmanı, `cluster_nodes` satırı, anahtar halkası ve öteki modüller hiç kurulmaz; başka rollerle birlikteyse port yalnız `AllowedClient*` bir iç düğüm adlandırınca açılır (`docs/operations.md` §21) |
 
 Bir kurulumda en az bir `api` ve en az bir `worker` düğümü olmalıdır (ya da `all`); `worker`
 olmayan kurulumda AD eşitlemesi ve temizlik işleri hiç çalışmaz. Rol kararı açılışta bir kez verilir.
@@ -496,11 +496,16 @@ SQL'e bağlanmaz, anahtar ve kullanıcı verisi tutmaz, yalnız izinli listeye i
 | `Yanki:Push:Relay:Url` | string | – | iç düğüm | Aktarıcının adresi, ör. `https://relay.corp.example:9445` (mutlak `https`, yol, sorgu ve kullanıcı bilgisi yok). Push açık ve `DirectSend` kapalıyken zorunludur |
 | `Yanki:Push:Relay:AllowedThumbprints`, `AllowedSubjects` | string listesi | boş | iç düğüm | Kabul edilen aktarıcı sertifikaları (anlamları `Yanki:Cluster:AllowedPeerThumbprints` ve `AllowedPeerSubjects` ile aynı: parmak izi sabitler, özne yalnız hatasız doğrulanan zincirle sayılır). Push açık ve `DirectSend` kapalıyken en az biri dolu olmalıdır |
 | `Yanki:Push:Relay:Port` | int | `9445` | aktarıcı | Aktarma hizmetinin dinlediği kapı (yalnız karşılıklı TLS) |
+| `Yanki:Push:Relay:ListenAddress` | string | – | aktarıcı | Aktarıcı kapısının dinlediği tek IP adresi (iç düğümlere bakan ağ kartı), `Yanki:Cluster:MeshListenAddress` gibi okunur; boşsa her adres |
 | `Yanki:Push:Relay:Certificate` | nesne | `DevCert` | aktarıcı | Aktarıcının sunduğu sertifika (`Yanki:Server:Certificate` ile aynı alanlar) |
 | `Yanki:Push:Relay:AllowedClientThumbprints`, `AllowedClientSubjects` | string listesi | boş | aktarıcı | Aktarıcının kabul ettiği iç düğüm istemci sertifikaları. Küme yayınının izin listesinden ayrıdır: aktarıcının kimliği yalnız bu bağlantı için tanınır |
 
-Aktarıcı tarafının kendi koşulları (sertifikası, kabul ettiği istemciler, SQL'siz açılış) ve iç düğümün sunduğu istemci
-sertifikası rolün açılışında denetlenir; ayrıntısı ve kurulumu `m5-push-relay`'in bölümündedir.
+Aktarıcı tarafının kendi koşulları rolün açılışında denetlenir: aktarıcı kapısı açık düğümde izinli liste, en az bir iç
+düğüm (`AllowedClient*`), geliştirme sertifikası olmayan bir aktarıcı sertifikası (sunucu kullanımı, geçerli süre, özel
+anahtarı okunur) ve istemci adreslerinden ve mesh kapısından ayrı bir kapı; her düğümde aktarıcının kimliği
+(`AllowedThumbprints`/`AllowedSubjects`) mesh'in izin listesinde bulunamaz. Push'u aktarıcı üzerinden gönderen `api`
+düğümünün aktarıcıya sunduğu kimlik `Yanki:Cluster:Certificate`'tir (mesh kapalıyken de; istemci kullanımı taşımalıdır).
+Kurulumu ve işletimi `docs/operations.md` §21'dedir.
 
 ---
 

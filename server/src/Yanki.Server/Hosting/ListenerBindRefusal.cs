@@ -171,7 +171,8 @@ internal static partial class ListenerBindReporting
             services.GetRequiredService<IOptions<ServerOptions>>().Value.Urls,
             services.GetService<ClientUrlSource>()?.FromCommandLine ?? false,
             services.GetRequiredService<HostingPlan>(),
-            services.GetRequiredService<IOptions<ClusterOptions>>().Value);
+            services.GetRequiredService<IOptions<ClusterOptions>>().Value,
+            services.GetRequiredService<IOptions<PushOptions>>().Value);
     }
 
     /// <summary>

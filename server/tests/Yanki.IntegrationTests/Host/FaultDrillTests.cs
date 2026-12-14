@@ -44,7 +44,7 @@ public sealed class FaultDrillTests : IDisposable
     [Fact]
     public async Task A_set_drill_ends_the_started_node_through_the_exit_monitor_with_code_4()
     {
-        await using var app = RoleHost.Build("push-relay", _dataDirectory, $"{FaultDrillService.Key}=1");
+        await using var app = RoleHost.Build("worker", _dataDirectory, $"{FaultDrillService.Key}=1");
         var monitor = app.Services.GetRequiredService<HostExitMonitor>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 

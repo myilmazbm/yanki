@@ -82,8 +82,9 @@ internal static class MeshListener
     }
 
     /// <summary>
-    /// Binds the client urls and the mesh port. Used instead of <c>UseUrls</c> on a mesh node, because
-    /// Kestrel ignores <c>UseUrls</c> once one endpoint is configured in code.
+    /// Binds the client urls, the mesh port and (M5) the push relay's port (<see cref="PushRelayHosting.Bind"/>). Used
+    /// instead of <c>UseUrls</c> on a node with either listener (<see cref="HostingPlan.BindsInCode"/>), because Kestrel
+    /// ignores <c>UseUrls</c> once one endpoint is configured in code.
     /// </summary>
     public static void Bind(KestrelServerOptions kestrel, HostingPlan plan)
     {
@@ -95,6 +96,16 @@ internal static class MeshListener
         foreach (var url in server.Urls)
         {
             BindClientUrl(kestrel, url);
+        }
+
+        if (plan.RelayListener)
+        {
+            PushRelayHosting.Bind(kestrel, plan);
+        }
+
+        if (!plan.MeshListener)
+        {
+            return;
         }
 
         var certificate = services.GetRequiredService<MeshCertificate>();
@@ -185,7 +196,8 @@ internal static class MeshListener
     /// <param name="urls">The client urls (<c>Yanki:Server:Urls</c> after <c>--urls</c>).</param>
     /// <param name="plan">The hosting plan.</param>
     /// <param name="cluster">Validated cluster options.</param>
-    public static IReadOnlyList<string> EndpointsBeyondLoopback(IEnumerable<string> urls, HostingPlan plan, ClusterOptions cluster)
+    /// <param name="push">The push options (M5: the relay port's listen address); null reads the relay port as listening on every address.</param>
+    public static IReadOnlyList<string> EndpointsBeyondLoopback(IEnumerable<string> urls, HostingPlan plan, ClusterOptions cluster, PushOptions? push = null)
     {
         ArgumentNullException.ThrowIfNull(urls);
         ArgumentNullException.ThrowIfNull(plan);
@@ -208,6 +220,17 @@ internal static class MeshListener
                 beyond.Add(string.Create(
                     System.Globalization.CultureInfo.InvariantCulture,
                     $"mesh port {plan.MeshPort} on {address?.ToString() ?? "every address"}"));
+            }
+        }
+
+        if (plan.RelayListener)
+        {
+            var address = push is null ? null : PushRelayHosting.ListenAddress(push);
+            if (address is null || !IPAddress.IsLoopback(address))
+            {
+                beyond.Add(string.Create(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    $"push relay port {plan.RelayPort} on {address?.ToString() ?? "every address"}"));
             }
         }
 
@@ -235,7 +258,9 @@ internal static class MeshListener
 
     /// <summary>
     /// Refuses (404) a mesh endpoint reached on any port but the mesh port, and anything but a mesh endpoint
-    /// reached on the mesh port. The local port of the connection decides, never the Host header.
+    /// reached on the mesh port; the same for the push relay's port and its endpoint (M5): the relay port serves the
+    /// relay's service only, and the mesh port never serves it. The local port of the connection decides, never the Host
+    /// header.
     /// </summary>
     public static void GatePorts(IApplicationBuilder app, HostingPlan plan)
     {
@@ -244,9 +269,13 @@ internal static class MeshListener
 
         app.Use(async (context, next) =>
         {
-            var onMeshPort = plan.MeshListener && context.Connection.LocalPort == plan.MeshPort;
-            var meshEndpoint = context.GetEndpoint()?.Metadata.GetMetadata<MeshEndpointMetadata>() is not null;
-            if (onMeshPort != meshEndpoint)
+            var port = context.Connection.LocalPort;
+            var metadata = context.GetEndpoint()?.Metadata;
+            var onMeshPort = plan.MeshListener && port == plan.MeshPort;
+            var meshEndpoint = metadata?.GetMetadata<MeshEndpointMetadata>() is not null;
+            var onRelayPort = plan.RelayListener && port == plan.RelayPort;
+            var relayEndpoint = metadata?.GetMetadata<RelayEndpointMetadata>() is not null;
+            if (onMeshPort != meshEndpoint || onRelayPort != relayEndpoint)
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;

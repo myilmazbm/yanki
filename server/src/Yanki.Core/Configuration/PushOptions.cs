@@ -93,6 +93,12 @@ public sealed class PushRelayOptions
     /// <summary>The relay: the port its relay service listens on (mutual TLS only).</summary>
     public int Port { get; set; } = 9445;
 
+    /// <summary>
+    /// The relay: the one IP address of this machine its relay port listens on (the network card that faces the inner
+    /// nodes), read like <c>Yanki:Cluster:MeshListenAddress</c>; unset listens on every address (m5-push-relay).
+    /// </summary>
+    public string? ListenAddress { get; set; }
+
     /// <summary>The relay: the certificate it presents (server authentication); <c>Store</c> or <c>Pfx</c>.</summary>
     public CertificateOptions Certificate { get; set; } = new();
 
@@ -140,6 +146,12 @@ public sealed class ValidatePushOptions : IValidateOptions<PushOptions>
         if (relay.Port is < 1 or > 65_535)
         {
             failures.Add("Yanki:Push:Relay:Port must be 1 to 65535.");
+        }
+
+        if (!ClusterOptions.TryParseMeshListenAddress(relay.ListenAddress, out _, out _))
+        {
+            failures.Add("Yanki:Push:Relay:ListenAddress must be one IP address of this machine (for example 10.0.0.5, or 127.0.0.1), " +
+                "or unset to listen on every address. Host names (also 'localhost') and brackets are not accepted.");
         }
 
         CheckThumbprints(relay.AllowedThumbprints, "Yanki:Push:Relay:AllowedThumbprints", failures);
