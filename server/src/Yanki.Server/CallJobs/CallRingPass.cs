@@ -1,0 +1,142 @@
+using Yanki.Core.Calls;
+using Yanki.Data.Calls;
+
+namespace Yanki.Server.CallJobs;
+
+/// <summary>
+/// M5 (T1 d, T4, P10, P17): the ring chain's pass, every <see cref="IntervalSeconds"/> seconds on one <c>api</c> node of
+/// the cluster. It reads the calls with a ringing row (<see cref="ICallStore.ReadRingingAsync"/>: the ringing index with
+/// its whole literal predicate) and for each one:
+/// <list type="bullet">
+/// <item>the deadline passed (the server's clock decides, never a client's): <see cref="CallRingTimeoutEvent"/> through the
+/// state machine and the store; every row that still rings becomes missed, a call nobody answered ends missed, an answered
+/// group call goes on; the hints follow the write as m5-calls built them. A transition a request made first (an accept,
+/// a decline, a cancel, an accept after the deadline that already rang the call out) is found by the guarded write and
+/// left alone (the timeout then changes nothing);</item>
+/// <item>the deadline is ahead: the call is announced again to the people whose own rows ring
+/// (<see cref="ICallHints.AnnounceAsync"/>, with the time left), so a device whose first hint was lost rings within a pass
+/// interval; it stops by itself at the deadline (the hints skip a row past it, and the pass then rings the call out).</item>
+/// </list>
+/// A call whose room was never placed (its start died between the row and the placement, or is still placing) is
+/// neither announced nor rung out here: it was never announced to anyone (P20), and what ends it is m5-calls-finish's.
+/// </summary>
+/// <remarks>
+/// <para><b>Pace and bounds.</b> A pass every <see cref="IntervalSeconds"/> s, claimed within a second of being due: a
+/// re-announcement at most every four seconds (<see cref="CallContract.MaxReannounceSeconds"/> is five), a deadline
+/// applied at most four seconds late (a device stops by itself at the deadline it was given; the late write only tells
+/// the missed rows and ends the call). A node that dies during a pass leaves it to another node after at most
+/// <see cref="StaleClaimSeconds"/> + 2 + 1 = 9 s, less than a ring lasts (<see cref="CallContract.MinRingSeconds"/> is 10,
+/// the default 30). Each pass is cancelled at <see cref="BudgetSeconds"/> s.</para>
+/// <para><b>Cost.</b> An idle cluster pays one read of an empty filtered index per pass plus the chain's own statements
+/// (docs/m5-plan.md: measured). A ringing call costs one read per pass for its announcement and nothing more.</para>
+/// </remarks>
+internal sealed class CallRingPass(
+    ICallStore store,
+    ICallHints hints,
+    CallTransitions transitions,
+    CallJobsMetrics metrics,
+    ILogger<CallRingPass> logger) : CallJobPass
+{
+    /// <summary>The job type and the chain's key.</summary>
+    public const string Type = "call-ring";
+
+    /// <summary>Seconds from a pass to the next.</summary>
+    public const int IntervalSeconds = 3;
+
+    /// <summary>Seconds after which a pass's claim is released to another node.</summary>
+    public const int StaleClaimSeconds = 6;
+
+    /// <summary>Seconds a pass may run.</summary>
+    public const int BudgetSeconds = 4;
+
+    /// <summary>The most calls one pass reads (earliest deadline first: a backlog drains in deadline order).</summary>
+    public const int MaxCallsPerPass = 2_000;
+
+    /// <summary>Calls handled at once within a pass.</summary>
+    public const int Parallelism = 8;
+
+    /// <inheritdoc />
+    public override string Name => "ring";
+
+    /// <inheritdoc />
+    public override string JobType => Type;
+
+    /// <inheritdoc />
+    public override TimeSpan Interval => TimeSpan.FromSeconds(IntervalSeconds);
+
+    /// <inheritdoc />
+    public override TimeSpan PollInterval => TimeSpan.FromSeconds(1);
+
+    /// <inheritdoc />
+    public override TimeSpan HousekeepingInterval => TimeSpan.FromSeconds(2);
+
+    /// <inheritdoc />
+    public override TimeSpan StaleClaim => TimeSpan.FromSeconds(StaleClaimSeconds);
+
+    /// <inheritdoc />
+    public override TimeSpan Budget => TimeSpan.FromSeconds(BudgetSeconds);
+
+    /// <inheritdoc />
+    public override async Task<string?> RunAsync(string state, CancellationToken cancellationToken)
+    {
+        (int expired, int announced) = await PassAsync(onlyCall: null, transitions, cancellationToken);
+        if (logger.IsEnabled(LogLevel.Debug) && expired + announced > 0)
+        {
+            CallJobsLog.RingPass(logger, expired, announced);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// One pass with <paramref name="runner"/>'s clock (the flows' <c>ring-expire</c> passes a runner whose clock is past
+    /// every deadline): the deadlines that passed are applied, the other ringing calls announced again.
+    /// </summary>
+    /// <param name="onlyCall">Only this call (the flows' action); null: every ringing call.</param>
+    /// <param name="runner">The transitions to decide and write with.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The calls rung out and the calls announced.</returns>
+    public async Task<(int Expired, int Announced)> PassAsync(Guid? onlyCall, CallTransitions runner, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        IReadOnlyList<RingingCall> ringing = await store.ReadRingingAsync(MaxCallsPerPass, cancellationToken);
+        if (ringing.Count == 0)
+        {
+            return (0, 0);
+        }
+
+        DateTime now = runner.Now();
+        int expired = 0;
+        int announced = 0;
+        await Parallel.ForEachAsync(
+            ringing.Where(r => onlyCall is null || r.CallId == onlyCall),
+            new ParallelOptions { MaxDegreeOfParallelism = Parallelism, CancellationToken = cancellationToken },
+            async (call, ct) =>
+            {
+                CallSnapshot? snapshot = await store.ReadAsync(call.CallId, ct);
+                if (snapshot is null || !snapshot.IsLive || snapshot.MediaNode is null || snapshot.RingDeadline is not { } deadline)
+                {
+                    // Gone, ended, no ring left since the read, or never placed (P20: not ours to announce or end).
+                    return;
+                }
+
+                if (deadline <= now)
+                {
+                    CallTransitionResult result = await runner.RunAsync(snapshot, static _ => new CallRingTimeoutEvent(), actor: null, veto: null, ct);
+                    if (result.Applied)
+                    {
+                        Interlocked.Increment(ref expired);
+                    }
+                }
+                else
+                {
+                    await hints.AnnounceAsync(snapshot, ct);
+                    Interlocked.Increment(ref announced);
+                }
+            });
+
+        metrics.Action("ring_expired", expired);
+        metrics.Action("reannounced", announced);
+        return (expired, announced);
+    }
+}

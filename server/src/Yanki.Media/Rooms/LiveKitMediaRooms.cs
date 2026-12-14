@@ -212,13 +212,18 @@ public sealed class LiveKitMediaRooms : IMediaRooms
     {
         ArgumentNullException.ThrowIfNull(room);
         // One second ahead: a token whose nbf is this very second (LiveKit's refresh at a join just before) is revoked too;
-        // a token we issue for the person afterwards is at most this second late to be accepted.
-        // Every removal revokes, whatever its cause: the seam does not say whether the person was removed (who must stay
-        // out) or only left or lost their session (who may join again at once). A seat token issued for them up to the
-        // next whole second after this call is refused by LiveKit ("invalid token: revoked") and the client must ask for
-        // another. Revoking only a real removal needs the seam to carry the cause (the lead's decision).
+        // a token we issue for the person afterwards is at most this second late to be accepted. Only a real removal comes
+        // here (P30); a seat that left or lost its session, and a connection without a seat, are dropped by
+        // DisconnectParticipantAsync, which writes no revocation moment.
         return _service.RemoveParticipantAsync(
             room.NodeName, MediaNames.RoomName(room.CallId), userId.ToString("D"), _time.GetUtcNow() + RevocationMargin, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task DisconnectParticipantAsync(MediaRoomRef room, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        return _service.RemoveParticipantAsync(room.NodeName, MediaNames.RoomName(room.CallId), userId.ToString("D"), revokeBefore: null, cancellationToken);
     }
 
     /// <inheritdoc />

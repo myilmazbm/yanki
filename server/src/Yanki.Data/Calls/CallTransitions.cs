@@ -197,7 +197,17 @@ public sealed class CallTransitions
             var room = new MediaRoomRef(node, roomId, after.CallId);
             foreach (Guid user in effects.RemoveFromRoom)
             {
-                await MediaAsync(after.CallId, "remove", () => rooms.RemoveParticipantAsync(room, user, cancellationToken));
+                // P30: only a real removal (the person's row is REMOVED: removed now, or connected again after a
+                // removal) writes the revocation moment; a seat that left, a seat whose session ended and a connection
+                // that holds no seat are dropped without it, so the person may come back at once with a new token.
+                if (after.SeatOf(user)?.State == Core.Domain.CallParticipantState.Removed)
+                {
+                    await MediaAsync(after.CallId, "remove", () => rooms.RemoveParticipantAsync(room, user, cancellationToken));
+                }
+                else
+                {
+                    await MediaAsync(after.CallId, "disconnect", () => rooms.DisconnectParticipantAsync(room, user, cancellationToken));
+                }
             }
 
             foreach (KeyValuePair<Guid, bool> change in effects.SetCanPublish)

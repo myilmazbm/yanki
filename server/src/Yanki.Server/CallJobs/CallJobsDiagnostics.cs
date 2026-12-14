@@ -1,0 +1,112 @@
+using System.Diagnostics.Metrics;
+using Yanki.Core.Diagnostics;
+
+namespace Yanki.Server.CallJobs;
+
+/// <summary>
+/// The call jobs' log lines (5100–5199, the lead's P6). Call ids, node names, job names, counts and closed-set reasons
+/// only: never a user id, a token, a key or a room's TURN password.
+/// </summary>
+internal static partial class CallJobsLog
+{
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 0, Level = LogLevel.Warning,
+        Message = "The call job pass '{Job}' failed; the chain goes on with the next pass.")]
+    public static partial void PassFailed(ILogger logger, string job, Exception exception);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 1, Level = LogLevel.Warning,
+        Message = "The call job pass '{Job}' ran past its budget of {BudgetMs} ms and was stopped; the chain goes on with the next pass.")]
+    public static partial void PassOverran(ILogger logger, string job, long budgetMs);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 2, Level = LogLevel.Information,
+        Message = "The call job chain '{Job}' had {Count} pass(es) whose node stopped answering; another node takes them over.")]
+    public static partial void StaleReleased(ILogger logger, string job, int count);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 3, Level = LogLevel.Debug,
+        Message = "Ring pass: {Expired} call(s) rung out at their deadline, {Announced} call(s) announced again.")]
+    public static partial void RingPass(ILogger logger, int expired, int announced);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 4, Level = LogLevel.Information,
+        Message = "Media node '{Node}': {Count} room(s) that are no call of ours were left alone.")]
+    public static partial void ForeignRooms(ILogger logger, string node, int count);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 5, Level = LogLevel.Information,
+        Message = "Media node '{Node}' did not answer the reconciliation's listing ({Error}); its calls are left to the placement and the health probe.")]
+    public static partial void ListingFailed(ILogger logger, string node, string error);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 6, Level = LogLevel.Information,
+        Message = "Call {CallId}: its room was gone from media node '{Node}'; the room was made again ({Outcome}).")]
+    public static partial void RoomRecreated(ILogger logger, Guid callId, string node, string outcome);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 7, Level = LogLevel.Information,
+        Message = "Media node '{Node}': the room of call {CallId} was deleted ({Reason}).")]
+    public static partial void RoomDeleted(ILogger logger, string node, Guid callId, string reason);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 8, Level = LogLevel.Warning,
+        Message = "Call {CallId}: its card could not be written now ({Error}); the card's recovery tries again.")]
+    public static partial void CardFailed(ILogger logger, Guid callId, string error);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 9, Level = LogLevel.Debug,
+        Message = "Reconciliation pass: {Calls} live call(s), {Nodes} node(s) listed, {Differences} difference(s) reported, {Cards} card(s) recovered.")]
+    public static partial void ReconcilePass(ILogger logger, int calls, int nodes, int differences, int cards);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 10, Level = LogLevel.Warning,
+        Message = "Call {CallId}: a difference with media node '{Node}' could not be applied ({Error}); the next pass tries again.")]
+    public static partial void DifferenceFailed(ILogger logger, Guid callId, string node, string error);
+}
+
+/// <summary>
+/// The call jobs' instruments (meter <see cref="MeterName"/>). Every tag comes from a closed set: <c>job</c>
+/// (<c>ring</c>, <c>reconcile</c>), <c>result</c> and <c>action</c> below. No call, node, room or person is ever a tag.
+/// </summary>
+public sealed class CallJobsMetrics : IDisposable
+{
+    /// <summary>The meter's name.</summary>
+    public const string MeterName = "Yanki.CallJobs";
+
+    /// <summary>Counter, <c>{pass}</c>: passes by <c>job</c> and <c>result</c> (<c>ok</c>, <c>failed</c>, <c>overrun</c>).</summary>
+    public const string Passes = "yanki.calls.jobs.passes";
+
+    /// <summary>
+    /// Counter, <c>{action}</c>: what the passes did, by <c>action</c> (<c>ring_expired</c>, <c>reannounced</c>,
+    /// <c>joined</c>, <c>absent</c>, <c>session_ended</c>, <c>room_recreated</c>, <c>room_deleted</c>,
+    /// <c>foreign_room</c>).
+    /// </summary>
+    public const string Actions = "yanki.calls.jobs.actions";
+
+    /// <summary>Counter, <c>{card}</c>: call card writes by <c>result</c> (<c>written</c>, <c>repeated</c>, <c>none</c>, <c>failed</c>).</summary>
+    public const string Cards = "yanki.calls.cards";
+
+    private readonly Meter _meter;
+    private readonly Counter<long> _passes;
+    private readonly Counter<long> _actions;
+    private readonly Counter<long> _cards;
+
+    /// <summary>Creates the instruments.</summary>
+    public CallJobsMetrics(IMeterFactory meterFactory)
+    {
+        ArgumentNullException.ThrowIfNull(meterFactory);
+        _meter = meterFactory.Create(MeterName);
+        _passes = _meter.CreateCounter<long>(Passes, "{pass}", "Call job passes, by job and result.");
+        _actions = _meter.CreateCounter<long>(Actions, "{action}", "What the call job passes did, by action.");
+        _cards = _meter.CreateCounter<long>(Cards, "{card}", "Call card writes, by result.");
+    }
+
+    /// <summary>One pass ended.</summary>
+    public void Pass(string job, string result) =>
+        _passes.Add(1, new KeyValuePair<string, object?>("job", job), new KeyValuePair<string, object?>("result", result));
+
+    /// <summary>A pass did <paramref name="count"/> of <paramref name="action"/>.</summary>
+    public void Action(string action, int count = 1)
+    {
+        if (count > 0)
+        {
+            _actions.Add(count, new KeyValuePair<string, object?>("action", action));
+        }
+    }
+
+    /// <summary>One card write ended.</summary>
+    public void Card(string result) => _cards.Add(1, new KeyValuePair<string, object?>("result", result));
+
+    /// <inheritdoc />
+    public void Dispose() => _meter.Dispose();
+}

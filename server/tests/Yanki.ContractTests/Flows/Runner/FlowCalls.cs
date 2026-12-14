@@ -1,6 +1,10 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Yanki.Core.Calls;
+using Yanki.Data;
+using Yanki.Data.Calls;
+using Yanki.Server.CallJobs;
 using Yanki.Core.Configuration;
 using Yanki.Core.Media;
 using Yanki.Core.Push;
@@ -106,11 +110,32 @@ internal static class FlowCalls
         });
     }
 
-    /// <summary>The <c>ring-expire</c> action; refused until m5-calls-jobs fills it.</summary>
-    public static Task RingExpireAsync(IServiceProvider services, Guid? callId, CancellationToken cancellationToken)
+    /// <summary>
+    /// The <c>ring-expire</c> action (m5-calls-jobs): the deadline of the named call (of every call with a ringing row when
+    /// none is named) is brought to this instant of the node's clock, then the ring chain's pass runs once on this node,
+    /// with the product's own decision, write, hints and card. The flows' rig never lets a ring end by its clock: the
+    /// chain's worker is not what ends it here, this step is. Returns once the pass's writes are committed and published.
+    /// </summary>
+    public static async Task RingExpireAsync(IServiceProvider services, Guid? callId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
-        return Task.FromException(new NotSupportedException("ring-expire is not filled yet (m5-calls-jobs)."));
+        CallRingPass pass = services.GetService<CallRingPass>()
+                            ?? throw new InvalidOperationException("ring-expire needs the call jobs (AddYankiCallJobs, registered by m5-integration).");
+        CallTransitions transitions = services.GetRequiredService<CallTransitions>();
+        SqlConnectionSource connections = services.GetRequiredService<SqlConnectionSource>();
+        DateTime now = transitions.Now();
+        await using (SqlConnection connection = await connections.OpenAsync(cancellationToken))
+        await using (SqlCommand command = connection.CreateCommand())
+        {
+            // The ringing index's whole predicate, and the version untouched: a request racing this step is decided as usual.
+            command.CommandText =
+                "UPDATE dbo.calls SET ring_deadline = @now WHERE state < 2 AND ring_deadline IS NOT NULL AND ring_deadline > @now AND (@id IS NULL OR id = @id);";
+            command.Parameters.Add("@now", System.Data.SqlDbType.DateTime2).Value = now;
+            command.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = callId is { } id ? id : DBNull.Value;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await pass.PassAsync(callId, transitions, cancellationToken);
     }
 
     /// <summary>

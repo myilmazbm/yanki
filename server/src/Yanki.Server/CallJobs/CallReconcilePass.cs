@@ -1,0 +1,428 @@
+using System.Text.Json;
+using Yanki.Core.Calls;
+using Yanki.Core.Domain;
+using Yanki.Core.Media;
+using Yanki.Data.Calls;
+using Yanki.Media.Rooms;
+using Yanki.Media.Webhook;
+
+namespace Yanki.Server.CallJobs;
+
+/// <summary>
+/// M5 (T4, T5, T6, P1, P20, P28–P30): the reconciliation chain's pass, every <see cref="IntervalSeconds"/> seconds on one
+/// <c>api</c> node. LiveKit's webhooks are not guaranteed to arrive, so the pass compares our records with what each
+/// healthy media node really holds and reports every difference as the event the webhook would have been
+/// (<see cref="IMediaEvents"/>; the state machine decides, the store's guards make a stale report harmless). Nothing of
+/// LiveKit is called inside a SQL transaction: every read and every write here is its own statement.
+/// </summary>
+/// <remarks>
+/// <para><b>Order.</b> (1) Every live call with its rows (<see cref="ICallStore.ReadLiveCallsAsync"/>, page by page): each
+/// seat whose session ended is taken out (<see cref="CallSeatSessionEndedEvent"/>, P1; the seat's connection is dropped
+/// without a revocation, P30). (2) For each media node whose last probe found it healthy, its rooms and their participants
+/// (<see cref="IMediaRooms.ListRoomsAsync"/>), read after step 1's SQL, so a call placed meanwhile is not in our view and is
+/// left alone. A node that does not answer is skipped: a slow or dead node never ends a call here; that is the
+/// placement's and the health probe's business (T6). (3) The cards that are still missing (<see cref="CallCards.RecoverAsync"/>).</para>
+/// <para><b>For a live call of ours placed on the node:</b>
+/// its room is missing, or has another LiveKit id than ours (the node restarted between two probes and lost it): the room
+/// is made again with the call's current placement (<see cref="MediaPlacements.PlaceAsync"/>, P29; the same node unless
+/// another healthy one exists), never a reason to end the call; people who do not come back are found absent by the
+/// following passes. Otherwise, per participant listed: a seat that has not reported this LiveKit session gets it
+/// (<see cref="IMediaEvents.ParticipantJoinedAsync"/>: a lost <c>participant_joined</c>); a person on the call's removed list
+/// is removed again with the revocation moment written (the same event: the state machine removes whoever is connected
+/// without a seat, and only a removed row revokes, P30); anyone else connected without a seat is dropped. Per seat not
+/// listed: <see cref="IMediaEvents.ParticipantAbsentAsync"/> (a lost <c>participant_left</c>), matched by the session id our
+/// row holds so an old connection's absence never closes a new seat. A seat taken less than
+/// <see cref="CallRules.SeatConnectGrace"/> ago (30 s) that has reported no session yet is neither reported absent (the
+/// state machine's rule) nor bound to a listed session (here): LiveKit lists a participant before its media is active and
+/// posts <c>participant_joined</c> only once it is, and a seat just moved to another device is still listed with the old
+/// device's connection until the new one arrives. Thirty seconds covers a slow start, not a stuck one; the next pass
+/// decides.</para>
+/// <para><b>For a room that is not a live call of ours on the node:</b> a <c>doctor</c> probe room is skipped (not
+/// counted); a name that is not a call id, or a call id we do not have, is a foreign room: counted, logged once per pass
+/// and node (5104), <b>left alone</b> (an operator may have made it); the room of a call that ended is deleted; the room
+/// of a live call placed on another node (a ghost after a move, on a node that came back) is deleted when it is seen in two
+/// passes in a row with the same LiveKit id (one pass alone could be a move between its room's creation and its record).
+/// A live call not placed yet is left alone (m5-calls-finish's).</para>
+/// <para><b>Not done (P28's second guard).</b> The node's listing (<see cref="MediaParticipantListing"/>) carries no
+/// permission, so a viewer's seat whose connection may publish cannot be seen here; see the package report.</para>
+/// </remarks>
+internal sealed class CallReconcilePass(
+    ICallStore store,
+    IMediaEvents events,
+    CallTransitions transitions,
+    CallCards cards,
+    IServiceProvider services,
+    CallJobsMetrics metrics,
+    ILogger<CallReconcilePass> logger) : CallJobPass
+{
+    /// <summary>The job type and the chain's key.</summary>
+    public const string Type = "call-reconcile";
+
+    /// <summary>Seconds from a pass to the next (T4: thirty).</summary>
+    public const int IntervalSeconds = 30;
+
+    /// <summary>Live calls per page of the SQL read.</summary>
+    public const int PageSize = 500;
+
+    /// <summary>The ghost rooms a pass hands on to the next one at most.</summary>
+    public const int MaxHandedGhosts = 1_000;
+
+    /// <summary>Missing cards written per pass at most.</summary>
+    public const int MaxCardsPerPass = 200;
+
+    /// <summary>How long after its end a call's card is left to the trigger before the recovery writes it.</summary>
+    public static readonly TimeSpan CardGrace = TimeSpan.FromSeconds(10);
+
+    private readonly Lazy<IMediaRooms?> _rooms = new(() => services.GetService<IMediaRooms>());
+    private readonly Lazy<MediaPlacements?> _placements = new(() => services.GetService<MediaPlacements>());
+
+    /// <inheritdoc />
+    public override string Name => "reconcile";
+
+    /// <inheritdoc />
+    public override string JobType => Type;
+
+    /// <inheritdoc />
+    public override TimeSpan Interval => TimeSpan.FromSeconds(IntervalSeconds);
+
+    /// <inheritdoc />
+    public override TimeSpan PollInterval => TimeSpan.FromSeconds(2);
+
+    /// <inheritdoc />
+    public override TimeSpan HousekeepingInterval => TimeSpan.FromSeconds(10);
+
+    /// <inheritdoc />
+    public override TimeSpan StaleClaim => TimeSpan.FromSeconds(40);
+
+    /// <inheritdoc />
+    public override TimeSpan Budget => TimeSpan.FromSeconds(25);
+
+    /// <inheritdoc />
+    public override async Task<string?> RunAsync(string state, CancellationToken cancellationToken)
+    {
+        ReconcileResult result = await PassAsync(ReadGhosts(state), cancellationToken);
+        if (logger.IsEnabled(LogLevel.Debug))
+        {
+            int calls = result.LiveCalls;
+            int nodes = result.NodesListed;
+            int differences = result.Differences;
+            int written = result.CardsWritten;
+            CallJobsLog.ReconcilePass(logger, calls, nodes, differences, written);
+        }
+
+        return WriteGhosts(result.Ghosts);
+    }
+
+    /// <summary>One pass. <paramref name="ghosts"/> are the rooms the previous pass saw as ghosts (<c>node|room id</c>).</summary>
+    public async Task<ReconcileResult> PassAsync(IReadOnlySet<string> ghosts, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ghosts);
+        DateTime now = transitions.Now();
+        var result = new ReconcileResult();
+
+        // (1) Every live call, and the seats whose session ended (P1).
+        var byNode = new Dictionary<string, List<CallSnapshot>>(StringComparer.Ordinal);
+        LiveCallCursor? cursor = null;
+        while (true)
+        {
+            IReadOnlyList<LiveCallRead> page = await store.ReadLiveCallsAsync(cursor, PageSize, now, cancellationToken);
+            foreach (LiveCallRead read in page)
+            {
+                result.LiveCalls++;
+                CallSnapshot call = read.Call;
+                foreach (CallSeatSessionEndedEvent ended in read.EndedSeatSessions)
+                {
+                    CallTransitionResult applied = await transitions.RunAsync(call, _ => ended, actor: null, veto: null, cancellationToken);
+                    if (applied.Applied)
+                    {
+                        result.Differences++;
+                        metrics.Action("session_ended");
+                    }
+
+                    call = applied.Call ?? call;
+                }
+
+                if (call.IsLive && call.MediaNode is { } node && call.MediaRoomId is not null)
+                {
+                    if (!byNode.TryGetValue(node, out List<CallSnapshot>? list))
+                    {
+                        byNode[node] = list = [];
+                    }
+
+                    list.Add(call);
+                }
+            }
+
+            if (page.Count < PageSize)
+            {
+                break;
+            }
+
+            cursor = LiveCallCursor.After(page[^1]);
+        }
+
+        // (2) Each healthy node's rooms against our calls on it.
+        if (_rooms.Value is { } rooms)
+        {
+            foreach (MediaNodeHealth health in rooms.Health)
+            {
+                if (!health.Healthy)
+                {
+                    continue;
+                }
+
+                IReadOnlyList<MediaRoomListing> listing;
+                try
+                {
+                    listing = await rooms.ListRoomsAsync(health.NodeName, cancellationToken);
+                }
+                catch (MediaNodeUnavailableException ex)
+                {
+                    string node = health.NodeName;
+                    string error = ex.GetType().Name;
+                    CallJobsLog.ListingFailed(logger, node, error);
+                    continue;
+                }
+
+                result.NodesListed++;
+                IReadOnlyList<CallSnapshot> ours = byNode.TryGetValue(health.NodeName, out List<CallSnapshot>? found) ? found : [];
+                await CompareNodeAsync(rooms, health.NodeName, listing, ours, ghosts, now, result, cancellationToken);
+            }
+        }
+
+        // (3) The cards a node that ended a call did not write (it died, or the write failed).
+        result.CardsWritten = await cards.RecoverAsync(now, CardGrace, MaxCardsPerPass, cancellationToken);
+        return result;
+    }
+
+    private async Task CompareNodeAsync(
+        IMediaRooms rooms,
+        string node,
+        IReadOnlyList<MediaRoomListing> listing,
+        IReadOnlyList<CallSnapshot> ours,
+        IReadOnlySet<string> ghosts,
+        DateTime now,
+        ReconcileResult result,
+        CancellationToken cancellationToken)
+    {
+        var listed = new Dictionary<string, MediaRoomListing>(listing.Count, StringComparer.Ordinal);
+        foreach (MediaRoomListing room in listing)
+        {
+            listed[room.RoomName] = room;
+        }
+
+        var matched = new HashSet<string>(StringComparer.Ordinal);
+        foreach (CallSnapshot call in ours)
+        {
+            string name = MediaNames.RoomName(call.CallId);
+            if (!listed.TryGetValue(name, out MediaRoomListing? room) || !string.Equals(room.RoomId, call.MediaRoomId, StringComparison.Ordinal))
+            {
+                // P29: the room is gone (or is another room than ours); make it again, never end the call for it.
+                matched.Add(name);
+                await RecreateAsync(call, node, result, cancellationToken);
+                continue;
+            }
+
+            matched.Add(name);
+            await CompareParticipantsAsync(call, node, room, now, result, cancellationToken);
+        }
+
+        int foreign = 0;
+        foreach (MediaRoomListing room in listing)
+        {
+            if (matched.Contains(room.RoomName) || room.RoomName.StartsWith(MediaWebhookEvent.DoctorRoomPrefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!TryCallId(room.RoomName, out Guid callId) || await store.ReadAsync(callId, cancellationToken) is not { } call)
+            {
+                foreign++;
+                continue;
+            }
+
+            if (!call.IsLive)
+            {
+                await DeleteRoomAsync(rooms, node, room, callId, "ended", result, cancellationToken);
+            }
+            else if (call.MediaNode is not null && !string.Equals(call.MediaNode, node, StringComparison.Ordinal))
+            {
+                // A ghost: the call lives on another node. Deleted only when the previous pass saw the same room too.
+                string key = GhostKey(node, room.RoomId);
+                if (ghosts.Contains(key))
+                {
+                    await DeleteRoomAsync(rooms, node, room, callId, "ghost", result, cancellationToken);
+                }
+                else if (result.Ghosts.Count < MaxHandedGhosts)
+                {
+                    result.Ghosts.Add(key);
+                }
+            }
+
+            // Otherwise: a live call not placed yet (its start is placing it), or placed here after our read: left alone.
+        }
+
+        if (foreign > 0)
+        {
+            metrics.Action("foreign_room", foreign);
+            CallJobsLog.ForeignRooms(logger, node, foreign);
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "One call's difference failing must not stop the pass; the next pass finds it again.")]
+    private async Task CompareParticipantsAsync(CallSnapshot call, string node, MediaRoomListing room, DateTime now, ReconcileResult result, CancellationToken cancellationToken)
+    {
+        var source = new MediaEventSource(node, room.RoomId, call.CallId);
+        var present = new HashSet<Guid>();
+        try
+        {
+            foreach (MediaParticipantListing participant in room.Participants)
+            {
+                if (!Guid.TryParseExact(participant.Identity, "D", out Guid user) || !CallContract.IsLiveKitId(participant.MediaSessionId))
+                {
+                    // Not an identity of ours (a hidden or foreign participant): not ours to judge.
+                    continue;
+                }
+
+                present.Add(user);
+                CallSeat? seat = call.SeatOf(user);
+                if (seat is { State: CallParticipantState.Joined } &&
+                    (string.Equals(seat.MediaSessionId, participant.MediaSessionId, StringComparison.Ordinal) || IsConnecting(seat, now)))
+                {
+                    // In agreement; or a seat so fresh that its own connection may not be listed yet (see the remarks).
+                    continue;
+                }
+
+                // A lost join (the seat gets this session), a removed person back in the room (removed again, revoked), or
+                // a connection without a seat (dropped).
+                if (await events.ParticipantJoinedAsync(source, user, participant.MediaSessionId, cancellationToken) == MediaEventOutcome.Applied ||
+                    seat is null || seat.State != CallParticipantState.Joined)
+                {
+                    result.Differences++;
+                    metrics.Action("joined");
+                }
+            }
+
+            foreach (CallSeat seat in call.Participants)
+            {
+                if (seat.State == CallParticipantState.Joined && !present.Contains(seat.UserId) &&
+                    await events.ParticipantAbsentAsync(source, seat.UserId, seat.MediaSessionId, cancellationToken) == MediaEventOutcome.Applied)
+                {
+                    result.Differences++;
+                    metrics.Action("absent");
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Guid callId = call.CallId;
+            string error = ex.GetType().Name;
+            CallJobsLog.DifferenceFailed(logger, callId, node, error);
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A room that cannot be made again now is the next pass's (or the next locate's).")]
+    private async Task RecreateAsync(CallSnapshot seen, string node, ReconcileResult result, CancellationToken cancellationToken)
+    {
+        if (_placements.Value is not { } placements)
+        {
+            return;
+        }
+
+        try
+        {
+            // Read again: a move or an end committed since step 1 is not undone by a stale view.
+            if (await store.ReadAsync(seen.CallId, cancellationToken) is not { IsLive: true } call ||
+                !string.Equals(call.MediaNode, node, StringComparison.Ordinal) ||
+                !string.Equals(call.MediaRoomId, seen.MediaRoomId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            MediaPlacementResult placed = await placements.PlaceAsync(call.CallId, new CallPlacement(node, call.MediaRoomId!), cancellationToken);
+            result.Differences++;
+            metrics.Action("room_recreated");
+            Guid callId = call.CallId;
+            string outcome = placed.Outcome.ToString();
+            CallJobsLog.RoomRecreated(logger, callId, node, outcome);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Guid callId = seen.CallId;
+            string error = ex.GetType().Name;
+            CallJobsLog.DifferenceFailed(logger, callId, node, error);
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A room that cannot be deleted now is found again by the next pass.")]
+    private async Task DeleteRoomAsync(IMediaRooms rooms, string node, MediaRoomListing room, Guid callId, string reason, ReconcileResult result, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await rooms.DeleteRoomAsync(new MediaRoomRef(node, room.RoomId, callId), cancellationToken);
+            result.Differences++;
+            metrics.Action("room_deleted");
+            CallJobsLog.RoomDeleted(logger, node, callId, reason);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            string error = ex.GetType().Name;
+            CallJobsLog.DifferenceFailed(logger, callId, node, error);
+        }
+    }
+
+    /// <summary>A seat taken within the grace that has reported no LiveKit session yet: its client may still be connecting.</summary>
+    private bool IsConnecting(CallSeat seat, DateTime now) =>
+        seat.MediaSessionId is null && seat.JoinedAt is { } joined && now - joined < transitions.Rules.SeatConnectGrace;
+
+    /// <summary>A room name that is a call id in its canonical form (<see cref="MediaNames.RoomName"/>).</summary>
+    private static bool TryCallId(string roomName, out Guid callId) =>
+        Guid.TryParseExact(roomName, "D", out callId) && string.Equals(MediaNames.RoomName(callId), roomName, StringComparison.Ordinal);
+
+    private static string GhostKey(string node, string roomId) => node + "|" + roomId;
+
+    internal static IReadOnlySet<string> ReadGhosts(string? state)
+    {
+        if (string.IsNullOrEmpty(state))
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+
+        try
+        {
+            GhostState? read = JsonSerializer.Deserialize<GhostState>(state);
+            return new HashSet<string>(read?.G ?? [], StringComparer.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+    }
+
+    internal static string? WriteGhosts(IReadOnlyCollection<string> ghosts) =>
+        ghosts.Count == 0 ? null : JsonSerializer.Serialize(new GhostState([.. ghosts]));
+
+    private sealed record GhostState(string[]? G);
+}
+
+/// <summary>What one reconciliation pass found and did.</summary>
+internal sealed class ReconcileResult
+{
+    /// <summary>Live calls read.</summary>
+    public int LiveCalls { get; set; }
+
+    /// <summary>Media nodes whose listing was read.</summary>
+    public int NodesListed { get; set; }
+
+    /// <summary>Differences reported or repaired (events applied, rooms made again or deleted).</summary>
+    public int Differences { get; set; }
+
+    /// <summary>Missing cards written.</summary>
+    public int CardsWritten { get; set; }
+
+    /// <summary>Ghost rooms seen once (<c>node|room id</c>), handed to the next pass.</summary>
+    public HashSet<string> Ghosts { get; } = new(StringComparer.Ordinal);
+}
