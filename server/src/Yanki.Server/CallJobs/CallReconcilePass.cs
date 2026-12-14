@@ -29,8 +29,8 @@ namespace Yanki.Server.CallJobs;
 /// its room is missing, or has another LiveKit id than ours (the node restarted between two probes and lost it): the room
 /// is made again with the call's current placement (<see cref="MediaPlacements.PlaceAsync"/>, P29; the same node unless
 /// another healthy one exists), never a reason to end the call; people who do not come back are found absent by the
-/// following passes. Only this pass re-creates a vanished room today: P29's other half ("where is my call" querying the
-/// room) waits for the lead's decision on a single-room query in <see cref="IMediaRooms"/>. Otherwise, per participant listed: a seat that has not reported this LiveKit session gets it
+/// following passes. "Where is my call" does the same when a client asks first (<see cref="CallRoomCheck"/>, P29's other
+/// half); both take the same guarded path, so whichever comes first places the room and the other finds it. Otherwise, per participant listed: a seat that has not reported this LiveKit session gets it
 /// (<see cref="IMediaEvents.ParticipantJoinedAsync"/>: a lost <c>participant_joined</c>); a person on the call's removed list
 /// is removed again with the revocation moment written (the same event: the state machine removes whoever is connected
 /// without a seat, and only a removed row revokes, P30); anyone else connected without a seat is dropped. Per seat not
@@ -47,9 +47,12 @@ namespace Yanki.Server.CallJobs;
 /// of a live call placed on another node (a ghost after a move, on a node that came back) is deleted when it is seen in two
 /// passes in a row with the same LiveKit id (one pass alone could be a move between its room's creation and its record).
 /// A live call not placed yet is left alone (m5-calls-finish's).</para>
-/// <para><b>Not done (P28's second guard).</b> The node's listing (<see cref="MediaParticipantListing"/>) carries no
-/// permission, so a viewer's seat whose connection may publish cannot be seen here. LiveKit's <c>ListParticipants</c> already
-/// returns each participant's permission; reading it needs a field on that frozen Core record (the lead's decision).</para>
+/// <para><b>P28's second guard.</b> A webinar viewer's seat whose listed connection may publish
+/// (<see cref="MediaParticipantListing.CanPublish"/>) has publishing switched off (<see cref="IMediaRooms.SetCanPublishAsync"/>),
+/// counted and logged (5113). It should never happen once a demotion drops the person and re-admits them with a viewer's
+/// token; if it does, somebody got in with an old publisher's token.</para>
+/// <para><b>P20.</b> A live call never placed and with no ring deadline (a meeting whose start died before its placement)
+/// is ended as failed once older than <see cref="UnplacedLimit"/>; a ringing one is the ring pass's (its deadline).</para>
 /// </remarks>
 internal sealed class CallReconcilePass(
     ICallStore store,
@@ -77,6 +80,13 @@ internal sealed class CallReconcilePass(
 
     /// <summary>How long after its end a call's card is left to the trigger before the recovery writes it.</summary>
     public static readonly TimeSpan CardGrace = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// P20: how long a live call with no ring deadline may stay unplaced before the pass ends it as failed: longer than a
+    /// placement takes (a room service attempt, its one retry, and the guarded record: seconds), so only a call whose start
+    /// died between its row and its placement is ended here.
+    /// </summary>
+    public static readonly TimeSpan UnplacedLimit = TimeSpan.FromMinutes(1);
 
     private readonly Lazy<IMediaRooms?> _rooms = new(() => services.GetService<IMediaRooms>());
     private readonly Lazy<MediaPlacements?> _placements = new(() => services.GetService<MediaPlacements>());
@@ -136,6 +146,7 @@ internal sealed class CallReconcilePass(
                 result.LiveCalls++;
                 CallSnapshot call = read.Call;
                 call = await EndSessionsAsync(call, read.EndedSeatSessions, result, cancellationToken);
+                call = await EndUnplacedAsync(call, now, result, cancellationToken);
 
                 if (call.IsLive && call.MediaNode is { } node && call.MediaRoomId is not null)
                 {
@@ -222,6 +233,41 @@ internal sealed class CallReconcilePass(
         return call;
     }
 
+    /// <summary>
+    /// P20: a live call that was never placed and has no ring deadline to end it (a meeting whose start died before its
+    /// placement) ends as failed once it is older than <see cref="UnplacedLimit"/>. The event's guard refuses it when a
+    /// request placed the call meanwhile. Announced to nobody, it gets no card, and its end reaches only its conversation.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "One call failing must not stop the pass; the next pass finds the call again.")]
+    private async Task<CallSnapshot> EndUnplacedAsync(CallSnapshot call, DateTime now, ReconcileResult result, CancellationToken cancellationToken)
+    {
+        if (!call.IsLive || call.MediaNode is not null || call.RingDeadline is not null || now - call.StartedAt <= UnplacedLimit)
+        {
+            return call;
+        }
+
+        Guid callId = call.CallId;
+        try
+        {
+            CallTransitionResult applied = await transitions.RunAsync(call, static _ => new CallPlacementFailedEvent(ExpectedNode: null), actor: null, veto: null, cancellationToken);
+            if (applied.Applied)
+            {
+                result.Differences++;
+                metrics.Action("unplaced_ended");
+                CallJobsLog.UnplacedEnded(logger, callId);
+            }
+
+            return applied.Call ?? call;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            string error = ex.GetType().Name;
+            CallJobsLog.UnplacedEndFailed(logger, callId, error);
+            return call;
+        }
+    }
+
     private async Task CompareNodeAsync(
         IMediaRooms rooms,
         string node,
@@ -251,7 +297,7 @@ internal sealed class CallReconcilePass(
             }
 
             matched.Add(name);
-            await CompareParticipantsAsync(call, node, room, now, result, cancellationToken);
+            await CompareParticipantsAsync(rooms, call, node, room, now, result, cancellationToken);
         }
 
         int foreign = 0;
@@ -298,7 +344,8 @@ internal sealed class CallReconcilePass(
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "One call's difference failing must not stop the pass; the next pass finds it again.")]
-    private async Task CompareParticipantsAsync(CallSnapshot call, string node, MediaRoomListing room, DateTime now, ReconcileResult result, CancellationToken cancellationToken)
+    private async Task CompareParticipantsAsync(
+        IMediaRooms rooms, CallSnapshot call, string node, MediaRoomListing room, DateTime now, ReconcileResult result, CancellationToken cancellationToken)
     {
         var source = new MediaEventSource(node, room.RoomId, call.CallId);
         var present = new HashSet<Guid>();
@@ -317,7 +364,17 @@ internal sealed class CallReconcilePass(
                 if (seat is { State: CallParticipantState.Joined } &&
                     (string.Equals(seat.MediaSessionId, participant.MediaSessionId, StringComparison.Ordinal) || IsConnecting(seat, now)))
                 {
-                    // In agreement; or a seat so fresh that its own connection may not be listed yet (see the remarks).
+                    // In agreement; or a seat so fresh that its own connection may not be listed yet (see the remarks). P28's
+                    // second guard: a viewer's seat whose connection may publish has publishing switched off again.
+                    if (seat.Role == CallParticipantRole.Viewer && participant.CanPublish)
+                    {
+                        await rooms.SetCanPublishAsync(new MediaRoomRef(node, room.RoomId, call.CallId), user, canPublish: false, cancellationToken);
+                        result.Differences++;
+                        metrics.Action("viewer_publish_off");
+                        Guid callId = call.CallId;
+                        CallJobsLog.ViewerCouldPublish(logger, callId, node);
+                    }
+
                     continue;
                 }
 

@@ -17,8 +17,9 @@ namespace Yanki.Server.CallJobs;
 /// (<see cref="ICallHints.AnnounceAsync"/>, with the time left), so a device whose first hint was lost rings within a pass
 /// interval; it stops by itself at the deadline (the hints skip a row past it, and the pass then rings the call out).</item>
 /// </list>
-/// A call whose room was never placed (its start died between the row and the placement, or is still placing) is
-/// neither announced nor rung out here: it was never announced to anyone (P20), and what ends it is m5-calls-finish's.
+/// A call whose room was never placed (its start died between the row and the placement, or is still placing) is never
+/// announced (P20), but its deadline applies as to any other call: it ends missed, told only to its conversation, with no
+/// card.
 /// </summary>
 /// <remarks>
 /// <para><b>Pace and bounds.</b> A pass every <see cref="IntervalSeconds"/> s, claimed within a second of being due: a
@@ -146,16 +147,24 @@ internal sealed class CallRingPass(
         try
         {
             CallSnapshot? snapshot = await store.ReadAsync(callId, cancellationToken);
-            if (snapshot is null || !snapshot.IsLive || snapshot.MediaNode is null || snapshot.RingDeadline is not { } deadline)
+            if (snapshot is null || !snapshot.IsLive || snapshot.RingDeadline is not { } deadline)
             {
-                // Gone, ended, no ring left since the read, or never placed (P20: not ours to announce or end).
+                // Gone, ended, or no ring left since the read.
                 return Handled.Nothing;
             }
 
             if (deadline <= now)
             {
+                // Placed or not (P20): a call never placed ends here too, silently (its end reaches only its conversation,
+                // and it gets no card: the publisher's guard and the card's mark see to that).
                 CallTransitionResult result = await runner.RunAsync(snapshot, static _ => new CallRingTimeoutEvent(), actor: null, veto: null, cancellationToken);
                 return result.Applied ? Handled.Expired : Handled.Nothing;
+            }
+
+            if (snapshot.MediaNode is null)
+            {
+                // Never placed (its start died before the placement, or is still placing it): never announced (P20).
+                return Handled.Nothing;
             }
 
             await hints.AnnounceAsync(snapshot, cancellationToken);

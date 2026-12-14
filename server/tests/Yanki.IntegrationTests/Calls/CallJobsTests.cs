@@ -114,23 +114,47 @@ public sealed class CallJobsTests(YankiDatabaseFixture fixture) : IClassFixture<
     }
 
     [RequiresSqlServerFact]
-    public async Task A_call_never_placed_is_neither_announced_nor_rung_out_nor_carded()
+    public async Task A_call_never_placed_is_never_announced_ends_by_its_deadline_and_gets_no_card()
     {
         await using var kit = new CallJobsKit(fixture);
         (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(2, Ct);
         CallSnapshot call = await kit.RingAsync(conversation, CallKind.Direct, people, sessions, Ct, place: false);
         Assert.Equal((0, 0), await kit.Ring.PassAsync(null, kit.Transitions, Ct));
         fixture.Clock.Advance(TimeSpan.FromSeconds(31));
-        Assert.Equal((0, 0), await kit.Ring.PassAsync(null, kit.Transitions, Ct));
-        Assert.Empty(kit.Hints.Announced);
 
-        // Whatever ends it then (here its start's failure, P20, after the deadline: the state machine rings it out first),
-        // the card's trigger leaves no card, only the mark.
-        CallTransitionResult failed = await kit.Transitions.RunAsync(call.CallId, static _ => new CallPlacementFailedEvent(null), Ct);
-        Assert.Equal(CallState.Ended, failed.Call!.State);
+        // P20: the deadline applies as to any call (one expiry), silently: never announced, no card, only the mark; its end
+        // reaches only the conversation (no seat change is published for a call nobody heard ring).
+        Assert.Equal((1, 0), await kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        Assert.Equal((0, 0), await kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        Assert.DoesNotContain(kit.Hints.Announced, a => a.CallId == call.CallId);
+        CallSnapshot ended = (await kit.Store.ReadAsync(call.CallId, Ct))!;
+        Assert.Equal((CallState.Ended, CallOutcome.Missed, (string?)null), (ended.State, ended.Outcome, ended.MediaNode));
         Assert.Empty(await kit.MessagesAsync(conversation, Ct));
-        Assert.Equal(CallCards.NoCard, (await kit.Store.ReadAsync(call.CallId, Ct))!.CardMessageId);
+        Assert.Equal(CallCards.NoCard, ended.CardMessageId);
         Assert.Empty(await kit.Store.ReadUncardedAsync(kit.Transitions.Now().AddMinutes(1), 10, Ct));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_meeting_never_placed_is_ended_as_failed_by_the_reconciliation_after_a_minute()
+    {
+        await using var kit = new CallJobsKit(fixture);
+        (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(2, Ct);
+        DateTime now = kit.Transitions.Now();
+        CallSnapshot meeting = (await kit.Store.CreateAsync(
+            new NewCall(CallKind.Meeting, conversation, people[0], Guid.NewGuid(), sessions[0], null, false, null, null, [], now), Ct)).Call;
+        var noGhosts = new HashSet<string>();
+
+        // Within the minute a placement may still be running: left alone.
+        fixture.Clock.Advance(TimeSpan.FromSeconds(30));
+        await kit.Reconcile.PassAsync(noGhosts, Ct);
+        Assert.True((await kit.Store.ReadAsync(meeting.CallId, Ct))!.IsLive);
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(31));
+        await kit.Reconcile.PassAsync(noGhosts, Ct);
+        CallSnapshot ended = (await kit.Store.ReadAsync(meeting.CallId, Ct))!;
+        Assert.Equal((CallState.Ended, CallOutcome.Failed), (ended.State, ended.Outcome));
+        Assert.Empty(await kit.MessagesAsync(conversation, Ct));
+        Assert.Equal(CallCards.NoCard, ended.CardMessageId);
     }
 
     [RequiresSqlServerFact]

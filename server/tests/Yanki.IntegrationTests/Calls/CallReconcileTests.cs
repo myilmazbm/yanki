@@ -184,6 +184,35 @@ public sealed class CallReconcileTests(YankiDatabaseFixture fixture) : IClassFix
         Assert.All(after.Participants, s => Assert.Equal(CallParticipantState.Joined, s.State));
     }
 
+    [RequiresSqlServerFact]
+    public async Task A_webinar_viewer_whose_connection_may_publish_has_publishing_switched_off()
+    {
+        await using var kit = new CallJobsKit(fixture, liveKit: true);
+        await kit.ProbeAsync();
+        (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(2, Ct);
+        DateTime now = kit.Transitions.Now();
+        CallSnapshot webinar = await kit.PlaceAsync((await kit.Store.CreateAsync(
+            new NewCall(CallKind.Meeting, conversation, people[0], Guid.NewGuid(), sessions[0], null, true, null, null, [], now), Ct)).Call, Ct);
+        await kit.ActAsync(webinar, people[1], new CallJoinEvent(people[1], Guid.NewGuid(), sessions[1]), Ct);
+        Assert.Equal(CallParticipantRole.Viewer, (await kit.Store.ReadAsync(webinar.CallId, Ct))!.SeatOf(people[1])!.Role);
+        (MediaRoomRef room, FakeLiveKitNode node) = Room(kit, webinar);
+        string roomName = MediaNames.RoomName(webinar.CallId);
+        string viewer = people[1].ToString("D");
+
+        // The viewer is in the room with a publisher's token (an old one, from before a demotion): the pass switches
+        // publishing off and counts it; the host keeps publishing.
+        await JoinAsync(kit, node, room, people[0]);
+        await JoinAsync(kit, node, room, people[1]);
+        Assert.True(node.Participants(roomName).Single(p => p.Identity == viewer).CanPublish);
+        ReconcileResult result = await kit.Reconcile.PassAsync(NoGhosts, Ct);
+        Assert.Equal(1, result.Differences);
+        Assert.False(node.Participants(roomName).Single(p => p.Identity == viewer).CanPublish);
+        Assert.True(node.Participants(roomName).Single(p => p.Identity == people[0].ToString("D")).CanPublish);
+
+        // Nothing more to do on the next pass.
+        Assert.Equal(0, (await kit.Reconcile.PassAsync(NoGhosts, Ct)).Differences);
+    }
+
     private static (MediaRoomRef Room, FakeLiveKitNode Node) Room(CallJobsKit kit, CallSnapshot call)
     {
         var room = new MediaRoomRef(call.MediaNode!, call.MediaRoomId!, call.CallId);
