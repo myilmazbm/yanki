@@ -154,10 +154,25 @@ export function TileGrid({
     announce(t('pageOf', { page: to + 1, pages }));
   };
 
+  // The pager goes away when one page is left (people left, the window grew). With the focus on
+  // one of its buttons that would drop it to the page's body: it moves to the grid's region
+  // instead (read as "Participants"), where Tab reaches the call bar again. React ignores the
+  // blur the removal causes, so the flag is still set when the effect runs.
+  const paged = pages > 1;
+  const region = useRef<HTMLElement>(null);
+  const focusInPager = useRef(false);
+  useLayoutEffect(() => {
+    if (paged || !focusInPager.current) return;
+    focusInPager.current = false;
+    region.current?.focus();
+  }, [paged]);
+
   const width = (value: number) => (value > 0 ? { width: value } : undefined);
 
   return (
     <section
+      ref={region}
+      tabIndex={-1}
       aria-label={t('participants')}
       className={cx('yc:flex yc:min-h-0 yc:flex-col yc:gap-2', className)}
     >
@@ -201,8 +216,16 @@ export function TileGrid({
           ))
         )}
       </ul>
-      {pages > 1 ? (
-        <div className="yc:flex yc:items-center yc:justify-center yc:gap-2 yc:text-sm yc:text-fg">
+      {paged ? (
+        <div
+          onFocus={() => {
+            focusInPager.current = true;
+          }}
+          onBlur={() => {
+            focusInPager.current = false;
+          }}
+          className="yc:flex yc:items-center yc:justify-center yc:gap-2 yc:text-sm yc:text-fg"
+        >
           <PageButton
             label={t('previousPage')}
             icon={<ChevronLeft aria-hidden />}

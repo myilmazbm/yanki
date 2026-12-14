@@ -232,6 +232,25 @@ test('a grid that is measured at once reports only the set that fits, not the li
   expect(reports).toEqual([keys.slice(0, 4)]);
 });
 
+test('the focus on the pager goes to the grid when one page is left', () => {
+  const keys = Array.from({ length: 20 }, (_, index) => `p${String(index)}`);
+  const grid = (count: number) => (
+    <UiProvider>
+      <TileGrid
+        keys={keys.slice(0, count)}
+        maxTiles={16}
+        onVisibleChange={() => undefined}
+        renderTile={(key) => <span>{key}</span>}
+      />
+    </UiProvider>
+  );
+  const { rerender } = render(grid(20));
+  screen.getByRole('button', { name: 'Sonraki sayfa' }).focus();
+  rerender(grid(10));
+  expect(screen.queryByRole('button', { name: 'Sonraki sayfa' })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Katılımcılar' }));
+});
+
 test('every class in the call kit carries its prefix', () => {
   const folder = join(import.meta.dirname, '../../src/ui/call');
   const problems: string[] = [];
