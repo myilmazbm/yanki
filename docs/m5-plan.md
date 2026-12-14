@@ -537,6 +537,27 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   sırasını tutan bayrak yalnız yokken oluşturulur. Bugün bir paket bayrağı başkası tutarken üzerine yazdı: iki paketin yük
   ölçümleri üst üste bindi ve ikisi de yeniden koşmak zorunda kaldı (biri koştu, öteki `m5-calls-finish`'te). Bundan
   sonra her görev dosyası bayrağın alınış biçimini (var olanın üzerine yazmayan tek komut) açıkça yazar.
+- **P28. Yayın hakkı geri alınan kişi odadan düşürülüp izleyici olarak geri alınır (2026-12-14; T5'e ek).** LiveKit'te
+  bir katılımcının yayın hakkını kapatmak yalnız o anki bağlantıyı etkiler ve son bir dakikada üretilmiş belirteçleri
+  iptal etmez (kaynağından ve gerçek 1.14.0 sunucusunda görüldü): hakkı alınan kişi elindeki yeni belirteçle yeniden
+  bağlanıp yayın hakkıyla girebilir. Karar: webinar'da yayın hakkının geri alınması (ortak sahiplikten izleyiciye)
+  çıkarmayla aynı yoldan yapılır: kişi iptal anı yazılarak odadan düşürülür, koltuğu durur, istemcisi "aramam nerede"
+  yoluyla (taşınan aramadaki gibi) izleyici belirteciyle geri gelir; o kişi için bir saniyelik kesinti kabul edilir.
+  Hak verme (izleyiciden ortak sahibe) canlı bağlantıda yapılır. Mutabakat ikinci kalkandır: izleyici koltuğundaki
+  birinin yayın hakkı açık görünürse kapatılır. `m5-meetings` kurar; istemcinin "odadan düşürüldüm ama koltuğum duruyor"
+  durumunu bitiş değil yer sorma nedeni sayması `m5-web-call`'ın ve çekirdeğin işidir.
+- **P29. Odası kaybolan canlı arama yeniden kurulur (2026-12-14; T6'ya ek).** Medya düğümü iki yoklama arasında yeniden
+  başlarsa sağlıklı görünür ama odalarını yitirmiştir: istemciler aynı adrese dönüp "oda yok" yanıtı alıyor, otuz saniye
+  içinde mutabakat aramayı "başarısız" bitiriyordu (bir hizmet yeniden başlatması ya da güncelleme de böyledir). Karar:
+  canlı bir aramanın odası düğümünde yoksa ya da kimliği kayıttakinden farklıysa oda yeniden kurulur (aynı düğüm
+  olabilir) ve herkes yeni yeri alır; bunu ilk fark eden yapar: "aramam nerede" isteği (arama başına birkaç saniyelik
+  önbellekle, medya düğümüne tek bir oda sorgusu) ya da mutabakat. Mutabakat kaybolan oda yüzünden aramayı bitirmez;
+  geri gelmeyen katılımcılar sonraki geçişlerde her zamanki gibi "ayrıldı" bulunur. `m5-calls-jobs` kurar.
+- **P30. Yalnız gerçek çıkarma belirteç iptal eder (2026-12-14).** Medya dikişinin tek "katılımcıyı düşür" çağrısı her
+  seferinde iptal anını yazıyordu; oysa bu çağrı üç iş görüyor: çıkarma, oturumu bitenin düşürülmesi ve koltuksuz bir
+  bağlantının kapatılması. Son ikisinde kişi hemen yeniden katılabilmelidir; iptal, o saniyede üretilen yeni belirteci
+  bir kez reddettiriyordu. Dikişe iptal yazmayan ikinci bir çağrı eklenir (lider izin verir); çıkarma çağrısı değişmez.
+  `m5-calls-jobs` kurar; `m5-meetings` yalnız çıkarma çağrısını kullanır.
 
 ## 4. İş paketleri
 
@@ -890,6 +911,25 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   adım eklendi (koşucuda yeşil görülene dek işi düşürmez). *Açık:* gerçek bildirimi bir kişinin görmesi (README'de beş
   dakikalık adımlar; sahibe soruldu); "Rahatsız etmeyin" bildirimi gizler ve Windows haber vermezse arama o cihazda
   yalnız pencerede, sessiz görünür (üretici belgesinden; görülmedi).
+- **`m5-livekit` birleşti (2026-12-14, `b37fcacc`).** İkilinin LiveKit 1.14.0 hakkındaki bütün bilgisi, üreticinin
+  protokolü doğrudan konuşularak (SDK ve yeni paket yok): her izni açıkça yazan belirteç ve LiveKit'in yaptığı
+  denetimleri yapan doğrulayıcı; en az oturan katılımcısı olan sağlıklı düğüme yerleştirme, düğüm ölünce korumalı
+  taşıma, susturma, yayın hakkı, iptal anı yazılarak çıkarma, oda silme ve listeleme (hepsi yinelenebilir); düğüm kaydı
+  ve yoklayıcı (düğüm ancak LiveKit'in kendi oda hizmeti yanıt verirse sağlıklıdır: yanlış adresin 404'ü artık sağlıklı
+  sayılmıyor; sağlıklı medya düğümü yokken `api` düğümü hazır ama bozuk kalır, aramalar 503 alır); webhook alıcısı
+  (yolun düğümü, o düğümün anahtarı, belirteç, gövde özeti; yineleme olay kimliğinden; hemen yanıtlanır, oda başına
+  sıraya girer); `doctor` satırı (anahtar, erişim, sürüm, webhook gidiş-dönüşü); anahtarı korumalı depoya koyan komut;
+  herkesin testlerinde kullandığı sahte LiveKit; işletim belgesi (birleştirmede 20. bölüm oldu; push 19'da kaldı).
+  **Gerçek 1.14.0 sunucusuna karşı bir kez, yalnız loopback'te görüldü:** belirteçlerimiz katılıyor, aynı kimliğin
+  ikinci bağlantısı ilkini düşürüyor, çıkarılanın iki belirteci de reddediliyor, biten oda sunucuya ulaşıyor, en
+  ayrıntılı günlükte belirteç ve sır yok. Gerçek koşunun bulgusu: LiveKit "katıldı" olayını ancak medya etkin olunca
+  gönderir. Okuyucunun beş bulgusundan ikisi düzeltildi; üçü P28, P29 ve P30'dur. *Bilinenler:* iptal, `api` düğümü ile
+  medya düğümünün saatlerinin bir saniye içinde uyuşmasına dayanır (ikinci kalkan sunucunun yeniden çıkarmasıdır;
+  işletim belgesinde); yoklama aralığı 2 sn, zaman aşımı 1,5 sn, iki başarısızlıkta "sağlıksız", oda hizmeti denemesi
+  3 sn ve bir yineleme, webhook yineleme penceresi 10 dk şimdilik sabittir (ayar değil). *`m5-integration`'a:* medya
+  modülünün kayıt satırı arama deposunu ister; webhook'un 413 (gövde 64 kB'yi aşar) ve 503 (anahtar okunamıyor, kuyruk
+  dolu) yanıtları protokolün webhook paragrafına yazılır. *Birleştirmede:* iki paketin komutları birlikte kayıtlı;
+  akışların kancası önce push'u, sonra sahte medya düğümünü kurar; iki eski belge webhook adresini düğüm adıyla verir.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
