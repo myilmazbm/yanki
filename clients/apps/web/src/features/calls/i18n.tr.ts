@@ -7,8 +7,8 @@ export default defineCatalog({
   ringTitle: '{name} arıyor',
   ringTitleUnknown: 'Gelen arama',
   ringNoticeTitle: '{name} arıyor',
-  ringNoticeBody: 'Sesli arama',
-  ringNoticeGroupBody: 'Sesli arama · {conversation}',
+  ringNoticeBody: 'Gelen arama',
+  ringNoticeGroupBody: 'Gelen arama · {conversation}',
   ringNoticeHiddenBody: 'Gelen arama',
   missedNoticeTitle: 'Cevapsız arama',
   missedNoticeBody: '{name}',
@@ -42,4 +42,29 @@ export default defineCatalog({
   outSignedOut: 'Oturum kapandığı için aramadan çıkıldı.',
   dismiss: 'Kapat',
   untitledCall: 'Arama',
+
+  // The surfaces in a conversation (m5-web-surfaces): the header's buttons, the "live, join" band
+  // above the timeline, "call back" on a call card, and what a refused start or join says.
+  // Not a bare "Ara": that is also the search's word, and the header's button is an icon whose
+  // label is all a screen reader says.
+  startCall: 'Arama başlat (çaldır)',
+  startMeeting: 'Toplantı başlat',
+  joinCall: 'Katıl',
+  joinHere: 'Buraya taşı',
+  answerCall: 'Yanıtla',
+  returnToCall: 'Aramaya dön',
+  callBack: 'Geri ara',
+  bandCall: 'Bu konuşmada bir arama sürüyor.',
+  bandMeeting: 'Bu konuşmada bir toplantı sürüyor.',
+  bandHere: 'Bu aramadasınız (bu cihazda).',
+  bandElsewhere:
+    'Bu aramadasınız, başka bir cihazınızda. Burada katılırsanız arama bu cihaza taşınır.',
+  bandSince: 'Başlangıç: {time}',
+  ringNotAllowed:
+    'Bu konuşmada kimse çaldırılamaz. Toplantı başlatabilirsiniz: üyeler onu konuşmanın üstünde görür ve katılır.',
+  startFailed: 'Arama başlatılamadı. Yeniden deneyin.',
+  startForbidden: 'Bu konuşmada arama başlatılamaz.',
+  startNotFound: 'Bu konuşma bulunamadı ya da artık üyesi değilsiniz.',
+  joinFailed: 'Aramaya katılınamadı. Yeniden deneyin.',
+  joinForbidden: 'Bu aramaya katılamazsınız.',
 });

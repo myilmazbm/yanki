@@ -37,6 +37,12 @@ export interface ThreadSummaryProps extends RowPartProps {
   readonly onOpen: () => void;
 }
 
+/** "Call back" on a call card (M5): the calls draw it (`shell/ConversationScreen.tsx`). */
+export interface CallBackProps {
+  readonly conversationId: string;
+  readonly tabIndex: number;
+}
+
 /** Editing one's own message in place. */
 export interface EditorProps {
   readonly conversationId: string;
@@ -56,6 +62,7 @@ export interface MessageSlots {
   readonly ReactionDetail?: ComponentType<ReactionDetailProps>;
   readonly ThreadSummary?: ComponentType<ThreadSummaryProps>;
   readonly Editor?: ComponentType<EditorProps>;
+  readonly CallBack?: ComponentType<CallBackProps>;
   /**
    * Opens the thread of a root in the side pane (the route's `thread`). Absent inside the thread
    * panel: a reply has no thread of its own and the panel's root is the thread already.

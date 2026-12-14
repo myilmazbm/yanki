@@ -13,11 +13,6 @@ export default {
     "Local data left by an earlier session could not be deleted in this browser. Try again; if it keeps failing, clear the browser's site data.",
   takeoverWaiting: 'The other tab does not respond. Close that tab; {product} will open here.',
   takeoverFailed: '{product} could not open in this tab. Try again.',
-  callElsewhereTitle: 'A call is running in the other tab',
-  callElsewhereBody:
-    'If {product} opens here, the other tab leaves the call. {product} can stay in the other tab while the call runs.',
-  callElsewhereStay: 'Cancel',
-  callElsewhereTake: 'Leave the call and open here',
   pendingTitle: 'Some changes have not been sent',
   pendingBody:
     'Some of your messages or changes have not reached the server yet. If you sign out now, they are deleted from this browser and never sent.',

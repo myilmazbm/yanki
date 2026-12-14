@@ -7,6 +7,7 @@ import {
   useTeamName,
 } from '../../data/index.ts';
 import { Users } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { useOpenChannelDetails } from '../../shell/channelDetails.ts';
 import { useGroupDetails } from '../../shell/groupDetails.tsx';
 import { Avatar, IconButton, useT } from '../../ui/index.ts';
@@ -19,7 +20,14 @@ const NO_ONE: readonly string[] = [];
  * other person; a team's General channel: "General"; a channel with its team's name after its own,
  * P20 (fz): on both of its routes, as this is the last place a wrong channel can be noticed).
  */
-export function ConversationHeader({ conversationId }: { conversationId: string }) {
+export function ConversationHeader({
+  conversationId,
+  actions,
+}: {
+  conversationId: string;
+  /** Drawn before the details: the calls' buttons (the shell places their slot, M5). */
+  actions?: ReactNode;
+}) {
   const t = useT(timelineMessages);
   const status = useConversationStatus(conversationId);
   const view = status.kind === 'known' ? status.view : undefined;
@@ -48,6 +56,7 @@ export function ConversationHeader({ conversationId }: { conversationId: string 
       <h2 className="min-w-0 flex-1 truncate text-md font-semibold">
         {view === undefined ? title : <ConversationTitleText title={name} />}
       </h2>
+      {actions}
       {view?.type === 'group' && openDetails !== null ? (
         // A group's details (P20 (ge)): its members, adding people, leaving.
         <IconButton

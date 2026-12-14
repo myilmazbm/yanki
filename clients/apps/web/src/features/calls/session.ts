@@ -12,6 +12,7 @@ import { useSyncExternalStore } from 'react';
 import type { AppServices } from '../../platform/services.tsx';
 import { consoleLogger } from '../../platform/webPlatform.ts';
 import type { CallSlotName, CallSlotProps } from './slots.tsx';
+import { CallBack, HeaderCalls, LiveBand } from './surfaces/Surfaces.tsx';
 
 /** What the loader hands the chunk (first-load pieces are given, not imported). */
 export interface CallsContext {
@@ -36,6 +37,8 @@ export interface CallsSession {
 let session: CallsSession | null = null;
 let sessions = 0;
 const listeners = new Set<() => void>();
+/** The slot registries the surfaces were registered with. */
+const registries = new WeakSet<CallsContext['registerCallSlot']>();
 /** Run when a session ends (closing what it showed); registered by the parts that show things. */
 const closers = new Set<() => void>();
 
@@ -52,6 +55,14 @@ export function startCalls(
   create: (options: CallsClientOptions) => CallsClient = createCallsClient,
 ): void {
   if (session?.context.chat === context.chat) return;
+  // The surfaces in the conversation's screens (m5-web-surfaces): drawn from the session in place,
+  // once per registry (they draw nothing while there is no session or calls are not available).
+  if (!registries.has(context.registerCallSlot)) {
+    registries.add(context.registerCallSlot);
+    context.registerCallSlot('conversation-header', HeaderCalls);
+    context.registerCallSlot('conversation-banner', LiveBand);
+    context.registerCallSlot('call-back', CallBack);
+  }
   // A session of an earlier client that no stopping hook ended (it cannot happen in the app):
   // ended without a leave.
   if (session !== null) void session.calls.dispose();

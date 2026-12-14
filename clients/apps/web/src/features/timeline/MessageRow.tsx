@@ -1,7 +1,7 @@
 import type { ChatClient, MessageView, StoredCallCard, StoredMessage } from '@yanki/core';
 import { AlertCircle, Check, Clock, Phone } from 'lucide-react';
 import { createContext, memo, Suspense, use, useEffect, useId, useState } from 'react';
-import type { FocusEvent } from 'react';
+import type { FocusEvent, ReactNode } from 'react';
 import type { ListItemProps } from '../../ui/index.ts';
 import { announce, Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
 import { NamePlaceholder, useChatClient, useDirectoryUser, useUserName } from '../../data/index.ts';
@@ -320,7 +320,7 @@ function StoredContent({
   const deleting = view.pending.includes('delete');
   const deleted = message.deletedAt !== undefined || deleting;
   const known = isKnownKind(message.kind);
-  const { Editor, Reactions, ThreadSummary, openThread } = slots;
+  const { CallBack, Editor, Reactions, ThreadSummary, openThread } = slots;
   const thread = view.thread;
   // A file message's caption may be empty: then only its files are drawn.
   const body =
@@ -344,7 +344,11 @@ function StoredContent({
             ) : null}
           </>
         ) : message.kind === CALL_KIND ? (
-          <CallCardLine card={message.call} />
+          <CallCardLine card={message.call}>
+            {CallBack !== undefined && callBackable(message.call) ? (
+              <CallBack conversationId={conversationId} tabIndex={tabIndex} />
+            ) : null}
+          </CallCardLine>
         ) : !known ? (
           <p className="text-sm text-fg-muted italic">{t('unsupportedKind')}</p>
         ) : (
@@ -415,13 +419,30 @@ function callCardOf(
 }
 
 /**
+ * A card this build reads of a call that rang (`text/callLine.ts`' numbers: a direct or group
+ * call, a known outcome), not a meeting's: "call back" may be offered on it.
+ */
+function callBackable(card: StoredCallCard | undefined): boolean {
+  return (
+    card !== undefined && card.kind > 0 && card.kind < 3 && card.outcome > 0 && card.outcome < 6
+  );
+}
+
+/**
  * A call card (M5): one quiet line with an icon, not a message body. The eye reads the short form
  * ("Call, 12 min"); a screen reader hears the sentence with its units spelled out once, as the
  * row's name, so the line itself is hidden from it. One icon for every card (the words say how it ended; each further
  * icon costs the first load about 0.15 kB). `data-call-card` holds the call's id (empty for a card
  * this build cannot read): the place a "call back" action attaches to.
  */
-function CallCardLine({ card }: { card: StoredCallCard | undefined }) {
+function CallCardLine({
+  card,
+  children,
+}: {
+  card: StoredCallCard | undefined;
+  /** "Call back" (M5), where the calls offer it. */
+  children: ReactNode;
+}) {
   const words = useT(textMessages);
   const { locale } = useFormatters();
   return (
@@ -431,6 +452,7 @@ function CallCardLine({ card }: { card: StoredCallCard | undefined }) {
     >
       <Phone aria-hidden className="size-(--yk-size-icon-sm) shrink-0" />
       <span aria-hidden>{callLine(words, locale, card)}</span>
+      {children}
     </p>
   );
 }

@@ -5,7 +5,9 @@
 // decides that a call ended. This decides **who makes the sound**, once per ring:
 // - inside the desktop shell, the shell is asked once (`desktopRing`) and obeyed: when it rings
 //   (its notification with Answer and Decline and its own sound), the page shows a silent box and
-//   neither plays a sound nor raises a notification; when the page rings, it does both;
+//   neither plays a sound nor raises a notification; when the page rings, it plays its sound and
+//   shows its box, and raises no notification of its own (the shell's message notification cannot
+//   be withdrawn when the ring ends: `notices.ts`);
 // - in a browser the page rings: its sound (`tone.ts`, when the browser allows it) and, while the
 //   person does not see the page, a notification through the application's existing path;
 // - a ring the entry marks silent (the person is in another call, K8) shows its box without sound
@@ -14,6 +16,10 @@
 //   could not show it) and a press on the notification's body ("open": the window comes up) hand
 //   the ring to the page from then on; a notification the person
 //   dismissed leaves the ring silent on this device (P26: the box stays, no sound).
+// A ring is not a notification in the sense of the application's notification switch: with
+// notifications turned off a call still rings (its box, its sound, the shell's incoming-call
+// notification); only the browser's notification for a page the person does not see follows the
+// switch (`show`), and what a ring shows follows the person's content choice (`RingTexts`).
 // The shell is told when each ring ends, every time. A ring ignores the conversation's mute (P16);
 // the missed call (P13) respects it and its notification level, once per call on this device, and
 // says nothing when the person saw the ring end in the visible tab.
@@ -334,6 +340,7 @@ export class RingConductor {
             ...this.deps.texts().ringNotice(ring.names),
             tag: ring.id,
             silent: ring.call.silent,
+            ring: true,
             onClick: () => {
               this.deps.focusPage();
             },
@@ -407,6 +414,7 @@ export class RingConductor {
               ...this.deps.texts().missedNotice(names),
               tag: call.id,
               silent: true,
+              ring: false,
               onClick: () => {
                 this.deps.focusPage();
                 if (conversationId !== undefined) this.deps.openConversation(conversationId);

@@ -1,9 +1,10 @@
 import { ChatClientProvider, DirectoryProvider, DraftProvider } from '@yanki/hooks';
 import { brand } from '@yanki/tokens';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { AppPending } from '../shell/AppPending.tsx';
+import { lazyPart } from '../shell/lazyPart.ts';
 import { OtherTabScreen } from '../shell/OtherTabScreen.tsx';
 import { Banner, Button, Dialog, DialogClose, Logo, useT } from '../ui/index.ts';
 import type { DataLayer } from './controller.ts';
@@ -60,6 +61,67 @@ function OutdatedScreen({
         </Button>
       </div>
     </main>
+  );
+}
+
+/**
+ * The take-over question's code (`takeover/CallQuestion.tsx`, with its texts): out of the first
+ * load, loaded only when another tab answers "in a call" to this tab's "use here".
+ */
+const callQuestionPart = lazyPart('CallQuestion', () =>
+  import('./takeover/CallQuestion.tsx').then((module) => module.CallQuestion),
+);
+const CallQuestion = callQuestionPart.Component;
+
+/**
+ * Asks the person before this tab takes the app over from a tab in a call (`open`). Its code loads
+ * when the question is first needed; once loaded it stays drawn (its dialog closes as dialogs do).
+ * Code that cannot be loaded asks nothing and takes nothing: the question is dropped (the other
+ * tab keeps the app and its call) and the take-over's failure note says to try again; the next
+ * "use here" asks again and tries the code again.
+ */
+function TakeoverQuestion({
+  layer,
+  open,
+  taking,
+  failedNote,
+}: {
+  readonly layer: DataLayer;
+  readonly open: boolean;
+  /** A new "use here" is on its way: an earlier failure note goes. */
+  readonly taking: boolean;
+  readonly failedNote: string;
+}) {
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (failed && (open || taking)) setFailed(false);
+  useEffect(() => {
+    if (!open) return undefined;
+    let live = true;
+    void callQuestionPart.preload().then((ok) => {
+      if (!live) return;
+      if (ok) {
+        setLoaded(true);
+      } else {
+        layer.dismissCallQuestion();
+        setFailed(true);
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, layer]);
+  return (
+    <>
+      {loaded ? (
+        <CallQuestion
+          open={open}
+          onStay={layer.dismissCallQuestion}
+          onTake={layer.confirmTakeOver}
+        />
+      ) : null}
+      {failed ? <Notice>{failedNote}</Notice> : null}
+    </>
   );
 }
 
@@ -157,26 +219,12 @@ export function DataGate({
         {state.takeoverWaiting ? <Notice>{t('takeoverWaiting', product)}</Notice> : null}
         {state.takeoverFailed ? <Notice>{t('takeoverFailed', product)}</Notice> : null}
         {/* M5 (T13): a call runs in the active tab; taking over ends it, so the person decides. */}
-        <Dialog
+        <TakeoverQuestion
+          layer={layer}
           open={state.callElsewhere}
-          onOpenChange={(open) => {
-            if (!open) layer.dismissCallQuestion();
-          }}
-          title={t('callElsewhereTitle')}
-          description={t('callElsewhereBody', product)}
-          footer={
-            <>
-              <DialogClose>
-                <Button variant="ghost">{t('callElsewhereStay')}</Button>
-              </DialogClose>
-              <Button variant="danger" onClick={layer.confirmTakeOver}>
-                {t('callElsewhereTake')}
-              </Button>
-            </>
-          }
-        >
-          {null}
-        </Dialog>
+          taking={state.phase === 'taking-over'}
+          failedNote={t('takeoverFailed', product)}
+        />
       </>
     );
   }
