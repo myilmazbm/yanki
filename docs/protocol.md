@@ -2559,13 +2559,20 @@ sayı, P33; ötekilerde 86.400), `Urgency` (gelen aramada
   alanı `Yanki:Push:Subject` ayarıdır (`mailto:` ya da `https:`); sunucunun kendi adresi değildir; ayar yokken push gönderilmez ve
   `webPushPublicKey` duyurulmaz.
 - **Bildirimin içeriği** (T15 d). `POST /api/v1/push/notification`, gövde push'un alanları `{"kind", "conversationId", "messageId"?,
-  "callId"?}` → `200 {"conversationType", "conversationTitle"?, "senderName"?, "text"?, "attachmentCount"?}`: konuşmanın türü, grubun
-  ya da kanalın başlığı (DM, başlıksız grup ve Genel kanalda yok), gönderenin ya da arayanın görünen adı, mesajın metni (en çok 200
-  UTF-16 birimi, bir vekil çiftinin ortasından kesilmez; aramada, silinmiş mesajda ve açıklamasız dosyada yok), dosya sayısı. Hizmet
-  işçisi bunu tarayıcının oturumuyla çağırır, metni kişinin dilinde kurar ve kişinin içerik tercihini uygular. Sıra: biçim → `400`;
-  konuşma, mesaj ya da arama çağırana görünmüyor → `404`; okuma. Oturum yoksa `401`. Tarayıcılar her push'ta bildirim göstermeyi şart
-  koştuğundan işçi `401`, `404` ya da ağ hatasında dil kataloğundaki genel metni gösterir. Hizmet işçisi yalnız push'u ve bildirime
-  tıklamayı işler, istek yakalamaz.
+  "callId"?}` → `200 {"conversationType", "conversationTitle"?, "senderName"?, "text"?, "attachmentCount"?, "mentionNames"?}`:
+  konuşmanın türü, grubun ya da kanalın başlığı (DM, başlıksız grup ve Genel kanalda yok), gönderenin ya da arayanın görünen adı,
+  mesajın metni (en çok 200 UTF-16 birimi, bir vekil çiftinin ortasından kesilmez; aramada, silinmiş mesajda ve açıklamasız dosyada
+  yok), dosya sayısı ve metnin andığı kişilerin adları (M5, P38 b). `mentionNames` `[{"id", "displayName"}]`'dir, yalnız `text`
+  döndüğünde ve boş değilse yazılır: mesajın saklanan mention listesindeki (`mentions.userIds`, en çok `maxMentionsPerMessage`)
+  ve kanonik belirteci (`<@kimlik>`, "Mesaj gövdesinin biçimi (K12)") dönen metinde geçen her kimlik için, dizinin çözdüğü ad ("Kullanıcı dizini": var olan her
+  kullanıcı satırı, etkin olmayan ve bot dahil), listenin sırasıyla; dizinin bilmediği kimlik ve `<@everyone>` yazılmaz. Adlar metinle
+  aynı okumada, aynı anlık görüntüden gelir (düzenlenmiş mesajda bugünkü metnin adları). Örnek:
+  `{"conversationType": "group", "conversationTitle": "Proje", "senderName": "Gönderen Kişi", "text": "<@0190f0a1-0000-7000-8000-000000000002>
+  bakar mısın?", "mentionNames": [{"id": "0190f0a1-0000-7000-8000-000000000002", "displayName": "Anılan Kişi"}]}`. Hizmet işçisi
+  bunu tarayıcının oturumuyla çağırır, metni kişinin dilinde kurar (adı yazılan belirteç `@` ve ad, adı olmayan belirteç `@` ve genel
+  kişi sözcüğü olur) ve kişinin içerik tercihini uygular. Sıra: biçim → `400`; konuşma, mesaj ya da arama çağırana görünmüyor → `404`;
+  okuma. Oturum yoksa `401`. Tarayıcılar her push'ta bildirim göstermeyi şart koştuğundan işçi `401`, `404` ya da ağ hatasında dil
+  kataloğundaki genel metni gösterir. Hizmet işçisi yalnız push'u ve bildirime tıklamayı işler, istek yakalamaz.
 
 ### Push hata kodları (M5)
 
