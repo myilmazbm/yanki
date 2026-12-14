@@ -139,6 +139,9 @@ internal sealed record RunSummary
 
     public long[] WsDuplicates { get; init; } = new long[DeliveryPaths.Count];
 
+    /// <summary>The repeats the protocol allows (<see cref="RunMetrics.ReplayBoundRepeats"/>): reported, never a failed check.</summary>
+    public long[] ReplayBoundRepeats { get; init; } = new long[DeliveryPaths.Count];
+
     /// <summary>
     /// Rev scenario with a wave: the wire duplicates by path that arrived inside the wave phase (a reconnect's replay
     /// overlapping live, as M2's chaos record allows inside its intervals); null otherwise. Outside it they still fail.
@@ -282,6 +285,7 @@ internal sealed record RunSummary
             SteadyFirstArrivals = SteadyPaths(metrics),
             Duplicates = [.. metrics.Duplicates],
             WsDuplicates = [.. metrics.WsDuplicates],
+            ReplayBoundRepeats = [.. metrics.ReplayBoundRepeats],
             WsDuplicatesInWave = options.HasRev && options.HasWave ? InWindow(metrics.WireDuplicates, metrics.Rev.WaveFromTicks, metrics.Rev.WaveToTicks) : null,
             DeliveryByPath = [.. metrics.DeliveryByPath.Select(Dist.Of)],
             IdMismatches = Interlocked.Read(ref metrics.IdMismatches),

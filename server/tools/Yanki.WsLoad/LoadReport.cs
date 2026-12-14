@@ -151,6 +151,8 @@ internal static class LoadReport
         }
 
         // Loss criterion: duplicates count apart from missing deliveries and must be 0 (WebSocket copies the server sent twice).
+        // The repeat the protocol allows (at or below the connection's own replay bound, once) is not among them: it is
+        // reported as delivery.replayBoundRepeats and fails nothing.
         for (int p = 0; p < DeliveryPaths.Count; p++)
         {
             if (p != DeliveryPaths.Http)
@@ -491,6 +493,7 @@ internal static class LoadReport
         WritePaths(json, "steadyFirstArrivals", s.SteadyFirstArrivals);
         WritePaths(json, "duplicates", s.Duplicates);
         WritePaths(json, "serverDuplicates", s.WsDuplicates);
+        WritePaths(json, "replayBoundRepeats", s.ReplayBoundRepeats);
         json.WriteStartObject("latencyByPathMs");
         for (int p = 0; p < DeliveryPaths.Count; p++)
         {
@@ -662,6 +665,7 @@ internal static class LoadReport
         }
 
         output.WriteLine(Text($"first arrivals: live {s.FirstArrivals[DeliveryPaths.Live]}, other paths {s.FirstArrivals.Sum() - s.FirstArrivals[DeliveryPaths.Live]}, duplicates {s.Duplicates.Sum()}"));
+        output.WriteLine(Text($"server duplicates: {s.WsDuplicates.Sum()} failing, {s.ReplayBoundRepeats.Sum()} at or below the connection's replay bound (allowed)"));
         if (s.Rev is { } rev)
         {
             for (int phase = 0; phase < RevPhase.Count; phase++)

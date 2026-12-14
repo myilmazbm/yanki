@@ -43,7 +43,8 @@ internal static class RunEvents
     /// per client its failed sends (<c>s</c>: <c>[intended, resolved, endpoint, kind]</c>, kind 0 error, 1 timeout,
     /// 2 rate limited) and failed recovery <c>/sync</c>s (<c>f</c>: <c>[at, status, kind]</c>, kind 0 reconnect,
     /// 1 ResyncRequired), every <c>ResyncRequired</c> received (<c>r</c>: <c>[at, endpoint, conversations]</c>, 0
-    /// conversations for a full one; P14 (b)), the first-arrival timeline by path and the wire duplicates by path in the same buckets, and the
+    /// conversations for a full one; P14 (b)), the first-arrival timeline by path and the wire duplicates by path in the same buckets
+    /// (the allowed repeats at or below a replay bound apart, as <c>replayBoundRepeats</c>), and the
     /// scheduler lag per bucket of intended time (samples, over the limit, largest in microseconds).
     /// </summary>
     public static void WriteEvents(LoadOptions options, RunMetrics metrics, RunContext context, IReadOnlyList<VirtualClient> clients, Stream destination)
@@ -152,6 +153,7 @@ internal static class RunEvents
         json.WriteEndArray();
         WriteTimeline(json, "timeline", metrics.Timeline);
         WriteTimeline(json, "wireDuplicates", metrics.WireDuplicates);
+        WriteTimeline(json, "replayBoundRepeats", metrics.ReplayBoundRepeatTimeline);
         WriteTimeline(json, "unmovedTimeline", metrics.UnmovedTimeline);
         json.WriteNumber("rehomeFaults", Interlocked.Read(ref metrics.RehomeFaults));
         if (metrics.LagTimeline is { } lag)
