@@ -1,5 +1,5 @@
-import type { ChatClient, MessageView, StoredMessage } from '@yanki/core';
-import { AlertCircle, Check, Clock } from 'lucide-react';
+import type { ChatClient, MessageView, StoredCallCard, StoredMessage } from '@yanki/core';
+import { AlertCircle, Check, Clock, Phone } from 'lucide-react';
 import { createContext, memo, Suspense, use, useEffect, useId, useState } from 'react';
 import type { FocusEvent } from 'react';
 import type { ListItemProps } from '../../ui/index.ts';
@@ -8,6 +8,8 @@ import { NamePlaceholder, useChatClient, useDirectoryUser, useUserName } from '.
 import type { FailureNote as FailureNoteData, TimelineEntry } from '../../data/index.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { Attachments } from '../../files/box.tsx';
+import { textMessages } from '../../text/messages.ts';
+import { CALL_KIND, callLine } from '../../text/callLine.ts';
 import { Body } from './Body.tsx';
 import type { RowActionHandlers } from './MessageActions.tsx';
 import { timelineMessages } from './messages.ts';
@@ -95,6 +97,7 @@ export const MessageRow = memo(function MessageRow({
   failure,
 }: MessageRowProps) {
   const t = useT(timelineMessages);
+  const words = useT(textMessages);
   const format = useFormatters();
   const navigation = use(RowNavigation);
   const labelId = useId();
@@ -105,7 +108,13 @@ export const MessageRow = memo(function MessageRow({
   const namePending =
     useDirectoryUser(row.senderId === '' ? undefined : row.senderId) === undefined;
   const itemProps = navigation?.getItemProps(index);
-  const time = row.at > 0 ? format.time(row.at) : '';
+  const stored = entry.kind === 'message' ? entry : undefined;
+  // A call card (M5) shows when the call started in the time's place (the card is written when
+  // it ends); its row is named by the card's sentence, then by whom and when, like any row.
+  const card = stored === undefined ? undefined : callCardOf(stored.message, stored.view);
+  const at = card !== undefined && card.startedAt > 0 ? card.startedAt : row.at;
+  // The row sits under the day its card was written: a call that began the day before says so.
+  const time = at <= 0 ? '' : dayOf(at) === dayOf(row.at) ? format.time(at) : format.dateTime(at);
   // The actions mount while the row is hovered or holds the focus (and while one of its menus or
   // dialogs is open): a row at rest carries none of them.
   const [hover, setHover] = useState(false);
@@ -114,7 +123,6 @@ export const MessageRow = memo(function MessageRow({
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<RowDialog | null>(null);
   const tabIndex = navigation === null || navigation.activeIndex === index ? 0 : -1;
-  const stored = entry.kind === 'message' ? entry : undefined;
   const mention =
     stored === undefined || stored.own || self === null ? null : mentions(stored.view, self);
   const hot = hover || focused || pinned || dialog !== null;
@@ -170,7 +178,8 @@ export const MessageRow = memo(function MessageRow({
           setHover(false);
         }}
         aria-labelledby={labelId}
-        aria-describedby={bodyId}
+        // A card's sentence is already the row's name: not read a second time as its description.
+        {...(card === undefined ? { 'aria-describedby': bodyId } : {})}
         // A feed of unknown size (P20 (gj)): the list is virtual, the conversation's length unknown.
         aria-setsize={-1}
         // The jump's target is marked for everyone (P20 (gb)): `aria-current`, a word in the label,
@@ -183,6 +192,7 @@ export const MessageRow = memo(function MessageRow({
         )}
       >
         <span id={labelId} className="sr-only">
+          {card === undefined ? null : `${callLine(words, format.locale, card.facts, true)}, `}
           {t('messageFrom', { name, time })}
           {mention === null ? '' : `, ${t(mention === 'you' ? 'mentionsYou' : 'mentionsEveryone')}`}
           {highlighted ? `, ${t('jumpTarget')}` : ''}
@@ -205,10 +215,10 @@ export const MessageRow = memo(function MessageRow({
               <span className="truncate text-sm font-semibold">
                 {namePending ? <NamePlaceholder /> : name}
               </span>
-              {row.at > 0 ? (
+              {at > 0 ? (
                 <time
-                  dateTime={new Date(row.at).toISOString()}
-                  title={format.dateTime(row.at)}
+                  dateTime={new Date(at).toISOString()}
+                  title={format.dateTime(at)}
                   className="text-xs text-fg-muted"
                 >
                   {time}
@@ -333,6 +343,8 @@ function StoredContent({
               </p>
             ) : null}
           </>
+        ) : message.kind === CALL_KIND ? (
+          <CallCardLine card={message.call} />
         ) : !known ? (
           <p className="text-sm text-fg-muted italic">{t('unsupportedKind')}</p>
         ) : (
@@ -389,6 +401,37 @@ function StoredContent({
         </PartBoundary>
       )}
     </>
+  );
+}
+
+/** A call card's facts in a row: none for another kind, or once the card is deleted. */
+function callCardOf(
+  message: StoredMessage,
+  view: MessageView,
+): { readonly facts: StoredCallCard | undefined; readonly startedAt: number } | undefined {
+  if (message.kind !== CALL_KIND) return undefined;
+  if (message.deletedAt !== undefined || view.pending.includes('delete')) return undefined;
+  return { facts: message.call, startedAt: message.call?.startedAt ?? 0 };
+}
+
+/**
+ * A call card (M5): one quiet line with an icon, not a message body. The eye reads the short form
+ * ("Call, 12 min"); a screen reader hears the sentence with its units spelled out once, as the
+ * row's name, so the line itself is hidden from it. One icon for every card (the words say how it ended; each further
+ * icon costs the first load about 0.15 kB). `data-call-card` holds the call's id (empty for a card
+ * this build cannot read): the place a "call back" action attaches to.
+ */
+function CallCardLine({ card }: { card: StoredCallCard | undefined }) {
+  const words = useT(textMessages);
+  const { locale } = useFormatters();
+  return (
+    <p
+      data-call-card={card?.callId ?? ''}
+      className="flex items-center gap-1.5 text-sm text-fg-muted"
+    >
+      <Phone aria-hidden className="size-(--yk-size-icon-sm) shrink-0" />
+      <span aria-hidden>{callLine(words, locale, card)}</span>
+    </p>
   );
 }
 

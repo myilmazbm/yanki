@@ -7,4 +7,12 @@ export default {
   everyone: '@channel',
   fileOne: 'File: {name}',
   fileMany: { one: '{count} file', other: '{count} files' },
+  callCall: 'Call',
+  callMeeting: 'Meeting',
+  callLine: '{what}, {how}',
+  callMissed: 'not answered',
+  callDeclined: 'declined',
+  callCancelled: 'the caller hung up',
+  callFailed: 'could not be set up',
+  callCut: 'cut off after {duration}',
 } satisfies TranslationOf<typeof tr>;
