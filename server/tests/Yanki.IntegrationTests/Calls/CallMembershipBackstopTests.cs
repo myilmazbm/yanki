@@ -3,6 +3,7 @@ using Yanki.Core.Domain;
 using Yanki.Core.Media;
 using Yanki.Data.Calls;
 using Yanki.IntegrationTests.Data;
+using Yanki.Server.Endpoints.Meetings;
 using Yanki.Testing.Media;
 
 namespace Yanki.IntegrationTests.Calls;
@@ -60,6 +61,10 @@ public sealed class CallMembershipBackstopTests(YankiDatabaseFixture fixture) : 
             ("@u", bob));
         CallTransitionResult back = await kit.ActAsync(meeting, bob, new CallJoinEvent(bob, Guid.NewGuid(), sessions[1]), Ct);
         Assert.Equal((CallAnswer.Ok, CallParticipantState.Joined), (back.Answer, back.Call!.SeatOf(bob)!.State));
+
+        // A step that read him as a former member before he came back (the backstop's read, or the queue's) leaves him seated.
+        Assert.False(await CallMembershipEnd.TakeOutAsync(kit.Store, kit.Get<SqlMeetingStore>(), kit.Transitions, meeting.CallId, bob, Ct));
+        Assert.Equal(CallParticipantState.Joined, (await kit.Store.ReadAsync(meeting.CallId, Ct))!.SeatOf(bob)!.State);
 
         // A ringing group call: a rung person who left stops ringing as if they hung up (no missed call for them); when
         // nobody is left to ring, the call ends unanswered and no row is missed.

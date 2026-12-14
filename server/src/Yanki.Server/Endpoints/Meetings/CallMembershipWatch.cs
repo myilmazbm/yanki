@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using Yanki.Core.Calls;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
+using Yanki.Core.Domain;
 using Yanki.Data.Calls;
 
 namespace Yanki.Server.Endpoints.Meetings;
@@ -90,6 +91,7 @@ internal sealed class CallMembershipSink : IChatEventSink
 internal sealed class CallMembershipService(
     IChatEventSink sink,
     CallMembershipWatch watch,
+    ICallStore store,
     SqlMeetingStore meetings,
     CallTransitions transitions,
     TimeProvider time,
@@ -110,8 +112,7 @@ internal sealed class CallMembershipService(
         int removed = 0;
         foreach (Guid user in leavers.UserIds)
         {
-            CallTransitionResult result = await transitions.RunAsync(leavers.CallId, _ => new CallMembershipEndedEvent(user), cancellationToken);
-            if (result.Applied)
+            if (await CallMembershipEnd.TakeOutAsync(store, meetings, transitions, leavers.CallId, user, cancellationToken))
             {
                 removed++;
             }
@@ -160,5 +161,43 @@ internal sealed class CallMembershipService(
                 }
             }
         }
+    }
+}
+
+/// <summary>
+/// P19: takes one former member out of one live call, for the membership step's queue and for the reconciliation's
+/// backstop alike. Both find the person by a read of the membership; the event itself is applied to whatever the row is
+/// at the write. So the membership is read again after the call is read, and the write is held to that very version of
+/// the call (the veto): a person added back and seated between the first read and the write is found a member and left
+/// in the call, and a join committed after the second read makes the write lose and the step start over.
+/// </summary>
+internal static class CallMembershipEnd
+{
+    /// <summary>Times the step starts over when the call changed under it; then the next reconciliation pass finds the row.</summary>
+    internal const int Rounds = 4;
+
+    /// <summary>True when the person was taken out now.</summary>
+    public static async Task<bool> TakeOutAsync(
+        ICallStore store, SqlMeetingStore meetings, CallTransitions transitions, Guid callId, Guid userId, CancellationToken cancellationToken)
+    {
+        for (int round = 0; round < Rounds; round++)
+        {
+            if (await store.ReadAsync(callId, cancellationToken) is not { IsLive: true, ConversationId: { } conversation } call ||
+                call.SeatOf(userId) is not { State: CallParticipantState.Ringing or CallParticipantState.Joined } ||
+                await meetings.IsMemberAsync(conversation, userId, cancellationToken))
+            {
+                return false;
+            }
+
+            long version = call.Version;
+            CallTransitionResult result = await transitions.RunAsync(
+                call, _ => new CallMembershipEndedEvent(userId), actor: null, veto: (now, _) => now.Version == version, cancellationToken);
+            if (!result.Vetoed)
+            {
+                return result.Applied;
+            }
+        }
+
+        return false;
     }
 }

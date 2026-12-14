@@ -55,6 +55,10 @@ public sealed class SqlMeetingStore(SqlConnectionSource connections)
           AND NOT EXISTS (SELECT 1 FROM dbo.conversation_members AS m WITH (FORCESEEK) WHERE m.conversation_id = c.conversation_id AND m.user_id = p.user_id);
         """;
 
+    /// <summary>P19: whether the person is a member of the conversation now (a primary key seek).</summary>
+    internal const string MemberSql =
+        "SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.conversation_members WHERE conversation_id = @conversation AND user_id = @user) THEN 1 ELSE 0 END;";
+
     /// <summary>
     /// The stored secret of the link meeting <paramref name="callId"/>; null when there is no such call, the call belongs
     /// to a conversation, or it has no secret. The same single seek whether the meeting exists or not.
@@ -119,6 +123,23 @@ public sealed class SqlMeetingStore(SqlConnectionSource connections)
             },
             cancellationToken);
     }
+
+    /// <summary>
+    /// P19: whether <paramref name="userId"/> is a member of <paramref name="conversationId"/> now. Read again by the membership
+    /// step right before it takes a person out, after the call was read, so that a person added back and seated since the
+    /// change (or since the backstop's read) is left in the call.
+    /// </summary>
+    public Task<bool> IsMemberAsync(Guid conversationId, Guid userId, CancellationToken cancellationToken) =>
+        ChatSql.RunAsync(
+            connections,
+            MemberSql,
+            command =>
+            {
+                ChatSql.AddGuid(command, "@conversation", conversationId);
+                ChatSql.AddGuid(command, "@user", userId);
+            },
+            static async (command, ct) => await command.ExecuteScalarAsync(ct) is 1,
+            cancellationToken);
 
     /// <summary>
     /// P19's backstop: at most <paramref name="max"/> rows (call, person) that ring or are seated in a live call of a

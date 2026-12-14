@@ -30,4 +30,8 @@ internal static partial class MeetingLog
     [LoggerMessage(EventId = 5205, Level = LogLevel.Warning,
         Message = "Call {CallId}: the reconciliation could not take a former member out ({Error}); the next pass tries again.")]
     public static partial void BackstopFailed(ILogger logger, Guid callId, string error);
+
+    [LoggerMessage(EventId = 5206, Level = LogLevel.Warning,
+        Message = "The reconciliation could not read the former members still in calls ({Error}); the pass goes on and the next one reads again.")]
+    public static partial void BackstopReadFailed(ILogger logger, string error);
 }
