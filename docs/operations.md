@@ -544,7 +544,7 @@ Medya düğümü:
 ```powershell
 .\deploy\livekit\Get-LiveKit.ps1          # varsayılan sürüm 1.14.0 (aşağıya bakın)
 # İnternetsiz düğüm: arşivi başka makinede indirip bir klasöre koyun
-#   .\deploy\livekit\Get-LiveKit.ps1 -SourceDir D:\media\livekit-1.14.0
+#   .\deploy\livekit\Get-LiveKit.ps1 -SourceDir C:\Media\livekit-1.14.0
 # İlk çalıştırma şablonu C:\Program Files\LiveKit\livekit.yaml olarak kopyalar, servisi başlatmaz
 .\deploy\livekit\Install-LiveKitService.ps1 -SignalRemoteAddress 10.20.30.0/24 `
     -ServiceAccount 'NT AUTHORITY\NetworkService' -NoStart

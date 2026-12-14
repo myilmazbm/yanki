@@ -47,7 +47,7 @@
     .\Get-LiveKit.ps1
 
 .EXAMPLE
-    .\Get-LiveKit.ps1 -SourceDir D:\media\livekit-1.14.0    # node without internet access
+    .\Get-LiveKit.ps1 -SourceDir C:\Media\livekit-1.14.0    # node without internet access
 
 .EXAMPLE
     .\Get-LiveKit.ps1 -Version latest   # explicit choice; run Test-LiveKitInstall.ps1 on a lab VM first
