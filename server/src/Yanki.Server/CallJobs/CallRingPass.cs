@@ -25,10 +25,12 @@ namespace Yanki.Server.CallJobs;
 /// <para><b>Pace and bounds.</b> A pass every <see cref="IntervalSeconds"/> s after the previous one's end, claimed within
 /// a poll (<see cref="CallJobPass.PollInterval"/>, 1 s) of being due. The gap between two announcements of one call is
 /// therefore the interval, plus up to the poll, plus the pass's own duration (the call sits at about the same place in
-/// each pass, read in deadline order): 3 s + at most 1 s + the pass. <see cref="CallContract.MaxReannounceSeconds"/> (5 s)
-/// holds while a pass takes under a second. Measured (diagnostic; docs/data-model.md, the call jobs' paragraph): an idle pass 0.2 ms;
-/// a pass over 300 ringing calls 9 ms at p50 and 29 ms at worst, SQL only (the announcements went to a recording stand-in,
-/// not the mesh), so about 4.03 s at worst. A ring whose first hint was lost and that began right after a pass read the
+/// each pass, read in deadline order): 3 s + at most 1 s + the pass, plus, with several api nodes, the skew between their
+/// clocks (the node that ends a pass sets the next one's due time from its own clock, and the claiming node compares it
+/// with its own). <see cref="CallContract.MaxReannounceSeconds"/> (5 s) holds while the pass and the skew together stay
+/// under a second. Measured (diagnostic; docs/data-model.md, the call jobs' paragraph; one api node, so no skew): an idle
+/// pass 0.2 ms; a pass over 300 ringing calls 9 ms at p50 and 29 ms at worst, SQL only (the announcements went to a
+/// recording stand-in, not the mesh), so about 4.03 s at worst on one node. A ring whose first hint was lost and that began right after a pass read the
 /// index waits for that pass to end too: 3 s + 1 s + two passes. A deadline is applied at most the same gap late (a device
 /// stops by itself at the deadline it was given; the late write only tells the missed rows and ends the call). A node that
 /// dies during a pass leaves it to another node after at most <see cref="StaleClaimSeconds"/> + 2 + 1 = 9 s, less than a

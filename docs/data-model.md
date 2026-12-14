@@ -667,10 +667,12 @@ okunamadı). Kart yazımı sıradan gönderimin yanında, aynı nüfusta sırayl
 0,30–0,43 ms; gönderim 4 ifade, 14,5 okuma, 57–65 µs, p50 0,30–0,40 ms. Düzenleme (kartı reddeden satırla / satırsız): 7 ifade,
 20,0–20,3 okuma her iki biçimde, CPU sonra 91–99 µs, önce 93–99 µs, p50 0,32–0,36 / 0,33–0,36 ms; yanındaki gönderim iki biçimde
 de 14,5 okuma ve 57–65 µs: eklenen satırın ölçülebilir bir bedeli yoktur, gönderim kıpırdamadı. *Yeniden duyurunun aralığı*:
-geçişler arası 3 sn, ardılın alınması en çok bir yoklama (1 sn), artı geçişin kendi süresi; ölçülen geçişle en kötü ~4,03 sn,
-sözleşmenin 5 sn'lik sınırının (`CallContract.MaxReannounceSeconds`) içinde. Sınır geçiş bir saniyeyi aşarsa kaçar: bu ölçüm
-duyuruların ağ yayınını içermez (kayıt yerine-koyucusuna gider); binlerce çalan arama ya da yavaş bir yayın bu bedeli büyütür
-ve `m5-integration`'ın yük koşusunda okunmalıdır.
+geçişler arası 3 sn, ardılın alınması en çok bir yoklama (1 sn), artı geçişin kendi süresi, artı birden çok `api` düğümünde
+düğümlerin saat farkı (geçişi bitiren düğüm ardılın zamanını kendi saatinden yazar, alan düğüm kendi saatiyle karşılaştırır);
+tek düğümde ölçülen geçişle en kötü ~4,03 sn, sözleşmenin 5 sn'lik sınırının (`CallContract.MaxReannounceSeconds`) içinde.
+Sınır geçiş ile saat farkı birlikte bir saniyeyi aşarsa kaçar: bu ölçüm tek düğümlüdür (saat farkı yok) ve duyuruların ağ
+yayınını içermez (kayıt yerine-koyucusuna gider); binlerce çalan arama, yavaş bir yayın ya da saatleri bir saniyeye yakın
+ayrışmış düğümler bu payı tüketir; `m5-integration`'ın yük koşusunda, çok düğümlü bir durumla, okunmalıdır.
 
 **"Çalan ve süren aramalarım" okuması** (T1 a, T11; `ICallStore.ReadLiveCallsForUserAsync`, uygulaması `m5-calls`'un). Her
 bağlantı açılışında ve her yeniden eşitlemede koşar; sıcak yanda olduğu için biçimi ve bedeli burada sabitlenir:
