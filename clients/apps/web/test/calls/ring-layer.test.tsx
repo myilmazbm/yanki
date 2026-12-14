@@ -7,11 +7,13 @@ import { createFakeCallsClient } from '@yanki/core/testing/calls';
 import type { FakeCallsClient } from '@yanki/core/testing/calls';
 import type { CallProblem } from '@yanki/core/calls';
 import { setLocalePreference } from '@yanki/i18n/web';
+import { brand } from '@yanki/tokens';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { CallsRoot } from '../../src/features/calls/root.tsx';
 import type { RingEnvironment } from '../../src/features/calls/ring/RingLayer.tsx';
 import { startCalls, stopCalls } from '../../src/features/calls/session.ts';
+import type { DesktopRingRequest } from '../../src/platform/desktopCall.ts';
 import type { AppServices } from '../../src/platform/services.tsx';
 import { Button, Dialog } from '../../src/ui/index.ts';
 import { CONVERSATION, FakeChat, providers } from '../timeline/chat.tsx';
@@ -56,12 +58,12 @@ afterEach(async () => {
   await stopCalls(false, false);
 });
 
-function renderCalls(extra?: React.ReactNode) {
+function renderCalls(extra?: React.ReactNode, ring: RingEnvironment = environment) {
   const Providers = providers(chat);
   render(
     <Providers>
       {extra}
-      <CallsRoot environment={environment} />
+      <CallsRoot environment={ring} />
     </Providers>,
   );
 }
@@ -124,6 +126,31 @@ describe('the ring on the screen', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Answer' }));
     });
+  });
+});
+
+describe("the shell's notification", () => {
+  test("follows the person's content choice: 'hidden' names nobody", async () => {
+    const asked: DesktopRingRequest[] = [];
+    renderCalls(undefined, {
+      ...environment,
+      shell: {
+        ...environment.shell,
+        ring: (request) => {
+          asked.push(request);
+          return Promise.resolve({ owner: 'shell', reason: 'raised' });
+        },
+      },
+      policy: () => Promise.resolve({ allowed: () => true, content: () => 'hidden' }),
+    });
+    act(() => {
+      calls.ring({ id: CALL, conversationId: CONVERSATION, startedBy: CALLER });
+    });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    expect(asked[0]).toMatchObject({ title: brand.name, body: 'Incoming call' });
+    expect(JSON.stringify(asked[0])).not.toContain('Ayşe');
   });
 });
 

@@ -168,8 +168,19 @@ export function RingLayer({
     void policy.then((loaded) => {
       known = loaded;
     });
-    // Until the choice is known nothing personal is written (the title's mark included).
+    // Until the choice is known nothing personal is written (the title's mark and the shell's
+    // notification included).
     const hidden = (): boolean => known === null || known.content(selfId()) === 'hidden';
+    const policyWithin = (ms: number): Promise<void> =>
+      known !== null
+        ? Promise.resolve()
+        : new Promise((resolve) => {
+            const timer = setTimeout(resolve, ms);
+            void policy.then(() => {
+              clearTimeout(timer);
+              resolve();
+            });
+          });
     const nameOf = (lookup: DirectoryLookup): string | undefined =>
       lookup === null ? undefined : lookup?.displayName;
     const callerName = (userId: string): Promise<string | undefined> => {
@@ -193,12 +204,17 @@ export function RingLayer({
       const { t: words, kit: kitWords } = live.current;
       const caller = (names: RingNames): string => names.caller ?? words('someone');
       return {
+        // The shell's Windows notification follows the person's content choice like the page's.
         shell: (names) => ({
-          title: words('ringNoticeTitle', { name: caller(names) }),
-          body:
-            names.conversation === undefined
-              ? kitWords('incomingAudio')
-              : `${kitWords('incomingAudio')} · ${names.conversation}`,
+          ...(hidden()
+            ? { title: brand.name, body: words('ringNoticeHiddenBody') }
+            : {
+                title: words('ringNoticeTitle', { name: caller(names) }),
+                body:
+                  names.conversation === undefined
+                    ? kitWords('incomingAudio')
+                    : `${kitWords('incomingAudio')} · ${names.conversation}`,
+              }),
           answer: kitWords('answer'),
           decline: kitWords('decline'),
         }),
@@ -249,7 +265,12 @@ export function RingLayer({
       seen: environment.seen,
       onSeenChange: environment.onSeenChange,
       names: async (call: CallView): Promise<RingNames> => {
-        const caller = await callerName(call.startedBy);
+        // The person's choice is waited for within the same bound (a ring that comes right after
+        // the start is not told generically for want of it).
+        const [caller] = await Promise.all([
+          callerName(call.startedBy),
+          policyWithin(NAME_WAIT_MS),
+        ]);
         const view = call.conversationId === undefined ? undefined : viewOf(call.conversationId);
         const conversation =
           call.kind === 'group' && view !== undefined
