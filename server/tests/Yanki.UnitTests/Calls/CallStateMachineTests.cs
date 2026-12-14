@@ -197,17 +197,26 @@ public sealed class CallStateMachineTests
             CallSnapshot stepRan = Apply(call, CallStateMachine.Decide(call, new CallRingTimeoutEvent(), Deadline, CallRules.Default));
             foreach (CallEvent late in new CallEvent[] { new CallDeclineEvent(Callee), new CallLeaveEvent(Callee) })
             {
-                DateTime after = Deadline.AddSeconds(1);
-                CallDecision first = CallStateMachine.Decide(call, late, after, CallRules.Default);
-                CallDecision second = CallStateMachine.Decide(stepRan, late, after, CallRules.Default);
-                Assert.Equal(CallAnswer.Unchanged, first.Answer);
-                Assert.Equal((CallAnswer.Unchanged, false), (second.Answer, second.Write));
-                CallSnapshot viaFirst = Apply(call, first);
-                CallSnapshot viaSecond = stepRan;
-                Assert.Equal(CallParticipantState.Missed, viaFirst.SeatOf(Callee)!.State);
+                // One tick before the deadline the same event is the person's answer.
+                CallSnapshot early = Apply(call, CallStateMachine.Decide(call, late, Deadline.AddTicks(-1), CallRules.Default));
+                Assert.Equal(CallParticipantState.Declined, early.SeatOf(Callee)!.State);
                 Assert.Equal(
-                    (viaSecond.SeatOf(Callee)!.State, viaSecond.State, viaSecond.Outcome),
-                    (viaFirst.SeatOf(Callee)!.State, viaFirst.State, viaFirst.Outcome));
+                    ReferenceEquals(call, direct) ? (CallState.Ended, CallOutcome.Declined) : (CallState.Active, CallOutcome.None),
+                    (early.State, early.Outcome));
+
+                foreach (DateTime at in new[] { Deadline, Deadline.AddSeconds(1) })
+                {
+                    CallDecision first = CallStateMachine.Decide(call, late, at, CallRules.Default);
+                    CallDecision second = CallStateMachine.Decide(stepRan, late, at, CallRules.Default);
+                    Assert.Equal(CallAnswer.Unchanged, first.Answer);
+                    Assert.Equal((CallAnswer.Unchanged, false), (second.Answer, second.Write));
+                    CallSnapshot viaFirst = Apply(call, first);
+                    CallSnapshot viaSecond = stepRan;
+                    Assert.Equal(CallParticipantState.Missed, viaFirst.SeatOf(Callee)!.State);
+                    Assert.Equal(
+                        (viaSecond.SeatOf(Callee)!.State, viaSecond.State, viaSecond.Outcome),
+                        (viaFirst.SeatOf(Callee)!.State, viaFirst.State, viaFirst.Outcome));
+                }
             }
         }
     }
