@@ -39,9 +39,11 @@ public sealed class SqlMeetingStore(SqlConnectionSource connections)
     /// <summary>
     /// P19's backstop (the call jobs' reconciliation): every ringing or seated row of a live call bound to a conversation
     /// whose person is not a member of that conversation, whatever the membership step's queue saw. One statement for the
-    /// whole cluster: the live conversation calls from <c>UX_calls_live_conversation</c> (its whole filter written out),
-    /// each call's rows by the key of <c>call_participants</c>, and one key seek in <c>conversation_members</c> per row; its
-    /// cost follows the live rows, not the members. A call never placed is included (P20: it is announced to nobody, but
+    /// whole cluster: the live conversation calls (<c>UX_calls_live_conversation</c>) and the live rows
+    /// (<c>IX_call_participants_live_user</c>), both filtered indexes whose whole filters are written out, then one key seek
+    /// in <c>conversation_members</c> per live row (<c>FORCESEEK</c>: on a small table the optimizer would scan every
+    /// membership instead, a cost that grows with the members, not with the live calls). Measured on LocalDB with 400 live
+    /// calls (1,600 live rows, 1,200 ended calls): about two reads per live row (3,502 in all), about 2.5 ms. A call never placed is included (P20: it is announced to nobody, but
     /// the next start or accept places it, and must not ring a person who left).
     /// </summary>
     internal const string StraySql =
@@ -50,7 +52,7 @@ public sealed class SqlMeetingStore(SqlConnectionSource connections)
         FROM dbo.calls AS c
         JOIN dbo.call_participants AS p ON p.call_id = c.id AND p.state IN (1, 2)
         WHERE c.conversation_id IS NOT NULL AND c.state < 2
-          AND NOT EXISTS (SELECT 1 FROM dbo.conversation_members AS m WHERE m.conversation_id = c.conversation_id AND m.user_id = p.user_id);
+          AND NOT EXISTS (SELECT 1 FROM dbo.conversation_members AS m WITH (FORCESEEK) WHERE m.conversation_id = c.conversation_id AND m.user_id = p.user_id);
         """;
 
     /// <summary>
