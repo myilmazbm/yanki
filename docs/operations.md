@@ -3804,10 +3804,11 @@ interneti olmayan ağda çalışmaz. Masaüstü uygulamasının push'a ihtiyacı
 **Kim, ne zaman, ne alır** (`docs/protocol.md` "Push kuralı (T15 a)"). Kural tek bir `api` düğümünde, iş kuyruğundaki
 `push-rule` işini sahiplenen düğümde koşar: yeni mesajları kimlik sırasıyla okur (gönderim yoluna dokunmaz) ve çalan arama
 satırlarına bakar. Birebir ve grupta her mesaj, kanalda anma; sessize alınmış konuşmaya ve `none` düzeyine gitmez. Çalan arama
-sessize almaya ve düzeye bakmaz; cevapsız arama bakar. Bağlantısı o düğümde açık oturuma push gitmez; kişinin başka bir cihazı
-kümenin herhangi bir `api` düğümünde bağlıyken öteki cihazlar on saniye bekler ve mesaj o arada okunduysa push gitmez. Push
+sessize almaya ve düzeye bakmaz; cevapsız arama bakar. Bağlantısı kümenin herhangi bir `api` düğümünde açık oturuma hiçbir push
+gitmez; kişinin başka bir cihazı bağlıyken öteki cihazlar on saniye bekler ve mesaj o arada okunduysa push gitmez. Push
 içeriksizdir: yalnız tür ve kimlikler, abonelik anahtarlarıyla şifrelenmiş (RFC 8291) ve sunucunun anahtarıyla imzalı (RFC 8292).
-TTL mesajda ve cevapsız aramada bir gün, gelen aramada çalmanın kalan süresidir; gelen arama `Urgency: high`, ötekiler
+TTL mesajda ve cevapsız aramada bir gün, gelen aramada ayarlı çalma süresidir (`Yanki:Media:RingSeconds`; her zilde ve her
+arananda aynı); gelen arama `Urgency: high`, ötekiler
 `normal`; aynı cihazda aynı konuşmanın (gelen aramada aynı aramanın) teslim edilmemiş eski push'unun yerini yenisi alır. Push hizmetinin
 yanıtı: 2xx tamam; 404 ve 410 aboneliği siler; 429 ve 5xx en çok üç denemeyle sonra yeniden denenir; başka her yanıt sayılır ve
 bırakılır. Gelen arama push'u her denemeden (ilki ve her yeniden deneme) hemen önce kişinin satırını yeniden okur: satır artık
@@ -3816,15 +3817,25 @@ bırakılır. Gelen arama push'u her denemeden (ilki ve her yeniden deneme) heme
 
 **Sınırlar.** Kuralı koşturan düğüm durunca iş, imlecini taşıyarak başka bir `api` düğümüne geçer; düğüm ölürse öteki düğümler
 sahipsiz kalan işi yirmi saniye sonra serbest bırakır ve yeni sahip en çok son otuz saniyeyi yeniden okur (bir mesajın push'u
-iki kez gidebilir), on saniye bekleyen push'lar ise kaybolur. İş imleçle birlikte çalmakta olan ve zili bildirilmiş satırları da
+iki kez gidebilir), on saniye bekleyen push'lar ise kaybolur. İş, imlecin yazıldığı anı da taşır: yeni sahip imleci SQL
+Server'ın saatine göre bir dakikadan eskiyse (push kapalıydı, ya da iş o kadar süre sahipsiz kaldı; `docs/m5-plan.md` P33)
+kullanmaz, şimdiden başlar ve hiçbir şeyi yeniden oynatmaz: o aradaki mesajların push'u gitmez, devralınan çalan satırlar da
+bırakılır (o an hâlâ çalan satırın zili yeni sayılıp gider). Bir dakikadan yeni imleç (sahip değişimi) kaldığı yerden sürer;
+düğüm ölümünde imleç en çok otuz saniyelik yazım aralığı, yirmi saniyelik serbest bırakma ve iki saniyelik teklif aralığı
+kadar, yani bir dakikanın altında eskimiş olur. İş imleçle birlikte çalmakta olan ve zili bildirilmiş satırları da
 taşır: düzenli devirde (düğümün durması, sürüm yükseltme) yeni sahip bu satırları yeniden çaldırmaz ve cevapsız biterlerse
 bildirir. Düğüm ölür ya da sahipliği kaybederse iş en çok otuz saniye önceki yazımdan devralınır: o arada çalmaya başlamış
 satırların zili ikinci kez gidebilir, o arada başlayıp biten satırların cevapsız arama push'u gitmez.
 
-Bir oturumun bağlı olup olmadığı yalnız kuralın düğümünde kesin bilinir. Kümede birden çok `api` düğümü varken bu açık bir
-sınırdır (protokolün kuralı her düğümdeki bağlantıyı sayar; karar bekliyor): başka bir düğüme bağlı oturum, kişinin öteki
-cihazı gibi on saniye bekler ve mesaj okunmamışsa yine push alır; gelen arama ve cevapsız arama ise ona hemen gider (tarayıcı
-sekmesi açıkken ve WebSocket üzerinden çalarken de işletim sistemi bildirimi çıkabilir).
+Bir oturumun bağlı olup olmadığını kuralın düğümü kümenin bütününde bilir (`docs/m5-plan.md` P22): düğümler arası durum
+bilgisi (`NodePresence`) kişilerle birlikte bağlı oturumları da taşır, bağlantı açılışı ve kapanışı bunu yayınlar
+(`docs/cluster.md` "Presence"). Yanıt mesh kadar tazedir: başka düğüme geçen istemci yeniden bağlanırken kısa bir an iki
+düğümde ya da hiçbirinde bağlı görünür, o anda verilen karar push gönderir; `NodeBye` demeden ölen düğümün oturumları,
+düğüm `cluster_nodes`'tan düşene dek (varsayılanla yirmi saniye kadar) bağlı sayılır ve o sürede onlara push gitmez (istemci
+başka düğüme bağlanıp kaçırdığını okur); bölünmede peer'in son listesi bağlantı geri gelene dek durur. **Sürüm yükseltme:**
+oturum taşımayan eski sürüm düğümün oturumları "bağlı değil" sayılır; karışık sürüm süresince o düğüme bağlı bir sekme,
+kişinin öteki cihazı gibi on saniye sonra okunmamış mesajın push'unu, zili ve cevapsız aramayı hemen alabilir (tarayıcı sekmesi
+açıkken de işletim sistemi bildirimi çıkabilir). Bütün düğümler yeni sürüme geçince biter.
 
 Kimliği daha sonraki bir mesajdan önce okunup kaydı geç commit edilen mesaj (düğüm saatleri arasındaki kayma, uzun süren commit)
 ikinci bir okumayla bulunur: imlecin gerisi kimlikler üç saniye eskiyince yeniden okunur ve ilk okumanın görmediği mesaj o
@@ -3849,10 +3860,13 @@ bir push isteğinde gördüğü her şey şudur: kendi adresi (tarayıcının ab
   bütün konu değerleri de değişir.
 - Gövde her türde aynı uzunluktadır (358 bayt): mesaj, cevapsız arama ve gelen arama uzunluktan ayırt edilmez. `Urgency` ve
   `TTL` gelen aramayı yine belli eder (çalan bir telefonun hemen uyanması için gereklidir).
-- Zamanlama ve gelen aramanın `TTL`'si abonelikleri hâlâ birbirine bağlayabilir: bir mesajın push'ları bütün üyelerin
-  cihazlarına aynı anda çıkar, gelen aramanın `TTL`'si çalmanın tek bitiş anından hesaplanır ve aranan her cihazın isteğinde
-  aynı anda hemen hemen aynı küçük sayıdır. Hizmet bunlardan hangi aboneliklerin bir aramayı ya da konuşmayı paylaştığını
-  tahmin edebilir; konu başlığı bu bilgiyi artık kalıcı ve kesin kılmaz.
+- Zamanlama abonelikleri hâlâ birbirine bağlayabilir: bir mesajın push'ları bütün üyelerin cihazlarına, bir aramanın zili
+  bütün arananların cihazlarına aynı anda çıkar (ortamın doğasıdır, gizlenmeye çalışılmaz; `docs/m5-plan.md` P33). Hizmet
+  bundan hangi aboneliklerin bir aramayı ya da konuşmayı paylaştığını tahmin edebilir; konu başlığı bu bilgiyi kalıcı ve kesin
+  kılmaz. Gelen aramanın `TTL`'si artık çalmanın kalan süresi değil ayarlı çalma süresidir: her zilde ve her arananda aynı
+  sayıdır, aramaları birbirinden ayırmaz. Gönderen her denemeden önce satıra yine bakar ve çalma bitince göndermez; çalma
+  süresi içinde hizmette bekleyip geç ulaşan zil, hizmet işçisinin sunucudan okuduğu içerikle gösterilir (`POST
+  /api/v1/push/notification`, `docs/protocol.md` "Bildirimin içeriği").
 
 Safari: Apple'ın belgesi ("Sending web push notifications in web apps and browsers") ağ çıkışı kısıtlıysa
 `https://*.push.apple.com`'a izin verilmesini söyler; izinli listeye `push.apple.com` eklenir (belgeden, görülmedi). Aynı

@@ -791,6 +791,18 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   olay hata olarak kaydedilir (T3 i). `event_id`'ye ve `incarnation`'a dayanan sınırlar iki düğüm arasındaki kaymadan
   etkilenmez; yazan düğümün saatinin geri adımından ise yukarıdaki monoton kimlik saati korur.
 - Kimlik taşıma katmanındandır (K4: karşılıklı TLS, yerel yapılandırmadaki parmak izi ya da özne izin listesi). Mesh TLS'siz çalışmaz; kimliği doğrulanmamış peer'den hiçbir çerçeve kabul edilmez.
+- **Presence (`NodePresence`).** Gönderen düğümde en az bir canlı, kimliği doğrulanmış bağlantısı olan kişiler; her `NodeHello`
+  değişiminden sonra tam liste (anlık görüntü, alıcının o enkarnasyon için tuttuğu her şeyin yerini alır), sonra geçişler delta
+  olarak (`link_seq` alır; kaybolan delta boşluktur ve sonraki anlık görüntü onarır). Alıcı listeleri gönderen enkarnasyon
+  başına tutar; enkarnasyon gidince (`NodeBye`, yeni enkarnasyon, `cluster_nodes`'tan düşme) siler. Hiç anlık görüntüsü
+  tutulmayan enkarnasyonun deltası atılır (her bağlantının durum bilgisi anlık görüntüyle başlar; ondan önce kuyruğa giren delta
+  taşıdığı listeden eskidir). **M5 (`docs/m5-plan.md` P22):** çerçeve **oturumları** da taşır (`connected_session_ids`,
+  `disconnected_session_ids`; kimliğin ağ sırasındaki 16 baytı, başka uzunluk bağlantıyı bitiren protokol hatasıdır): anlık
+  görüntüde gönderende bağlı her oturum, sonra bir oturumun o düğümdeki ilk bağlantısı ve son kopuşu; bir bağlantı kişinin de
+  geçişiyse ikisi aynı çerçevededir (olay başına bir çerçeve). Alıcı oturumları kişilerle aynı biçimde tutar; push kuralı "bu
+  oturum herhangi bir düğüme bağlı mı" diye ona sorar ("Push kuralı (T15 a)", madde 2). Oturum alanlarını yazmayan eski sürüm
+  düğümün oturumları "bağlı değil" sayılır (yalnız sürüm yükseltme sırasında). Kimin kimin durumunu görebileceği ve istemciye
+  giden çerçeveler değişmez; oturumlar istemciye gitmez.
 
 ## M3: kavramlar
 
@@ -2501,7 +2513,8 @@ toplantıda satır yok ve sır yanlış) ayırt edilince bir şeyin varlığın�
 - **Yük.** Push içerik taşımaz: şifrelenmeden önce UTF-8 JSON `{"kind", "conversationId", "messageId"?, "callId"?}`; `kind` `message`
   (yeni mesaj; `messageId`), `missed_call` (kişinin satırı `MISSED` bitti; `callId`) ya da `incoming_call` (`callId`). Ad,
   metin, başlık yoktur. Yük aboneliğin anahtarlarıyla `aes128gcm` olarak şifrelenir (RFC 8291) ve VAPID ile imzalanır (RFC 8292);
-  ikisi de iç düğümde yapılır. Başlıklar: `TTL` (gelen aramada çalmanın kalan saniyesi, ötekilerde 86.400), `Urgency` (gelen aramada
+  ikisi de iç düğümde yapılır. Başlıklar: `TTL` (gelen aramada ayarlı çalma süresi, `ringSeconds`: her zilde ve her arananda aynı
+sayı, P33; ötekilerde 86.400), `Urgency` (gelen aramada
   `high`, ötekilerde `normal`), `Topic` (aynı abonelikte aynı konudaki teslim edilmemiş eski push'un yerini alır). Push hizmetine
   bizden kimlik gitmez (M5, P23 ve P24): `Topic` aboneliğe özgü anahtarlı bir özettir,
   `base64url(HMAC-SHA-256(K, UTF-8(endpoint) || 0x00 || id))`'nin ilk 32 karakteri; `K = HKDF-SHA-256(IKM = sunucunun 32 baytlık VAPID
@@ -2547,6 +2560,8 @@ Cihaz başına (plan-v1 §3.10):
 
 1. Push yalnız yaşayan bir oturumun aboneliği olan cihaza gider.
 2. Bağlantısı açık cihaza (oturumunun herhangi bir `api` düğümünde kimliği doğrulanmış bir WebSocket bağlantısı olan cihaza) push gitmez.
+   Kuralın düğümü bunu kümenin bütününde mesh'in `NodePresence` oturumlarından bilir ("Mesh (M2)"; M5, P22); yanıt mesh kadar
+   tazedir ve oturum taşımayan eski sürüm düğüme bağlı oturum, sürüm yükseltme sürerken bağlı sayılmaz.
 3. Kişinin başka bir cihazının bağlantısı açıkken öteki cihazlarına giden mesaj push'u on saniye gecikir
    (`PushContract.OtherDeviceDelay`); mesaj o arada okunduysa (`lastReadSeq ≥ seq`) gitmez. Gelen arama gecikmez ve gönderildiği anda
    kişinin satırı artık `RINGING` değilse gitmez.
