@@ -415,6 +415,8 @@ export class RingConductor {
               tag: call.id,
               silent: true,
               ring: false,
+              // Shown through the worker's registration (web push on), the worker's click opens it.
+              ...(conversationId === undefined ? {} : { conversationId }),
               onClick: () => {
                 this.deps.focusPage();
                 if (conversationId !== undefined) this.deps.openConversation(conversationId);

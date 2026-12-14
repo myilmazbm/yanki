@@ -323,7 +323,13 @@ describe('the page notification', () => {
     await settle();
     r.calls.stopRinging(SECOND, 'deadline');
     await settle();
-    expect(r.shown.at(-1)).toMatchObject({ tag: SECOND, title: 'Missed call', silent: true });
+    // It names its conversation: shown through the worker's registration, a click opens it.
+    expect(r.shown.at(-1)).toMatchObject({
+      tag: SECOND,
+      title: 'Missed call',
+      silent: true,
+      conversationId: DM,
+    });
 
     const seen = rig({ seen: true });
     seen.calls.ring({ id: CALL, conversationId: DM, startedBy: CALLER });
