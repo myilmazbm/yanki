@@ -482,6 +482,9 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     } else if (endsAt !== undefined) {
       // Rule 4: the same version may bring the end forward, never push it back.
       h.ringEnds = h.ringEnds === undefined ? endsAt : Math.min(h.ringEnds, endsAt);
+    } else if (next.own?.place === P_RINGING && h.ringEnds !== undefined) {
+      // Rule 4: an own RINGING without time left means the ring is over (an old or foreign sender).
+      h.ringEnds = Math.min(h.ringEnds, next.arrived);
     }
     if (next.own !== undefined) {
       // Rule 2: the person's own fields only from a source that carries them.

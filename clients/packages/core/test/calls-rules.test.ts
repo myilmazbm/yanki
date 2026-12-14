@@ -131,6 +131,20 @@ describe('calls: the hint rules', () => {
     });
   });
 
+  it('an own RINGING without ringRemainingMs means the ring is over, in the same version too', async () => {
+    const stub = createStub();
+    stub.welcome();
+    await stub.settle();
+    stub.hint({ version: 1n, ownState: P_RINGING, ringRemainingMs: 30_000 });
+    expect(ringing(stub)).toBe(true);
+    stub.hint({ version: 1n, ownState: P_RINGING });
+    expect(ringing(stub)).toBe(false);
+    stub.hint({ version: 2n, ownState: P_RINGING, ringRemainingMs: 30_000 });
+    expect(ringing(stub)).toBe(true);
+    stub.hint({ version: 3n, ownState: P_RINGING });
+    expect(ringing(stub)).toBe(false);
+  });
+
   it('a kind of a later level does not ring and is read once', async () => {
     const stub = createStub();
     stub.welcome();
