@@ -43,10 +43,6 @@ public sealed class M5EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "POST", $"/api/v1/calls/{Id}/participants/{Id}/mute" },
         { "DELETE", $"/api/v1/calls/{Id}/participants/{Id}" },
         { "PUT", $"/api/v1/calls/{Id}/participants/{Id}/cohost" },
-        { "PUT", $"/api/v1/devices/{Id}" },
-        { "PUT", "/api/v1/push/web" },
-        { "DELETE", "/api/v1/push/web" },
-        { "POST", "/api/v1/push/notification" },
     };
 
     /// <summary>The admin panel's media and push reads (m5-admin-media, wave 2).</summary>
@@ -76,8 +72,18 @@ public sealed class M5EndpointSkeletonTests(YankiApplicationFactory factory) : I
         Assert.Contains("\"code\":\"not_implemented\"", await pending.Content.ReadAsStringAsync(CancellationToken.None), StringComparison.Ordinal);
     }
 
+    /// <summary>The device and push routes, filled by m5-push-core: a session is still required.</summary>
+    public static TheoryData<string, string> FilledRoutes => new()
+    {
+        { "PUT", $"/api/v1/devices/{Id}" },
+        { "PUT", "/api/v1/push/web" },
+        { "DELETE", "/api/v1/push/web" },
+        { "POST", "/api/v1/push/notification" },
+    };
+
     [Theory]
     [MemberData(nameof(FilledClientRoutes))]
+    [MemberData(nameof(FilledRoutes))]
     public async Task Every_filled_m5_client_route_still_requires_a_session(string method, string path)
     {
         using HttpClient anonymous = factory.CreateClient();

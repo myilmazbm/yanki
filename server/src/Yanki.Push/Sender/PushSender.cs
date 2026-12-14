@@ -1,0 +1,433 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
+using Yanki.Core.Push;
+
+namespace Yanki.Push.Sender;
+
+/// <summary>One push to one subscription, as the rule decided it.</summary>
+/// <param name="Target">The subscription.</param>
+/// <param name="Payload">What it says.</param>
+/// <param name="Origin">When the thing it tells of happened (the message's write, the call's transition): the delay's start.</param>
+/// <param name="Expires">After this the push is worthless: a ringing call's deadline; a day for the rest.</param>
+public sealed record PushWork(PushTarget Target, WebPushPayload Payload, DateTimeOffset Origin, DateTimeOffset Expires)
+{
+    /// <summary>Attempts made so far (0 before the first).</summary>
+    public int Attempt { get; init; }
+
+    /// <summary>The kind only.</summary>
+    public override string ToString() => $"PushWork {{ Kind = {Payload.Kind}, Attempt = {Attempt} }}";
+}
+
+/// <summary>
+/// M5 (T15 a, c): turns a <see cref="PushWork"/> into the web push request (the payload encrypted for the subscription,
+/// RFC 8291; the <c>Authorization</c> signed with the server's key, RFC 8292; TTL, urgency and topic per kind) and hands
+/// it to the one transport the settings name. What the push service answers decides what follows: 2xx is done; 404 and
+/// 410 remove the subscription; 429 and 5xx are retried later, at most <see cref="MaxAttempts"/> attempts in all and never
+/// past the push's expiry; anything else is counted and dropped. An incoming call is sent only while the person's row
+/// still rings, read again before every attempt. Runs on the api node that owns the rule, off the send
+/// path: the rule queues, <see cref="RunAsync"/>'s workers send. Nothing of a subscription reaches a log, a tag or an
+/// error text.
+/// </summary>
+internal sealed class PushSender : Rule.IPushQueue
+{
+    /// <summary>Attempts per push, the first included.</summary>
+    public const int MaxAttempts = 3;
+
+    /// <summary>The TTL of a message and a missed call (RFC 8030 §5.2), seconds: a day (docs/protocol.md "Yük").</summary>
+    public const int DefaultTtlSeconds = 86_400;
+
+    /// <summary>How long one attempt may wait for the push service (within the relay's bound).</summary>
+    public static readonly TimeSpan AttemptDeadline = TimeSpan.FromSeconds(10);
+
+    /// <summary>Pushes waiting to be sent at most; beyond it a push is dropped and counted.</summary>
+    public const int QueueCapacity = 10_000;
+
+    private static readonly TimeSpan TokenRenewal = TimeSpan.FromHours(1);
+    private static readonly TimeSpan LogInterval = TimeSpan.FromMinutes(1);
+
+    private readonly PushTransportResolver _transports;
+    private readonly IWebPushKeyStore _keys;
+    private readonly IPushSubscriptionStore _subscriptions;
+    private readonly Rule.IPushRuleSource _rows;
+    private readonly PushMetrics _metrics;
+    private readonly TimeProvider _time;
+    private readonly ILogger<PushSender> _logger;
+    private readonly string? _subject;
+    private readonly PushHostAllowList _allowList;
+    private readonly Channel<PushWork> _queue = Channel.CreateBounded<PushWork>(new BoundedChannelOptions(QueueCapacity)
+    {
+        FullMode = BoundedChannelFullMode.Wait,
+        SingleWriter = false,
+        SingleReader = false,
+    });
+
+    private readonly Lock _retryGate = new();
+    private readonly PriorityQueue<PushWork, DateTimeOffset> _retries = new();
+    private readonly ConcurrentDictionary<string, CachedToken> _tokens = new(StringComparer.Ordinal);
+    private long _overflow;
+    private long _lastOverflowLog;
+    private long _lastNotOperableLog;
+
+    /// <summary>Creates the sender.</summary>
+    public PushSender(
+        PushTransportResolver transports,
+        IWebPushKeyStore keys,
+        IPushSubscriptionStore subscriptions,
+        Rule.IPushRuleSource rows,
+        IOptions<ServerOptions> server,
+        IOptions<PushOptions> push,
+        PushMetrics metrics,
+        TimeProvider time,
+        ILogger<PushSender> logger)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        ArgumentNullException.ThrowIfNull(push);
+        _allowList = new PushHostAllowList(push.Value.AllowedHosts ?? []);
+        _transports = transports;
+        _keys = keys;
+        _subscriptions = subscriptions;
+        _rows = rows;
+        _metrics = metrics;
+
+        // The VAPID "sub" contact (RFC 8292 §2.1): the public URL's origin when it is https, else none. Open for the lead:
+        // the origin then reaches every push service in each Authorization header, and Apple's service (web.push.apple.com)
+        // is reported to refuse a token without "sub" (a 403, counted as rejected). A configured contact needs a setting
+        // PushOptions does not have.
+        _time = time;
+        _logger = logger;
+        _subject = Uri.TryCreate(server.Value.PublicUrl, UriKind.Absolute, out Uri? url) && url.Scheme == Uri.UriSchemeHttps
+            ? url.GetLeftPart(UriPartial.Authority)
+            : null;
+    }
+
+    /// <summary>Pushes waiting in the queue (diagnostic).</summary>
+    public int Pending => _queue.Reader.Count;
+
+    /// <summary>Queues <paramref name="work"/>; false (and counted) when the queue is full.</summary>
+    public bool Queue(PushWork work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        if (_queue.Writer.TryWrite(work))
+        {
+            return true;
+        }
+
+        _metrics.Attempt(work.Payload.Kind, PushMetrics.Outcomes.Overflow);
+        long dropped = Interlocked.Increment(ref _overflow);
+        if (Throttle(ref _lastOverflowLog))
+        {
+            PushLog.Overflow(_logger, "send", dropped);
+            Interlocked.Exchange(ref _overflow, 0);
+        }
+
+        return false;
+    }
+
+    /// <summary>Moves every retry that is due into the queue.</summary>
+    public void PumpRetries()
+    {
+        DateTimeOffset now = _time.GetUtcNow();
+        while (true)
+        {
+            PushWork work;
+            lock (_retryGate)
+            {
+                if (!_retries.TryPeek(out work!, out DateTimeOffset due) || due > now)
+                {
+                    return;
+                }
+
+                _retries.Dequeue();
+            }
+
+            Queue(work);
+        }
+    }
+
+    /// <summary>Retries waiting for their time (diagnostic, tests).</summary>
+    public int RetriesWaiting
+    {
+        get
+        {
+            lock (_retryGate)
+            {
+                return _retries.Count;
+            }
+        }
+    }
+
+    /// <summary>Runs <paramref name="workers"/> senders until <paramref name="cancellationToken"/> fires.</summary>
+    public Task RunAsync(int workers, CancellationToken cancellationToken)
+    {
+        var tasks = new Task[Math.Max(1, workers)];
+        for (int i = 0; i < tasks.Length; i++)
+        {
+            tasks[i] = ConsumeAsync(cancellationToken);
+        }
+
+        return Task.WhenAll(tasks);
+    }
+
+    private async Task ConsumeAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await foreach (PushWork work in _queue.Reader.ReadAllAsync(cancellationToken))
+            {
+                await SendAsync(work, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The node stops: what is queued is dropped (a push is best effort; the client's own read is the truth).
+        }
+    }
+
+    /// <summary>Sends one push now (one attempt) and acts on the answer.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "One push failing must never stop the sender; the failure is counted without its message.")]
+    public async Task SendAsync(PushWork work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        PushPayloadKind kind = work.Payload.Kind;
+        DateTimeOffset now = _time.GetUtcNow();
+        if (work.Expires <= now)
+        {
+            _metrics.Attempt(kind, PushMetrics.Outcomes.Expired);
+            return;
+        }
+
+        IPushTransport? transport = _transports.Resolve();
+        if (transport is null)
+        {
+            NotOperable(kind, "no transport (the relay's client is not available and Yanki:Push:DirectSend is off)");
+            return;
+        }
+
+        WebPushKeyPair? pair;
+        try
+        {
+            pair = await _keys.GetAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or CryptographicException)
+        {
+            NotOperable(kind, "the web push key cannot be read on this node");
+            return;
+        }
+
+        if (pair is null)
+        {
+            NotOperable(kind, "no web push key (yanki push key generate)");
+            return;
+        }
+
+        if (!Uri.TryCreate(work.Target.Endpoint, UriKind.Absolute, out Uri? target))
+        {
+            _metrics.Attempt(kind, PushMetrics.Outcomes.BadSubscription);
+            return;
+        }
+
+        // The allow-list before anything leaves the node, whatever the transport (and again at the relay).
+        if (_allowList.Check(target) is var refusal and not PushRefusal.None)
+        {
+            _metrics.Attempt(kind, PushMetrics.Outcomes.Refused);
+            PushLog.Dropped(_logger, WebPushPayload.KindName(kind), RefusalName(refusal), 0);
+            return;
+        }
+
+        // docs/protocol.md "Push kuralı", rule 3: a ring is not pushed if the person's row no longer rings when it is sent
+        // (answered on another device, declined, cancelled). Asked before every attempt, the first and each retry.
+        if (kind == PushPayloadKind.IncomingCall && !await StillRingingAsync(work, cancellationToken))
+        {
+            _metrics.Attempt(kind, PushMetrics.Outcomes.NotRinging);
+            return;
+        }
+
+        byte[] body;
+        try
+        {
+            body = WebPushEncryption.Encrypt(work.Payload.ToUtf8Json(), work.Target.P256dh, work.Target.Auth);
+        }
+        catch (CryptographicException)
+        {
+            // The browser's key is not a point of the curve: this subscription can never be sent to.
+            _metrics.Attempt(kind, PushMetrics.Outcomes.BadSubscription);
+            await RemoveAsync(work.Target.Endpoint, cancellationToken);
+            return;
+        }
+
+        PushRequest request = new(target, Headers(work, now, Authorization(pair, target, now)), body, now + AttemptDeadline);
+        _metrics.Delay(kind, Math.Max(0, (now - work.Origin).TotalMilliseconds));
+
+        PushDelivery delivery;
+        try
+        {
+            delivery = await transport.SendAsync(request, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            delivery = PushDelivery.Refused(PushRefusal.Unreachable);
+        }
+
+        await HandleAsync(work, delivery, cancellationToken);
+    }
+
+    private async Task HandleAsync(PushWork work, PushDelivery delivery, CancellationToken cancellationToken)
+    {
+        PushPayloadKind kind = work.Payload.Kind;
+        if (delivery.Accepted)
+        {
+            _metrics.Attempt(kind, PushMetrics.Outcomes.Accepted);
+            return;
+        }
+
+        if (delivery.SubscriptionGone)
+        {
+            _metrics.Attempt(kind, PushMetrics.Outcomes.Gone);
+            PushLog.Gone(_logger);
+            await RemoveAsync(work.Target.Endpoint, cancellationToken);
+            return;
+        }
+
+        if (delivery.Refusal == PushRefusal.None && delivery.StatusCode is 429 or >= 500)
+        {
+            int attempts = work.Attempt + 1;
+            DateTimeOffset due = _time.GetUtcNow() + RetryDelay(attempts, delivery.RetryAfter);
+            if (attempts >= MaxAttempts || due >= work.Expires)
+            {
+                _metrics.Attempt(kind, PushMetrics.Outcomes.RetryExhausted);
+                PushLog.Dropped(_logger, WebPushPayload.KindName(kind), PushMetrics.Outcomes.RetryExhausted, delivery.StatusCode);
+                return;
+            }
+
+            _metrics.Attempt(kind, PushMetrics.Outcomes.Retry);
+            lock (_retryGate)
+            {
+                _retries.Enqueue(work with { Attempt = attempts }, due);
+            }
+
+            return;
+        }
+
+        string outcome = delivery.Refusal == PushRefusal.None ? PushMetrics.Outcomes.Rejected : PushMetrics.Outcomes.Refused;
+        _metrics.Attempt(kind, outcome);
+        PushLog.Dropped(_logger, WebPushPayload.KindName(kind), delivery.Refusal == PushRefusal.None ? outcome : RefusalName(delivery.Refusal), delivery.StatusCode);
+    }
+
+    /// <summary>The wait before a retry: the service's <c>Retry-After</c>, or 2 s then 4 s; between 1 s and a minute.</summary>
+    internal static TimeSpan RetryDelay(int attempts, TimeSpan? retryAfter)
+    {
+        TimeSpan wait = retryAfter ?? TimeSpan.FromSeconds(Math.Pow(2, attempts));
+        return wait < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : wait > TimeSpan.FromMinutes(1) ? TimeSpan.FromMinutes(1) : wait;
+    }
+
+    /// <summary>The headers of a push (docs/protocol.md "Yük"): TTL, urgency and topic by kind.</summary>
+    internal static List<PushHeaderValue> Headers(PushWork work, DateTimeOffset now, string authorization)
+    {
+        bool ringing = work.Payload.Kind == PushPayloadKind.IncomingCall;
+        int ttl = ringing
+            ? (int)Math.Clamp(Math.Ceiling((work.Expires - now).TotalSeconds), 0, DefaultTtlSeconds)
+            : DefaultTtlSeconds;
+        return
+        [
+            new(PushHeader.Ttl, ttl.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new(PushHeader.Urgency, ringing ? "high" : "normal"),
+            new(PushHeader.Topic, work.Payload.Topic),
+            new(PushHeader.ContentEncoding, "aes128gcm"),
+            new(PushHeader.ContentType, "application/octet-stream"),
+            new(PushHeader.Authorization, authorization),
+        ];
+    }
+
+    private string Authorization(WebPushKeyPair pair, Uri target, DateTimeOffset now)
+    {
+        string audience = VapidToken.AudienceOf(target);
+        if (_tokens.TryGetValue(audience, out CachedToken? cached) && cached.RenewAfter > now && cached.PublicKey.AsSpan().SequenceEqual(pair.PublicKey))
+        {
+            return cached.Value;
+        }
+
+        string value = VapidToken.CreateAuthorization(pair, audience, now + VapidToken.Lifetime, _subject);
+        _tokens[audience] = new CachedToken(value, now + TokenRenewal, pair.PublicKey);
+        return value;
+    }
+
+    /// <summary>
+    /// Whether the ring's row still rings. A failed read sends the push (the rule saw the row ringing moments ago and the
+    /// push lives no longer than the ring; the service worker asks the server what to show in any case).
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A failed state read must not stop the sender; the push then goes as the rule decided it.")]
+    private async Task<bool> StillRingingAsync(PushWork work, CancellationToken cancellationToken)
+    {
+        if (work.Payload.CallId is not { } callId)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await _rows.IsRingingAsync(callId, work.Target.UserId, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return true;
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A failed removal is retried by the next gone answer; it must not stop the sender.")]
+    private async Task RemoveAsync(string endpoint, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _subscriptions.RemoveGoneAsync(endpoint, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The next push to it answers gone again.
+        }
+    }
+
+    private void NotOperable(PushPayloadKind kind, string reason)
+    {
+        _metrics.Attempt(kind, PushMetrics.Outcomes.NotOperable);
+        if (Throttle(ref _lastNotOperableLog))
+        {
+            PushLog.NotOperable(_logger, reason);
+        }
+    }
+
+    private bool Throttle(ref long last)
+    {
+        long now = _time.GetTimestamp();
+        long previous = Interlocked.Read(ref last);
+        if (previous != 0 && _time.GetElapsedTime(previous, now) < LogInterval)
+        {
+            return false;
+        }
+
+        return Interlocked.CompareExchange(ref last, now, previous) == previous;
+    }
+
+    private static string RefusalName(PushRefusal refusal) => refusal switch
+    {
+        PushRefusal.NotAllowed => "not_allowed",
+        PushRefusal.NotHttps443 => "not_https_443",
+        PushRefusal.Redirect => "redirect",
+        PushRefusal.Deadline => "deadline",
+        PushRefusal.Unreachable => "unreachable",
+        PushRefusal.RelayUnreachable => "relay_unreachable",
+        _ => "other",
+    };
+
+    private sealed record CachedToken(string Value, DateTimeOffset RenewAfter, byte[] PublicKey);
+}

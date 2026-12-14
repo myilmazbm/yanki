@@ -3734,3 +3734,81 @@ Warning'dir ve Uygulama günlüğüne gitmez (5402 gider). Ölçüler (`Yanki.Me
 `yanki.media.proxy.connections_opened` (`route`), `yanki.media.proxy.refused` (`reason`: `unknown_node`, `unknown_path`,
 `method`, `body`, `token_missing`, `token_invalid`, `token_expired`, `key_unavailable`, `draining`),
 `yanki.media.proxy.upstream_failures` (`error`: `connect`, `timed_out`, `response`, `upgrade`, `other`).
+
+## 19. Push'u açmak (M5)
+
+Push kurulumda kapalıdır (`docs/m5-plan.md` K4): `Yanki:Push:Enabled` `false` iken hiçbir düğüm push kuralını koşturmaz, iş
+kuyruğuna push işi yazmaz, dışarıya tek istek atmaz; bağlantı açılışında web push anahtarı duyurulmaz, web uygulaması abone
+olmaz ve abonelik isteği `409 push_disabled` alır. Tarayıcı push'u her zaman tarayıcı üreticisinin internetteki hizmetinden
+geçer (Edge'de `*.notify.windows.com`, Chrome'da `fcm.googleapis.com`, Firefox'ta `updates.push.services.mozilla.com`):
+interneti olmayan ağda çalışmaz. Masaüstü uygulamasının push'a ihtiyacı yoktur (bildirimi açık bağlantısından alır).
+
+**Açmak.**
+
+1. Anahtar: yükseltilmiş bir komut isteminde, anahtar halkasına yazabilen bir düğümde (kimlik kaynaklarının sırlarında olduğu
+   gibi) `yanki push key generate`. Komut sunucunun web push (VAPID, P-256) anahtar çiftini üretir, gizli yarısını korumalı
+   anahtar halkasına (`cluster_secrets`, `web-push`) yazar ve yalnız açık yarısını yazdırır. Her düğüm yeni anahtarı en geç bir
+   dakikada kullanır.
+2. Ayarlar (`docs/configuration.md` "`Yanki:Push`"): `Enabled` `true`; `AllowedHosts` izin verilen push hizmetlerinin ana
+   bilgisayar son ekleri (ör. `notify.windows.com`, `fcm.googleapis.com`); dışarıya aktarıcıdan çıkılıyorsa `Relay:Url` ve
+   aktarıcının sertifikası (`Relay:AllowedThumbprints` ya da `Relay:AllowedSubjects`; aktarıcının kurulumu kendi bölümündedir),
+   iç düğümler push hizmetlerine kendileri çıkabiliyorsa onun yerine `DirectSend` `true` (kapalı gelir). Ayarlar başlangıçta
+   okunur: düğümler yeniden başlatılır.
+3. `yanki doctor`'ın `push` satırı: push kapalıyken OK; açıkken anahtar yoksa, bu düğüm anahtarı okuyamıyorsa ya da dışarı çıkış
+   yolu yoksa (aktarıcı istemcisi yok ve `DirectSend` kapalı) Error, doğrudan gönderimde Warning (düğümün dışarı HTTPS çıkışı
+   gerekir), aktarıcıyla OK. Satır yol ile izinli listenin uzunluğunu yazar; anahtar, adres ya da liste girdisi yazmaz. Push
+   açık ama işlemez durumdayken web istemcilerine anahtar duyurulmaz, yani abone olmazlar.
+
+**Kim, ne zaman, ne alır** (`docs/protocol.md` "Push kuralı (T15 a)"). Kural tek bir `api` düğümünde, iş kuyruğundaki
+`push-rule` işini sahiplenen düğümde koşar: yeni mesajları kimlik sırasıyla okur (gönderim yoluna dokunmaz) ve çalan arama
+satırlarına bakar. Birebir ve grupta her mesaj, kanalda anma; sessize alınmış konuşmaya ve `none` düzeyine gitmez. Çalan arama
+sessize almaya ve düzeye bakmaz; cevapsız arama bakar. Bağlantısı o düğümde açık oturuma push gitmez; kişinin başka bir cihazı
+kümenin herhangi bir `api` düğümünde bağlıyken öteki cihazlar on saniye bekler ve mesaj o arada okunduysa push gitmez. Push
+içeriksizdir: yalnız tür ve kimlikler, abonelik anahtarlarıyla şifrelenmiş (RFC 8291) ve sunucunun anahtarıyla imzalı (RFC 8292).
+TTL mesajda ve cevapsız aramada bir gün, gelen aramada çalmanın kalan süresidir; gelen arama `Urgency: high`, ötekiler
+`normal`; aynı konuşmanın (gelen aramada aynı aramanın) teslim edilmemiş eski push'unun yerini yenisi alır. Push hizmetinin
+yanıtı: 2xx tamam; 404 ve 410 aboneliği siler; 429 ve 5xx en çok üç denemeyle sonra yeniden denenir; başka her yanıt sayılır ve
+bırakılır. Gelen arama push'u her denemeden (ilki ve her yeniden deneme) hemen önce kişinin satırını yeniden okur: satır artık
+çalmıyorsa (başka cihazda yanıtlandı, reddedildi, iptal edildi) gitmez ve `not_ringing` sayılır. Mesajın yazılmasından isteğin
+çıkışına gecikme tipik olarak bir iki saniyedir (bir saniyelik oturma payı dahil).
+
+**Sınırlar.** Kuralı koşturan düğüm durunca iş, imlecini taşıyarak başka bir `api` düğümüne geçer; düğüm ölürse öteki düğümler
+sahipsiz kalan işi yirmi saniye sonra serbest bırakır ve yeni sahip en çok son otuz saniyeyi yeniden okur (bir mesajın push'u
+iki kez gidebilir), on saniye bekleyen push'lar ise kaybolur. İş imleçle birlikte çalmakta olan ve zili bildirilmiş satırları da
+taşır: düzenli devirde (düğümün durması, sürüm yükseltme) yeni sahip bu satırları yeniden çaldırmaz ve cevapsız biterlerse
+bildirir. Düğüm ölür ya da sahipliği kaybederse iş en çok otuz saniye önceki yazımdan devralınır: o arada çalmaya başlamış
+satırların zili ikinci kez gidebilir, o arada başlayıp biten satırların cevapsız arama push'u gitmez.
+
+Bir oturumun bağlı olup olmadığı yalnız kuralın düğümünde kesin bilinir. Kümede birden çok `api` düğümü varken bu açık bir
+sınırdır (protokolün kuralı her düğümdeki bağlantıyı sayar; karar bekliyor): başka bir düğüme bağlı oturum, kişinin öteki
+cihazı gibi on saniye bekler ve mesaj okunmamışsa yine push alır; gelen arama ve cevapsız arama ise ona hemen gider (tarayıcı
+sekmesi açıkken ve WebSocket üzerinden çalarken de işletim sistemi bildirimi çıkabilir).
+
+Kimliği daha sonraki bir mesajdan önce okunup kaydı geç commit edilen mesaj (düğüm saatleri arasındaki kayma, uzun süren commit)
+ikinci bir okumayla bulunur: imlecin gerisi kimlikler üç saniye eskiyince yeniden okunur ve ilk okumanın görmediği mesaj o
+zaman push alır (`late` sayılır). Kimliğinin zamanından üç saniyeden geç commit edilen ya da sahip değişirken geciken mesaj push
+almaz.
+
+**Anahtar değişimi.** Yeni anahtar eski anahtarla yapılmış her aboneliği geçersiz kılar. `yanki push key generate` var olan bir
+anahtarı yalnız `--replace` ile değiştirir; değiştirince bütün abonelikleri siler (5508 yazılır) ve tarayıcılar yeni anahtar
+duyurulunca yeniden abone olur.
+
+**Push hizmetine giden kimlik.** İmzalı `Authorization` değerinin `sub` alanı, `Yanki:Server:PublicUrl` `https` ise onun
+kökenidir (ör. `https://chat.corp.example`), değilse yoktur: kökenin adı her push isteğiyle tarayıcı üreticisinin hizmetine
+gider. Apple'ın hizmetinin (`web.push.apple.com`, Safari) `sub` taşımayan değeri reddettiği bildirilmiştir; o durumda Safari'ye
+push gitmez ve yalnız `rejected` sayılır. Ayrı bir iletişim adresi ayarı henüz yoktur (karar bekliyor).
+
+**Kapatmak.** `Enabled` `false` ve düğümlerin yeniden başlatılması: kural durur, dışarıya istek gitmez, web istemcileri
+duyurulan anahtarı görmeyince tarayıcıdaki aboneliği bırakır. Sunucudaki abonelik satırları kalır ve kullanılmaz.
+
+**Oturumun sonu.** Çıkış, bir oturumun ya da kişinin bütün oturumlarının iptali ve dizinin hesabı kapatması o oturumların
+aboneliklerini siler (ortak bilgisayarda sonraki kişiye bildirim gitmez); süresi dolan oturumun aboneliği kurala hiç okunmaz ve
+oturum süpürücüsünün silmesiyle gider. Silme başarısız olursa 5507 yazılır; iptal yine geçerlidir.
+
+**Günlük ve ölçüler.** Olaylar 5500–5508: kuralın düğüme geçmesi (5500) ve bırakılması (5501), başarısız tur (5502), push'un
+işlemez olması (5503, dakikada en çok bir), bırakılan push (5504, Debug), silinen abonelik (5505, Debug), dolan kuyruk (5506),
+oturum sonunda silinemeyen abonelik (5507), değişen anahtar (5508). Hiçbir satır, ölçü ya da hata metni abonelik adresi,
+anahtar, başlık değeri ya da kişi taşımaz. Ölçüler (`Yanki.Push` ölçeri): `yanki.push.attempts` (`kind`, `outcome`:
+`accepted`, `gone`, `retry`, `retry_exhausted`, `rejected`, `refused`, `expired`, `overflow`, `not_operable`,
+`bad_subscription`, `not_ringing`), `yanki.push.delay` (ms, `kind`), `yanki.push.rule.decisions` (`kind`, `decision`: `now`,
+`delayed`, `connected`, `read_meanwhile`, `session_ended`; `late` cihaz değil, ikinci okumanın bulduğu mesajı sayar).
