@@ -124,8 +124,12 @@ public sealed class LiveKitRoomService
         return rooms;
     }
 
-    /// <summary><c>ListParticipants</c>: the room's connected participants (a room that is gone has none).</summary>
-    public async Task<IReadOnlyList<LiveKitParticipant>> ListParticipantsAsync(string node, string roomName, CancellationToken cancellationToken)
+    /// <summary>
+    /// <c>ListParticipants</c>: the room's connected participants, or null when LiveKit answers "not_found" (the room is gone:
+    /// it vanished after the <c>ListRooms</c> that named it, e.g. the node restarted in between). A caller must not read that
+    /// answer as an empty room (P29: a vanished room is made again, its people are not reported absent for it).
+    /// </summary>
+    public async Task<IReadOnlyList<LiveKitParticipant>?> ListParticipantsAsync(string node, string roomName, CancellationToken cancellationToken)
     {
         LiveKitAnswer answer = await CallAsync(node, "ListParticipants", LiveKitServiceGrant.RoomAdmin, roomName, writer =>
         {
@@ -133,7 +137,7 @@ public sealed class LiveKitRoomService
         }, cancellationToken).ConfigureAwait(false);
         if (answer.NotFound)
         {
-            return [];
+            return null;
         }
 
         using JsonDocument document = RequireBody(answer, node, "ListParticipants");
@@ -176,14 +180,22 @@ public sealed class LiveKitRoomService
     /// With the field set, LiveKit answers success also for an identity that is not in the room and still records the
     /// revocation.
     /// </summary>
-    public async Task RemoveParticipantAsync(string node, string roomName, string identity, DateTimeOffset revokeBefore, CancellationToken cancellationToken)
+    /// <remarks>
+    /// P30: with <paramref name="revokeBefore"/> null the field is not sent: the participant is only disconnected (LiveKit's
+    /// own minute of leeway refuses that identity's tokens older than a minute; a token issued now is accepted), and an
+    /// identity that is not in the room answers LiveKit's "not_found", which is success here.
+    /// </remarks>
+    public async Task RemoveParticipantAsync(string node, string roomName, string identity, DateTimeOffset? revokeBefore, CancellationToken cancellationToken)
     {
-        long revoke = revokeBefore.ToUnixTimeSeconds();
+        long? revoke = revokeBefore?.ToUnixTimeSeconds();
         LiveKitAnswer answer = await CallAsync(node, "RemoveParticipant", LiveKitServiceGrant.RoomAdmin, roomName, writer =>
         {
             writer.WriteString("room", roomName);
             writer.WriteString("identity", identity);
-            writer.WriteString("revoke_token_ts", revoke.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (revoke is { } seconds)
+            {
+                writer.WriteString("revoke_token_ts", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
         }, cancellationToken).ConfigureAwait(false);
         answer.Dispose();
     }

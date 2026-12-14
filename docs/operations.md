@@ -3907,3 +3907,36 @@ anahtar, sır, webhook gövdesi, kullanıcı ile oda birlikte hiçbir zaman):
 **Ölçüler** (`Yanki.Media` ölçeri): `yanki.media.nodes.healthy`, `yanki.media.room_service.calls` (`method`, `result`),
 `yanki.media.webhook.events` (`event`), `yanki.media.webhook.refused` (`reason`), `yanki.media.webhook.duplicates`,
 `yanki.media.placements` (`result`: `placed`, `moved`, `none`). Hiçbir etiket düğüm adı, oda ya da kimlik taşımaz.
+
+**Arama işleri ve mutabakat** (`m5-calls-jobs`; `Yanki.Server.CallJobs`). İstek gelmeden aramaya olanlar `api` düğümlerinde iş
+kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, bir geçişi tek düğüm koşar, ayar yoktur:
+
+- *Çalma* (`call-ring`, üç saniyede bir): bitişi geçmiş çalan satırlar `MISSED` olur (kimsenin yanıtlamadığı arama `MISSED`
+  biter, yanıtlanmış grup araması sürer); bitişi gelmemiş çalan arama, satırı çalan kişilere yeniden duyurulur (ilk ipucu
+  kaybolan cihaz da çalar). Geçişin ortasında ölen düğümün geçişini başka bir `api` düğümü en geç dokuz saniyede alır.
+- *Mutabakat* (`call-reconcile`, otuz saniyede bir): sağlıklı her medya düğümünün odaları ve katılımcıları kayıtlarla
+  karşılaştırılır; kaybolan webhook'un yapacağı uygulanır (katılım, ayrılış), oturumu biten koltuk boşaltılır, çıkarılmış ama
+  odaya dönmüş kişi iptal anı yazılarak yeniden çıkarılır, kaybolan oda yeniden kurulur (arama bitmez), biten aramanın odası
+  ve başka düğüme taşınmış aramanın iki geçişte görülen hayalet odası silinir. **Adı Yankı'nın bir araması olmayan oda
+  sayılır, günlüğe yazılır ve olduğu gibi bırakılır**; `doctor`'ın sınama odaları sayılmaz. Yanıt vermeyen düğümün aramaları
+  bu yüzden bitmez (taşıma ve sağlık yoklamasının işidir). Aynı geçiş, düğümüyle kaybolmuş arama kartlarını da yazar.
+
+| Olay | Düzey | Ne zaman |
+|---|---|---|
+| 5100 | Warning | Bir geçiş başarısız oldu; zincir sonraki geçişle sürer |
+| 5101 | Warning | Bir geçiş süresini aştı ve durduruldu; zincir sürer |
+| 5102 | Information | Ölen düğümün yarım bıraktığı geçiş başka düğüme bırakıldı |
+| 5103 | Debug | Çalma geçişi: kaç arama bitişe uğradı, kaçı yeniden duyuruldu |
+| 5104 | Information | Medya düğümünde Yankı'ya ait olmayan oda(lar) bırakıldı (geçiş ve düğüm başına bir satır) |
+| 5105 | Information | Medya düğümü mutabakatın listesine yanıt vermedi; aramalarına dokunulmadı |
+| 5106 | Information | Bir aramanın kaybolan odası yeniden kuruldu |
+| 5107 | Information | Bir oda silindi (`ended`: arama bitmiş; `ghost`: arama başka düğümde) |
+| 5108 | Warning | Arama kartı şimdi yazılamadı; sonraki mutabakat geçişi yeniden dener |
+| 5109 | Debug | Mutabakat geçişi: canlı arama, listelenen düğüm, uygulanan fark, yazılan kart sayısı |
+| 5110 | Warning | Bir fark uygulanamadı; sonraki geçiş yeniden dener |
+| 5111 | Warning | Çalma geçişi bir aramayı işleyemedi; geçiş öteki aramalarla sürer, sonraki geçiş yeniden dener |
+| 5112 | Warning | Mutabakat, oturumu biten bir koltuğu şimdi boşaltamadı; sonraki geçiş yeniden dener |
+
+**Ölçüler** (`Yanki.CallJobs` ölçeri): `yanki.calls.jobs.passes` (`job`: `ring`, `reconcile`; `result`: `ok`, `failed`,
+`overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `ring_failed`, `joined`, `absent`, `session_ended`,
+`room_recreated`, `room_deleted`, `foreign_room`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).

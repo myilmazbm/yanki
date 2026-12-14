@@ -586,7 +586,9 @@ LiveKit'e ya da aktarıcıya yapılan bir çağrıyı kapsamaz. FK yoktur (geçm
   yerleşene kadar NULL; ikili harmanlama), `webinar bit` (toplantı dışında 0), `link_secret binary(32)` (bağlantılı toplantının
   sırrı; olduğu gibi saklanır, sabit zamanlı karşılaştırılır, günlüğe yazılmaz, yalnız toplantının içindekilere döner; bağlantı
   aramanın kimliğini ve sırrı taşır, sırra indeks yoktur), `title nvarchar(2000)` (grup adı gibi sınırlı), `card_message_id
-  binary(16)` (arama kartının mesaj kimliği, mesaj kimliği gösteriminde; yazılana dek NULL). Sütunlar boş bırakılabilir çünkü
+  binary(16)` (arama kartının mesaj kimliği, mesaj kimliği gösteriminde; yazılana dek NULL; kart bırakmayan konuşma araması,
+  yani odası hiç yerleşmeden biten arama (P20) ya da konuşması artık olmayan arama, burada sıfırlardan oluşan kimliği taşır:
+  hiçbir mesajın kimliği değildir ve aramayı `IX_calls_uncarded`'dan çıkarır, kurtarma onu yeniden okumaz). Sütunlar boş bırakılabilir çünkü
   var olan tabloya eklendiler; M5'in her satırı hepsini yazar.
 
 | İndeks | Hizmet ettiği sorgu |
@@ -628,6 +630,26 @@ yolunun SQL'i değişmez**; `ChatMessageRecord.Call` onu yalnız türü `call` o
 için kart da gider. Biçimin en kısa hâli (46) boyut formülünün kart terimine (`CallCardUnits`, 43) eşit ya da büyüktür: tepkinin
 "gövde + `metadata` birimleri" ölçümü kartı değişmeden sayar. Arama dizini yalnız gövdeyi okur, kartı dizinlemez. Kartı yazan
 `m5-calls-jobs`'tır (`CallCardForm.Encode` satırın içeriğini verir).
+
+**Kartın yazılması** (`Yanki.Data.Chat.SqlCallCardWriter`, `m5-calls-jobs`). Tek parti, kısa tek transaction: önce aramanın
+satırı okunur (bitmiş mi, bu konuşmanın mı, gönderen başlatan mı, kart kaydı var mı; değilse hiçbir şey yazılmaz), sonra
+`conversations` satırı `seq` için kilitlenir (`last_seq + 1`, `members_rev` aynı ifadede okunur, `last_message_at`), sonra
+`calls.card_message_id` `WHERE card_message_id IS NULL` ile yazılır ve satır yoksa geri alınır (ikinci yazıcı hiçbir `seq`
+harcamaz), en son mesaj eklenir: tür 3, gövde NULL, kart `metadata`'da, `client_msg_id` başlatan ile aramadan türetilen anahtar
+(sürüm 8 UUID: sabit bir alan adı, başlatanın ve aramanın kimliğinin SHA-256'sı). Başlatanın istemcisi o anahtarı önce kendi
+bir mesajı için kullandıysa kart, sürecin UUIDv7 kaynağından yeni bir anahtar alır: kartı tek yapan anahtar değil, arama
+satırıdır (protokolün kartı türetilen anahtara bağlayan cümlesiyle bu fark liderin kararını bekler). Üyelik kanıtı
+istenmez; `conversation_members`'a dokunulmaz (kimsenin okuma imleci ve anma sayacı oynamaz, P12). Kilit sırası
+`conversations` → `calls`'tır (aramalar sonda). Arşiv denetlenmez: kart, arşivden önce başlamış bir aramanın sunucu kaydıdır
+(yazarın seçimi; plan ve protokol söylemez, liderin kararını bekler). Düzenleme partisi türü 3 olan mesajı gönderenin koduyla
+reddeder (`NotSender` → `FORBIDDEN`).
+
+**Arama işleri** (`m5-calls-jobs`). `jobs` tablosunda yinelenen iş yoktur: iki zincir (`call-ring` ve `call-reconcile`) her
+geçişini bir iş olarak koşar; geçişi koşan düğüm işi tamamlar ve ardılını aynı türle, türü tekilleştirme anahtarı olarak, bir
+aralık sonrasına ekler. Kümede zincir başına tek iş, bekleyen ya da koşan işin `UQ (dedupe_key)`'iyle sağlanır; her `api` düğümü
+iki saniyede bir (mutabakatta on) bayat talebi bırakır ve zinciri "önerir" (anahtarla ekleme: iş varken hiçbir şey eklemez).
+Çalma zinciri üç saniyede bir geçiş, günde ~28.800 tamamlanmış satır; mutabakat otuz saniyede bir, ~2.880; ikisi de
+`jobs`'un saklama süpürmesiyle silinir. Yeni sütun ve indeks yoktur.
 
 **"Çalan ve süren aramalarım" okuması** (T1 a, T11; `ICallStore.ReadLiveCallsForUserAsync`, uygulaması `m5-calls`'un). Her
 bağlantı açılışında ve her yeniden eşitlemede koşar; sıcak yanda olduğu için biçimi ve bedeli burada sabitlenir:

@@ -209,8 +209,10 @@ public sealed class SqlChatMessageWriter(
             WHERE m.id = @message_id AND m.conversation_id = @conversation_id;
 
             -- M4 step 5b: an empty body only for a file message (its caption), right after the message step.
+            -- M5 (T10): a call card is never edited (EditMessage -> FORBIDDEN, the sender's code), whoever asks.
             SET @status = CASE
                 WHEN @seq IS NULL OR @seq < @visible_from OR @deleted_at IS NOT NULL THEN 2
+                WHEN @kind = 3 THEN 3
                 WHEN DATALENGTH(@body) = 0 AND @kind <> 2 THEN 10
                 WHEN @sender <> @actor_id THEN 3
                 WHEN @same = 1 THEN 4

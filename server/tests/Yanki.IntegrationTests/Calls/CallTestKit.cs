@@ -62,6 +62,8 @@ internal sealed class StandInMediaRooms : IMediaRooms
 
     public Task RemoveParticipantAsync(MediaRoomRef room, Guid userId, CancellationToken cancellationToken) => Record("remove " + room.NodeName);
 
+    public Task DisconnectParticipantAsync(MediaRoomRef room, Guid userId, CancellationToken cancellationToken) => Record("disconnect " + room.NodeName);
+
     public Task DeleteRoomAsync(MediaRoomRef room, CancellationToken cancellationToken) => Record("delete " + room.NodeName);
 
     public Task<IReadOnlyList<MediaRoomListing>> ListRoomsAsync(string nodeName, CancellationToken cancellationToken) =>
@@ -90,8 +92,16 @@ internal sealed class RecordingCallHints : ICallHints
         return ValueTask.CompletedTask;
     }
 
+    /// <summary>m5-calls-jobs: the announcement of this call fails (a broadcast that failed).</summary>
+    public Guid? FailAnnounceFor { get; set; }
+
     public ValueTask AnnounceAsync(CallSnapshot snapshot, CancellationToken cancellationToken)
     {
+        if (snapshot.CallId == FailAnnounceFor)
+        {
+            throw new InvalidOperationException("The announcement failed (test).");
+        }
+
         Announced.Enqueue(snapshot);
         return ValueTask.CompletedTask;
     }

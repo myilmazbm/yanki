@@ -1,0 +1,534 @@
+{
+  "format": 2,
+  "featureLevel": 5,
+  "description": "M5 (P10, T1 d, T4; \"Durum makinesi ve yarışlar\", \"Arama ipucu (T1)\"). A group of three: alice rings bob and carol; bob answers and the call goes ACTIVE; carol's own hint carries ACTIVE with her row still RINGING and the ring's time left, so she keeps ringing (ringing is each person's own). At the deadline (ring-expire) carol's row becomes MISSED, told to her alone (no call state changed, so nobody else gets a hint and no conversation hint goes out); the call goes on, with no ring deadline. carol then joins and takes a free seat. Written by m5-calls-jobs as a draft (kept next to its tests until m5-integration moves it; not run: the flows' runners need the call module and the call jobs registered, and the rig must not start the call jobs' worker).",
+  "actors": {
+    "alice": {
+      "user": "alice"
+    },
+    "bob": {
+      "user": "bob"
+    },
+    "carol": {
+      "user": "carol"
+    }
+  },
+  "seed": {
+    "users": [
+      "alice",
+      "bob",
+      "carol"
+    ],
+    "conversations": [
+      {
+        "name": "g",
+        "type": "group",
+        "members": [
+          "alice",
+          "bob",
+          "carol"
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-700000005201",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c41"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "featureLevel": 5,
+          "limits": {
+            "callsEnabled": true
+          }
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-700000005202",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c42"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "featureLevel": 5,
+          "limits": {
+            "callsEnabled": true
+          }
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-700000005203",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:carol}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c43"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:carol}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "featureLevel": 5,
+          "limits": {
+            "callsEnabled": true
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/{{conv:g}}/calls",
+        "json": {
+          "requestId": "0190f0a1-0000-7000-8000-700000005301",
+          "mode": "ring"
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "call": {
+            "id": "{{bind:call}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "startedAt": "…",
+            "conversationId": "{{conv:g}}",
+            "ringDeadline": "…",
+            "seat": {
+              "state": "CALL_PARTICIPANT_STATE_JOINED",
+              "role": "participant",
+              "requestId": "0190f0a1-0000-7000-8000-700000005301"
+            }
+          },
+          "media": {
+            "url": "…",
+            "token": "…"
+          },
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "CALL_PARTICIPANT_STATE_JOINED",
+            "seatRequestId": "0190f0a1-0000-7000-8000-700000005301",
+            "ringRemainingMs": "…"
+          }
+        },
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "{{absent}}",
+            "seatRequestId": "{{absent}}",
+            "ringRemainingMs": "…"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "CALL_PARTICIPANT_STATE_RINGING",
+            "seatRequestId": "{{absent}}",
+            "ringRemainingMs": "…"
+          }
+        },
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "{{absent}}",
+            "seatRequestId": "{{absent}}",
+            "ringRemainingMs": "…"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "CALL_PARTICIPANT_STATE_RINGING",
+            "seatRequestId": "{{absent}}",
+            "ringRemainingMs": "…"
+          }
+        },
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "{{absent}}",
+            "seatRequestId": "{{absent}}",
+            "ringRemainingMs": "…"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/calls/{{ref:call}}/accept",
+        "json": {
+          "requestId": "0190f0a1-0000-7000-8000-700000005302"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "call": {
+            "id": "{{ref:call}}",
+            "state": "CALL_STATE_ACTIVE",
+            "ringDeadline": "…",
+            "answeredAt": "…",
+            "seat": {
+              "state": "CALL_PARTICIPANT_STATE_JOINED",
+              "role": "participant",
+              "requestId": "0190f0a1-0000-7000-8000-700000005302"
+            }
+          },
+          "media": {
+            "url": "…",
+            "token": "…"
+          },
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_ACTIVE",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "CALL_PARTICIPANT_STATE_JOINED",
+            "seatRequestId": "0190f0a1-0000-7000-8000-700000005301",
+            "ringRemainingMs": "…"
+          }
+        },
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_ACTIVE",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "{{absent}}",
+            "seatRequestId": "{{absent}}",
+            "ringRemainingMs": "…"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_ACTIVE",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "CALL_PARTICIPANT_STATE_JOINED",
+            "seatRequestId": "0190f0a1-0000-7000-8000-700000005302",
+            "ringRemainingMs": "…"
+          }
+        },
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_ACTIVE",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "{{absent}}",
+            "seatRequestId": "{{absent}}",
+            "ringRemainingMs": "…"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_ACTIVE",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "CALL_PARTICIPANT_STATE_RINGING",
+            "seatRequestId": "{{absent}}",
+            "ringRemainingMs": "…"
+          }
+        },
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:g}}",
+            "kind": "CALL_KIND_GROUP",
+            "state": "CALL_STATE_ACTIVE",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "{{absent}}",
+            "seatRequestId": "{{absent}}",
+            "ringRemainingMs": "…"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/calls"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "calls": [
+            {
+              "id": "{{ref:call}}",
+              "kind": "CALL_KIND_GROUP",
+              "state": "CALL_STATE_ACTIVE",
+              "ringDeadline": "…",
+              "seat": {
+                "state": "CALL_PARTICIPANT_STATE_RINGING",
+                "role": "participant",
+                "requestId": "{{absent}}"
+              }
+            }
+          ],
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "dir": "server-action",
+      "action": "ring-expire",
+      "call": "{{ref:call}}"
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "callHint": {
+          "callId": "{{ref:call}}",
+          "conversationId": "{{conv:g}}",
+          "kind": "CALL_KIND_GROUP",
+          "state": "CALL_STATE_ACTIVE",
+          "version": "…",
+          "startedBy": "{{user:alice}}",
+          "ownState": "CALL_PARTICIPANT_STATE_MISSED",
+          "seatRequestId": "{{absent}}",
+          "ringRemainingMs": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/calls/{{ref:call}}"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "call": {
+            "id": "{{ref:call}}",
+            "state": "CALL_STATE_ACTIVE",
+            "outcome": "{{absent}}",
+            "ringDeadline": "{{absent}}",
+            "seat": {
+              "state": "CALL_PARTICIPANT_STATE_MISSED",
+              "role": "participant",
+              "requestId": "{{absent}}"
+            }
+          },
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/calls/{{ref:call}}/join",
+        "json": {
+          "requestId": "0190f0a1-0000-7000-8000-700000005303"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "call": {
+            "id": "{{ref:call}}",
+            "state": "CALL_STATE_ACTIVE",
+            "seat": {
+              "state": "CALL_PARTICIPANT_STATE_JOINED",
+              "role": "participant",
+              "requestId": "0190f0a1-0000-7000-8000-700000005303"
+            }
+          },
+          "media": {
+            "url": "…",
+            "token": "…"
+          },
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "callHint": {
+          "callId": "{{ref:call}}",
+          "conversationId": "{{conv:g}}",
+          "kind": "CALL_KIND_GROUP",
+          "state": "CALL_STATE_ACTIVE",
+          "version": "…",
+          "startedBy": "{{user:alice}}",
+          "ownState": "CALL_PARTICIPANT_STATE_JOINED",
+          "seatRequestId": "0190f0a1-0000-7000-8000-700000005303",
+          "ringRemainingMs": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    },
+    {
+      "actor": "carol",
+      "dir": "barrier"
+    }
+  ]
+}

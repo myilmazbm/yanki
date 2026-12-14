@@ -212,13 +212,18 @@ public sealed class LiveKitMediaRooms : IMediaRooms
     {
         ArgumentNullException.ThrowIfNull(room);
         // One second ahead: a token whose nbf is this very second (LiveKit's refresh at a join just before) is revoked too;
-        // a token we issue for the person afterwards is at most this second late to be accepted.
-        // Every removal revokes, whatever its cause: the seam does not say whether the person was removed (who must stay
-        // out) or only left or lost their session (who may join again at once). A seat token issued for them up to the
-        // next whole second after this call is refused by LiveKit ("invalid token: revoked") and the client must ask for
-        // another. Revoking only a real removal needs the seam to carry the cause (the lead's decision).
+        // a token we issue for the person afterwards is at most this second late to be accepted. Only a real removal comes
+        // here (P30); a seat that left or lost its session, and a connection without a seat, are dropped by
+        // DisconnectParticipantAsync, which writes no revocation moment.
         return _service.RemoveParticipantAsync(
             room.NodeName, MediaNames.RoomName(room.CallId), userId.ToString("D"), _time.GetUtcNow() + RevocationMargin, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task DisconnectParticipantAsync(MediaRoomRef room, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        return _service.RemoveParticipantAsync(room.NodeName, MediaNames.RoomName(room.CallId), userId.ToString("D"), revokeBefore: null, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -232,19 +237,24 @@ public sealed class LiveKitMediaRooms : IMediaRooms
     public async Task<IReadOnlyList<MediaRoomListing>> ListRoomsAsync(string nodeName, CancellationToken cancellationToken)
     {
         IReadOnlyList<LiveKitRoom> rooms = await _service.ListRoomsAsync(nodeName, names: null, cancellationToken).ConfigureAwait(false);
-        var listings = new MediaRoomListing[rooms.Count];
+        var listings = new MediaRoomListing?[rooms.Count];
         await Parallel.ForAsync(0, rooms.Count, new ParallelOptions { MaxDegreeOfParallelism = ListingParallelism, CancellationToken = cancellationToken },
             async (i, token) =>
             {
                 LiveKitRoom room = rooms[i];
-                IReadOnlyList<LiveKitParticipant> participants =
+                IReadOnlyList<LiveKitParticipant>? participants =
                     await _service.ListParticipantsAsync(nodeName, room.Name, token).ConfigureAwait(false);
-                listings[i] = new MediaRoomListing(
-                    room.Name,
-                    room.Sid,
-                    participants.Select(static p => new MediaParticipantListing(p.Identity, p.Sid)).ToArray());
+
+                // A room that vanished between the two listings is left out: listed empty, its call's seats would be
+                // reported absent and the call ended for a missing room (P29 forbids it); left out, it is made again.
+                listings[i] = participants is null
+                    ? null
+                    : new MediaRoomListing(
+                        room.Name,
+                        room.Sid,
+                        participants.Select(static p => new MediaParticipantListing(p.Identity, p.Sid)).ToArray());
             }).ConfigureAwait(false);
-        return listings;
+        return listings.OfType<MediaRoomListing>().ToArray();
     }
 
     private int Recent(string node, long now)

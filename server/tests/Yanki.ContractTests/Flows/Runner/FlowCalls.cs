@@ -1,6 +1,12 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Yanki.Core.Calls;
+using Yanki.Core.Hosting;
+using Yanki.Data;
+using Yanki.Data.Calls;
+using Yanki.Server.CallJobs;
 using Yanki.Core.Configuration;
 using Yanki.Core.Media;
 using Yanki.Core.Push;
@@ -51,6 +57,20 @@ internal static class FlowCalls
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(fixture);
+
+        // m5-calls-jobs: the rig never ends a ring by the clock and sends no re-announcement during a flow
+        // (docs/protocol.md): the call jobs' worker does not run in a flow host; ring-expire runs the ring pass instead.
+        // AddHostedServiceForRole registers a factory of RoleGatedHostedService<CallJobsWorker>: its return type names it.
+        for (int i = services.Count - 1; i >= 0; i--)
+        {
+            ServiceDescriptor d = services[i];
+            if (d.ServiceType == typeof(IHostedService)
+                && d.ImplementationFactory?.Method.ReturnType == typeof(RoleGatedHostedService<CallJobsWorker>))
+            {
+                services.RemoveAt(i);
+            }
+        }
+
         if (fixture.Limits.TryGetValue("webPushEnabled", out double push) && push == 1)
         {
             services.PostConfigure<PushOptions>(static o =>
@@ -106,11 +126,32 @@ internal static class FlowCalls
         });
     }
 
-    /// <summary>The <c>ring-expire</c> action; refused until m5-calls-jobs fills it.</summary>
-    public static Task RingExpireAsync(IServiceProvider services, Guid? callId, CancellationToken cancellationToken)
+    /// <summary>
+    /// The <c>ring-expire</c> action (m5-calls-jobs): the deadline of the named call (of every call with a ringing row when
+    /// none is named) is brought to this instant of the node's clock, then the ring chain's pass runs once on this node,
+    /// with the product's own decision, write, hints and card. The flows' rig never lets a ring end by its clock: the
+    /// chain's worker does not run in a flow host (<see cref="Configure"/> removes it), this step ends the ring. Returns once the pass's writes are committed and published.
+    /// </summary>
+    public static async Task RingExpireAsync(IServiceProvider services, Guid? callId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
-        return Task.FromException(new NotSupportedException("ring-expire is not filled yet (m5-calls-jobs)."));
+        CallRingPass pass = services.GetService<CallRingPass>()
+                            ?? throw new InvalidOperationException("ring-expire needs the call jobs (AddYankiCallJobs, registered by m5-integration).");
+        CallTransitions transitions = services.GetRequiredService<CallTransitions>();
+        SqlConnectionSource connections = services.GetRequiredService<SqlConnectionSource>();
+        DateTime now = transitions.Now();
+        await using (SqlConnection connection = await connections.OpenAsync(cancellationToken))
+        await using (SqlCommand command = connection.CreateCommand())
+        {
+            // The ringing index's whole predicate, and the version untouched: a request racing this step is decided as usual.
+            command.CommandText =
+                "UPDATE dbo.calls SET ring_deadline = @now WHERE state < 2 AND ring_deadline IS NOT NULL AND ring_deadline > @now AND (@id IS NULL OR id = @id);";
+            command.Parameters.Add("@now", System.Data.SqlDbType.DateTime2).Value = now;
+            command.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = callId is { } id ? id : DBNull.Value;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await pass.PassAsync(callId, transitions, cancellationToken);
     }
 
     /// <summary>

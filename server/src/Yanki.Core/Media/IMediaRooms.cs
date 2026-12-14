@@ -44,8 +44,18 @@ public interface IMediaRooms
     /// <summary>Changes whether the connected participant may publish (a webinar's role change, T9); the next token says the same.</summary>
     Task SetCanPublishAsync(MediaRoomRef room, Guid userId, bool canPublish, CancellationToken cancellationToken);
 
-    /// <summary>Disconnects the participant from the room (removal, a seat whose session ended, a person without a seat).</summary>
+    /// <summary>
+    /// A removal (T5, P30: only a real removal revokes): disconnects the participant from the room and writes the
+    /// revocation moment, so that no token of the person for this room issued before it is accepted again.
+    /// </summary>
     Task RemoveParticipantAsync(MediaRoomRef room, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// P30: drops the participant's connection without a revocation of the last minute (a seat that left, a seat whose
+    /// session ended, a connection that holds no seat): the person may come back at once with a token issued now. With
+    /// LiveKit's revocation on, its own minute of leeway still refuses the person's tokens older than a minute.
+    /// </summary>
+    Task DisconnectParticipantAsync(MediaRoomRef room, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>Deletes the room (the call ended; LiveKit would keep an empty room open for its own timeout).</summary>
     Task DeleteRoomAsync(MediaRoomRef room, CancellationToken cancellationToken);
