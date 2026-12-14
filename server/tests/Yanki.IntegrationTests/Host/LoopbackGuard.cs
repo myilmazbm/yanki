@@ -74,7 +74,8 @@ internal static class LoopbackGuard
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var cluster = configuration.GetSection(ClusterOptions.SectionName).Get<ClusterOptions>() ?? new ClusterOptions();
-        LoopbackGuardService.Refuse("A yanki.exe started by a test would listen", MeshListener.EndpointsBeyondLoopback(urls, HostingPlan.From(configuration), cluster));
+        var push = configuration.GetSection(PushOptions.SectionName).Get<PushOptions>() ?? new PushOptions();
+        LoopbackGuardService.Refuse("A yanki.exe started by a test would listen", MeshListener.EndpointsBeyondLoopback(urls, HostingPlan.From(configuration), cluster, push));
     }
 
     /// <summary>
