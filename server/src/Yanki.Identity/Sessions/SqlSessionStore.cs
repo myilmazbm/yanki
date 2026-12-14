@@ -299,24 +299,41 @@ internal sealed class SqlSessionStore(SqlConnectionSource connections)
         return revoked;
     }
 
-    /// <summary>Locks the session row, then stamps it (<see cref="RevokeCoreAsync"/>).</summary>
+    /// <summary>
+    /// Locks the session row, deletes its web push subscriptions, then stamps it (<see cref="RevokeCoreAsync"/>). M5
+    /// (T15 b, P25; docs/protocol.md "Cihazlar ve web push", "Ömür"): the subscriptions go in the revocation's own
+    /// transaction, so no subscription outlives its session's revocation, whichever step fails. The delete comes before
+    /// the stamp, so a wait on a subscription row happens before <c>SYSUTCDATETIME()</c> is taken; lock order is the
+    /// session, then its subscriptions (a subscription's put takes the same order). One seek on
+    /// <c>IX_web_push_subscriptions_session_id</c>.
+    /// </summary>
     private const string RevokeSessionSql =
         """
+        SET XACT_ABORT ON;
         DECLARE @locked int;
         SELECT @locked = COUNT(*) FROM sessions WITH (XLOCK, ROWLOCK, HOLDLOCK)
         WHERE id = @id AND revoked_at IS NULL AND expires_at > @now;
+        IF @locked > 0
+            DELETE FROM web_push_subscriptions WHERE session_id = @id;
         UPDATE sessions
         SET revoked_at = SYSUTCDATETIME()
         OUTPUT inserted.id, inserted.revoked_at
         WHERE id = @id AND revoked_at IS NULL AND expires_at > @now;
         """;
 
-    /// <summary>Locks the user's session rows, then stamps them (<see cref="RevokeCoreAsync"/>).</summary>
+    /// <summary>
+    /// Locks the user's session rows, deletes every web push subscription of the user, then stamps them
+    /// (<see cref="RevokeCoreAsync"/>; the subscriptions as in <see cref="RevokeSessionSql"/>). One seek on
+    /// <c>IX_web_push_subscriptions_user_id</c>.
+    /// </summary>
     private const string RevokeUserSql =
         """
+        SET XACT_ABORT ON;
         DECLARE @locked int;
         SELECT @locked = COUNT(*) FROM sessions WITH (XLOCK, ROWLOCK, HOLDLOCK)
         WHERE user_id = @user AND revoked_at IS NULL AND expires_at > @now;
+        IF @locked > 0
+            DELETE FROM web_push_subscriptions WHERE user_id = @user;
         UPDATE sessions
         SET revoked_at = SYSUTCDATETIME()
         OUTPUT inserted.id, inserted.revoked_at

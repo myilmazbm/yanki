@@ -24,7 +24,8 @@ public sealed record PushWork(PushTarget Target, WebPushPayload Payload, DateTim
 
 /// <summary>
 /// M5 (T15 a, c): turns a <see cref="PushWork"/> into the web push request (the payload encrypted for the subscription,
-/// RFC 8291; the <c>Authorization</c> signed with the server's key, RFC 8292; TTL, urgency and topic per kind) and hands
+/// RFC 8291, padded to one length for every kind; the <c>Authorization</c> signed with the server's key, RFC 8292, whose
+/// contact is <c>Yanki:Push:Subject</c>; TTL and urgency per kind; a topic keyed per subscription, P24) and hands
 /// it to the one transport the settings name. What the push service answers decides what follows: 2xx is done; 404 and
 /// 410 remove the subscription; 429 and 5xx are retried later, at most <see cref="MaxAttempts"/> attempts in all and never
 /// past the push's expiry; anything else is counted and dropped. An incoming call is sent only while the person's row
@@ -56,7 +57,6 @@ internal sealed class PushSender : Rule.IPushQueue
     private readonly PushMetrics _metrics;
     private readonly TimeProvider _time;
     private readonly ILogger<PushSender> _logger;
-    private readonly string? _subject;
     private readonly PushHostAllowList _allowList;
     private readonly Channel<PushWork> _queue = Channel.CreateBounded<PushWork>(new BoundedChannelOptions(QueueCapacity)
     {
@@ -68,6 +68,7 @@ internal sealed class PushSender : Rule.IPushQueue
     private readonly Lock _retryGate = new();
     private readonly PriorityQueue<PushWork, DateTimeOffset> _retries = new();
     private readonly ConcurrentDictionary<string, CachedToken> _tokens = new(StringComparer.Ordinal);
+    private TopicKey? _topicKey;
     private long _overflow;
     private long _lastOverflowLog;
     private long _lastNotOperableLog;
@@ -78,13 +79,11 @@ internal sealed class PushSender : Rule.IPushQueue
         IWebPushKeyStore keys,
         IPushSubscriptionStore subscriptions,
         Rule.IPushRuleSource rows,
-        IOptions<ServerOptions> server,
         IOptions<PushOptions> push,
         PushMetrics metrics,
         TimeProvider time,
         ILogger<PushSender> logger)
     {
-        ArgumentNullException.ThrowIfNull(server);
         ArgumentNullException.ThrowIfNull(push);
         _allowList = new PushHostAllowList(push.Value.AllowedHosts ?? []);
         _transports = transports;
@@ -92,16 +91,8 @@ internal sealed class PushSender : Rule.IPushQueue
         _subscriptions = subscriptions;
         _rows = rows;
         _metrics = metrics;
-
-        // The VAPID "sub" contact (RFC 8292 §2.1): the public URL's origin when it is https, else none. Open for the lead:
-        // the origin then reaches every push service in each Authorization header, and Apple's service (web.push.apple.com)
-        // is reported to refuse a token without "sub" (a 403, counted as rejected). A configured contact needs a setting
-        // PushOptions does not have.
         _time = time;
         _logger = logger;
-        _subject = Uri.TryCreate(server.Value.PublicUrl, UriKind.Absolute, out Uri? url) && url.Scheme == Uri.UriSchemeHttps
-            ? url.GetLeftPart(UriPartial.Authority)
-            : null;
     }
 
     /// <summary>Pushes waiting in the queue (diagnostic).</summary>
@@ -208,6 +199,13 @@ internal sealed class PushSender : Rule.IPushQueue
             return;
         }
 
+        // P23: the VAPID contact is the organisation's setting, never the server's own address; without it nothing is sent.
+        if (_transports.Subject is not { } subject)
+        {
+            NotOperable(kind, "no contact for the push services (Yanki:Push:Subject)");
+            return;
+        }
+
         WebPushKeyPair? pair;
         try
         {
@@ -260,7 +258,8 @@ internal sealed class PushSender : Rule.IPushQueue
             return;
         }
 
-        PushRequest request = new(target, Headers(work, now, Authorization(pair, target, now)), body, now + AttemptDeadline);
+        string topic = PushTopic.Of(TopicKeyOf(pair), work.Target.Endpoint, work.Payload.TopicId);
+        PushRequest request = new(target, Headers(work, now, topic, Authorization(pair, target, now, subject)), body, now + AttemptDeadline);
         _metrics.Delay(kind, Math.Max(0, (now - work.Origin).TotalMilliseconds));
 
         PushDelivery delivery;
@@ -329,8 +328,8 @@ internal sealed class PushSender : Rule.IPushQueue
         return wait < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : wait > TimeSpan.FromMinutes(1) ? TimeSpan.FromMinutes(1) : wait;
     }
 
-    /// <summary>The headers of a push (docs/protocol.md "Yük"): TTL, urgency and topic by kind.</summary>
-    internal static List<PushHeaderValue> Headers(PushWork work, DateTimeOffset now, string authorization)
+    /// <summary>The headers of a push (docs/protocol.md "Yük"): TTL and urgency by kind, the subscription's topic (<see cref="PushTopic"/>).</summary>
+    internal static List<PushHeaderValue> Headers(PushWork work, DateTimeOffset now, string topic, string authorization)
     {
         bool ringing = work.Payload.Kind == PushPayloadKind.IncomingCall;
         int ttl = ringing
@@ -340,24 +339,39 @@ internal sealed class PushSender : Rule.IPushQueue
         [
             new(PushHeader.Ttl, ttl.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             new(PushHeader.Urgency, ringing ? "high" : "normal"),
-            new(PushHeader.Topic, work.Payload.Topic),
+            new(PushHeader.Topic, topic),
             new(PushHeader.ContentEncoding, "aes128gcm"),
             new(PushHeader.ContentType, "application/octet-stream"),
             new(PushHeader.Authorization, authorization),
         ];
     }
 
-    private string Authorization(WebPushKeyPair pair, Uri target, DateTimeOffset now)
+    private string Authorization(WebPushKeyPair pair, Uri target, DateTimeOffset now, string subject)
     {
         string audience = VapidToken.AudienceOf(target);
-        if (_tokens.TryGetValue(audience, out CachedToken? cached) && cached.RenewAfter > now && cached.PublicKey.AsSpan().SequenceEqual(pair.PublicKey))
+        if (_tokens.TryGetValue(audience, out CachedToken? cached) && cached.RenewAfter > now
+            && cached.PublicKey.AsSpan().SequenceEqual(pair.PublicKey) && cached.Subject == subject)
         {
             return cached.Value;
         }
 
-        string value = VapidToken.CreateAuthorization(pair, audience, now + VapidToken.Lifetime, _subject);
-        _tokens[audience] = new CachedToken(value, now + TokenRenewal, pair.PublicKey);
+        string value = VapidToken.CreateAuthorization(pair, audience, now + VapidToken.Lifetime, subject);
+        _tokens[audience] = new CachedToken(value, now + TokenRenewal, pair.PublicKey, subject);
         return value;
+    }
+
+    /// <summary>The topic key of the current pair, derived once per key (a new key gives a new one).</summary>
+    private byte[] TopicKeyOf(WebPushKeyPair pair)
+    {
+        TopicKey? current = Volatile.Read(ref _topicKey);
+        if (current is not null && current.PublicKey.AsSpan().SequenceEqual(pair.PublicKey))
+        {
+            return current.Key;
+        }
+
+        current = new TopicKey(pair.PublicKey, PushTopic.DeriveKey(pair));
+        Volatile.Write(ref _topicKey, current);
+        return current.Key;
     }
 
     /// <summary>
@@ -429,5 +443,7 @@ internal sealed class PushSender : Rule.IPushQueue
         _ => "other",
     };
 
-    private sealed record CachedToken(string Value, DateTimeOffset RenewAfter, byte[] PublicKey);
+    private sealed record CachedToken(string Value, DateTimeOffset RenewAfter, byte[] PublicKey, string Subject);
+
+    private sealed record TopicKey(byte[] PublicKey, byte[] Key);
 }

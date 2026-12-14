@@ -19,6 +19,16 @@ internal static class WebPushEncryption
     /// <summary>Bytes of the coding header: salt (16), rs (4), idlen (1), keyid (65).</summary>
     public const int HeaderBytes = 16 + 4 + 1 + PushContract.P256dhBytes;
 
+    /// <summary>
+    /// M5 (P24): the length every push's record is padded to before it is sealed: the plaintext, the delimiter
+    /// <c>0x02</c> and zeros (RFC 8188 §2), so that a message, a missed call and a ring have one ciphertext length. The
+    /// longest payload the protocol can express (all four fields, the longest kind) is 179 bytes; 256 leaves room.
+    /// </summary>
+    public const int PaddedRecordBytes = 256;
+
+    /// <summary>The length of every push body: the header, the padded record and the tag (358 bytes).</summary>
+    public const int PaddedBodyBytes = HeaderBytes + PaddedRecordBytes + TagBytes;
+
     private const int TagBytes = 16;
 
     private static readonly byte[] KeyInfoLabel = Encoding.ASCII.GetBytes("WebPush: info\0");
@@ -27,18 +37,23 @@ internal static class WebPushEncryption
 
     /// <summary>
     /// Encrypts <paramref name="plaintext"/> for the subscription whose public key is <paramref name="userAgentPublicKey"/>
-    /// (65 bytes) and authentication secret is <paramref name="authSecret"/> (16 bytes).
+    /// (65 bytes) and authentication secret is <paramref name="authSecret"/> (16 bytes), padded to
+    /// <see cref="PaddedRecordBytes"/> (the body is always <see cref="PaddedBodyBytes"/> long).
     /// </summary>
     /// <exception cref="CryptographicException">The subscription's key is not a point of P-256.</exception>
+    /// <exception cref="ArgumentException">The plaintext does not fit the padded record.</exception>
     public static byte[] Encrypt(ReadOnlySpan<byte> plaintext, byte[] userAgentPublicKey, byte[] authSecret)
     {
         using var sender = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         byte[] salt = RandomNumberGenerator.GetBytes(16);
-        return Encrypt(plaintext, userAgentPublicKey, authSecret, sender, salt);
+        return Encrypt(plaintext, userAgentPublicKey, authSecret, sender, salt, PaddedRecordBytes);
     }
 
-    /// <summary>The same with the sender's key pair and the salt given (the standard's example fixes both).</summary>
-    internal static byte[] Encrypt(ReadOnlySpan<byte> plaintext, byte[] userAgentPublicKey, byte[] authSecret, ECDiffieHellman sender, byte[] salt)
+    /// <summary>
+    /// The same with the sender's key pair and the salt given (the standard's example fixes both), the record padded with
+    /// zeros to <paramref name="recordBytes"/> (plaintext, delimiter and padding; 0 for no padding, as in the example).
+    /// </summary>
+    internal static byte[] Encrypt(ReadOnlySpan<byte> plaintext, byte[] userAgentPublicKey, byte[] authSecret, ECDiffieHellman sender, byte[] salt, int recordBytes = 0)
     {
         ArgumentNullException.ThrowIfNull(userAgentPublicKey);
         ArgumentNullException.ThrowIfNull(authSecret);
@@ -55,7 +70,7 @@ internal static class WebPushEncryption
         }
 
         // A single record must hold the plaintext, the delimiter and the tag (RFC 8291 §4).
-        if (plaintext.Length + 1 + TagBytes > RecordSize)
+        if (plaintext.Length + 1 + TagBytes > RecordSize || (recordBytes > 0 && plaintext.Length + 1 > recordBytes) || recordBytes + TagBytes > RecordSize)
         {
             throw new ArgumentException("The payload does not fit one record.", nameof(plaintext));
         }
@@ -75,16 +90,17 @@ internal static class WebPushEncryption
         CryptographicOperations.ZeroMemory(ecdhSecret);
         CryptographicOperations.ZeroMemory(ikm);
 
-        byte[] output = new byte[HeaderBytes + plaintext.Length + 1 + TagBytes];
+        int recordLength = Math.Max(plaintext.Length + 1, recordBytes);
+        byte[] output = new byte[HeaderBytes + recordLength + TagBytes];
         salt.CopyTo(output, 0);
         BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(16, 4), RecordSize);
         output[20] = PushContract.P256dhBytes;
         senderPublicKey.CopyTo(output, 21);
 
-        // The record: plaintext || 0x02 (the last record's delimiter, no padding), sealed with AES-128-GCM.
-        byte[] record = new byte[plaintext.Length + 1];
+        // The record: plaintext || 0x02 (the last record's delimiter) || zeros (the padding), sealed with AES-128-GCM.
+        byte[] record = new byte[recordLength];
         plaintext.CopyTo(record);
-        record[^1] = 0x02;
+        record[plaintext.Length] = 0x02;
         using (var aes = new AesGcm(cek, TagBytes))
         {
             aes.Encrypt(

@@ -14,7 +14,8 @@ internal sealed class SqlDeviceRegistry(SqlConnectionSource connections) : IDevi
     /// <summary>
     /// The device row is locked (a missing one by its key range, so two first registrations of one id serialize); the
     /// session must be the user's and live. When the device belonged to another person, that person's sessions naming
-    /// it are locked, their subscriptions deleted and the sessions detached, before the device moves.
+    /// it are locked exclusively (as a revocation locks them, P25), their subscriptions deleted and the sessions detached,
+    /// before the device moves.
     /// </summary>
     internal const string RegisterSql =
         """
@@ -48,9 +49,11 @@ internal sealed class SqlDeviceRegistry(SqlConnectionSource connections) : IDevi
         END
         ELSE
         BEGIN
-            -- A shared computer: nothing of the earlier person's stays attached to the device.
+            -- A shared computer: nothing of the earlier person's stays attached to the device. The sessions are locked
+            -- exclusively, as a revocation locks them (P25): a subscription put holds a shared lock on its session to its
+            -- end, so it either commits before the delete below or waits until the hand-over has committed.
             DECLARE @locked int;
-            SELECT @locked = COUNT(*) FROM dbo.sessions WITH (UPDLOCK, ROWLOCK)
+            SELECT @locked = COUNT(*) FROM dbo.sessions WITH (XLOCK, ROWLOCK, HOLDLOCK)
             WHERE device_id = @device AND user_id <> @user;
 
             DELETE w

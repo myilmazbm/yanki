@@ -41,7 +41,7 @@ public sealed class PushSenderTests
         Assert.Equal(new Uri(Endpoint), record.Target);
         Assert.Equal("86400", record.Header(PushHeader.Ttl));
         Assert.Equal("normal", record.Header(PushHeader.Urgency));
-        Assert.Equal(conversation.ToString("N"), record.Header(PushHeader.Topic));
+        Assert.Equal(await TopicAsync(Endpoint, conversation), record.Header(PushHeader.Topic));
         Assert.Equal("aes128gcm", record.Header(PushHeader.ContentEncoding));
         Assert.StartsWith("vapid t=", record.Header(PushHeader.Authorization), StringComparison.Ordinal);
 
@@ -70,7 +70,7 @@ public sealed class PushSenderTests
         FakePushRecord record = Assert.Single(_service.Records);
         Assert.Equal("28", record.Header(PushHeader.Ttl));
         Assert.Equal("high", record.Header(PushHeader.Urgency));
-        Assert.Equal(call.ToString("N"), record.Header(PushHeader.Topic));
+        Assert.Equal(await TopicAsync(Endpoint, call), record.Header(PushHeader.Topic));
 
         // A ring whose time is over is not sent at all.
         _time.Advance(TimeSpan.FromSeconds(30));
@@ -196,6 +196,97 @@ public sealed class PushSenderTests
         Assert.Equal(PushRoute.Off, new PushTransportResolver(Options(enabled: false), services.BuildServiceProvider()).Route);
     }
 
+    [Fact]
+    public async Task The_topic_is_keyed_per_subscription_conversation_and_key()
+    {
+        PushSender sender = Sender();
+        Guid first = Guid.CreateVersion7();
+        Guid second = Guid.CreateVersion7();
+        const string Other = "https://db5.notify.example.net/w/other";
+
+        await sender.SendAsync(Work(WebPushPayload.ForMessage(first, Guid.CreateVersion7())), CancellationToken.None);
+        await sender.SendAsync(Work(WebPushPayload.ForMissedCall(first, Guid.CreateVersion7())), CancellationToken.None);
+        await sender.SendAsync(Work(WebPushPayload.ForMessage(second, Guid.CreateVersion7())), CancellationToken.None);
+        await sender.SendAsync(Work(WebPushPayload.ForMessage(first, Guid.CreateVersion7())) with { Target = Target(Other) }, CancellationToken.None);
+        await _keys.SetAsync(VapidToken.Generate(), CancellationToken.None);
+        await sender.SendAsync(Work(WebPushPayload.ForMessage(first, Guid.CreateVersion7())), CancellationToken.None);
+
+        string[] topics = [.. _service.Records.Select(r => r.Header(PushHeader.Topic)!)];
+        Assert.Equal(topics[0], topics[1]);
+        Assert.Equal(4, topics.Skip(1).Distinct().Count());
+        Assert.All(topics, t => Assert.Matches("^[A-Za-z0-9_-]{32}$", t));
+    }
+
+    [Fact]
+    public void The_topic_is_the_protocols_construction_exactly()
+    {
+        // A known answer computed once outside .NET (RFC 5869 HKDF and RFC 2104 HMAC by hand, RFC 4648 base64url) from
+        // docs/protocol.md "Yük": the info label, the 0x00 separator, the UUID's network-order bytes and the cut to 32 are
+        // what M6's phones and the relay rest on.
+        byte[] privateKey = [.. Enumerable.Range(1, 32).Select(static b => (byte)b)];
+        byte[] key = PushTopic.DeriveKey(new WebPushKeyPair(new byte[65], privateKey));
+
+        Assert.Equal(
+            "7-sQ4OP7w0fDTipjas-d4a7nd5ufABsF",
+            PushTopic.Of(key, "https://fcm.googleapis.com/fcm/send/known-answer", Guid.Parse("0190f3a2-7b1c-7def-8a12-3456789abcde")));
+    }
+
+    [Fact]
+    public async Task Every_kind_has_one_ciphertext_length_and_opens_to_the_protocols_payload()
+    {
+        PushSender sender = Sender();
+        Guid conversation = Guid.CreateVersion7();
+        Guid call = Guid.CreateVersion7();
+        PushWork ring = Work(WebPushPayload.ForIncomingCall(conversation, call)) with { Expires = _time.GetUtcNow().AddSeconds(30) };
+        _rows.Ringing.Add((call, ring.Target.UserId));
+
+        await sender.SendAsync(Work(WebPushPayload.ForMessage(conversation, Guid.CreateVersion7())), CancellationToken.None);
+        await sender.SendAsync(Work(WebPushPayload.ForMissedCall(conversation, call)), CancellationToken.None);
+        await sender.SendAsync(ring, CancellationToken.None);
+
+        Assert.Equal(3, _service.Records.Count);
+        Assert.All(_service.Records, r => Assert.Equal(WebPushEncryption.PaddedBodyBytes, r.Body.Length));
+        Assert.Equal(
+            $$"""{"kind":"incoming_call","conversationId":"{{conversation:D}}","callId":"{{call:D}}"}""",
+            Encoding.UTF8.GetString(WebPushEncryption.Decrypt(_service.Records[2].Body, _browser, _auth)!));
+    }
+
+    [Fact]
+    public async Task Without_a_subject_nothing_is_sent_and_the_server_address_is_never_the_contact()
+    {
+        PushSender silent = Sender(subject: null);
+        await silent.SendAsync(Work(Message()), CancellationToken.None);
+        Assert.Empty(_service.Records);
+
+        PushSender sender = Sender();
+        await sender.SendAsync(Work(Message()), CancellationToken.None);
+        string token = Assert.Single(_service.Records).Header(PushHeader.Authorization)!["vapid t=".Length..];
+        string claims = Encoding.UTF8.GetString(System.Buffers.Text.Base64Url.DecodeFromChars(token.Split('.')[1]));
+        Assert.Contains("\"sub\":\"mailto:push-admin@corp.example\"", claims, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Doctor_names_a_missing_subject_and_the_key_is_not_announced()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IPushTransport>(_service);
+        ServiceProvider provider = services.BuildServiceProvider();
+        var resolver = new PushTransportResolver(Options(enabled: true, subject: null), provider);
+
+        Yanki.Core.Diagnostics.DoctorResult result = await new PushDoctorCheck(Options(enabled: true, subject: null), resolver, _keys).RunAsync(CancellationToken.None);
+
+        Assert.Equal(Yanki.Core.Diagnostics.DoctorSeverity.Error, result.Severity);
+        Assert.Contains("Yanki:Push:Subject is not set", result.Message, StringComparison.Ordinal);
+        Assert.Null(await new PushAvailability(resolver, _keys).GetAnnouncedPublicKeyAsync(CancellationToken.None));
+        Assert.NotNull(await new PushAvailability(new PushTransportResolver(Options(enabled: true), provider), _keys).GetAnnouncedPublicKeyAsync(CancellationToken.None));
+        Assert.False(PushOptions.IsSubject("https://user:pw@corp.example/"));
+        Assert.False(PushOptions.IsSubject("mailto:nobody"));
+        Assert.False(PushOptions.IsSubject("http://corp.example/"));
+    }
+
+    private async Task<string> TopicAsync(string endpoint, Guid id) =>
+        PushTopic.Of(PushTopic.DeriveKey((await _keys.GetAsync(CancellationToken.None))!), endpoint, id);
+
     private static WebPushPayload Message() => WebPushPayload.ForMessage(Guid.CreateVersion7(), Guid.CreateVersion7());
 
     private PushWork Work(WebPushPayload payload) =>
@@ -204,14 +295,15 @@ public sealed class PushSenderTests
     private PushTarget Target(string endpoint) =>
         new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), endpoint, WebPushEncryption.UncompressedPoint(_browser.ExportParameters(false)), _auth);
 
-    private static IOptions<PushOptions> Options(bool enabled) => Microsoft.Extensions.Options.Options.Create(new PushOptions
+    private static IOptions<PushOptions> Options(bool enabled, string? subject = "mailto:push-admin@corp.example") => Microsoft.Extensions.Options.Options.Create(new PushOptions
     {
         Enabled = enabled,
+        Subject = subject,
         AllowedHosts = ["notify.example.net"],
         Relay = new PushRelayOptions { Url = "https://relay.corp.example:9445", AllowedThumbprints = [new string('a', 40)] },
     });
 
-    private PushSender Sender(bool enabled = true, ServiceCollection? services = null)
+    private PushSender Sender(bool enabled = true, ServiceCollection? services = null, string? subject = "mailto:push-admin@corp.example")
     {
         if (services is null)
         {
@@ -219,13 +311,12 @@ public sealed class PushSenderTests
             services.AddSingleton<IPushTransport>(_service);
         }
 
-        IOptions<PushOptions> options = Options(enabled);
+        IOptions<PushOptions> options = Options(enabled, subject);
         return new PushSender(
             new PushTransportResolver(options, services.BuildServiceProvider()),
             _keys,
             _subscriptions,
             _rows,
-            Microsoft.Extensions.Options.Options.Create(new ServerOptions { PublicUrl = "https://chat.corp.example" }),
             options,
             new PushMetrics(),
             _time,

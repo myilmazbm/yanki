@@ -78,6 +78,7 @@ internal static class FlowCalls
                 o.Enabled = true;
                 o.DirectSend = false;
                 o.AllowedHosts = [PushHost];
+                o.Subject = "mailto:push-admin@corp.example";
                 o.Relay.Url = "https://relay.corp.example:9445";
                 o.Relay.AllowedThumbprints = [new string('A', 40)];
             });

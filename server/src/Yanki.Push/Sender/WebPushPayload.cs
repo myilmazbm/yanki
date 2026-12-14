@@ -45,10 +45,10 @@ public sealed record WebPushPayload(PushPayloadKind Kind, Guid ConversationId, G
     };
 
     /// <summary>
-    /// The topic (RFC 8030 §5.4): the conversation's id for a message and a missed call, the call's id for a ringing call;
-    /// 32 hex digits, within the 32 characters of the URL-safe alphabet the standard allows.
+    /// What the topic (RFC 8030 §5.4) is derived from: the conversation's id for a message and a missed call, the call's
+    /// id for a ringing call. Never sent as such: <see cref="PushTopic"/> makes the header, per subscription (P24).
     /// </summary>
-    public string Topic => (Kind == PushPayloadKind.IncomingCall ? CallId!.Value : ConversationId).ToString("N");
+    public Guid TopicId => Kind == PushPayloadKind.IncomingCall ? CallId!.Value : ConversationId;
 
     /// <summary>The UTF-8 JSON that is encrypted.</summary>
     public byte[] ToUtf8Json()

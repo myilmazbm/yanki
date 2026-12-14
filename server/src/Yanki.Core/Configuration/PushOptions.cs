@@ -34,8 +34,45 @@ public sealed class PushOptions
     /// </summary>
     public string[] AllowedHosts { get; set; } = [];
 
+    /// <summary>
+    /// M5 (P23): the contact the signed identity (VAPID, RFC 8292 §2.1 <c>sub</c>) gives every push service: a
+    /// <c>mailto:</c> or <c>https:</c> address the organisation chooses (<c>mailto:push-admin@corp.example</c>). With push
+    /// on and no subject, push is not operable on inner nodes: nothing is sent, the key is not announced and
+    /// <c>yanki doctor</c> says so. The server's own address is never used in its place.
+    /// </summary>
+    public string? Subject { get; set; }
+
     /// <summary>The relay: how inner nodes reach and recognise it, and (on the relay) whom it accepts.</summary>
     public PushRelayOptions Relay { get; set; } = new();
+
+    /// <summary>Longest <see cref="Subject"/> accepted, characters.</summary>
+    public const int MaxSubjectLength = 256;
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is a usable contact: <c>mailto:</c> with one address (a local part, <c>@</c> and a
+    /// domain; no query) or an absolute <c>https:</c> address with a host and no user information; at most
+    /// <see cref="MaxSubjectLength"/> ASCII characters without spaces.
+    /// </summary>
+    public static bool IsSubject(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > MaxSubjectLength || !value.All(static c => c is > ' ' and < (char)0x7F))
+        {
+            return false;
+        }
+
+        if (value.StartsWith("mailto:", StringComparison.Ordinal))
+        {
+            string address = value["mailto:".Length..];
+            int at = address.IndexOf('@', StringComparison.Ordinal);
+            return at > 0 && at == address.LastIndexOf('@') && at < address.Length - 1
+                && address.IndexOfAny(['?', ',', '<', '>', '"']) < 0;
+        }
+
+        return Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+            && uri.Scheme == Uri.UriSchemeHttps
+            && uri.Host.Length > 0
+            && uri.UserInfo.Length == 0;
+    }
 }
 
 /// <summary><c>Yanki:Push:Relay</c>.</summary>
@@ -86,6 +123,12 @@ public sealed class ValidatePushOptions : IValidateOptions<PushOptions>
                 failures.Add("Yanki:Push:AllowedHosts must hold host suffixes of whole labels (e.g. 'notify.windows.com'): no scheme, port, path, wildcard or IP address.");
                 break;
             }
+        }
+
+        // A subject that is given must be usable; a missing one is not an error (push is then not operable: P23).
+        if (!string.IsNullOrEmpty(options.Subject) && !PushOptions.IsSubject(options.Subject))
+        {
+            failures.Add("Yanki:Push:Subject must be a 'mailto:' address (mailto:push-admin@corp.example) or an absolute 'https:' address, at most 256 ASCII characters.");
         }
 
         PushRelayOptions relay = options.Relay ?? new PushRelayOptions();

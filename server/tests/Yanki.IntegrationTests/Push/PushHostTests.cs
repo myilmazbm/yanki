@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Yanki.Core.Data;
+using Yanki.Core.Push;
 using Yanki.Core.Sessions;
 using Yanki.IntegrationTests.Data;
 using Yanki.Protocol.V1;
@@ -115,10 +116,42 @@ public sealed class PushHostTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         Assert.All(service.Records, r => Assert.EndsWith("." + PushTestNode.AllowedHost, r.Target.Host, StringComparison.Ordinal));
         string apiNode = api.App.Services.GetRequiredService<Yanki.Core.Hosting.INodeInfo>().NodeId;
         Assert.Equal(apiNode, await fixture.ScalarAsync<string>("SELECT locked_by FROM jobs WHERE type = 'push-rule' AND state = 1;", ct));
+        string workerNode = worker.App.Services.GetRequiredService<Yanki.Core.Hosting.INodeInfo>().NodeId;
         Assert.Equal(0, await fixture.ScalarAsync<int>(
             "SELECT COUNT(*) FROM jobs WHERE type = 'push-rule' AND locked_by = @worker;", ct,
-            new SqlParameter("@worker", worker.App.Services.GetRequiredService<Yanki.Core.Hosting.INodeInfo>().NodeId)));
+            new SqlParameter("@worker", workerNode)));
+
+        // P24, read as the push service reads it: no request carries an identifier of ours in its URL or any header (the
+        // signed token's claims decoded too), in any encoding the code uses; every body has one length; the two browsers'
+        // topics for the same conversation differ, and one browser's topic for one conversation stays the same.
+        Guid[] ids = [dm, group, muted, channel, first, second, inMuted, unmentioned, mentioned, everyone, ringing, ringingMuted,
+            alice, bob, carol, phoneSession.SessionId, tabSession.SessionId, .. sent];
+        string[] needles = [.. ids.SelectMany(Encodings), apiNode, workerNode];
+        foreach (FakePushRecord record in service.Records)
+        {
+            string seen = record.Target.AbsoluteUri + "\n" + string.Join("\n", record.Headers.Select(h => h.Value));
+            string jwt = record.Header(PushHeader.Authorization)!["vapid t=".Length..].Split(',')[0];
+            seen += "\n" + string.Join("\n", jwt.Split('.').Take(2).Select(part => System.Text.Encoding.UTF8.GetString(System.Buffers.Text.Base64Url.DecodeFromChars(part))));
+            Assert.DoesNotContain(needles, needle => seen.Contains(needle, StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(WebPushEncryption.PaddedBodyBytes, record.Body.Length);
+        }
+
+        string TopicOf(TestBrowser browser, Guid message) => service.Records.First(r => r.Target.AbsoluteUri == browser.Endpoint
+            && WebPushEncryption.Decrypt(r.Body, browser.Key, browser.Auth) is { } body
+            && System.Text.Encoding.UTF8.GetString(body).Contains(message.ToString("D"), StringComparison.Ordinal)).Header(PushHeader.Topic)!;
+        Assert.NotEqual(TopicOf(phone, first), TopicOf(tab, first));
+        Assert.Equal(TopicOf(phone, first), TopicOf(phone, sent[0]));
+        Assert.NotEqual(TopicOf(phone, first), TopicOf(phone, second));
     }
+
+    /// <summary>The ways an id is written anywhere in the code: with and without dashes, base64url of both byte orders.</summary>
+    private static IEnumerable<string> Encodings(Guid id) =>
+    [
+        id.ToString("D"),
+        id.ToString("N"),
+        System.Buffers.Text.Base64Url.EncodeToString(id.ToByteArray()),
+        System.Buffers.Text.Base64Url.EncodeToString(id.ToByteArray(bigEndian: true)),
+    ];
 
     private static async Task<IssuedSession> SubscribeAsync(PushTestNode node, Guid user, TestBrowser browser, CancellationToken ct)
     {

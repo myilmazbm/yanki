@@ -32,8 +32,8 @@ internal static class PushLog
     /// <summary>5506: the send queue or the delay queue was full; pushes were dropped (Warning, at most once a minute).</summary>
     public const int OverflowId = YankiLogEventIds.PushFirst + 6;
 
-    /// <summary>5507: a session's end could not remove its subscriptions; the rule never uses them anyway (Warning). Written by <c>Yanki.Identity.Sessions.SessionRevoker</c>.</summary>
-    public const int SessionEndRemovalFailedId = YankiLogEventIds.PushFirst + 7;
+    // 5507 is retired (P25): a session's subscriptions are deleted in the revocation's own transaction, so no removal can
+    // fail on its own. The id is not reused.
 
     /// <summary>5508: the web push key was replaced and every subscription removed (Warning; the verb).</summary>
     public const int KeyReplacedId = YankiLogEventIds.PushFirst + 8;

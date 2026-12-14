@@ -15,7 +15,11 @@ internal sealed class SqlPushSubscriptionStore(SqlConnectionSource connections) 
 {
     /// <summary>
     /// Replace-or-insert under a key-range lock on the endpoint's hash, so two puts of one new endpoint serialize instead
-    /// of one failing on the unique index. The session must be the user's and live.
+    /// of one failing on the unique index. The session must be the user's and live. M5 (P25): the session is read with a
+    /// shared lock held to the end (a locking read, not the row version), so a revocation that runs at the same time
+    /// either waits for this put and then deletes its row in its own transaction, or commits first and this put answers
+    /// <see cref="PushSubscriptionPut.SessionGone"/>: no subscription outlives its session's revocation. Lock order is the
+    /// session, then the subscription, as in the revocation.
     /// </summary>
     internal const string PutSql =
         $"""
@@ -23,7 +27,7 @@ internal sealed class SqlPushSubscriptionStore(SqlConnectionSource connections) 
         BEGIN TRANSACTION;
 
         IF NOT EXISTS (
-            SELECT 1 FROM dbo.sessions
+            SELECT 1 FROM dbo.sessions WITH (REPEATABLEREAD, ROWLOCK)
             WHERE id = @session AND user_id = @user AND revoked_at IS NULL AND expires_at > @now)
         BEGIN
             COMMIT;

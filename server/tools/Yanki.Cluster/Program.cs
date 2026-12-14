@@ -29,6 +29,8 @@ const string Usage = """
               [--files [--file-rate 5] [--upload-at <t>] [--upload-duration 5m] [--upload-concurrency 10] [--upload-bytes 104857600]
                [--upload-rate 12500000] [--scanner amsi|stand-in] [--blob-root <dir on the system disk>] [--min-free-gb 80]
                [--scan-drain-timeout 10m]]   M4 line 8: node 0 as yanki-testnode in roles api,worker, files on (docs/load-tools.md)
+              [--push off|measure]   M5: node 0 as yanki-testnode; measure = push on, in-memory key, a transport that drops
+               every request inside the node, one subscription per live session (removed after the run)
       chaos   §1.3 item 4: every node. Same traffic options, and [--kills 3] [--required-kills 3] [--seed <n>]
               [--canaries 30] [--canary-chat-rate 2] [--min-gap 10s] [--restart-delay 0s] [--recover-timeout 120s]
               [--rehome-spread 60s] [--probe <chat-probe.mjs> [--passengers 20] [--passenger-rate 1] [--probe:<opt> <v>]...]

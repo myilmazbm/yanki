@@ -37,7 +37,7 @@ internal sealed class SessionParts
         Authenticator = new SessionAuthenticator(Lookups, Cache, Activity, wrapped, Clock);
         Issuer = new SessionIssuer(Store, wrapped, Clock, NullLogger<SessionIssuer>.Instance);
         Dispatcher = new SessionEndDispatcher(Cache, [Closer]);
-        Revoker = new SessionRevoker(Store, Dispatcher, Clock, NullLogger<SessionRevoker>.Instance, new Yanki.Data.Push.SqlPushSubscriptionStore(Connections));
+        Revoker = new SessionRevoker(Store, Dispatcher, Clock, NullLogger<SessionRevoker>.Instance);
         Poller = new SessionEndPoller(Store, Cache, Dispatcher, wrapped, Clock, NullLogger<SessionEndPoller>.Instance);
         Writer = new SessionActivityWriter(Activity, Store, wrapped, Clock, NullLogger<SessionActivityWriter>.Instance);
         Sweeper = new SessionSweeper(Store, wrapped, Clock, NullLogger<SessionSweeper>.Instance);
