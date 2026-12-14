@@ -18,7 +18,7 @@ export default {
   checkTitle: 'Before you join',
   checkJoin: 'Join',
   checkLeave: 'Leave',
-  checkShowAgain: 'Show this check before calls',
+  checkShowAgain: 'Show this check before meetings and before joining a call',
   cameraOffPreview: 'Camera off',
 
   endTitle: 'End the call for everyone?',

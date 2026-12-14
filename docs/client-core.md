@@ -988,12 +988,45 @@ kullanır). Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnde
   verildikten sonra bırakılır (reddedilen ya da yanıtı kaybolan istek bir şey kaybettirmez; yanıt aynı aramayı gösterirse
   ayrılış gönderilmez).
 - **Medya kapısı** (`attachMedia(port)`; `CallMediaPort`: `connect({url, token})`, `disconnect()`). Kitaplığın bildirdiği
-  `mediaSignal('lost' | 'back' | 'reconnecting' | 'closed')`'dur. T6'nın düzeltilmiş kuralı: sinyal iki saniye kopuk
-  kalırsa ya da kitaplık yeniden bağlandığını söylerse `locate` sorulur ve durum sürdükçe üç saniyede bir yinelenir;
-  aynı adres beklemektir, başka adres yeni çiftle `connect`'tir (yeni bağlantı için `back` beklenmez: çiftin verilmesi
-  aramayı bitirir, kural yeni bağlantının kendi sinyalleriyle yeniden başlar); `closed` aramayı okutur. Belirteç
-  saklanmaz ve günlüğe yazılmaz; kapı bağlanmadan gelen çift en çok 20 sn tutulur, sonra belleğden atılır; kapı sonradan
-  bağlanınca, bir çift kapıya verilene dek `locate` (başarısızsa üç saniyede bir) sorulur.
+  `mediaSignal('lost' | 'back' | 'reconnecting' | 'gone' | 'closed')`'dur; her sinyalin anlamı ve sarmalayıcının onu
+  ne zaman verdiği:
+  - `lost`: sinyal bağlantısı koptu, kitaplık deniyor (kitaplığın "sinyal yeniden bağlanıyor"u). Kopukluk iki saniye
+    sürerse `locate` sorulur ve durum sürdükçe üç saniyede bir yinelenir; aynı adres beklemektir, başka adres yeni
+    çiftle `connect`'tir.
+  - `reconnecting`: kitaplık tam yeniden bağlanmaya başladı; `locate` hemen sorulur, kural `lost`'unkiyle aynıdır.
+  - `back`: sinyal yeniden çalışıyor; sorma biter (verilmesi gereken bir çift yoksa). Yeni bağlantı için `back`
+    beklenmez: çiftin verilmesi sormayı bitirir, kural yeni bağlantının kendi sinyalleriyle yeniden başlar.
+  - `gone` (P40 a): bu bağlantı bitti ve kitaplık yeniden denemeyecek, koltuğun ne olduğu ise belli değil. Sarmalayıcı
+    bunu sunucunun bağlantıyı düşürdüğü her nedende verir (odadan çıkarıldı, oda silindi, sunucu kapanıyor; webinar'da
+    geri alınan kişi P28 ve hızlı yeniden başlayan düğüm P29 böyle görünür), reddedilen ya da 15 sn'de bağlanamayan
+    katılmada ve kitaplığın kendi denemelerinden vazgeçmesinde; tek istisnası aşağıdaki `closed`'dur. Giriş `locate`
+    sorar ve dönen ilk çifti **adresine bakmadan** kapıya verir (bir bildirime tek çift: art arda gelen iki bildirim de
+    tek soru ve tek çifttir); çift verilene ya da aramanın durumu kişinin dışarıda olduğunu söyleyene dek (`409
+    call_ended`, `409 seat_moved`, `403 call_removed`, `404` ya da ipucu) üç saniyede bir sormayı sürdürür; `503
+    media_unavailable` ve `429` aramanın sonu değildir. Geri çevrilen soru (`503`, `429`, yanıt yok, başka `5xx`)
+    geri çekilmeyle yinelenir: 3 sn, her seferinde iki katı, en çok 30 sn, her bekleme ±%20 sapmalı (medyası aynı anda
+    giden istemciler adım adım sormasın); ilk yanıtla aralık yeniden üç saniyedir. Bu kural `lost` ve `reconnecting`
+    sırasındaki sorular için de geçerlidir; geri çekilmeyi bekleyen soruyu yeni bir `gone` öne almaz.
+    Soru hemen gider ama bir öncekinden en az bir saniye sonra:
+    geri almadan sonraki iki saniye boyunca reddedilen belirteç saniyede bir yeniden istenir; bir `gone`'un ardından
+    verilen çiftin bağlantısı art arda üç kez beş saniye içinde giderse sorular üç saniyelik olağan aralığa döner.
+  - `closed`: bu cihaz dışarıda (aynı kimlikle başka bir cihaz odaya girdi: koltuk taşındı). Arama okunur; okuma
+    koltuğu hâlâ bu cihazın isteğinde gösterirse `gone` gibi işlenir. Kişinin kendi ayrılışı ve yeni çift için eski
+    odanın bırakılması hiçbir sinyal üretmez.
+
+  Bir çift başka bir kapıya verilmişken bağlanan kapı (aynı arama için yeniden açılan pencere) yeni bir çift alır.
+  Başka bir aramada koltuk verildiğinde bağlı kapı önceki aramanındır (penceresi açık ya da neden dışarıda olduğunu
+  söylüyor): yeni aramanın çifti ona verilmez, yeni pencerenin kapısını bekler (tek koltuğa tek çift).
+  Belirteç saklanmaz ve günlüğe yazılmaz: kapıya hemen verilir; kapı bağlanmadan gelen çift en çok 20 sn tutulur,
+  sonra belleğden atılır; kapı sonradan bağlanınca, bir çift kapıya verilene dek `locate` (başarısızsa yukarıdaki
+  geri çekilmeyle) sorulur.
+- **Bu cihazın araması** (`current`). `via` koltuğun nasıl alındığıdır: `ring` (kişi "ara" ile başlattı), `answer`
+  (zili yanıtladı), `join` (süren aramaya katıldı ya da koltuğu buraya getirdi), `meeting` (toplantı başlattı ya da açtı);
+  çalan arama (`ring`, `answer`) hemen bağlanır, katılmadan önceki denetim ötekiler içindir (P40 c). `beganAt`, aramanın
+  başladığı an (`answeredAt`, yoksa `startedAt`) girişin tekdüze saatinde (`clock`, varsayılan `performance.now()`):
+  her HTTP yanıtının `serverTime`'ından hesaplanır, yanıtın yolda geçirdiği süre kadar geç kalabileceğinden en erkeni
+  tutulur; süre `clock() − beganAt`'tir ve cihazın duvar saatine bağlı değildir (P40 b). İpucu taşımadığı için ilk HTTP
+  okumasına dek yoktur.
 - **Oturum biterse arama biter** (T12): `sessionEnded` ya da bağlantının kalıcı kapanışı zili ve medyayı durdurur,
   istek göndermez (koltuğu sunucu çıkarır, P1). Çıkışta ve sekme devrinde uygulama `dispose({ leave: true })` çağırır:
   önce aramadan ayrılır (en çok 3 sn bekler), sonra durur.

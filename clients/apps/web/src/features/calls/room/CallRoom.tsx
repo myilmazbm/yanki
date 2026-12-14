@@ -3,11 +3,14 @@
 // call: `callMedia.ts` over the library, `media.ts`) attached to the entry as its media port, and
 // draws:
 // - the check before joining (devices, the microphone's level, the camera's preview, the camera on
-//   or off), unless the person turned it off;
+//   or off) before a meeting and before a live call joined from the band, unless the person turned
+//   it off. A call that rang (started with "call", or answered) is joined at once with the
+//   microphone on and the camera off on the remembered devices; a device problem is said in the
+//   window and does not hold the join (P40 c);
 // - the call: a tile per person (the kit's; initials and name without a camera), the speaking
-//   ring, this device's own preview, the call's length from the server's start time (counted on
-//   this device's clock: a wrong clock shows a wrong length; OPEN, the core has no server clock
-//   offset to count from), the microphone and
+//   ring, this device's own preview, the call's length (from the entry's `beganAt`, worked out
+//   from the server's time, counted on the monotonic clock: a wrong wall clock does not change
+//   it, P40 b), the microphone and
 //   camera as they really are (a host's mute shows as off; the person turns it on again), a device
 //   that failed in a sentence, Leave, and End for everyone when the entry allows it (asked once);
 // - minimised to the kit's strip (navigating elsewhere in the application minimises it; the call
@@ -123,10 +126,11 @@ function newMediaSession(calls: CallsClient): CallMediaSession {
 }
 
 /**
- * The call's one media session. The entry hands its pair to the port attached first and has
- * nothing for a later one, so a window mounted again for the same call (React's strict mode in
+ * The call's one media session. A window mounted again for the same call (React's strict mode in
  * development mounts every effect twice; a remount in the same task) takes the session it had
- * instead of a new one. The last window to let go releases it once the task's work is done.
+ * instead of a new one, so the connection is not made twice. The last window to let go releases
+ * it once the task's work is done. (A later window with a new session gets a fresh pair from the
+ * entry: a port attached after the pair went to another port is given one.)
  */
 function holdMedia(calls: CallsClient, callId: string): HeldMedia {
   for (const held of heldMedia)
@@ -256,22 +260,23 @@ function useDevices(permissionsAsked: unknown): DeviceLists {
   return lists;
 }
 
-/** `m:ss` or `h:mm:ss` since `since` (RFC 3339), ticking every second. */
-function useDuration(since: string | undefined): string | undefined {
-  const [now, setNow] = useState(() => Date.now());
+/**
+ * `m:ss` or `h:mm:ss` since `beganAt` (the entry's monotonic clock, `performance.now()`), ticking
+ * every second.
+ */
+function useDuration(beganAt: number | undefined): string | undefined {
+  const [now, setNow] = useState(() => performance.now());
   useEffect(() => {
-    if (since === undefined) return undefined;
+    if (beganAt === undefined) return undefined;
     const timer = setInterval(() => {
-      setNow(Date.now());
+      setNow(performance.now());
     }, 1_000);
     return () => {
       clearInterval(timer);
     };
-  }, [since]);
-  if (since === undefined) return undefined;
-  const start = Date.parse(since);
-  if (Number.isNaN(start)) return undefined;
-  const seconds = Math.max(0, Math.floor((now - start) / 1_000));
+  }, [beganAt]);
+  if (beganAt === undefined) return undefined;
+  const seconds = Math.max(0, Math.floor((now - beganAt) / 1_000));
   const h = Math.floor(seconds / 3_600);
   const m = Math.floor((seconds % 3_600) / 60);
   const s = seconds % 60;
@@ -290,34 +295,42 @@ function InCall({
   const title = useCallTitle(current);
   const call = current.call;
   const [prefs, setPrefs] = useState<DevicePrefs>(readDevicePrefs);
+  // A call that rang (the person started it with "call", or answered it) is joined at once with
+  // the microphone on and the camera off; the check is for a meeting and a live call joined from
+  // the band, unless the person turned it off (P40 c).
+  const rang = current.via === 'ring' || current.via === 'answer';
   // A call that reaches the window without the person opening it starts minimised, unless the
   // check before joining waits for them (minimised it would sit unheard behind the strip).
-  const [minimised, setMinimised] = useState(() => opened === 0 && !readDevicePrefs().check);
+  const [minimised, setMinimised] = useState(
+    () => opened === 0 && (rang || !readDevicePrefs().check),
+  );
   const panel = useRef<HTMLElement>(null);
 
   // The devices are opened once, on the remembered choice; without the check the call is joined
-  // at once (the tracks are published as they open).
+  // at once (the tracks are published as they open; a device that fails is said, the join stays).
   const started = useRef(false);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     const choice = readDevicePrefs();
-    if (!choice.check) media.join();
-    void media.prepare(choice);
+    if (rang || !choice.check) media.join();
+    void media.prepare(rang ? { ...choice, cameraOn: false } : choice);
     // The remembered speaker, when it is still there, is the call's output.
     if (choice.speaker !== undefined && speakerChoice())
       void listDevices().then((found) => {
         const speaker = presentDevice(found.speaker, choice.speaker);
         if (speaker !== undefined) void media.chooseDevice('speaker', speaker);
       });
-  }, [media]);
+  }, [media, rang]);
 
-  // The call's start comes with a read over HTTP (a hint does not carry it).
-  const since = call.answeredAt ?? call.startedAt;
+  // The call's start comes with a read over HTTP (a hint does not carry it); once the call is
+  // answered its length counts from the answer.
+  const unread =
+    current.beganAt === undefined || (call.state === 'active' && call.answeredAt === undefined);
   useEffect(() => {
-    if (since === undefined) void calls.read(call.id);
-  }, [calls, call.id, since]);
-  const duration = useDuration(since);
+    if (unread) void calls.read(call.id);
+  }, [calls, call.id, unread]);
+  const duration = useDuration(current.beganAt);
 
   // The person opened the call (answered, joined, started): the window comes up with the focus.
   const [seenOpened, setSeenOpened] = useState(opened);
@@ -364,9 +377,10 @@ function InCall({
   };
 
   // "Reconnecting" while the library resumes or rejoins, and while the entry asks where the call
-  // is after the server dropped this connection ("dropped": it keeps asking until it places a pair
-  // or the call is out); not flickering with each request. "Lost" when the join failed or the
-  // library gave up ("failed": the entry reads the call).
+  // is after this connection was gone ("dropped": the server dropped it, the join failed or timed
+  // out, the library gave up; the entry keeps asking until it places a pair or the call is out);
+  // not flickering with each request. "Lost" when another device took the seat ("failed": the
+  // entry reads the call, and the window says why it is out).
   const reconnecting =
     current.locating ||
     snapshot.phase === 'signal-lost' ||

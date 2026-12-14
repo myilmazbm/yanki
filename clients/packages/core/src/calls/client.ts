@@ -8,6 +8,7 @@ import { OneShotTimer } from '../sync/timer.js';
 import { systemTimerHost } from '../time.js';
 import { createUuidV7 } from '../uuid.js';
 import type {
+  CallEntry,
   CallKindName,
   CallLimits,
   CallMedia,
@@ -31,8 +32,9 @@ import type {
  * The calls entry of the client core (docs/m5-plan.md T12; docs/protocol.md "Arama ipucu (T1)",
  * "Arama uçları"). It listens to the call hints on the chat connection, reads the list after
  * every `Welcome` and `ResyncRequired`, makes the call requests with their request ids, times the
- * rings on a monotonic clock, re-places the media when the library loses its node (T6), and ends
- * the device's call with the session (T12). It knows no browser and no media library.
+ * rings on a monotonic clock, re-places the media when the library loses its node (T6) or its
+ * connection is gone while the seat stays (P40 a), and ends the device's call with the session
+ * (T12). It knows no browser and no media library.
  */
 export interface CallsClient extends EventSubscriber<CallsClientEvents> {
   getState(): CallsState;
@@ -66,7 +68,10 @@ export interface CallsClient extends EventSubscriber<CallsClientEvents> {
   remove(callId: string, userId: string): Promise<CallResult>;
   setCohost(callId: string, userId: string, cohost: boolean): Promise<CallResult>;
 
-  /** Attach the media library's port; returns the detach function. */
+  /**
+   * Attach the media library's port; returns the detach function. A port attached after the pair
+   * went to another port gets a fresh pair (located for the same seat).
+   */
   attachMedia(port: CallMediaPort): () => void;
   /** What the media library reports (T6). */
   mediaSignal(signal: CallMediaSignal): void;
@@ -93,6 +98,12 @@ export const CALLS_FEATURE_LEVEL = FEATURE_LEVEL_M5;
 export const LOCATE_AFTER_MS = 2_000;
 /** T6: while the signal stays lost (or the library reconnects), the entry asks again this often. */
 export const LOCATE_REPEAT_MS = 3_000;
+/**
+ * A locate refused for now (`503 media_unavailable`, `429`, no answer, another 5xx) is asked again
+ * with backoff ("Hata kodları": `locate` "geri çekilmeyle yinelenir"): `LOCATE_REPEAT_MS`, doubling,
+ * up to this, each wait ±20 %; the pace returns to `LOCATE_REPEAT_MS` with the next answer.
+ */
+const LOCATE_BACKOFF_MAX_MS = 30_000;
 /** "Arama ipucu" rule 6: the read after `ResyncRequired` waits uniformly in `[0, this]`. */
 const RESYNC_JITTER_MS = 1_000;
 /** A request without an answer, or answered 5xx, is sent again with the same id this many times. */
@@ -102,6 +113,16 @@ const RETRY_BASE_MS = 500;
 const READ_RETRY_MAX_MS = 30_000;
 /** A media pair waiting for the port is dropped after this (token included); a locate fetches a new one. */
 const PAIR_FRESH_MS = 20_000;
+/**
+ * P40 (a): after the port's connection is gone the entry asks at once, but never sooner than this
+ * after its previous question: a token refused for two seconds after a demotion (P28) is asked for
+ * again once a second ("Medya nesnesi").
+ */
+const GONE_RETRY_MS = 1_000;
+/** A connection gone this soon after a pair handed over for a gone one counts as a failed join. */
+const GONE_QUICK_MS = 5_000;
+/** After this many failed joins in a row the questions go at the usual pace (`LOCATE_REPEAT_MS`). */
+const GONE_QUICK_LIMIT = 3;
 /**
  * A ring whose end passed without the hint that settles it (the server re-announces a ringing call
  * at least every 5 s, `CallContract.MaxReannounceSeconds`) is read once after this much more.
@@ -212,6 +233,14 @@ interface Held {
   readAt?: bigint;
   /** The version a read after the ring's end was made at (one read per version). */
   settledAt?: bigint;
+  /** When the call began on the monotonic clock, and the server's time it was worked out from. */
+  began?: Began;
+}
+
+/** `at`: the call's start on the monotonic clock; `from`: the `answeredAt`/`startedAt` it is of. */
+interface Began {
+  from: string;
+  at: number;
 }
 
 /** The call this device is in. */
@@ -219,6 +248,7 @@ interface Current {
   id: string;
   /** The request id holding this device's seat. */
   mine: string;
+  via: CallEntry;
   out?: CallOutReason;
   /** The last view of the call (kept once the call is no longer held). */
   last?: CallView;
@@ -271,8 +301,22 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   let waiting: CallMedia | null = null;
   /** This device holds a seat but the port has no pair for it: locate until one is handed over. */
   let needsPair = false;
-  /** The address the port was last told to connect to (no token). */
+  /**
+   * P40 (a): the port's connection is gone (`gone`, or a new port attached): the next pair a locate
+   * returns is handed over whatever its address; locate until it is.
+   */
+  let dropped = false;
+  /** The address the port was last told to connect to (no token), the port, and when. */
   let placedAt: string | undefined;
+  let placedPort: CallMediaPort | null = null;
+  let placedTime = 0;
+  /** The pair in place was handed over after a connection was gone. */
+  let placedAfterGone = false;
+  /** When the last locate was sent (monotonic), and the failed joins in a row since. */
+  let lastLocate: number | undefined;
+  let quickGones = 0;
+  /** Locates refused in a row (the backoff's step); 0 after an answer. */
+  let locateFailures = 0;
   let signalLost = false;
   let reconnecting = false;
   let locating = false;
@@ -369,7 +413,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       const h = held.get(current.id);
       const call = h === undefined ? current.last : view(h, now);
       if (call !== undefined) {
-        cur = { call, locating: locating || locateTimer.armed };
+        cur = { call, via: current.via, locating: locating || locateTimer.armed };
+        if (h?.began !== undefined) cur = { ...cur, beganAt: h.began.at };
         if (current.out !== undefined) cur = { ...cur, out: current.out, locating: false };
       }
     }
@@ -445,6 +490,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     /** The person's own fields, only when the source carries them. */
     own?: { place: number; seat?: string; role?: CallRole };
     extra?: Json;
+    began?: Began;
   }
 
   function apply(next: Incoming): Held | undefined {
@@ -495,6 +541,13 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       if (h.own !== P_RINGING) h.quiet = false;
     }
     if (next.extra !== undefined) readExtras(h, next.extra);
+    if (next.began !== undefined) {
+      // Each answer's estimate is late by the time the answer travelled: the earliest is the best.
+      h.began =
+        h.began?.from === next.began.from
+          ? { from: h.began.from, at: Math.min(h.began.at, next.began.at) }
+          : next.began;
+    }
     afterApply(h, before);
     return held.get(next.id) === undefined ? undefined : h;
   }
@@ -595,6 +648,12 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     };
     const conversationId = str(dto.conversationId);
     if (conversationId !== undefined) next.conversationId = conversationId.toLowerCase();
+    // P40 (b): the call's start against the server's own time, placed on the monotonic clock.
+    const from = str(dto.answeredAt) ?? str(dto.startedAt);
+    const lasted =
+      from === undefined || now === undefined ? NaN : Date.parse(now) - Date.parse(from);
+    if (from !== undefined && Number.isFinite(lasted))
+      next.began = { from, at: arrived - Math.max(0, lasted) };
     if (isObject(dto.seat)) {
       next.own = { place: indexOf(PLACES, dto.seat.state) };
       const seat = str(dto.seat.requestId);
@@ -833,6 +892,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
 
   /** A request that takes or holds a seat on this device: start, meeting, accept, join. */
   async function seat(
+    via: CallEntry,
     path: string,
     body: (requestId: string) => Json,
     attemptOf: () => { get(): string | undefined; set(id: string | undefined): void },
@@ -856,13 +916,21 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       slot.set(undefined);
       const next = fromDto(answer.body?.call, answer.body?.serverTime, clock());
       if (next === undefined) return refused('failed');
+      // The attached port serves the call held before (in it, or showing why it is out).
+      const portOfAnother = current !== null && current.id !== next.id;
       if (previous !== null && current === previous && !gone(previous) && previous.id !== next.id) {
         // Another call: the previous one's media goes now, its leave is sent behind.
         release();
         current = null;
         void act('POST', callPath(previous.id, 'leave'));
       }
-      current = { id: next.id, mine: requestId };
+      if (portOfAnother) {
+        // That port is the previous call's window: the new call's pair waits for its own window's
+        // port (`PAIR_FRESH_MS` at most) instead of connecting a session about to be thrown away.
+        port = null;
+        placedPort = null;
+      }
+      current = { id: next.id, mine: requestId, via };
       const result = settle(answer);
       const media = answer.body?.media;
       if (isObject(media) && typeof media.url === 'string' && typeof media.token === 'string')
@@ -961,6 +1029,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     if (current === null || current.out !== undefined) return;
     placedAt = media.url;
     needsPair = false;
+    placedAfterGone = dropped;
+    dropped = false;
     if (port === null) {
       waiting = media;
       waitingTimer.arm(PAIR_FRESH_MS, () => {
@@ -978,6 +1048,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     signalLost = false;
     reconnecting = false;
     locateTimer.clear();
+    placedPort = port;
+    placedTime = clock();
     port.connect(media);
   }
 
@@ -986,7 +1058,11 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     waiting = null;
     waitingTimer.clear();
     needsPair = false;
+    dropped = false;
     placedAt = undefined;
+    placedPort = null;
+    quickGones = 0;
+    locateFailures = 0;
     signalLost = false;
     reconnecting = false;
     locateTimer.clear();
@@ -1002,18 +1078,19 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     if (current.last !== undefined) current.last = { ...current.last, here: false };
   }
 
-  /** T6: ask where the call is; the same place waits, another place is connected to. */
+  /** The entry still owes the port a pair, or waits on a connection that is not working. */
+  const asking = (): boolean => signalLost || reconnecting || needsPair || dropped;
+
+  /**
+   * T6: ask where the call is; the same place waits, another place is connected to. P40 (a): after
+   * the connection is gone the pair is handed over whatever its address.
+   */
   async function locate(): Promise<void> {
     locateTimer.clear();
     const cur = current;
-    if (
-      cur === null ||
-      cur.out !== undefined ||
-      !(signalLost || reconnecting || needsPair) ||
-      !available()
-    )
-      return;
+    if (cur === null || cur.out !== undefined || !asking() || !available()) return;
     locating = true;
+    lastLocate = clock();
     changed();
     const answer = await send('POST', callPath(cur.id, 'locate'), { requestId: cur.mine }, 0);
     locating = false;
@@ -1023,6 +1100,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       return;
     }
     if (answer.status === 200) {
+      locateFailures = 0;
       settle(answer);
       const media = answer.body?.media;
       if (
@@ -1031,19 +1109,52 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
         isObject(media) &&
         typeof media.url === 'string' &&
         typeof media.token === 'string' &&
-        media.url !== placedAt
+        (dropped || media.url !== placedAt)
       ) {
         place({ url: media.url, token: media.token });
       }
     } else {
+      // 503 (no media node now) and 429 are not the end: asked again below, with backoff.
       const problem = problemOf(answer);
       if (problem === 'answered-elsewhere') out('elsewhere');
       else if (problem === 'removed') out('removed');
       else if (problem === 'ended' || problem === 'not-found') out('ended');
+      else locateFailures += 1;
     }
-    if (current === cur && !gone(cur) && (signalLost || reconnecting || needsPair))
-      locateTimer.arm(LOCATE_REPEAT_MS, () => void locate());
+    if (current === cur && !gone(cur) && asking())
+      locateTimer.arm(nextLocateIn(), () => void locate());
     changed();
+  }
+
+  /** T6's pace after an answer; after refusals in a row, the backoff (jittered: not in step). */
+  function nextLocateIn(): number {
+    if (locateFailures === 0) return LOCATE_REPEAT_MS;
+    const wait = Math.min(LOCATE_REPEAT_MS * 2 ** (locateFailures - 1), LOCATE_BACKOFF_MAX_MS);
+    return wait * (0.8 + random() * 0.4);
+  }
+
+  /**
+   * P40 (a): the port's connection is gone while the seat may stay: the next pair is handed over
+   * whatever its address. Asked at once, but not sooner than `GONE_RETRY_MS` after the previous
+   * question (`LOCATE_REPEAT_MS` once joins keep failing); a question in flight places its answer.
+   */
+  function relocate(): void {
+    if (current === null || current.out !== undefined) return;
+    const now = clock();
+    // A connection that goes soon after a pair handed over for a gone one: a join that failed.
+    quickGones =
+      placedAfterGone && placedPort !== null && now - placedTime < GONE_QUICK_MS
+        ? quickGones + 1
+        : 0;
+    dropped = true;
+    signalLost = false;
+    reconnecting = false;
+    // A question in flight places its answer; one waiting out a backoff keeps its time.
+    if (locating || (locateFailures > 0 && locateTimer.armed)) return;
+    const gap = quickGones >= GONE_QUICK_LIMIT ? LOCATE_REPEAT_MS : GONE_RETRY_MS;
+    const wait = lastLocate === undefined ? 0 : lastLocate + gap - now;
+    if (wait <= 0) void locate();
+    else locateTimer.arm(wait, () => void locate());
   }
 
   function mediaSignal(signal: CallMediaSignal): void {
@@ -1063,12 +1174,25 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       case 'back':
         signalLost = false;
         reconnecting = false;
-        locateTimer.clear();
+        // A pair still owed (a connection gone, a port without one) is asked for regardless.
+        if (!asking()) locateTimer.clear();
         break;
-      case 'closed':
-        // T1 (e): the media is the second witness; the call is read.
-        void read(current.id);
+      case 'gone':
+        relocate();
         break;
+      case 'closed': {
+        // T1 (e): the media is the second witness; the call is read. A read that still shows this
+        // device's seat means the connection went without the seat: it is taken as gone.
+        const cur = current;
+        void read(cur.id).then(() => {
+          const h = held.get(cur.id);
+          if (current === cur && !gone(cur) && h?.own === P_JOINED && h.seat === cur.mine) {
+            relocate();
+            changed();
+          }
+        });
+        break;
+      }
     }
     changed();
   }
@@ -1105,6 +1229,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     start(conversationId, mode, extra) {
       const c = conversationId.toLowerCase();
       return seat(
+        mode,
         `/api/v1/conversations/${encodeURIComponent(c)}/calls`,
         (requestId) => ({ requestId, mode, ...(extra?.webinar === true ? { webinar: true } : {}) }),
         slotFor(`start|${c}|${mode}`),
@@ -1112,6 +1237,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     },
     createMeeting(extra) {
       return seat(
+        'meeting',
         '/api/v1/meetings',
         (requestId) => ({
           requestId,
@@ -1124,6 +1250,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     accept(callId) {
       const id = callId.toLowerCase();
       return seat(
+        'answer',
         callPath(id, 'accept'),
         (requestId) => ({ requestId }),
         slotFor(`seat|${id}`),
@@ -1133,6 +1260,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     join(callId, extra) {
       const id = callId.toLowerCase();
       return seat(
+        'join',
         callPath(id, 'join'),
         (requestId) => ({
           requestId,
@@ -1200,6 +1328,17 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
         const pair = waiting;
         waiting = null;
         place(pair);
+      } else if (
+        placedPort !== null &&
+        placedPort !== next &&
+        current !== null &&
+        current.out === undefined
+      ) {
+        // The pair went to an earlier port (a window mounted again, or the previous call's window
+        // that was still attached when a new seat was granted): this one gets a fresh pair.
+        placedPort = null;
+        relocate();
+        changed();
       } else if (needsPair && current !== null && current.out === undefined && !locating) {
         // The pair was dropped unused: ask for a fresh one for the same seat, until one arrives.
         void locate();

@@ -493,6 +493,31 @@ describe('calls: the session ends, the call ends (T12)', () => {
 });
 
 describe('calls: the view', () => {
+  it("counts the call's length from the server's time, whatever the device's wall clock says (P40 b)", async () => {
+    const stub = createStub({ wallClockOffsetMs: -600_000 }); // ten minutes behind
+    stub.welcome();
+    await stub.settle();
+    stub.hint({ version: 1n, ownState: P_RINGING, ringRemainingMs: 30_000 });
+    stub.answer(`POST /api/v1/calls/${CALL}/accept`, (request) => ({
+      status: 200,
+      json: {
+        call: {
+          ...ringingDto(2, '2026-12-14T10:00:30.000Z'),
+          state: 'CALL_STATE_ACTIVE',
+          answeredAt: '2026-12-14T10:00:00.000Z',
+          seat: { state: 'CALL_PARTICIPANT_STATE_JOINED', requestId: request.body?.requestId },
+        },
+        media: { url: 'wss://n1.corp.example/media/a/rtc', token: 'media-token' },
+        serverTime: '2026-12-14T10:01:30.000Z', // the call has lasted 90 s by the server's clock
+      },
+    }));
+    await stub.calls.accept(CALL);
+    await stub.advance(5_000);
+    const current = stub.calls.getState().current;
+    expect(current?.via).toBe('answer');
+    expect(stub.clock.time - (current?.beganAt ?? NaN)).toBe(95_000);
+  });
+
   it('says who may cancel and end, and what the caller sees', async () => {
     const stub = createStub();
     stub.welcome();

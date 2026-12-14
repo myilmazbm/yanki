@@ -14,6 +14,7 @@ export {
 } from './client.js';
 export type { CallParticipant, CallsClient } from './client.js';
 export type {
+  CallEntry,
   CallKindName,
   CallLimits,
   CallMedia,

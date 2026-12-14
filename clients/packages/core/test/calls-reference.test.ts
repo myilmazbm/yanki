@@ -19,6 +19,8 @@ interface Device {
   chat: ChatClient;
   calls: CallsClient;
   port: RecordingPort;
+  /** The path of every request this device sent. */
+  paths: string[];
   /** Cut the next request whose path ends with this after the server applied it. */
   cutAfter(pathEnd: string): void;
 }
@@ -63,8 +65,10 @@ function createWorld(): World {
       devices += 1;
       const token = server.reference.issueToken(userId);
       let cut: string | undefined;
+      const paths: string[] = [];
       const fetch: HttpFetch = (url, init) => {
         const path = new URL(url).pathname;
+        paths.push(path);
         if (cut !== undefined && path.endsWith(cut)) {
           cut = undefined;
           return server.fetch(url, init).then(() => Promise.reject(new Error('connection lost')));
@@ -104,6 +108,7 @@ function createWorld(): World {
         chat,
         calls,
         port,
+        paths,
         cutAfter(pathEnd) {
           cut = pathEnd;
         },
@@ -386,5 +391,185 @@ describe('calls against the reference server', () => {
       expect(message?.deletedAt).toBeDefined();
       expect(message && 'call' in message).toBe(false);
     }
+  });
+});
+
+describe('a connection gone while the seat stays (P40 a): a new pair, whatever its address', () => {
+  const locates = (d: Device): number => d.paths.filter((p) => p.endsWith('/locate')).length;
+  /** Time passes in small steps (a question asked after an answer is armed between them). */
+  const step = async (w: World, ms: number): Promise<void> => {
+    for (let spent = 0; spent < ms; spent += 250) await w.advance(250);
+  };
+
+  /** Alice rings Bob, Bob answers on `callee`: one pair, on the call's media node. */
+  async function answered(w: World): Promise<{ callee: Device; id: string; url: string }> {
+    await w.device(w.alice);
+    const callee = await w.device(w.bob);
+    const id = w.ring(w.alice, w.dm);
+    await w.settle();
+    expect(await callee.calls.accept(id)).toMatchObject({ ok: true });
+    await w.settle();
+    expect(callee.port.connects).toHaveLength(1);
+    return { callee, id, url: callee.port.connects[0] ?? '' };
+  }
+
+  // What the wrapper saw differs; the entry sees `gone` each time, and the server the same node.
+  it.each([
+    ['the room was made again on the same node after a quick restart (P29)', 30_000],
+    ['a join refused while the node is healthy', 40],
+    ['a join that timed out while the node is healthy', 15_000],
+  ])('%s', async (_case, after) => {
+    const w = createWorld();
+    const { callee, url } = await answered(w);
+    await w.advance(after);
+    callee.calls.mediaSignal('gone');
+    await w.settle();
+    expect(callee.port.connects).toEqual([url, url]);
+    expect(callee.calls.getState().current).toMatchObject({ locating: false });
+    expect(callee.calls.getState().current?.out).toBeUndefined();
+    await step(w, 60_000);
+    expect(locates(callee)).toBe(1);
+  });
+
+  it('the library gave up after its own attempts: the questions that waited become a new pair', async () => {
+    const w = createWorld();
+    const { callee, url } = await answered(w);
+    callee.calls.mediaSignal('lost');
+    await step(w, 20_000);
+    // The same place each time: waited on (the library was still trying).
+    expect(callee.port.connects).toHaveLength(1);
+    const asked = locates(callee);
+    expect(asked).toBeGreaterThan(1);
+    callee.calls.mediaSignal('gone'); // ~86 s in the study; here sooner
+    await step(w, 1_000);
+    expect(callee.port.connects).toEqual([url, url]);
+    await step(w, 60_000);
+    expect(locates(callee)).toBe(asked + 1);
+  });
+
+  it('a webinar co-host demoted (P28): back as a viewer on the same node, through two seconds of refused tokens', async () => {
+    const w = createWorld();
+    const host = await w.device(w.alice);
+    const viewer = await w.device(w.bob);
+    // A port whose joins the node refuses until `until` (the revocation's two seconds).
+    let until = 0;
+    viewer.port.connect = function (media) {
+      this.connects.push(media.url);
+      if (w.clock.time < until)
+        w.clock.setTimeout(() => {
+          viewer.calls.mediaSignal('gone');
+        }, 20);
+    };
+    const started = await host.calls.start(w.dm, 'meeting', { webinar: true });
+    expect(started).toMatchObject({ ok: true, call: { kind: 'meeting', webinar: true } });
+    const id = started.ok ? started.call.id : '';
+    expect(await viewer.calls.join(id)).toMatchObject({ ok: true, call: { role: 'viewer' } });
+    const cohost = (on: boolean): void => {
+      w.server.httpOk(w.alice, 'PUT', `/api/v1/calls/${id}/participants/${w.bob}/cohost`, {
+        cohost: on,
+      });
+    };
+    cohost(true);
+    await viewer.calls.read(id); // a hint does not carry the person's role; a read does
+    expect(viewer.calls.getState().current?.call.role).toBe('cohost');
+    const url = viewer.port.connects[0] ?? '';
+
+    cohost(false);
+    until = w.clock.time + 2_000;
+    viewer.calls.mediaSignal('gone'); // dropped from the room with the revocation
+    await w.settle();
+    expect(viewer.calls.getState().current?.call.role).toBe('viewer');
+    expect(viewer.port.connects).toEqual([url, url]); // refused
+    await step(w, 1_000);
+    expect(viewer.port.connects).toHaveLength(3); // asked again a second later: refused
+    await step(w, 1_000);
+    expect(viewer.port.connects).toHaveLength(4); // taken
+    expect(viewer.calls.getState().current).toMatchObject({ locating: false });
+    await step(w, 60_000);
+    expect(locates(viewer)).toBe(3);
+    expect(viewer.calls.getState().current?.out).toBeUndefined();
+  });
+
+  it('two reports in a row: one question, one pair', async () => {
+    const w = createWorld();
+    const { callee } = await answered(w);
+    callee.calls.mediaSignal('gone');
+    callee.calls.mediaSignal('gone');
+    await w.settle();
+    expect(locates(callee)).toBe(1);
+    expect(callee.port.connects).toHaveLength(2);
+  });
+
+  it('no healthy media node (503) is not the end: asked again, with backoff, until a node is back', async () => {
+    const w = createWorld();
+    const { callee } = await answered(w);
+    for (const node of ['media-1', 'media-2']) w.server.reference.calls.setNodeHealthy(node, false);
+    callee.calls.mediaSignal('gone');
+    // At 0 s, then after 3, 6, 12 and 24 s, each ±20 %: the fifth by 54 s, the sixth not before 60.
+    await step(w, 55_000);
+    expect(locates(callee)).toBe(5);
+    expect(callee.port.connects).toHaveLength(1);
+    expect(callee.calls.getState().current).toMatchObject({ locating: true });
+    expect(callee.calls.getState().current?.out).toBeUndefined();
+    w.server.reference.calls.setNodeHealthy('media-2', true);
+    await step(w, 36_000);
+    expect(callee.port.connects.at(-1)).toContain('/media-2/');
+    expect(callee.calls.getState().current).toMatchObject({ locating: false });
+  });
+
+  it('the call ended meanwhile (its hint lost): no pair, the device is out, nothing more is asked', async () => {
+    const w = createWorld();
+    const { callee, id } = await answered(w);
+    w.server.chaos = { loss: 1 };
+    w.server.httpOk(w.alice, 'POST', `/api/v1/calls/${id}/end`);
+    callee.calls.mediaSignal('gone');
+    await w.settle();
+    expect(callee.calls.getState().current?.out).toBe('ended');
+    expect(callee.port.connects).toHaveLength(1);
+    expect(callee.port.disconnects).toBe(1);
+    await step(w, 60_000);
+    expect(locates(callee)).toBe(1);
+  });
+
+  it('the seat moved to another device meanwhile (its hint lost): no pair, continued elsewhere', async () => {
+    const w = createWorld();
+    const { callee, id } = await answered(w);
+    const laptop = await w.device(w.bob);
+    w.server.chaos = { loss: 1 };
+    expect(await laptop.calls.join(id)).toMatchObject({ ok: true });
+    callee.calls.mediaSignal('gone');
+    await w.settle();
+    expect(callee.calls.getState().current?.out).toBe('elsewhere');
+    expect(callee.port.connects).toHaveLength(1);
+    await step(w, 60_000);
+    expect(locates(callee)).toBe(1);
+  });
+
+  it("a new call answered while the previous one's note is up: one pair, on the new window's port", async () => {
+    const w = createWorld();
+    const { callee, id } = await answered(w);
+    w.server.httpOk(w.alice, 'POST', `/api/v1/calls/${id}/end`);
+    await w.settle();
+    expect(callee.calls.getState().current?.out).toBe('ended'); // the old window shows why
+    const next = w.ring(w.alice, w.dm);
+    await w.settle();
+    expect(await callee.calls.accept(next)).toMatchObject({ ok: true });
+    await w.settle();
+    expect(callee.port.connects).toHaveLength(1); // the old window's session got nothing
+    const second = new RecordingPort();
+    callee.calls.attachMedia(second);
+    await w.settle();
+    expect(second.connects).toHaveLength(1);
+    expect(locates(callee)).toBe(0);
+  });
+
+  it('a port attached after the pair went to another port gets a fresh pair (a window mounted again)', async () => {
+    const w = createWorld();
+    const { callee, url } = await answered(w);
+    const second = new RecordingPort();
+    callee.calls.attachMedia(second);
+    await w.settle();
+    expect(second.connects).toEqual([url]);
+    expect(locates(callee)).toBe(1);
   });
 });

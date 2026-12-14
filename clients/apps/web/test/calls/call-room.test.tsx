@@ -1,12 +1,13 @@
 // The call window on the screen (features/calls/room), with the media library faked behind its
 // wrapper and the desktop shell's bridge faked: the shell told on join and leave and its "leave"
 // obeyed; the check, Join, the toggles under a host's mute; a refused device in a sentence;
-// minimised and restored; Leave releasing every device; why the device is out, said.
+// minimised and restored; Leave releasing every device; why the device is out, said; a call that
+// rang joining at once whatever its devices do; the length counted without the wall clock.
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createFakeCallsClient } from '@yanki/core/testing/calls';
 import type { FakeCallsClient } from '@yanki/core/testing/calls';
-import type { CallMediaPort } from '@yanki/core/calls';
+import type { CallEntry, CallMediaPort } from '@yanki/core/calls';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { StrictMode, useSyncExternalStore } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -68,7 +69,14 @@ function Host() {
 }
 
 async function openCall(
-  options: { readonly strict?: boolean; readonly open?: boolean; readonly id?: string } = {},
+  options: {
+    readonly strict?: boolean;
+    readonly open?: boolean;
+    readonly id?: string;
+    /** How the seat was taken (a join from the band unless said). */
+    readonly via?: CallEntry;
+    readonly beganAt?: number;
+  } = {},
 ): Promise<void> {
   const Providers = providers(chat);
   // The entry hands its pair to the port attached first (it has nothing for a later one).
@@ -86,7 +94,14 @@ async function openCall(
   render(options.strict === true ? <StrictMode>{tree}</StrictMode> : tree);
   await act(async () => {
     await Promise.resolve();
-    const view = calls.enter(options.id ?? CALL, { conversationId: CONVERSATION, canEnd: true });
+    const view = calls.enter(
+      options.id ?? CALL,
+      { conversationId: CONVERSATION, canEnd: true },
+      {
+        ...(options.via === undefined ? {} : { via: options.via }),
+        ...(options.beganAt === undefined ? {} : { beganAt: options.beganAt }),
+      },
+    );
     if (options.open !== false) openCallWindow(view);
   });
   // The window's chunk loads first (a cold import in the test runner can take a second or two).
@@ -188,7 +203,7 @@ describe('the call window', () => {
     act(() => {
       library.room.emit('disconnected', 4);
     });
-    expect(calls.signals).toEqual(['lost']);
+    expect(calls.signals).toEqual(['gone']);
     act(() => {
       calls.setLocating(true);
     });
@@ -206,6 +221,57 @@ describe('the call window', () => {
     await waitFor(() => {
       expect(library.room.localParticipant.published.length).toBe(1);
     });
+  });
+
+  test('an answered call joins at once: microphone on, camera off, no check', async () => {
+    // The remembered switch and camera do not hold a call that rang (P40 c).
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: true, cameraOn: true }));
+    await openCall({ via: 'answer' });
+    await screen.findByRole('button', { name: 'Leave' });
+    expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+    await waitFor(() => {
+      expect(library.room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
+    });
+    expect(library.tracks).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Camera' }).getAttribute('aria-pressed')).toBe(
+      'false',
+    );
+  });
+
+  test('answered with no microphone at all: said, and in the call', async () => {
+    library.failNext.microphone = Object.assign(new Error('Requested device not found'), {
+      name: 'NotFoundError',
+    });
+    await openCall({ via: 'answer' });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('No microphone was found.');
+    expect(document.querySelector('[data-call-window="call"]')).not.toBeNull();
+    act(() => {
+      library.room.addRemote(OTHER);
+    });
+    expect(await screen.findByRole('group', { name: 'Ayşe Yılmaz' })).toBeTruthy();
+  });
+
+  test('a call started with "call", whose camera fails when turned on: said, the call goes on', async () => {
+    await openCall({ via: 'ring' });
+    await waitFor(() => {
+      expect(library.room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
+    });
+    library.failNext.camera = Object.assign(new Error('Could not start video source'), {
+      name: 'NotReadableError',
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Camera' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('camera could not be started');
+    expect(document.querySelector('[data-call-window="call"]')).not.toBeNull();
+    expect(library.room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
+  });
+
+  test("the call's length comes from the entry, not from the device's wall clock", async () => {
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
+    const wall = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 600_000); // ten minutes behind
+    await openCall({ beganAt: performance.now() - 65_000 });
+    expect(await screen.findByText(/^1:0[5-7]$/)).toBeTruthy();
+    wall.mockRestore();
   });
 
   test('a refused microphone is said in a sentence a person can act on', async () => {
