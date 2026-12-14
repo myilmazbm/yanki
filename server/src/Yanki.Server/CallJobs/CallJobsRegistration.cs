@@ -32,6 +32,8 @@ public static class CallJobsRegistration
         services.TryAddSingleton<ICallEndedObserver>(static sp => sp.GetRequiredService<CallCards>());
         services.TryAddSingleton<CallRingPass>();
         services.TryAddSingleton<CallReconcilePass>();
+        services.TryAddSingleton<SqlMeetingStore>();
+        services.TryAddSingleton<CallMembershipBackstop>();
         services.AddHostedServiceForRole<CallJobsWorker>(NodeRole.Api);
         return services;
     }

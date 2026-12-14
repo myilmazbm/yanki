@@ -3967,6 +3967,23 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
 `overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `ring_failed`, `joined`, `absent`, `session_ended`,
 `room_recreated`, `room_deleted`, `foreign_room`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
 
+**Toplantılar ve konuşmadan çıkanlar** (`m5-meetings`; `Yanki.Server.Endpoints.Meetings`). Bir konuşmadan çıkan ya da çıkarılan
+kişi o konuşmanın süren aramasından çıkar (P19): koltuğu varsa ayrılmış sayılır, çalıyorsa çalması reddedilmiş gibi biter.
+Bunu önce değişikliği yazan düğüm hemen yapar; o düğüm arada durduysa ya da kuyruğu dolduysa mutabakat geçişi (`call-reconcile`)
+üyesi olmadığı konuşmanın aramasında hâlâ çalan ya da oturan herkesi bulur ve çıkarır (geçiş başına en çok 500 satır ve
+geçişin süresinden kendi payı; kalanı sonraki geçişler alır). Bu yüzden aramaların bir kısmı, kimse kapatmadan, katılımcıları
+konuşmadan çıktığı için biter. Ayar yoktur.
+
+| Olay | Düzey | Ne zaman |
+|---|---|---|
+| 5200 | Warning | Toplantı sahibinin susturması medya düğümüne ulaşmadı; istek `503 media_unavailable` aldı |
+| 5201 | Warning | Konuşmadan çıkanların kuyruğu dolu; bu düğüm onları aramadan çıkarmadı (mutabakat çıkarır) |
+| 5202 | Information | Konuşmadan çıkan kişiler aramadan çıkarıldı (arama ve sayı) |
+| 5203 | Warning | Konuşmadan çıkanları aramadan çıkarmak denemelerden sonra başarısız oldu (mutabakat çıkarır) |
+| 5204 | Information | Mutabakat, konuşmasının üyesi olmayan kişileri aramadan çıkardı (sayı) |
+| 5205 | Warning | Mutabakat bir aramadan eski bir üyeyi şimdi çıkaramadı; sonraki geçiş yeniden dener |
+| 5206 | Warning | Mutabakat, aramalarda kalan eski üyeleri okuyamadı; geçiş sürer, sonraki geçiş yeniden okur |
+
 ## 21. Push aktarıcısı (M5)
 
 Tarayıcı push'u her zaman tarayıcı üreticisinin internetteki hizmetinden geçer (Edge'de Microsoft'unki, Chrome'da
