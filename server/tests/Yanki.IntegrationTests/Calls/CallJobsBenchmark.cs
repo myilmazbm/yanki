@@ -3,8 +3,10 @@ using System.Globalization;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit.Abstractions;
 using Yanki.Core.Calls;
+using Yanki.Core.Configuration;
 using Yanki.Core.Data;
 using Yanki.Core.Domain;
 using Yanki.Core.Hosting;
@@ -52,6 +54,11 @@ public sealed class CallJobsBenchmark(YankiDatabaseFixture fixture, ITestOutputH
         // (2) The chains' own statements per minute of an idle cluster: one api node, then a second one beside it.
         await ChainMinuteAsync(kit, nodes: 1);
         await ChainMinuteAsync(kit, nodes: 2);
+
+        // (2b) The same without a media node configured and no call (m5-integration-merge): the chains rest. The first
+        // minute removes the rows the minutes above left; the second is the steady rest that is reported.
+        await ChainMinuteAsync(kit, nodes: 1, resting: true);
+        await ChainMinuteAsync(kit, nodes: 2, resting: true);
 
         // (3) A few hundred ringing calls: the re-announcing pass, then the pass that rings them all out (each ends missed
         // and writes its card).
@@ -187,20 +194,53 @@ public sealed class CallJobsBenchmark(YankiDatabaseFixture fixture, ITestOutputH
         output.WriteLine($"plan, {name}: {string.Join(" -> ", operators)} | {executions} executions, last execution {lastReads} logical reads");
     }
 
-    private async Task ChainMinuteAsync(CallJobsKit kit, int nodes)
+    private async Task ChainMinuteAsync(CallJobsKit kit, int nodes, bool resting = false)
     {
         IJobQueue jobs = kit.Get<IJobQueue>();
         CallJobsMetrics metrics = kit.Get<CallJobsMetrics>();
         var chains = new List<CallJobChain>();
+        var gates = new List<CallJobsGate>();
         for (int i = 0; i < nodes; i++)
         {
             var node = new Node("bench-" + nodes.ToString(CultureInfo.InvariantCulture) + "-" + i.ToString(CultureInfo.InvariantCulture));
-            chains.Add(new CallJobChain(kit.Ring, jobs, node, fixture.Clock, metrics, NullLogger.Instance));
-            chains.Add(new CallJobChain(kit.Reconcile, jobs, node, fixture.Clock, metrics, NullLogger.Instance));
+
+            // Resting: each node's own gate, with no media node configured (the kit's gate has one).
+            CallJobsGate? gate = resting
+                ? new CallJobsGate(Options.Create(new MediaOptions()), kit.Store, fixture.Clock, NullLogger<CallJobsGate>.Instance)
+                : null;
+            if (gate is not null)
+            {
+                gates.Add(gate);
+            }
+
+            chains.Add(new CallJobChain(kit.Ring, jobs, node, fixture.Clock, metrics, NullLogger.Instance, gate));
+            chains.Add(new CallJobChain(kit.Reconcile, jobs, node, fixture.Clock, metrics, NullLogger.Instance, gate));
+        }
+
+        if (resting)
+        {
+            await TickMinuteAsync(chains);
         }
 
         (long reads, long cpu, long execs) before = await TotalsAsync();
         long started = Stopwatch.GetTimestamp();
+        await TickMinuteAsync(chains);
+        double wall = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        (long reads, long cpu, long execs) after = await TotalsAsync();
+        int rows = await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM dbo.jobs WHERE type IN (N'call-ring', N'call-reconcile');", Ct);
+        string what = resting ? "resting (no media node, no call)" : "idle";
+        output.WriteLine(string.Create(
+            CultureInfo.InvariantCulture,
+            $"chains, {what} cluster of {nodes} api node(s), one simulated minute: {after.execs - before.execs} statements, {after.reads - before.reads} logical reads, {(after.cpu - before.cpu) / 1000.0:F1} ms server CPU, {wall:F0} ms wall (sequential); chain rows in jobs after it: {rows}"));
+        foreach (CallJobsGate gate in gates)
+        {
+            gate.Dispose();
+        }
+    }
+
+    private async Task TickMinuteAsync(List<CallJobChain> chains)
+    {
         for (int second = 0; second < 60; second++)
         {
             fixture.Clock.Advance(TimeSpan.FromSeconds(1));
@@ -213,12 +253,6 @@ public sealed class CallJobsBenchmark(YankiDatabaseFixture fixture, ITestOutputH
                 }
             }
         }
-
-        double wall = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        (long reads, long cpu, long execs) after = await TotalsAsync();
-        output.WriteLine(string.Create(
-            CultureInfo.InvariantCulture,
-            $"chains, idle cluster of {nodes} api node(s), one simulated minute: {after.execs - before.execs} statements, {after.reads - before.reads} logical reads, {(after.cpu - before.cpu) / 1000.0:F1} ms server CPU, {wall:F0} ms wall (sequential)"));
     }
 
     private static async Task RunWarmAsync(Func<Task> action, int count)

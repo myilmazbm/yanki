@@ -114,6 +114,26 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
         SELECT @@ROWCOUNT;
         """;
 
+    // M5: a standing job's run ends by putting its own row back, pending (a seek on the primary key, fenced like Complete).
+    // The row keeps its attempts (the fence); max_attempts moves with it, so only consecutive lost claims dead-letter it.
+    private const string RescheduleSql = """
+        SET NOCOUNT ON;
+        UPDATE dbo.jobs
+           SET state = 0, payload = @payload, run_at = @run_at, locked_by = NULL, locked_at = NULL, last_error = NULL,
+               max_attempts = CASE WHEN attempts > 2147483647 - @max_attempts THEN 2147483647 ELSE attempts + @max_attempts END,
+               updated_at = @now
+         WHERE id = @id AND state = 1 AND attempts = @attempts;
+        SELECT @@ROWCOUNT;
+        """;
+
+    // M5: a standing job at rest leaves no row. Seeks the filtered unique index on dedupe_key (state < 2), as
+    // CompletePending does, and touches only a pending row.
+    private const string RemovePendingSql = """
+        SET NOCOUNT ON;
+        DELETE FROM dbo.jobs WHERE dedupe_key = @dedupe_key AND state = 0;
+        SELECT @@ROWCOUNT;
+        """;
+
     // One statement: the SET expressions read the row's pre-update attempts, so the backoff and the
     // dead-letter decision cannot race a concurrent sweep or claim.
     private const string FailSql = """
@@ -279,6 +299,46 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
         await using var command = connections.NewCommand(CompletePendingSql, connection);
         command.Parameters.Add("@dedupe_key", SqlDbType.NVarChar, 200).Value = dedupeKey;
         SqlTime.AddTimestamp(command, "@now", now);
+
+        var affected = await command.ExecuteScalarAsync(cancellationToken);
+        return Convert.ToInt32(affected, CultureInfo.InvariantCulture) == 1;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> RescheduleAsync(
+        ClaimedJob claim,
+        string payload,
+        DateTimeOffset runAt,
+        int maxAttempts = IJobQueue.DefaultMaxAttempts,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(claim);
+        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
+
+        var now = SqlTime.UtcNow(timeProvider);
+
+        await using var connection = await connections.OpenAsync(cancellationToken);
+        await using var command = connections.NewCommand(RescheduleSql, connection);
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = claim.Id;
+        command.Parameters.Add("@attempts", SqlDbType.Int).Value = claim.Attempts;
+        command.Parameters.Add("@payload", SqlDbType.NVarChar, -1).Value = payload;
+        command.Parameters.Add("@max_attempts", SqlDbType.Int).Value = maxAttempts;
+        SqlTime.AddTimestamp(command, "@run_at", runAt.UtcDateTime);
+        SqlTime.AddTimestamp(command, "@now", now);
+
+        var affected = await command.ExecuteScalarAsync(cancellationToken);
+        return Convert.ToInt32(affected, CultureInfo.InvariantCulture) == 1;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> RemovePendingAsync(string dedupeKey, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(dedupeKey);
+
+        await using var connection = await connections.OpenAsync(cancellationToken);
+        await using var command = connections.NewCommand(RemovePendingSql, connection);
+        command.Parameters.Add("@dedupe_key", SqlDbType.NVarChar, 200).Value = dedupeKey;
 
         var affected = await command.ExecuteScalarAsync(cancellationToken);
         return Convert.ToInt32(affected, CultureInfo.InvariantCulture) == 1;

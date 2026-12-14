@@ -34,6 +34,7 @@ public static class CallJobsRegistration
         services.TryAddSingleton<CallReconcilePass>();
         services.TryAddSingleton<SqlMeetingStore>();
         services.TryAddSingleton<CallMembershipBackstop>();
+        services.TryAddSingleton<CallJobsGate>();
         services.AddHostedServiceForRole<CallJobsWorker>(NodeRole.Api);
         return services;
     }
