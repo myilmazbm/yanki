@@ -4,9 +4,11 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Google.Protobuf;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Yanki.Cluster.V1;
 using Yanki.Core.Configuration;
+using Yanki.Core.Push;
 using Yanki.Push.Relay;
 using Yanki.Realtime.Cluster;
 using Yanki.Server.Hosting;
@@ -130,6 +132,54 @@ public sealed class PushRelayRulesTests
 
         // Scheme and port are the gate's refusals (NOT_HTTPS_443), not bounds.
         Assert.Null(PushRelayGrpcService.Check(Valid(r => r.TargetUrl = "http://a.notify.windows.com:8080/")));
+    }
+
+    [Fact]
+    public void The_client_takes_an_answer_outside_HTTP_as_an_unreachable_relay_and_cuts_a_long_wait()
+    {
+        Assert.Equal(PushDelivery.Answered(410), PushRelayClient.FromAnswer(new PushServiceAnswer { StatusCode = 410 }));
+        Assert.Equal(
+            PushDelivery.Answered(503, TimeSpan.FromSeconds(30)),
+            PushRelayClient.FromAnswer(new PushServiceAnswer { StatusCode = 503, RetryAfterSeconds = 30 }));
+        Assert.Equal(
+            PushDelivery.Answered(429, PushRelayClient.MaxRetryAfter),
+            PushRelayClient.FromAnswer(new PushServiceAnswer { StatusCode = 429, RetryAfterSeconds = uint.MaxValue }));
+
+        foreach (uint status in new[] { 0u, 99u, 600u, uint.MaxValue })
+        {
+            Assert.Equal(PushDelivery.Refused(PushRefusal.RelayUnreachable), PushRelayClient.FromAnswer(new PushServiceAnswer { StatusCode = status }));
+        }
+    }
+
+    [Fact]
+    public async Task A_channel_the_client_cannot_build_is_an_unreachable_relay_and_is_tried_again_on_the_next_push()
+    {
+        var options = Options.Create(new PushOptions
+        {
+            Enabled = true,
+            AllowedHosts = ["notify.windows.com"],
+            Relay = new PushRelayOptions { Url = "https://127.0.0.1:1", AllowedThumbprints = [new string('A', 40)] },
+        });
+        var certificate = new FailingCertificate();
+        using var client = new PushRelayClient(
+            options, certificate, new PushRelayPeerPolicies(options, TimeProvider.System), TimeProvider.System, NullLogger<PushRelayClient>.Instance);
+        var request = new PushRequest(
+            new Uri("https://db5p.notify.windows.com/w/"), [], new byte[] { 1 }, DateTimeOffset.UtcNow.AddSeconds(10));
+
+        Assert.Equal(PushDelivery.Refused(PushRefusal.RelayUnreachable), await client.SendAsync(request, CancellationToken.None));
+        Assert.Equal(PushDelivery.Refused(PushRefusal.RelayUnreachable), await client.SendAsync(request, CancellationToken.None));
+        Assert.Equal(2, certificate.Calls);
+    }
+
+    private sealed class FailingCertificate : IMeshCertificateProvider
+    {
+        public int Calls { get; private set; }
+
+        public X509Certificate2 GetCertificate()
+        {
+            Calls++;
+            throw new CryptographicException("The certificate does not load.");
+        }
     }
 
     private static PushSendRequest Valid(Action<PushSendRequest>? change = null)

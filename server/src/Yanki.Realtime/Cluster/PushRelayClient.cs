@@ -27,6 +27,9 @@ namespace Yanki.Realtime.Cluster;
 /// <para>Failures: the relay's own refusals keep their reason; a relay that cannot be reached, whose certificate this node
 /// refuses, that refuses this node, that is shutting down or that answers anything but the contract is
 /// <see cref="PushRefusal.RelayUnreachable"/>; a call that runs past its deadline is <see cref="PushRefusal.Deadline"/>.
+/// An answer outside the contract includes a status outside 100–599; a <c>Retry-After</c> longer than
+/// <see cref="MaxRetryAfter"/> is cut to it. A channel that cannot be built (no <c>Relay:Url</c>, a certificate that
+/// does not load) is <see cref="PushRefusal.RelayUnreachable"/> too, and is tried again on the next push.
 /// Log lines (5640–5659) carry the reason, the gRPC status name, the allow-list entry and the duration.</para>
 /// </remarks>
 public sealed class PushRelayClient : IPushTransport, IDisposable
@@ -37,13 +40,21 @@ public sealed class PushRelayClient : IPushTransport, IDisposable
     /// <summary>Longest wait for the TCP connection to the relay.</summary>
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// Longest <c>Retry-After</c> passed on to the rule: a push service's longer wait (or a broken relay's) is cut to one
+    /// day, past which a web push is stale anyway.
+    /// </summary>
+    public static readonly TimeSpan MaxRetryAfter = TimeSpan.FromDays(1);
+
     private readonly PushOptions _options;
     private readonly PushHostAllowList _allowList;
     private readonly IMeshCertificateProvider _certificate;
     private readonly PushRelayPeerPolicies _policies;
     private readonly TimeProvider _time;
     private readonly ILogger<PushRelayClient> _logger;
-    private readonly Lazy<GrpcChannel> _channel;
+    private readonly Lock _channelLock = new();
+    private GrpcChannel? _channel;
+    private bool _disposed;
 
     /// <summary>Creates the client; the channel is opened on first use.</summary>
     public PushRelayClient(
@@ -65,7 +76,6 @@ public sealed class PushRelayClient : IPushTransport, IDisposable
         _policies = policies;
         _time = timeProvider;
         _logger = logger;
-        _channel = new Lazy<GrpcChannel>(CreateChannel, LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     /// <inheritdoc />
@@ -93,16 +103,19 @@ public sealed class PushRelayClient : IPushTransport, IDisposable
         }
 
         PushSendRequest wire = ToWire(request, remaining);
+        if (TryGetChannel() is not { } channel)
+        {
+            return NotDelivered(PushRefusal.RelayUnreachable, suffix, "-", started);
+        }
+
         try
         {
-            var client = new PushRelayService.PushRelayServiceClient(_channel.Value);
+            var client = new PushRelayService.PushRelayServiceClient(channel);
             DateTime callDeadline = (_time.GetUtcNow() + remaining + CallMargin).UtcDateTime;
             PushSendResponse response = await client.SendAsync(wire, deadline: callDeadline, cancellationToken: cancellationToken);
             PushDelivery delivery = response.ResultCase switch
             {
-                PushSendResponse.ResultOneofCase.Delivered => PushDelivery.Answered(
-                    (int)response.Delivered.StatusCode,
-                    response.Delivered.RetryAfterSeconds > 0 ? TimeSpan.FromSeconds(response.Delivered.RetryAfterSeconds) : null),
+                PushSendResponse.ResultOneofCase.Delivered => FromAnswer(response.Delivered),
                 PushSendResponse.ResultOneofCase.Refused => PushDelivery.Refused(PushRelayGrpcService.FromWire(response.Refused.Reason)),
                 _ => PushDelivery.Refused(PushRefusal.RelayUnreachable),
             };
@@ -142,7 +155,7 @@ public sealed class PushRelayClient : IPushTransport, IDisposable
     {
         try
         {
-            var client = new PushRelayService.PushRelayServiceClient(_channel.Value);
+            var client = new PushRelayService.PushRelayServiceClient(GetChannel());
             DateTime deadline = (_time.GetUtcNow() + ConnectTimeout + CallMargin).UtcDateTime;
             _ = await client.SendAsync(new PushSendRequest(), deadline: deadline, cancellationToken: cancellationToken);
             return (false, StatusCode.OK, "the relay accepted an empty request");
@@ -156,9 +169,56 @@ public sealed class PushRelayClient : IPushTransport, IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
-        if (_channel.IsValueCreated)
+        lock (_channelLock)
         {
-            _channel.Value.Dispose();
+            _disposed = true;
+            _channel?.Dispose();
+            _channel = null;
+        }
+    }
+
+    /// <summary>
+    /// The push service's answer as the relay carried it. A status outside 100–599 is no HTTP answer: the relay broke the
+    /// contract (<see cref="PushRefusal.RelayUnreachable"/>). A wait longer than <see cref="MaxRetryAfter"/> is cut to it.
+    /// </summary>
+    internal static PushDelivery FromAnswer(PushServiceAnswer answer)
+    {
+        ArgumentNullException.ThrowIfNull(answer);
+        if (answer.StatusCode is < 100 or > 599)
+        {
+            return PushDelivery.Refused(PushRefusal.RelayUnreachable);
+        }
+
+        TimeSpan? retryAfter = answer.RetryAfterSeconds == 0
+            ? null
+            : TimeSpan.FromSeconds(Math.Min(answer.RetryAfterSeconds, MaxRetryAfter.TotalSeconds));
+        return PushDelivery.Answered((int)answer.StatusCode, retryAfter);
+    }
+
+    /// <summary>The channel, built on first use; a failed build is not kept (the next call tries again).</summary>
+    private GrpcChannel GetChannel()
+    {
+        lock (_channelLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _channel ??= CreateChannel();
+        }
+    }
+
+    /// <summary><see cref="GetChannel"/> for a push: a channel that cannot be built is logged (5643) and gives null.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Every failure of a push is a PushDelivery, never an exception (IPushTransport's promise).")]
+    private GrpcChannel? TryGetChannel()
+    {
+        try
+        {
+            return GetChannel();
+        }
+        catch (Exception ex) when (ex is not ObjectDisposedException)
+        {
+            string type = ex.GetType().Name;
+            PushRelayClientLog.ChannelFailed(_logger, type);
+            return null;
         }
     }
 
@@ -267,6 +327,9 @@ internal static partial class PushRelayClientLog
     /// <summary>5642: the push service answered through the relay (Debug).</summary>
     public const int DeliveredId = YankiLogEventIds.PushRelayFirst + 42;
 
+    /// <summary>5643: the channel to the relay could not be built (Warning).</summary>
+    public const int ChannelFailedId = YankiLogEventIds.PushRelayFirst + 43;
+
     [LoggerMessage(EventId = NotDeliveredId, Level = LogLevel.Information,
         Message = "Push to {Suffix} not delivered through the relay: {Reason} (gRPC status {Status}) after {ElapsedMs} ms.")]
     public static partial void NotDelivered(ILogger logger, string suffix, string reason, string status, long elapsedMs);
@@ -278,4 +341,8 @@ internal static partial class PushRelayClientLog
     [LoggerMessage(EventId = DeliveredId, Level = LogLevel.Debug,
         Message = "Push to {Suffix} answered {StatusCode} through the relay after {ElapsedMs} ms.")]
     public static partial void Delivered(ILogger logger, string suffix, int statusCode, long elapsedMs);
+
+    [LoggerMessage(EventId = ChannelFailedId, Level = LogLevel.Warning,
+        Message = "The channel to the push relay could not be built ({ExceptionType}): check Yanki:Push:Relay:Url and Yanki:Cluster:Certificate. The next push tries again.")]
+    public static partial void ChannelFailed(ILogger logger, string exceptionType);
 }
