@@ -662,8 +662,9 @@ internal sealed class CallRequests
     /// <summary>
     /// A live call with no placement (docs/protocol.md, start's 503 row and the rule after the table): placed and announced
     /// by <see cref="PlaceAndAnnounceAsync"/> when a media node is healthy; otherwise 503 and the call is left to the next
-    /// request or to its ring deadline (a node that cannot see a healthy media node does not end a call another node may
-    /// place). A ringing call past its deadline is not placed: the caller's transition rings it out.
+    /// request (a node that cannot see a healthy media node does not end a call another node may place; what ends an
+    /// unplaced call nobody comes to is still open for the lead). A ringing call past its deadline is not placed: the
+    /// caller's transition rings it out.
     /// </summary>
     private async Task<(CallSnapshot? Call, ProblemHttpResult? Problem)> EnsurePlacedAsync(CallSnapshot call, CancellationToken cancellationToken)
     {
