@@ -6,8 +6,9 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createFakeCallsClient } from '@yanki/core/testing/calls';
 import type { FakeCallsClient } from '@yanki/core/testing/calls';
+import type { CallMediaPort } from '@yanki/core/calls';
 import { setLocalePreference } from '@yanki/i18n/web';
-import { useSyncExternalStore } from 'react';
+import { StrictMode, useSyncExternalStore } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CallWindowFrame } from '../../src/features/calls/room/frame.tsx';
 import type { CallMediaOptions } from '../../src/features/calls/room/callMedia.ts';
@@ -66,17 +67,27 @@ function Host() {
   return <CallWindowHost calls={calls} current={state.current} />;
 }
 
-async function openCall(): Promise<void> {
+async function openCall(
+  options: { readonly strict?: boolean; readonly open?: boolean; readonly id?: string } = {},
+): Promise<void> {
   const Providers = providers(chat);
-  render(
+  // The entry hands its pair to the port attached first (it has nothing for a later one).
+  let first: CallMediaPort | null = null;
+  const attach = calls.attachMedia.bind(calls);
+  calls.attachMedia = (port) => {
+    first ??= port;
+    return attach(port);
+  };
+  const tree = (
     <Providers>
       <Host />
-    </Providers>,
+    </Providers>
   );
+  render(options.strict === true ? <StrictMode>{tree}</StrictMode> : tree);
   await act(async () => {
     await Promise.resolve();
-    const view = calls.enter(CALL, { conversationId: CONVERSATION, canEnd: true });
-    openCallWindow(view);
+    const view = calls.enter(options.id ?? CALL, { conversationId: CONVERSATION, canEnd: true });
+    if (options.open !== false) openCallWindow(view);
   });
   // The window's chunk loads first (a cold import in the test runner can take a second or two).
   await waitFor(
@@ -86,7 +97,7 @@ async function openCall(): Promise<void> {
     { timeout: 10_000 },
   );
   act(() => {
-    calls.port?.connect({ url: 'wss://yanki.corp.example/media/n1', token: TOKEN });
+    first?.connect({ url: 'wss://yanki.corp.example/media/n1', token: TOKEN });
     library.room.joined();
   });
 }
@@ -153,6 +164,38 @@ describe('the call window', () => {
     expect(screen.getByRole('button', { name: 'Microphone' }).getAttribute('aria-pressed')).toBe(
       'true',
     );
+  });
+
+  test('mounted twice (strict mode), the window keeps the one session the pair went to', async () => {
+    await openCall({ strict: true });
+    await userEvent.click(await screen.findByRole('button', { name: 'Join' }));
+    expect(library.rooms).toHaveLength(1);
+    expect(library.room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
+    expect(library.tracks.filter((t) => !t.stopped)).toHaveLength(1);
+  });
+
+  test('a call the person did not open waits with the check, not minimised', async () => {
+    // A call id `openCallWindow` never named in this file.
+    await openCall({ open: false, id: '0193a2b4-0000-7000-8000-0000000000e2' });
+    expect(await screen.findByRole('button', { name: 'Join' })).toBeTruthy();
+    expect(document.querySelector('[data-call-window="minimised"]')).toBeNull();
+  });
+
+  test('dropped by the server while the entry asks where the call is: "Reconnecting", steadily', async () => {
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
+    await openCall();
+    await screen.findByRole('button', { name: 'Leave' });
+    act(() => {
+      library.room.emit('disconnected', 4);
+    });
+    expect(calls.signals).toEqual(['lost']);
+    act(() => {
+      calls.setLocating(true);
+    });
+    act(() => {
+      calls.setLocating(false);
+    });
+    expect(screen.getByRole('status').textContent).toBe('Reconnecting…');
   });
 
   test('without the check the call is joined at once', async () => {

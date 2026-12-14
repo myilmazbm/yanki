@@ -5,20 +5,25 @@
 // - the check before joining (devices, the microphone's level, the camera's preview, the camera on
 //   or off), unless the person turned it off;
 // - the call: a tile per person (the kit's; initials and name without a camera), the speaking
-//   ring, this device's own preview, the call's length from the server's time, the microphone and
+//   ring, this device's own preview, the call's length from the server's start time (counted on
+//   this device's clock: a wrong clock shows a wrong length; OPEN, the core has no server clock
+//   offset to count from), the microphone and
 //   camera as they really are (a host's mute shows as off; the person turns it on again), a device
 //   that failed in a sentence, Leave, and End for everyone when the entry allows it (asked once);
 // - minimised to the kit's strip (navigating elsewhere in the application minimises it; the call
 //   goes on), restored by the strip's button;
 // - when this device is out of the call, why in a sentence; the window closes.
 // "Reconnecting" is the entry's (`locating`) or the library's own state, never a guess. The window
-// takes the focus only when the person opened the call (`opened`).
+// takes the focus only when the person opened the call (`opened`); every path that starts, joins
+// or answers a call calls `openCallWindow` for it (a call that reaches the window otherwise starts
+// minimised, and never while the check waits for the person).
 //
 // Seams for m5-web-meeting: `CallStage` draws the small call's tiles (the grid and the speaker
 // view replace it for a meeting); the session exposes each person's camera, screen and speaking
 // state (`RemoteView`), `attachVideo('<identity>:screen', element)` for a shared screen, and
-// `self.canPublish` (a webinar's viewer). Screen sharing and host controls attach to the
-// `controls` row (`CallControlsRow`'s `extra`).
+// `self.canPublish` (a webinar's viewer: the session captures and publishes nothing for it and the
+// toggles say why; given the right on the live connection the person turns them on). Screen
+// sharing and host controls attach to the `controls` row (`CallControlsRow`'s `extra`).
 import type { CallsClient, CurrentCall } from '@yanki/core/calls';
 import { useRouter } from '@tanstack/react-router';
 import { Minimize2 } from 'lucide-react';
@@ -87,37 +92,85 @@ function audioHost(): HTMLElement {
   return host;
 }
 
+/** A call's media session, held for the window(s) that show the call. */
+interface HeldMedia {
+  readonly calls: CallsClient;
+  readonly callId: string;
+  readonly session: CallMediaSession;
+  readonly detach: () => void;
+  users: number;
+}
+
+const heldMedia = new Set<HeldMedia>();
+
+function newMediaSession(calls: CallsClient): CallMediaSession {
+  const inShell = desktopShell() !== null;
+  return createCallMedia({
+    signal: (signal) => {
+      calls.mediaSignal(signal);
+    },
+    classify: async (error, kind) => deviceProblem(error, await permissionOf(kind), inShell),
+    listed: async (kind, deviceId) => (await listDevices())[kind].some((d) => d.id === deviceId),
+    audio: {
+      add: (element) => {
+        audioHost().append(element);
+      },
+      remove: (element) => {
+        element.remove();
+      },
+    },
+  });
+}
+
+/**
+ * The call's one media session. The entry hands its pair to the port attached first and has
+ * nothing for a later one, so a window mounted again for the same call (React's strict mode in
+ * development mounts every effect twice; a remount in the same task) takes the session it had
+ * instead of a new one. The last window to let go releases it once the task's work is done.
+ */
+function holdMedia(calls: CallsClient, callId: string): HeldMedia {
+  for (const held of heldMedia)
+    if (held.calls === calls && held.callId === callId) {
+      held.users += 1;
+      return held;
+    }
+  const session = newMediaSession(calls);
+  const held: HeldMedia = {
+    calls,
+    callId,
+    session,
+    detach: calls.attachMedia(session.port),
+    users: 1,
+  };
+  heldMedia.add(held);
+  return held;
+}
+
+function letGoMedia(held: HeldMedia): void {
+  held.users -= 1;
+  queueMicrotask(() => {
+    if (held.users > 0 || !heldMedia.delete(held)) return;
+    held.detach();
+    held.session.dispose();
+  });
+}
+
 export function CallRoom({ calls, current, opened }: CallWindowProps) {
   const [media, setMedia] = useState<CallMediaSession | null>(null);
+  const callId = current.call.id;
 
   // One media session per call, attached to the entry as its port; released with the window.
   useEffect(() => {
-    const inShell = desktopShell() !== null;
-    const session = createCallMedia({
-      signal: (signal) => {
-        calls.mediaSignal(signal);
-      },
-      classify: async (error, kind) => deviceProblem(error, await permissionOf(kind), inShell),
-      audio: {
-        add: (element) => {
-          audioHost().append(element);
-        },
-        remove: (element) => {
-          element.remove();
-        },
-      },
-    });
-    const detach = calls.attachMedia(session.port);
+    const held = holdMedia(calls, callId);
     let live = true;
     queueMicrotask(() => {
-      if (live) setMedia(session);
+      if (live) setMedia(held.session);
     });
     return () => {
       live = false;
-      detach();
-      session.dispose();
+      letGoMedia(held);
     };
-  }, [calls]);
+  }, [calls, callId]);
 
   // Out of the call (the entry has released the media already): every device here goes too.
   const out = current.out !== undefined;
@@ -237,7 +290,9 @@ function InCall({
   const title = useCallTitle(current);
   const call = current.call;
   const [prefs, setPrefs] = useState<DevicePrefs>(readDevicePrefs);
-  const [minimised, setMinimised] = useState(opened === 0);
+  // A call that reaches the window without the person opening it starts minimised, unless the
+  // check before joining waits for them (minimised it would sit unheard behind the strip).
+  const [minimised, setMinimised] = useState(() => opened === 0 && !readDevicePrefs().check);
   const panel = useRef<HTMLElement>(null);
 
   // The devices are opened once, on the remembered choice; without the check the call is joined
@@ -308,9 +363,16 @@ function InCall({
     void media.chooseDevice(kind, id);
   };
 
+  // "Reconnecting" while the library resumes or rejoins, and while the entry asks where the call
+  // is after the server dropped this connection ("dropped": it keeps asking until it places a pair
+  // or the call is out); not flickering with each request. "Lost" when the join failed or the
+  // library gave up ("failed": the entry reads the call).
   const reconnecting =
-    current.locating || snapshot.phase === 'signal-lost' || snapshot.phase === 'reconnecting';
-  const lost = snapshot.phase === 'dropped' || snapshot.phase === 'failed';
+    current.locating ||
+    snapshot.phase === 'signal-lost' ||
+    snapshot.phase === 'reconnecting' ||
+    snapshot.phase === 'dropped';
+  const lost = !reconnecting && snapshot.phase === 'failed';
   const status = reconnecting
     ? t('reconnecting')
     : lost
@@ -324,6 +386,7 @@ function InCall({
       <div data-call-window="minimised">
         <MiniStrip
           snapshot={snapshot}
+          joined={snapshot.joined}
           duration={status}
           onRestore={() => {
             setMinimised(false);
@@ -415,10 +478,13 @@ function InCall({
 
 function MiniStrip({
   snapshot,
+  joined,
   duration,
   onRestore,
 }: {
   readonly snapshot: MediaSnapshot;
+  /** Past the check ("Return to call"); before it the strip offers "Join", which opens the check. */
+  readonly joined: boolean;
   readonly duration: string | undefined;
   readonly onRestore: () => void;
 }) {
@@ -429,7 +495,7 @@ function MiniStrip({
       participants={names}
       count={snapshot.remotes.length + 1}
       {...(duration === undefined ? {} : { duration })}
-      joined
+      joined={joined}
       onAction={onRestore}
       className="yc:rounded-lg yc:border yc:border-line yc:shadow-dialog"
     />
@@ -678,18 +744,21 @@ export function CallControlsRow({
   const [asking, setAsking] = useState(false);
   const id = current.call.id;
   const { self } = snapshot;
+  const viewer = self.canPublish ? {} : { disabledReason: t('viewerCannotPublish') };
   return (
     <footer className="yc:flex yc:flex-wrap yc:items-center yc:justify-center yc:gap-2">
       <CallToggle
         kind="microphone"
         on={self.micOn}
         busy={self.micBusy}
+        {...viewer}
         onToggle={() => void media.setMicrophone(!self.micOn)}
       />
       <CallToggle
         kind="camera"
         on={self.cameraOn}
         busy={self.cameraBusy}
+        {...viewer}
         onToggle={() => void media.setCamera(!self.cameraOn)}
       />
       <DeviceMenu lists={lists} prefs={prefs} onChoose={onChoose} />
@@ -774,6 +843,7 @@ function PreJoin({
   const { self } = snapshot;
   const level = useLevel(media, self.micOn);
   const join = useRef<HTMLButtonElement>(null);
+  const viewer = self.canPublish ? {} : { disabledReason: t('viewerCannotPublish') };
   const hint = (kind: 'microphone' | 'camera', problem: DeviceProblem | undefined) =>
     problem === undefined ? undefined : (
       <ProblemLine
@@ -794,12 +864,14 @@ function PreJoin({
             kind="microphone"
             on={self.micOn}
             busy={self.micBusy}
+            {...viewer}
             onToggle={() => void media.setMicrophone(!self.micOn)}
           />
           <CallToggle
             kind="camera"
             on={self.cameraOn}
             busy={self.cameraBusy}
+            {...viewer}
             onToggle={() => {
               const on = !self.cameraOn;
               onPrefs(writeDevicePrefs({ cameraOn: on }));
