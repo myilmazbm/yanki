@@ -2196,7 +2196,7 @@ yerde o kuralın yanında "**M5 değişikliği**" notu bu bölüme gösterir.
 | Tür | `CALL_KIND_DIRECT`, `CALL_KIND_GROUP`, `CALL_KIND_MEETING` | birebir konuşmada çalan arama; üye sayısı `ringMaxMembers`'ı aşmayan grupta çalan arama; toplantı (hiç çalmaz; bir konuşmaya bağlıdır ya da bağlantıyla açılmıştır ve konuşmasızdır) |
 | Durum | `CALL_STATE_RINGING`, `CALL_STATE_ACTIVE`, `CALL_STATE_ENDED` | çalıyor; sürüyor (toplantı burada başlar); bitti |
 | Sonuç | `CALL_OUTCOME_COMPLETED`, `…_MISSED`, `…_DECLINED`, `…_CANCELLED`, `…_FAILED` | arama bitince bir kez yazılır; yaşarken yoktur: tamamlandı (sürmüştü ve olağan bitti); cevapsız (kimse yanıtlamadan çalma süresi doldu); reddedildi (birebirde aranan reddetti; grupta çaldırılan herkes reddetti); iptal (arayan, kimse yanıtlamadan vazgeçti); başarısız (medya düğümü yok ya da medya tarafı aramayı olağandışı bitirdi) |
-| Katılımcı durumu | `CALL_PARTICIPANT_STATE_RINGING`, `…_JOINED`, `…_LEFT`, `…_DECLINED`, `…_MISSED`, `…_REMOVED` | çalıyor; koltuğu var; ayrıldı (ya da oturumu bittiği için sunucu çıkardı); reddetti; cevapsız kaldı (kişi yanıtlamadan ve reddetmeden çalması bitti: bitiş geçti ya da arama o çalarken bitti, örneğin arayan iptal etti); toplantı sahibi çıkardı, dışarıda tutulur |
+| Katılımcı durumu | `CALL_PARTICIPANT_STATE_RINGING`, `…_JOINED`, `…_LEFT`, `…_DECLINED`, `…_MISSED`, `…_REMOVED` | çalıyor; koltuğu var; ayrıldı (ya da oturumu bittiği için sunucu çıkardı); reddetti; cevapsız kaldı (kişi yanıtlamadan ve bitişten önce reddetmeden çalması bitti: bitiş geçti ya da arama o çalarken bitti, örneğin arayan iptal etti); toplantı sahibi çıkardı, dışarıda tutulur |
 | Rol (yalnız HTTP) | `participant`, `host`, `cohost`, `viewer` | çalan aramada herkes `participant`; toplantıyı başlatan `host`; `host`'un ortak sahip yaptığı `cohost`; webinar'da sahipler dışındakiler `viewer` (yayınlayamaz) |
 
 - Telde türün ve durumun numarası saklanan değerin bir fazlasıdır (saklanan `Direct` 0'dır; saklanan durumların 3–5'i emekli
@@ -2533,7 +2533,7 @@ için iş yapılmaz. M6'nın beş saniyelik hedefi tasarımı yönetir (mesajın
 |---|---|---|
 | DM ya da grupta yeni mesaj (yanıt ve dosya mesajı dahil, arama kartı hariç) | her üye | `muted` değil; `notifyLevel` `all`, ya da `mentions` ve kişi anılmış (`mentions.userIds`) ya da herkese seslenilmiş |
 | kanalda yeni mesaj | anılan her üye; herkese seslenmede `notifyLevel`'ı `all` olan her üye | `muted` değil, `notifyLevel` `none` değil |
-| cevapsız arama | satırı `MISSED` biten her katılımcı (arama geçişlerinden; "Arama kartı ve konuşmada süren arama"): reddeden, yanıtlayan ve çaldırılmamış kimse | `muted` değil, `notifyLevel` `none` değil |
+| cevapsız arama | satırı `MISSED` biten her katılımcı (arama geçişlerinden; "Arama kartı ve konuşmada süren arama"): bitişten önce reddeden, yanıtlayan ve çaldırılmamış kimse | `muted` değil, `notifyLevel` `none` değil |
 | gelen arama | satırı `RINGING` olan her katılımcı | yok: zil arama kuralıdır, sessize alma ve bildirim düzeyi onu durdurmaz (K8) |
 
 Cihaz başına (plan-v1 §3.10):
