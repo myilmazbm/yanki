@@ -1,0 +1,230 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using Yanki.Core.Configuration;
+using Yanki.Core.Push;
+using Yanki.Push;
+using Yanki.Push.Sender;
+
+namespace Yanki.UnitTests.Push;
+
+/// <summary>
+/// M5 (T15 c): what the sender does with each answer a push service can give (exactly what <see cref="IPushTransport"/>
+/// returns), the headers per kind, a record that carries no content and no key, and push off sending nothing.
+/// </summary>
+public sealed class PushSenderTests
+{
+    private const string Endpoint = "https://db5.notify.example.net/w/abc";
+
+    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));
+    private readonly FakePushService _service = new();
+    private readonly RecordingSubscriptions _subscriptions = new();
+    private readonly FakeWebPushKeyStore _keys = new();
+    private readonly ECDiffieHellman _browser = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+    private readonly byte[] _auth = RandomNumberGenerator.GetBytes(16);
+
+    [Fact]
+    public async Task An_accepted_message_push_carries_the_kind_and_ids_only_encrypted_and_signed()
+    {
+        PushSender sender = Sender();
+        Guid conversation = Guid.CreateVersion7();
+        Guid message = Guid.CreateVersion7();
+
+        await sender.SendAsync(Work(WebPushPayload.ForMessage(conversation, message)), CancellationToken.None);
+
+        FakePushRecord record = Assert.Single(_service.Records);
+        Assert.Equal(new Uri(Endpoint), record.Target);
+        Assert.Equal("86400", record.Header(PushHeader.Ttl));
+        Assert.Equal("normal", record.Header(PushHeader.Urgency));
+        Assert.Equal(conversation.ToString("N"), record.Header(PushHeader.Topic));
+        Assert.Equal("aes128gcm", record.Header(PushHeader.ContentEncoding));
+        Assert.StartsWith("vapid t=", record.Header(PushHeader.Authorization), StringComparison.Ordinal);
+
+        // The body opens only with the browser's key and says nothing but the kind and the ids.
+        byte[]? opened = WebPushEncryption.Decrypt(record.Body, _browser, _auth);
+        Assert.Equal(
+            $$"""{"kind":"message","conversationId":"{{conversation:D}}","messageId":"{{message:D}}"}""",
+            Encoding.UTF8.GetString(opened!));
+        string everything = Encoding.Latin1.GetString(record.Body) + string.Concat(record.Headers.Select(h => h.Value));
+        Assert.DoesNotContain(conversation.ToString("D"), everything, StringComparison.Ordinal);
+        Assert.DoesNotContain(Convert.ToHexString((await _keys.GetAsync(CancellationToken.None))!.PrivateKey), Convert.ToHexString(record.Body), StringComparison.Ordinal);
+        Assert.DoesNotContain(Endpoint, record.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_subscriptions.Gone);
+    }
+
+    [Fact]
+    public async Task A_ring_is_urgent_lives_as_long_as_it_rings_and_replaces_by_call()
+    {
+        PushSender sender = Sender();
+        Guid call = Guid.CreateVersion7();
+        PushWork work = Work(WebPushPayload.ForIncomingCall(Guid.CreateVersion7(), call)) with { Expires = _time.GetUtcNow().AddSeconds(27.4) };
+
+        await sender.SendAsync(work, CancellationToken.None);
+
+        FakePushRecord record = Assert.Single(_service.Records);
+        Assert.Equal("28", record.Header(PushHeader.Ttl));
+        Assert.Equal("high", record.Header(PushHeader.Urgency));
+        Assert.Equal(call.ToString("N"), record.Header(PushHeader.Topic));
+
+        // A ring whose time is over is not sent at all.
+        _time.Advance(TimeSpan.FromSeconds(30));
+        await sender.SendAsync(work, CancellationToken.None);
+        Assert.Single(_service.Records);
+    }
+
+    [Theory]
+    [InlineData(404)]
+    [InlineData(410)]
+    public async Task Gone_removes_the_subscription(int status)
+    {
+        _service.AnswerWith(_ => PushDelivery.Answered(status));
+        PushSender sender = Sender();
+
+        await sender.SendAsync(Work(Message()), CancellationToken.None);
+
+        Assert.Equal([Endpoint], _subscriptions.Gone);
+        Assert.Equal(0, sender.RetriesWaiting);
+    }
+
+    [Fact]
+    public async Task A_rate_limit_or_a_server_error_is_retried_later_at_most_three_times()
+    {
+        _service.AnswerWith(_ => PushDelivery.Answered(429, TimeSpan.FromSeconds(3)));
+        PushSender sender = Sender();
+
+        await sender.SendAsync(Work(Message()), CancellationToken.None);
+        Assert.Equal(1, sender.RetriesWaiting);
+        sender.PumpRetries();
+        Assert.Equal(0, sender.Pending);
+
+        // Retry-After is honoured; then the retry goes to the queue.
+        _time.Advance(TimeSpan.FromSeconds(3));
+        sender.PumpRetries();
+        Assert.Equal(1, sender.Pending);
+
+        // Attempt 2 (500) waits again; attempt 3 is the last.
+        _service.AnswerWith(_ => PushDelivery.Answered(503));
+        await sender.SendAsync(Work(Message()) with { Attempt = 1 }, CancellationToken.None);
+        Assert.Equal(1, sender.RetriesWaiting);
+        await sender.SendAsync(Work(Message()) with { Attempt = 2 }, CancellationToken.None);
+        Assert.Equal(1, sender.RetriesWaiting);
+        Assert.Empty(_subscriptions.Gone);
+    }
+
+    [Theory]
+    [InlineData(400)]
+    [InlineData(403)]
+    [InlineData(413)]
+    public async Task Any_other_answer_is_counted_and_dropped(int status)
+    {
+        _service.AnswerWith(_ => PushDelivery.Answered(status));
+        PushSender sender = Sender();
+
+        await sender.SendAsync(Work(Message()), CancellationToken.None);
+
+        Assert.Single(_service.Records);
+        Assert.Equal(0, sender.RetriesWaiting);
+        Assert.Empty(_subscriptions.Gone);
+    }
+
+    [Theory]
+    [InlineData(PushRefusal.Redirect)]
+    [InlineData(PushRefusal.NotAllowed)]
+    [InlineData(PushRefusal.Unreachable)]
+    [InlineData(PushRefusal.Deadline)]
+    [InlineData(PushRefusal.RelayUnreachable)]
+    public async Task A_refusal_of_the_transport_is_dropped(PushRefusal refusal)
+    {
+        _service.AnswerWith(_ => PushDelivery.Refused(refusal));
+        PushSender sender = Sender();
+
+        await sender.SendAsync(Work(Message()), CancellationToken.None);
+
+        Assert.Equal(0, sender.RetriesWaiting);
+        Assert.Empty(_subscriptions.Gone);
+    }
+
+    [Theory]
+    [InlineData("https://notify.example.net.evil.example/w")]
+    [InlineData("https://evilnotify.example.net/w")]
+    [InlineData("https://intranet.corp.example/w")]
+    public async Task A_target_off_the_allow_list_never_reaches_the_transport(string endpoint)
+    {
+        PushSender sender = Sender();
+
+        await sender.SendAsync(Work(Message()) with { Target = Target(endpoint) }, CancellationToken.None);
+
+        Assert.Empty(_service.Records);
+    }
+
+    [Fact]
+    public async Task With_push_off_nothing_is_built_or_sent()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IPushTransport>(_ => throw new InvalidOperationException("Push is off: no transport may be built."));
+        PushSender sender = Sender(enabled: false, services);
+
+        await sender.SendAsync(Work(Message()), CancellationToken.None);
+
+        Assert.Equal(PushRoute.Off, new PushTransportResolver(Options(enabled: false), services.BuildServiceProvider()).Route);
+    }
+
+    private static WebPushPayload Message() => WebPushPayload.ForMessage(Guid.CreateVersion7(), Guid.CreateVersion7());
+
+    private PushWork Work(WebPushPayload payload) =>
+        new(Target(Endpoint), payload, _time.GetUtcNow(), _time.GetUtcNow().AddDays(1));
+
+    private PushTarget Target(string endpoint) =>
+        new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), endpoint, WebPushEncryption.UncompressedPoint(_browser.ExportParameters(false)), _auth);
+
+    private static IOptions<PushOptions> Options(bool enabled) => Microsoft.Extensions.Options.Options.Create(new PushOptions
+    {
+        Enabled = enabled,
+        AllowedHosts = ["notify.example.net"],
+        Relay = new PushRelayOptions { Url = "https://relay.corp.example:9445", AllowedThumbprints = [new string('a', 40)] },
+    });
+
+    private PushSender Sender(bool enabled = true, ServiceCollection? services = null)
+    {
+        if (services is null)
+        {
+            services = new ServiceCollection();
+            services.AddSingleton<IPushTransport>(_service);
+        }
+
+        IOptions<PushOptions> options = Options(enabled);
+        return new PushSender(
+            new PushTransportResolver(options, services.BuildServiceProvider()),
+            _keys,
+            _subscriptions,
+            Microsoft.Extensions.Options.Options.Create(new ServerOptions { PublicUrl = "https://chat.corp.example" }),
+            options,
+            new PushMetrics(),
+            _time,
+            NullLogger<PushSender>.Instance);
+    }
+
+    private sealed class RecordingSubscriptions : IPushSubscriptionStore
+    {
+        public List<string> Gone { get; } = [];
+
+        public Task<bool> RemoveGoneAsync(string endpoint, CancellationToken cancellationToken)
+        {
+            Gone.Add(endpoint);
+            return Task.FromResult(true);
+        }
+
+        public Task<PushSubscriptionPut> PutAsync(PushSubscriptionRegistration registration, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> RemoveAsync(Guid userId, string endpoint, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<int> RemoveForSessionsAsync(IReadOnlyCollection<Guid> sessionIds, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<int> RemoveForUserAsync(Guid userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<PushTarget>> ReadForUsersAsync(IReadOnlyCollection<Guid> userIds, DateTime now, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+}

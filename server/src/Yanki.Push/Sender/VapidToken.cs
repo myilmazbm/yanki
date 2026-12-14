@@ -88,7 +88,8 @@ internal static class VapidToken
         ECParameters parameters = key.ExportParameters(includePrivateParameters: true);
         try
         {
-            return new WebPushKeyPair(WebPushEncryption.UncompressedPoint(parameters), WebPushEncryption.LeftPad(parameters.D!));
+            // A copy: the exported scalar is wiped below.
+            return new WebPushKeyPair(WebPushEncryption.UncompressedPoint(parameters), [.. WebPushEncryption.LeftPad(parameters.D!)]);
         }
         finally
         {

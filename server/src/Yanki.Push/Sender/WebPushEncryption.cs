@@ -98,6 +98,48 @@ internal static class WebPushEncryption
         return output;
     }
 
+    /// <summary>
+    /// The user agent's side (RFC 8291 §3.4), for tests and the fake push service's checks only: decrypts
+    /// <paramref name="body"/> with the subscription's private key and authentication secret; null when it does not open.
+    /// </summary>
+    internal static byte[]? Decrypt(byte[] body, ECDiffieHellman receiver, byte[] authSecret)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(receiver);
+        if (body.Length < HeaderBytes + 1 + TagBytes || body[20] != PushContract.P256dhBytes)
+        {
+            return null;
+        }
+
+        byte[] salt = body[..16];
+        byte[] senderPublicKey = body[21..HeaderBytes];
+        byte[] receiverPublicKey = UncompressedPoint(receiver.ExportParameters(includePrivateParameters: false));
+        byte[] ecdhSecret;
+        using (ECDiffieHellman sender = ImportPublicKey(senderPublicKey))
+        {
+            ecdhSecret = receiver.DeriveRawSecretAgreement(sender.PublicKey);
+        }
+
+        byte[] keyInfo = [.. KeyInfoLabel, .. receiverPublicKey, .. senderPublicKey];
+        byte[] ikm = HKDF.DeriveKey(HashAlgorithmName.SHA256, ecdhSecret, 32, authSecret, keyInfo);
+        byte[] cek = HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, 16, salt, CekInfo);
+        byte[] nonce = HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, 12, salt, NonceInfo);
+        int length = body.Length - HeaderBytes - TagBytes;
+        byte[] record = new byte[length];
+        try
+        {
+            using var aes = new AesGcm(cek, TagBytes);
+            aes.Decrypt(nonce, body.AsSpan(HeaderBytes, length), body.AsSpan(HeaderBytes + length, TagBytes), record);
+        }
+        catch (AuthenticationTagMismatchException)
+        {
+            return null;
+        }
+
+        int end = Array.LastIndexOf(record, (byte)0x02);
+        return end < 0 || record.AsSpan(end + 1).ContainsAnyExcept((byte)0) ? null : record[..end];
+    }
+
     /// <summary>A public key of P-256 from its uncompressed form (0x04 || X || Y).</summary>
     /// <exception cref="CryptographicException">Not a point of the curve.</exception>
     internal static ECDiffieHellman ImportPublicKey(byte[] uncompressed)
