@@ -97,7 +97,7 @@ public sealed class PushRuleTests
     }
 
     [Fact]
-    public async Task Nobody_online_goes_at_once_a_session_connected_here_never()
+    public async Task Nobody_online_goes_at_once_a_connected_session_never()
     {
         var time = new FakeTimeProvider();
         Guid bob = Guid.NewGuid();
@@ -158,8 +158,9 @@ public sealed class PushRuleTests
         var engine = new PushRuleEngine(source, new ListSubscriptions([phone]), new SetPresence(), queue, new PushMetrics(), time, NullLogger<PushRuleEngine>.Instance);
 
         // The previous owner told the ring and handed the row over with its cursor.
-        PushRuleWorker.RuleState handed = PushRuleWorker.ReadState(PushRuleWorker.WriteState(Guid.Empty, [(call, bob)]));
-        engine.Reset(handed.After, handed.Ringing);
+        PushRuleWorker.RuleState handed = PushRuleWorker.ReadState(PushRuleWorker.WriteState(Guid.Empty, [(call, bob)], time.GetUtcNow()));
+        Assert.Equal(time.GetUtcNow(), handed.At);
+        engine.Reset(handed.After, handed.Ringing, handed.At);
         await engine.RunPassAsync(CancellationToken.None);
         Assert.Empty(queue.Work);
 
@@ -171,6 +172,43 @@ public sealed class PushRuleTests
         Assert.Equal(PushPayloadKind.MissedCall, work.Payload.Kind);
     }
 
+    [Fact]
+    public async Task A_cursor_stored_more_than_a_minute_ago_starts_from_now_and_a_younger_one_continues()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));
+        DateTimeOffset sqlNow = time.GetUtcNow();
+        Guid bob = Guid.NewGuid();
+        Guid call = Guid.NewGuid();
+        Guid conversation = Guid.NewGuid();
+        var phone = new PushTarget(bob, Guid.NewGuid(), null, "https://notify.example.net/1", new byte[65], new byte[16]);
+        var source = new ScriptedSource { Start = Guid.CreateVersion7(sqlNow - PushRuleEngine.SettleMargin) };
+        source.Participants.Add(new ParticipantNow(call, bob, CallParticipantState.Missed, conversation, true, false, NotifyLevel.All));
+        var queue = new ListQueue();
+        var engine = new PushRuleEngine(source, new ListSubscriptions([phone]), new SetPresence(), queue, new PushMetrics(), time, NullLogger<PushRuleEngine>.Instance);
+        Guid stored = Guid.CreateVersion7(sqlNow.AddMinutes(-5));
+
+        // A change of owner: the cursor was stored 40 s ago (by SQL Server's clock); the rule continues where it stopped,
+        // and the ring the previous owner handed over is followed to its miss.
+        engine.Reset(stored, [(call, bob)], storedAt: sqlNow.AddSeconds(-40));
+        await engine.RunPassAsync(CancellationToken.None);
+        Assert.False(engine.StartedFromNow);
+        Assert.Equal(stored, source.ReadFrom[^1]);
+        Assert.Equal(PushPayloadKind.MissedCall, Assert.Single(queue.Work).Payload.Kind);
+
+        // Push was off, or nobody owned the job: stored 61 s ago. Nothing is replayed, from the cursor or from the rings.
+        queue.Work.Clear();
+        engine.Reset(stored, [(call, bob)], storedAt: sqlNow.AddSeconds(-61));
+        await engine.RunPassAsync(CancellationToken.None);
+        Assert.True(engine.StartedFromNow);
+        Assert.Equal(source.Start, source.ReadFrom[^1]);
+        Assert.Empty(queue.Work);
+
+        // A payload of an older build has no time: the cursor's own time stands for it.
+        engine.Reset(stored, storedAt: null);
+        await engine.RunPassAsync(CancellationToken.None);
+        Assert.True(engine.StartedFromNow);
+    }
+
     private static MessageCandidate Row(Guid message, Guid conversation, long seq, Guid recipient) =>
         new(message, conversation, seq, Guid.NewGuid(), ConversationType.Group, null, recipient, NotifyLevel.All);
 
@@ -180,7 +218,13 @@ public sealed class PushRuleTests
 
         public Dictionary<(Guid, Guid), long> LastRead { get; } = [];
 
-        public Task<Guid> ReadStartCursorAsync(TimeSpan margin, CancellationToken cancellationToken) => Task.FromResult(Guid.Empty);
+        /// <summary>SQL Server's clock less the margin, as the start bound (P33 b compares the stored cursor with it).</summary>
+        public Guid Start { get; set; } = Guid.Empty;
+
+        /// <summary>Where each message read started.</summary>
+        public List<Guid?> ReadFrom { get; } = [];
+
+        public Task<Guid> ReadStartCursorAsync(TimeSpan margin, CancellationToken cancellationToken) => Task.FromResult(Start);
 
         public List<Guid> LateIds { get; } = [];
 
@@ -192,6 +236,7 @@ public sealed class PushRuleTests
 
         public Task<MessagePage> ReadMessagesAsync(Guid? after, Guid? upTo, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken)
         {
+            ReadFrom.Add(after);
             MessagePage page = Next ?? new MessagePage([], null, 0);
             Next = null;
             return Task.FromResult(page);
@@ -248,7 +293,7 @@ public sealed class PushRuleTests
 
         public bool IsUserOnline(Guid userId) => Online.Contains(userId);
 
-        public bool IsSessionConnectedHere(Guid sessionId) => Here.Contains(sessionId);
+        public bool IsSessionConnected(Guid sessionId) => Here.Contains(sessionId);
     }
 
     private sealed class ListQueue : IPushQueue

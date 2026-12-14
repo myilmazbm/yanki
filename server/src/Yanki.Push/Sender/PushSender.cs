@@ -58,6 +58,7 @@ internal sealed class PushSender : Rule.IPushQueue
     private readonly TimeProvider _time;
     private readonly ILogger<PushSender> _logger;
     private readonly PushHostAllowList _allowList;
+    private readonly int _ringSeconds;
     private readonly Channel<PushWork> _queue = Channel.CreateBounded<PushWork>(new BoundedChannelOptions(QueueCapacity)
     {
         FullMode = BoundedChannelFullMode.Wait,
@@ -80,12 +81,15 @@ internal sealed class PushSender : Rule.IPushQueue
         IPushSubscriptionStore subscriptions,
         Rule.IPushRuleSource rows,
         IOptions<PushOptions> push,
+        IOptions<MediaOptions> media,
         PushMetrics metrics,
         TimeProvider time,
         ILogger<PushSender> logger)
     {
         ArgumentNullException.ThrowIfNull(push);
+        ArgumentNullException.ThrowIfNull(media);
         _allowList = new PushHostAllowList(push.Value.AllowedHosts ?? []);
+        _ringSeconds = media.Value.RingSeconds;
         _transports = transports;
         _keys = keys;
         _subscriptions = subscriptions;
@@ -259,7 +263,7 @@ internal sealed class PushSender : Rule.IPushQueue
         }
 
         string topic = PushTopic.Of(TopicKeyOf(pair), work.Target.Endpoint, work.Payload.TopicId);
-        PushRequest request = new(target, Headers(work, now, topic, Authorization(pair, target, now, subject)), body, now + AttemptDeadline);
+        PushRequest request = new(target, Headers(work, topic, Authorization(pair, target, now, subject), _ringSeconds), body, now + AttemptDeadline);
         _metrics.Delay(kind, Math.Max(0, (now - work.Origin).TotalMilliseconds));
 
         PushDelivery delivery;
@@ -328,13 +332,17 @@ internal sealed class PushSender : Rule.IPushQueue
         return wait < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : wait > TimeSpan.FromMinutes(1) ? TimeSpan.FromMinutes(1) : wait;
     }
 
-    /// <summary>The headers of a push (docs/protocol.md "Yük"): TTL and urgency by kind, the subscription's topic (<see cref="PushTopic"/>).</summary>
-    internal static List<PushHeaderValue> Headers(PushWork work, DateTimeOffset now, string topic, string authorization)
+    /// <summary>
+    /// The headers of a push (docs/protocol.md "Yük"): TTL and urgency by kind, the subscription's topic (<see cref="PushTopic"/>).
+    /// An incoming call's TTL is the configured ring length (<paramref name="ringSeconds"/>, <c>Yanki:Media:RingSeconds</c>),
+    /// the same for every ring and every callee (P33 a): the ring's remaining seconds were nearly the same small number on
+    /// every callee's request at one moment and linked them for the push service. Nothing is sent past the ring's end: the
+    /// row is read before every attempt and an expired push is not sent.
+    /// </summary>
+    internal static List<PushHeaderValue> Headers(PushWork work, string topic, string authorization, int ringSeconds)
     {
         bool ringing = work.Payload.Kind == PushPayloadKind.IncomingCall;
-        int ttl = ringing
-            ? (int)Math.Clamp(Math.Ceiling((work.Expires - now).TotalSeconds), 0, DefaultTtlSeconds)
-            : DefaultTtlSeconds;
+        int ttl = ringing ? Math.Clamp(ringSeconds, 0, DefaultTtlSeconds) : DefaultTtlSeconds;
         return
         [
             new(PushHeader.Ttl, ttl.ToString(System.Globalization.CultureInfo.InvariantCulture)),

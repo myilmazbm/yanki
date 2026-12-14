@@ -20,6 +20,9 @@ public sealed class PushSenderTests
 {
     private const string Endpoint = "https://db5.notify.example.net/w/abc";
 
+    /// <summary>The configured ring length (<c>Yanki:Media:RingSeconds</c>), not the default, so the TTL is seen to come from it.</summary>
+    private const int RingSeconds = 45;
+
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));
     private readonly FakePushService _service = new();
     private readonly RecordingSubscriptions _subscriptions = new();
@@ -58,7 +61,7 @@ public sealed class PushSenderTests
     }
 
     [Fact]
-    public async Task A_ring_is_urgent_lives_as_long_as_it_rings_and_replaces_by_call()
+    public async Task A_ring_is_urgent_lives_for_the_configured_ring_length_and_replaces_by_call()
     {
         PushSender sender = Sender();
         Guid call = Guid.CreateVersion7();
@@ -67,8 +70,9 @@ public sealed class PushSenderTests
 
         await sender.SendAsync(work, CancellationToken.None);
 
+        // P33 a: the ring length, the same for every ring and callee, not the ring's remaining seconds (27.4 here).
         FakePushRecord record = Assert.Single(_service.Records);
-        Assert.Equal("28", record.Header(PushHeader.Ttl));
+        Assert.Equal("45", record.Header(PushHeader.Ttl));
         Assert.Equal("high", record.Header(PushHeader.Urgency));
         Assert.Equal(await TopicAsync(Endpoint, call), record.Header(PushHeader.Topic));
 
@@ -318,6 +322,7 @@ public sealed class PushSenderTests
             _subscriptions,
             _rows,
             options,
+            Microsoft.Extensions.Options.Options.Create(new MediaOptions { RingSeconds = RingSeconds }),
             new PushMetrics(),
             _time,
             NullLogger<PushSender>.Instance);
