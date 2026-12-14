@@ -200,26 +200,14 @@ internal sealed class CallRequests
                 return await EnterLiveAsync(created.Call.CallId, principal, body.RequestId, cancellationToken);
         }
 
-        // Open for the lead: the created call's hints go out before the room is placed, so a placement that then fails
-        // (below) has already rung the members and ends the call FAILED (with its card) while this start answers 503; the
-        // protocol's 503 row says "nothing written" only for the healthy-node check above.
-        CallSnapshot call = created.Call;
-        await _transitions.PublishCreatedAsync(call, cancellationToken);
-
-        // The room is placed after the call exists (T6), outside any transaction; no node takes it: the call fails.
-        Placed placed = await PlaceAsync(call, expectedNode: null, cancellationToken);
-        if (placed.Ended)
+        // P20: the room is placed after the call exists (T6), outside any transaction, and only then is the call announced
+        // (the created call's hints). No node takes it: the call ends FAILED, announced to nobody, with no card; 503.
+        (CallSnapshot? call, ProblemHttpResult? unplaced) = await PlaceAndAnnounceAsync(created.Call, cancellationToken);
+        if (call is null)
         {
-            return CallProblem(CallAnswer.Ended);
+            return unplaced!;
         }
 
-        if (placed.Placement is null)
-        {
-            await _transitions.RunAsync(call.CallId, static _ => new CallPlacementFailedEvent(ExpectedNode: null), cancellationToken);
-            return MediaUnavailable();
-        }
-
-        call = call with { MediaNode = placed.Placement.NodeName, MediaRoomId = placed.Placement.RoomId };
         (MediaSeat? seat, ProblemHttpResult? problem) = await IssueAsync(call, principal.UserId, cancellationToken);
         return seat is null
             ? problem!
@@ -433,6 +421,22 @@ internal sealed class CallRequests
     {
         Guid user = principal.UserId;
         Guid session = principal.SessionId;
+
+        // A live call with no placement (its start's request died between the insert and the placement, or its placement
+        // still runs) is placed, and announced, before anybody takes a seat in it: no hint of a seat may precede the call's
+        // own announcement, and no seat is given in a call that cannot hand out media. Without a healthy media node the
+        // transition's veto below answers (its state answers first, then 503), and the call stays as it is.
+        if (NeedsPlacement(call) && MediaConfigured && AnyHealthy())
+        {
+            (CallSnapshot? placed, ProblemHttpResult? unplaced) = await PlaceAndAnnounceAsync(call, cancellationToken);
+            if (placed is null)
+            {
+                return unplaced!;
+            }
+
+            call = placed;
+        }
+
         CallTransitionResult result = await _transitions.RunAsync(
             call,
             snapshot => acceptWhenRinging && snapshot.SeatOf(user)?.State == CallParticipantState.Ringing
@@ -532,11 +536,21 @@ internal sealed class CallRequests
     /// <summary>
     /// The media pair of <paramref name="user"/>'s seat: on the call's node when it is healthy; otherwise the room is moved
     /// to a healthy node first (T6; guarded: the first request moves it, the others take its placement). A call never
-    /// placed (its start's placement still running, or lost) is placed here the same way.
+    /// placed (its start's placement still running, or lost) is placed and announced here (<see cref="EnsurePlacedAsync"/>).
     /// </summary>
     private async Task<(MediaSeat? Seat, ProblemHttpResult? Problem, CallSnapshot Call)> MediaForAsync(CallSnapshot call, Guid user, CancellationToken cancellationToken)
     {
-        if (call.MediaNode is null || call.MediaRoomId is null || !IsHealthy(call.MediaNode))
+        if (call.MediaNode is null || call.MediaRoomId is null)
+        {
+            (CallSnapshot? placedCall, ProblemHttpResult? unplaced) = await EnsurePlacedAsync(call, cancellationToken);
+            if (placedCall is null)
+            {
+                return (null, unplaced, call);
+            }
+
+            call = placedCall;
+        }
+        else if (!IsHealthy(call.MediaNode))
         {
             Placed placed = await PlaceAsync(call, call.MediaNode, cancellationToken);
             if (placed.Ended)
@@ -620,7 +634,9 @@ internal sealed class CallRequests
             await DeleteQuietlyAsync(rooms, new MediaRoomRef(expectedNode, oldRoom, call.CallId));
         }
 
-        return new Placed(winner, Ended: false);
+        bool wrote = string.Equals(winner.NodeName, created.NodeName, StringComparison.Ordinal) &&
+            string.Equals(winner.RoomId, created.RoomId, StringComparison.Ordinal);
+        return new Placed(winner, Ended: false, Wrote: wrote);
 
         static async Task DeleteQuietlyAsync(IMediaRooms rooms, MediaRoomRef room)
         {
@@ -633,6 +649,65 @@ internal sealed class CallRequests
                 // A node that does not answer keeps an empty room until LiveKit's own timeout.
             }
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="call"/> is live, has no placement, and may still be placed: a ringing call whose ring
+    /// deadline has passed is not (the transition rings it out, and it ends never announced).
+    /// </summary>
+    private bool NeedsPlacement(CallSnapshot call) =>
+        call.IsLive && call.MediaNode is null &&
+        !(call.State == CallState.Ringing && call.RingDeadline is { } deadline && _transitions.Now() >= deadline);
+
+    /// <summary>
+    /// A live call with no placement (docs/protocol.md, start's 503 row and the rule after the table): placed and announced
+    /// by <see cref="PlaceAndAnnounceAsync"/> when a media node is healthy; otherwise 503 and the call is left to the next
+    /// request or to its ring deadline (a node that cannot see a healthy media node does not end a call another node may
+    /// place). A ringing call past its deadline is not placed: the caller's transition rings it out.
+    /// </summary>
+    private async Task<(CallSnapshot? Call, ProblemHttpResult? Problem)> EnsurePlacedAsync(CallSnapshot call, CancellationToken cancellationToken)
+    {
+        if (!NeedsPlacement(call))
+        {
+            return (call, null);
+        }
+
+        if (!MediaConfigured || !AnyHealthy())
+        {
+            return (null, MediaUnavailable());
+        }
+
+        return await PlaceAndAnnounceAsync(call, cancellationToken);
+    }
+
+    /// <summary>
+    /// P20: places a call that has no placement and, when this request's room is the one recorded, announces it (the hints
+    /// of a created call: every row and the conversation). Nothing announces a call before this. When no node takes the
+    /// room, the call ends FAILED (<see cref="CallPlacementFailedEvent"/>): it was announced to nobody, so it gets no card
+    /// and its end is told only to its conversation (<c>CallTransitions</c>, <c>CallHintPublisher</c>: a call whose
+    /// <see cref="CallSnapshot.MediaNode"/> is null was never announced); the answer is 503.
+    /// </summary>
+    private async Task<(CallSnapshot? Call, ProblemHttpResult? Problem)> PlaceAndAnnounceAsync(CallSnapshot call, CancellationToken cancellationToken)
+    {
+        Placed placed = await PlaceAsync(call, expectedNode: null, cancellationToken);
+        if (placed.Ended)
+        {
+            return (null, CallProblem(CallAnswer.Ended));
+        }
+
+        if (placed.Placement is null)
+        {
+            await _transitions.RunAsync(call.CallId, static _ => new CallPlacementFailedEvent(ExpectedNode: null), cancellationToken);
+            return (null, MediaUnavailable());
+        }
+
+        CallSnapshot announced = call with { MediaNode = placed.Placement.NodeName, MediaRoomId = placed.Placement.RoomId };
+        if (placed.Wrote)
+        {
+            await _transitions.PublishCreatedAsync(announced, cancellationToken);
+        }
+
+        return (announced, null);
     }
 
     private bool AnyHealthy() => Rooms?.Health.Any(static h => h.Healthy) == true;
@@ -753,7 +828,8 @@ internal sealed class CallRequests
 
     private sealed record StartBody(Guid RequestId, CallStartMode Mode, bool Webinar);
 
-    private sealed record Placed(CallPlacement? Placement, bool Ended);
+    /// <summary>A placement's outcome: the placement in force, the call found ended, and whether this request's room is the one recorded.</summary>
+    private sealed record Placed(CallPlacement? Placement, bool Ended, bool Wrote = false);
 }
 
 /// <summary>The call writes that answer the present state (<see cref="CallRequests.ActAsync"/>).</summary>

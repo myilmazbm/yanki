@@ -42,6 +42,19 @@ internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider tim
         {
             long start = Stopwatch.GetTimestamp();
             DateTime now = time.GetUtcNow().UtcDateTime;
+            if (!Announced(snapshot))
+            {
+                // P20: a call whose room was never placed was announced to nobody. While it lives nothing tells of it; its
+                // end goes to its conversation only (a device that saw it through a read stops), and no person hint: a
+                // person never rung must not be told of a missed call.
+                if (snapshot.State == DomainState.Ended)
+                {
+                    PublishToConversation(snapshot, now, start);
+                }
+
+                return ValueTask.CompletedTask;
+            }
+
             bool stateChanged = StateChanged(snapshot, changes);
             if (stateChanged)
             {
@@ -85,7 +98,7 @@ internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider tim
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            if (snapshot.State != DomainState.Ended)
+            if (snapshot.State != DomainState.Ended && Announced(snapshot))
             {
                 long start = Stopwatch.GetTimestamp();
                 DateTime now = time.GetUtcNow().UtcDateTime;
@@ -113,7 +126,7 @@ internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider tim
     /// </summary>
     internal int RepairLocal(CallSnapshot snapshot, DateTime now)
     {
-        if (snapshot.State == DomainState.Ended)
+        if (snapshot.State == DomainState.Ended || !Announced(snapshot))
         {
             return 0;
         }
@@ -191,6 +204,13 @@ internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider tim
         delivery.Metrics.FanOutFinished(kind, start);
         return delivered;
     }
+
+    /// <summary>
+    /// Whether the call may be told of (P20): its room is placed. A call is announced only after its placement, and a
+    /// placement is never taken away, so a call without one (its start failed to place it, or the start's request died
+    /// between the insert and the placement) was announced to nobody: no write's hint, re-announce or repair tells of it.
+    /// </summary>
+    internal static bool Announced(CallSnapshot snapshot) => snapshot.MediaNode is not null;
 
     /// <summary>Whether <paramref name="seat"/> rings in a live call whose ring deadline is at or before <paramref name="now"/>.</summary>
     internal static bool RingOver(CallSnapshot snapshot, CallSeat seat, DateTime now) =>
