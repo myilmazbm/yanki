@@ -14,6 +14,7 @@ import {
 } from '../../data/index.ts';
 import type { DirectoryLookup } from '../../data/index.ts';
 import { desktopNotify } from '../../platform/desktop.ts';
+import { registerNotifyPolicy } from '../../platform/notifyPolicy.ts';
 import { textMessages } from '../../text/messages.ts';
 import type { fileLine, plainText } from '../../text/plainText.ts';
 import { useT } from '../../ui/index.ts';
@@ -24,6 +25,13 @@ import { getNotifyPrefs, notificationsAllowed } from './notifyPrefs.ts';
 import type { NotifyContent } from './notifyPrefs.ts';
 
 type T = Translate<typeof settingsCatalog>;
+
+// The person's choice, for the calls' ring and missed call (M5, `features/calls`): registered when
+// this part loads (the tab's first idle period).
+registerNotifyPolicy({
+  allowed: notificationsAllowed,
+  content: (userId) => getNotifyPrefs(userId).content,
+});
 
 const allConversations = (state: ChatState): readonly ConversationView[] => state.conversations;
 

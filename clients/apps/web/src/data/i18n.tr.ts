@@ -12,6 +12,11 @@ export default defineCatalog({
     'Önceki oturumdan kalan yerel veriler bu tarayıcıda silinemedi. Yeniden deneyin; sorun sürerse tarayıcının site verilerini temizleyin.',
   takeoverWaiting: 'Öteki sekme yanıt vermiyor. O sekmeyi kapatın; {product} burada açılacak.',
   takeoverFailed: '{product} bu sekmede açılamadı. Yeniden deneyin.',
+  callElsewhereTitle: 'Öteki sekmede bir arama sürüyor',
+  callElsewhereBody:
+    '{product} burada açılırsa öteki sekme aramadan ayrılır. Arama sürerken {product} öteki sekmede kalabilir.',
+  callElsewhereStay: 'Vazgeç',
+  callElsewhereTake: 'Aramadan ayrıl ve burada aç',
   pendingTitle: 'Gönderilmemiş işlemler var',
   pendingBody:
     'Bazı mesajlarınız ya da değişiklikleriniz henüz sunucuya ulaşmadı. Oturumu şimdi kapatırsanız bunlar bu tarayıcıdan silinir ve gönderilmez.',

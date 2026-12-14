@@ -30,6 +30,14 @@
  *   here" looks first, before every request: a store on disk that is newer than the tab's code
  *   ({@link newerOnDisk}) means no request is sent and the wait ends, so an out-of-date tab never
  *   takes the app from a working one.
+ * - **A call runs in the active tab** (M5, `docs/m5-plan.md` T13). Taking the app over would cut
+ *   the call. From M5 on a request says that the requesting tab can ask its person (`asks`); a
+ *   holder in a call does not hand over to it but answers `yanki.in-call` to that tab, which stops
+ *   waiting and asks the person; on yes it asks again with `confirmed`, and the holder leaves the
+ *   call and hands over as for any request. A request without `asks` (an M4 tab's) is not answered
+ *   while the call runs: that tab keeps waiting (it repeats its request every second and says the
+ *   other tab does not respond) and gets the app once the call is over; it never gets it silently
+ *   in the middle of a call. A call that only rings needs no question (the new tab reads the ring).
  */
 
 /** What this module uses of `navigator.locks`. */
@@ -73,6 +81,44 @@ interface ReleaseRequest {
   readonly from: string;
   /** The requesting tab's store schema (M4 on; an M3 tab's request has none and reads only the two above). */
   readonly schema?: number;
+  /** M5 on: the requesting tab asks its person when the holder answers that a call runs there. */
+  readonly asks?: true;
+  /** M5 on: the person said yes to ending the call that runs in the holder. */
+  readonly confirmed?: true;
+}
+
+/** M5 on: the holder's answer to a request with `asks` while a call runs in it. */
+interface InCallAnswer {
+  readonly type: 'yanki.in-call';
+  readonly from: string;
+  readonly to: string;
+}
+
+/** What a release request says besides the schema (M5 on; an older tab's says neither). */
+export interface ReleaseRequestInfo {
+  /** The requesting tab. */
+  readonly from: string;
+  /** It can ask its person about a call running here (`yanki.in-call`). */
+  readonly asks: boolean;
+  /** Its person said yes to ending the call running here. */
+  readonly confirmed: boolean;
+}
+
+/** How a waiting tab asks (`acquire`). */
+export interface AcquireOptions {
+  /** The person already said yes to ending a call running in the holder. */
+  readonly confirmed?: boolean;
+  /** The holder answered that a call runs there (the request is still queued; abort it to stop). */
+  readonly onInCall?: () => void;
+}
+
+function isInCallAnswer(data: unknown): data is InCallAnswer {
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    (data as { type?: unknown }).type === 'yanki.in-call' &&
+    typeof (data as { to?: unknown }).to === 'string'
+  );
 }
 
 function isReleaseRequest(data: unknown): data is ReleaseRequest {
@@ -110,8 +156,12 @@ export class TabLock {
   private readonly schema: number | undefined;
   private readonly repeatMs: number;
   private readonly setInterval: (run: () => void, ms: number) => () => void;
-  private readonly releaseListeners = new Set<(fromNewer: boolean, fromOlder: boolean) => void>();
+  private readonly releaseListeners = new Set<
+    (fromNewer: boolean, fromOlder: boolean, request: ReleaseRequestInfo) => void
+  >();
   private letGo: (() => void) | null = null;
+  /** While `acquire` waits: told when the holder answers that a call runs there. */
+  private inCallListener: (() => void) | undefined;
   private unguarded = false;
 
   constructor(options: TabLockOptions) {
@@ -157,9 +207,15 @@ export class TabLock {
    * module comment). Rejects with the signal's reason when aborted. `mayAsk`, when given, runs
    * before every request, the first included: when it answers `false` (the store on disk is newer
    * than this code) nothing more is asked, the wait ends and the promise rejects with a
-   * `StorageNewerError`.
+   * `StorageNewerError`. Every request says this tab can ask its person about a call
+   * (`options.onInCall` is told when the holder answers that one runs there) and, with
+   * `options.confirmed`, that the person said yes to ending it.
    */
-  async acquire(signal: AbortSignal, mayAsk?: () => Promise<boolean>): Promise<void> {
+  async acquire(
+    signal: AbortSignal,
+    mayAsk?: () => Promise<boolean>,
+    options: AcquireOptions = {},
+  ): Promise<void> {
     const locks = this.locks;
     if (locks === undefined || this.held) {
       this.unguarded = locks === undefined;
@@ -180,6 +236,8 @@ export class TabLock {
         type: 'yanki.release',
         from: this.tabId,
         ...(this.schema === undefined ? {} : { schema: this.schema }),
+        asks: true,
+        ...(options.confirmed === true ? { confirmed: true } : {}),
       } satisfies ReleaseRequest);
     };
     const ask = () => {
@@ -202,6 +260,7 @@ export class TabLock {
           }
         });
     };
+    this.inCallListener = options.onInCall;
     post();
     const stop = this.setInterval(ask, this.repeatMs);
     try {
@@ -220,8 +279,18 @@ export class TabLock {
           });
       });
     } finally {
+      this.inCallListener = undefined;
       signal.removeEventListener('abort', stopWaiting);
     }
+  }
+
+  /** M5 on: tells the tab `to` (whose request said `asks`) that a call runs in this one. */
+  tellInCall(to: string): void {
+    this.channel?.postMessage({
+      type: 'yanki.in-call',
+      from: this.tabId,
+      to,
+    } satisfies InCallAnswer);
   }
 
   /** Lets go of the lock (after the store is closed). */
@@ -235,9 +304,12 @@ export class TabLock {
   /**
    * `listener` runs when another tab asks the holder to release; `fromNewer` when that tab's store
    * schema is above this tab's (this tab is out of date once it has handed over), `fromOlder` when
-   * it is below (that tab repeats its request and looks at the store before each repeat).
+   * it is below (that tab repeats its request and looks at the store before each repeat); `request`
+   * says whether that tab can ask its person about a call and whether the person said yes.
    */
-  onReleaseRequest(listener: (fromNewer: boolean, fromOlder: boolean) => void): () => void {
+  onReleaseRequest(
+    listener: (fromNewer: boolean, fromOlder: boolean, request: ReleaseRequestInfo) => void,
+  ): () => void {
     this.releaseListeners.add(listener);
     return () => {
       this.releaseListeners.delete(listener);
@@ -260,12 +332,21 @@ export class TabLock {
   }
 
   private readonly onMessage = (event: { data: unknown }): void => {
+    if (isInCallAnswer(event.data)) {
+      if (event.data.to === this.tabId) this.inCallListener?.();
+      return;
+    }
     if (!isReleaseRequest(event.data) || event.data.from === this.tabId || !this.held) return;
     const asked: unknown = event.data.schema;
     const known = typeof asked === 'number' && this.schema !== undefined;
     const fromNewer = known && asked > this.schema;
     const fromOlder = known && asked < this.schema;
-    for (const listener of [...this.releaseListeners]) listener(fromNewer, fromOlder);
+    const request: ReleaseRequestInfo = {
+      from: event.data.from,
+      asks: event.data.asks === true,
+      confirmed: event.data.confirmed === true,
+    };
+    for (const listener of [...this.releaseListeners]) listener(fromNewer, fromOlder, request);
   };
 }
 

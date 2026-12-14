@@ -235,6 +235,13 @@ yaklaşıktır):
   ve yönlendiricinin bir parçası ayrı ilk yük parçalarına bölündü (13 yerine 16 parça). Şimdi ikisi de bunları ilk yükteki
   sahiplerinden props ile alıyor (`openConversation`, `open`, `lines`). Bölünme `pnpm size`'ın listesinde yeni bir ilk yük parçası
   olarak görünür: her taşımadan sonra parça sayısına da bakın.
+- **Aramalar (M5, `features/calls`)**: ilk yükte yalnız yükleyici (`loader.tsx`, kabuk kapısı) ve yuva kaydı (`slots.tsx`)
+  durur. Çekirdeğin arama girişi, zil, arama penceresinin yeri ve sonraki paketlerin başlık düğmeleri ile "sürüyor, katıl"
+  bandı tek bir parçadadır (`calls.lazy.tsx`, bütçesi "calls: idle chunk"): sohbet bağlantısını taşıyan sekmede, istemci
+  başladıktan sonra ve sayfa boştayken, etkin özellik düzeyi 5 ise yüklenir; düzey 4'te hiç yüklenmez. Parça ilk yükten
+  gerekeni içe aktarmaz, yükleyiciden alır (`CallsContext`: sohbet istemcisi, hizmetler, yönlendirici, yuva kaydı). Kişinin
+  bildirim tercihi ayarlar özelliğinindir; zil ona `platform/notifyPolicy.ts` üzerinden ulaşır (ayarların bildirim parçası
+  yüklenince kaydeder).
 
 ## Veri katmanının bağlanması (P17 (g))
 
