@@ -15,7 +15,8 @@ namespace Yanki.IntegrationTests.Media;
 /// <summary>
 /// A stand-in for a LiveKit node's HTTP port on loopback: it counts every TCP connection it accepts, records every request
 /// (method, path, query, headers), answers the connection routes with a WebSocket that greets and echoes (or, with
-/// <c>die=1</c> in the query, greets, waits for the client's first frame and then aborts its connection), and the
+/// <c>die=1</c> in the query, greets, waits for the client's first frame and then aborts its connection; with <c>die=0</c>,
+/// aborts its connection before the 101), and the
 /// validation routes with a body and the headers a hostile node could send.
 /// </summary>
 internal sealed class FakeMediaNode : IAsyncDisposable
@@ -75,6 +76,13 @@ internal sealed class FakeMediaNode : IAsyncDisposable
 
         if (context.WebSockets.IsWebSocketRequest)
         {
+            if (request.Query["die"] == "0")
+            {
+                // A node that accepted the TCP connection and resets it before its 101 is out.
+                context.Abort();
+                return;
+            }
+
             using WebSocket socket = await context.WebSockets.AcceptWebSocketAsync();
             await socket.SendAsync(Encoding.UTF8.GetBytes(Greeting), WebSocketMessageType.Text, true, context.RequestAborted);
             var buffer = new byte[4096];

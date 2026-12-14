@@ -296,6 +296,19 @@ public sealed class MediaProxyTests : IAsyncLifetime, IDisposable
 
         Assert.True(clock.Elapsed < MediaSignalProxy.ConnectTimeout + TimeSpan.FromSeconds(2), $"answered after {clock.Elapsed}");
 
+        // The media node accepts the TCP connection and resets it before its 101 is out: also 502, as fast.
+        clock.Restart();
+        using (var socket = new ClientWebSocket())
+        {
+            socket.Options.CollectHttpResponseDetails = true;
+            await Assert.ThrowsAnyAsync<WebSocketException>(() => socket.ConnectAsync(
+                new Uri(SocketAddress(node, Node, "rtc/v1", Token(DateTimeOffset.UtcNow.AddMinutes(2))) + "&die=0"),
+                CancellationToken.None));
+            Assert.Equal(HttpStatusCode.BadGateway, socket.HttpStatusCode);
+        }
+
+        Assert.True(clock.Elapsed < MediaSignalProxy.ConnectTimeout + TimeSpan.FromSeconds(2), $"answered after {clock.Elapsed}");
+
         // The media node accepts, greets and, at the client's first frame, goes away (resets its connection): the client's
         // socket ends too.
         using (var socket = new ClientWebSocket())
