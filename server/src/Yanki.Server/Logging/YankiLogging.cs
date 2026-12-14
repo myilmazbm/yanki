@@ -19,6 +19,12 @@ internal static class YankiLogging
     private const string ConsoleTemplate =
         "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}";
 
+    /// <summary>The framework's per-request lines ("Request starting HTTP/1.1 GET {url with query}"): never below Warning.</summary>
+    internal const string HostingDiagnosticsCategory = "Microsoft.AspNetCore.Hosting.Diagnostics";
+
+    /// <summary>YARP's categories (the signalling proxy's library, M5): closed at every level (see <see cref="Configure"/>).</summary>
+    internal const string ProxyLibraryCategory = "Yarp";
+
     /// <summary>File name pattern; Serilog inserts the date before the extension.</summary>
     public const string LogFileName = "yanki.log";
 
@@ -50,6 +56,14 @@ internal static class YankiLogging
             .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
             .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
+            // M5 (m5-media-proxy, T7): the media token travels in the signalling address's query. The framework's
+            // "Request starting ..." line writes the query; it is closed by the override above, and named here so that it
+            // stays closed if that override ever becomes a setting. YARP's forwarder writes the whole upstream address,
+            // query included, at Information ("Proxying to ..."), and exception messages at Information: none of YARP's
+            // categories is written at any level the node can be set to (it has no Fatal line). The proxy writes its own
+            // lines instead (events 5400-5499: node, route, outcome, duration).
+            .MinimumLevel.Override(HostingDiagnosticsCategory, LogEventLevel.Warning)
+            .MinimumLevel.Override(ProxyLibraryCategory, LogEventLevel.Fatal)
             .Enrich.FromLogContext()
             .Enrich.WithProperty("Application", "yanki")
             .Enrich.WithProperty("MachineName", Environment.MachineName)
@@ -61,7 +75,9 @@ internal static class YankiLogging
             // M4 (m4-lab2-findings): the health check service's own line per failing check and probe ("Health check sql
             // with status Unhealthy ...", Error) is not written at Warning or above; the node writes one line when its
             // readiness changes (event 3855 and the next two). Its lines below Warning stay.
-            .Filter.ByExcluding(IsProbeCheckLine);
+            .Filter.ByExcluding(IsProbeCheckLine)
+            // M5 (m5-media-proxy): with the override above, even a Fatal line of YARP's is not written.
+            .Filter.ByExcluding(IsProxyLibraryLine);
 
         if (bindRefusals is not null)
         {
@@ -171,7 +187,11 @@ internal static class YankiLogging
         (logEvent.Properties.ContainsKey(YankiRequestLogging.CutProperty) ||
             (logEvent.Properties.TryGetValue("StatusCode", out LogEventPropertyValue? status) &&
                 status is ScalarValue { Value: int code } &&
-                code == StatusCodes.Status503ServiceUnavailable));
+                (code == StatusCodes.Status503ServiceUnavailable ||
+                    (logEvent.Properties.TryGetValue("RequestPath", out LogEventPropertyValue? path) &&
+                        path is ScalarValue { Value: string requestPath } &&
+                        requestPath.StartsWith('/') &&
+                        YankiRequestLogging.IsMediaUpstreamFailure(new PathString(requestPath), code)))));
 
     /// <summary>Expands environment variables in a configured directory and makes the path absolute.</summary>
     /// <param name="configured">Raw <c>Yanki:Logging:Directory</c> value.</param>
@@ -222,6 +242,14 @@ internal static class YankiLogging
         logEvent.Properties.TryGetValue("SourceContext", out LogEventPropertyValue? source) &&
         source is ScalarValue { Value: string category } &&
         category.StartsWith(HealthCheckCategory, StringComparison.Ordinal);
+
+    /// <summary>True for a line of YARP's (any level): it may carry the signalling address's query (M5, T7).</summary>
+    /// <param name="logEvent">The event to test.</param>
+    internal static bool IsProxyLibraryLine(LogEvent logEvent) =>
+        logEvent.Properties.TryGetValue("SourceContext", out LogEventPropertyValue? source) &&
+        source is ScalarValue { Value: string category } &&
+        category.StartsWith(ProxyLibraryCategory, StringComparison.Ordinal) &&
+        (category.Length == ProxyLibraryCategory.Length || category[ProxyLibraryCategory.Length] == '.');
 
     /// <summary>Parses a Serilog level name, falling back to Information.</summary>
     public static LogEventLevel ParseLevel(string? value) =>
