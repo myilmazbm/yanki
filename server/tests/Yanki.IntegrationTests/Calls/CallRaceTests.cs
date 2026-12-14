@@ -188,8 +188,16 @@ public sealed class CallRaceTests(YankiDatabaseFixture fixture) : IClassFixture<
     public async Task My_live_calls_are_the_rows_that_ring_or_hold_a_seat_and_the_live_calls_of_my_conversations()
     {
         var kit = new CallTestKit(fixture);
-        (Guid conversation, Guid[] people) = await kit.GroupAsync(3, Ct);
-        CallSnapshot call = await kit.RingAsync(conversation, CallKind.Group, people[0], [people[1]], Ct);
+        (Guid conversation, Guid[] people) = await kit.GroupAsync(4, Ct);
+        CallSnapshot call = await kit.RingAsync(conversation, CallKind.Group, people[0], [people[1], people[3]], Ct);
+
+        // One of two rung people declines: the call still rings the other, and the decliner's entry says DECLINED (a
+        // device of theirs that missed the hint stops ringing on its read), not "no row".
+        CallTransitionResult declined = await kit.Transitions.RunAsync(call, _ => new CallDeclineEvent(people[3]), people[3], null, Ct);
+        Assert.Equal(CallState.Ringing, declined.Call!.State);
+        call = declined.Call;
+        LiveCallSummary decliner = Assert.Single(await kit.Store.ReadLiveCallsForUserAsync(people[3], Ct));
+        Assert.Equal((call.CallId, (CallParticipantState?)CallParticipantState.Declined, (Guid?)null), (decliner.CallId, decliner.MyState, decliner.MySeatRequestId));
 
         LiveCallSummary rung = Assert.Single(await kit.Store.ReadLiveCallsForUserAsync(people[1], Ct));
         Assert.Equal((call.CallId, CallParticipantState.Ringing, (Guid?)null), (rung.CallId, rung.MyState, rung.MySeatRequestId));
@@ -204,6 +212,7 @@ public sealed class CallRaceTests(YankiDatabaseFixture fixture) : IClassFixture<
         await kit.Transitions.RunAsync(call, _ => new CallCancelEvent(people[0]), null, null, Ct);
         Assert.Empty(await kit.Store.ReadLiveCallsForUserAsync(people[1], Ct));
         Assert.Empty(await kit.Store.ReadLiveCallsForUserAsync(people[2], Ct));
+        Assert.Empty(await kit.Store.ReadLiveCallsForUserAsync(people[3], Ct));
     }
 
     private static Task<CallTransitionResult> AcceptAsync(CallTestKit kit, CallSnapshot basis, Guid user, Guid request) =>
