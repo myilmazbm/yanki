@@ -38,4 +38,8 @@ export default {
   outSignedOut: 'You left the call because the session ended.',
   dismiss: 'Close',
   untitledCall: 'Call',
+
+  roomOpening: 'Opening the call…',
+  roomFailed: 'The call screen could not be loaded. You can leave the call or try again.',
+  roomLeave: 'Leave',
 } satisfies TranslationOf<typeof tr>;

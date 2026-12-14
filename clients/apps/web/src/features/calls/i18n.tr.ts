@@ -42,4 +42,9 @@ export default defineCatalog({
   outSignedOut: 'Oturum kapandığı için aramadan çıkıldı.',
   dismiss: 'Kapat',
   untitledCall: 'Arama',
+
+  // The call window's frame (m5-web-call): while the window's code loads, or when it could not.
+  roomOpening: 'Arama açılıyor…',
+  roomFailed: 'Arama ekranı yüklenemedi. Aramadan ayrılabilir ya da yeniden deneyebilirsiniz.',
+  roomLeave: 'Ayrıl',
 });

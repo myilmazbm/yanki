@@ -1,0 +1,8 @@
+/* The call window's stylesheet (features/calls/room), loaded with the window's lazy chunk. The
+   same rule as the call kit's (src/ui/call/call.css, where the reason is written): every class in
+   this folder carries the `yc:` prefix, so the first load's stylesheet builds nothing from it, and
+   this stylesheet builds only prefixed classes, and only from this folder. */
+@import 'tailwindcss/theme.css' layer(theme) theme(reference) prefix(yc);
+@reference '../../../styles/index.css';
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@source './';

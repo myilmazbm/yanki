@@ -1,0 +1,100 @@
+// The narrow seam between the call's media wrapper (`callMedia.ts`) and the media library
+// (`livekit-client`, adapted in `media.ts`): only what the wrapper uses, so a unit test can stand a
+// fake library behind it. Nothing here imports the library; types only.
+
+/** A track the library made (local) or received (remote). */
+export interface LibTrack {
+  readonly kind: string;
+  /** The library's own element binding: adaptive stream watches the element's size and visibility. */
+  attach(element?: HTMLMediaElement): HTMLMediaElement;
+  detach(element?: HTMLMediaElement): HTMLMediaElement | HTMLMediaElement[];
+}
+
+/** A track of this device (microphone or camera). */
+export interface LibLocalTrack extends LibTrack {
+  readonly isMuted: boolean;
+  readonly mediaStreamTrack: MediaStreamTrack;
+  mute(): Promise<unknown>;
+  /** Turns a muted track on again (a camera is opened again: it was stopped while off). */
+  unmute(): Promise<unknown>;
+  /** Opens another device in place of this one; a publication keeps sending the new one. */
+  restartTrack(options: { readonly deviceId: string }): Promise<void>;
+  stop(): void;
+  on(event: 'muted' | 'unmuted' | 'ended', listener: () => void): unknown;
+  off(event: 'muted' | 'unmuted' | 'ended', listener: () => void): unknown;
+}
+
+export interface LibPublication {
+  /** Set once the server acknowledged the publication. */
+  readonly trackSid: string;
+  readonly isMuted: boolean;
+  readonly track?: LibTrack | undefined;
+}
+
+export interface LibParticipant {
+  readonly identity: string;
+  readonly isSpeaking: boolean;
+  /** `excellent` | `good` | `poor` | `lost` | `unknown`. */
+  readonly connectionQuality: string;
+  getTrackPublication(source: MediaSource): LibPublication | undefined;
+}
+
+export interface LibLocalParticipant extends LibParticipant {
+  readonly permissions?:
+    { readonly canPublish: boolean; readonly canSubscribe: boolean } | undefined;
+  publishTrack(track: LibLocalTrack, options?: { readonly source?: MediaSource }): Promise<unknown>;
+  unpublishTrack(track: LibLocalTrack, stopOnUnpublish?: boolean): Promise<unknown>;
+}
+
+/** One connection to one room (a new pair is a new room object). */
+export interface LibRoom {
+  readonly localParticipant: LibLocalParticipant;
+  readonly remoteParticipants: ReadonlyMap<string, LibParticipant>;
+  /** False while the browser refuses to play the room's audio without a gesture. */
+  readonly canPlaybackAudio: boolean;
+  /** Resolves once joined; rejects when the library could not join. */
+  connect(url: string, token: string): Promise<void>;
+  /** `stopTracks: false`: the local tracks outlive the room (they move with the call). */
+  disconnect(stopTracks: boolean): Promise<void>;
+  startAudio(): Promise<void>;
+  switchActiveDevice(kind: MediaDeviceKind, deviceId: string): Promise<boolean>;
+  on(event: RoomEventName, listener: (...args: never[]) => void): unknown;
+  off(event: RoomEventName, listener: (...args: never[]) => void): unknown;
+}
+
+/** The library's track sources the wrapper uses (`Track.Source`). */
+export type MediaSource = 'microphone' | 'camera' | 'screen_share';
+
+/**
+ * The room events the wrapper listens to, by their meaning (the adapter names the library's
+ * events, `media.ts`).
+ */
+export type RoomEventName =
+  | 'signalReconnecting'
+  | 'reconnecting'
+  | 'reconnected'
+  | 'disconnected'
+  | 'participantConnected'
+  | 'participantDisconnected'
+  | 'trackPublished'
+  | 'trackUnpublished'
+  | 'trackSubscribed'
+  | 'trackUnsubscribed'
+  | 'trackMuted'
+  | 'trackUnmuted'
+  | 'localTrackPublished'
+  | 'localTrackUnpublished'
+  | 'activeSpeakersChanged'
+  | 'connectionQualityChanged'
+  | 'audioPlaybackChanged'
+  | 'participantPermissionsChanged';
+
+/** What the wrapper asks of the library. */
+export interface MediaLibrary {
+  /** A room with the product's options (T17, `media.ts`); `speaker` is the chosen output. */
+  createRoom(speaker: string | undefined): LibRoom;
+  createMicrophone(deviceId: string | undefined): Promise<LibLocalTrack>;
+  createCamera(deviceId: string | undefined): Promise<LibLocalTrack>;
+  /** The microphone's level, 0 to 1; `null` where the platform has no Web Audio. */
+  analyse(track: LibLocalTrack): { level(): number; cleanup(): void } | null;
+}
