@@ -579,8 +579,9 @@ LiveKit'e ya da aktarıcıya yapılan bir çağrıyı kapsamaz. FK yoktur (geçm
   (`UQ`; LiveKit oda adı = aramanın kimliğinin kanonik metni), `started_at`, `answered_at` (ilk etkin olduğu an), `ended_at`,
   `participant_count` (en çok aynı anda oturan). **Kullanılmayanlar**: `end_reason` (yerine `outcome`) ve `recording_key`
   (kayıt v1.1'dir); M5 bunları yazmaz.
-- M5: `version bigint` (her yazmada bir artar; oluşturmada 1), `ring_deadline datetime2(3)` (çalmanın bittiği an; toplantıda
-  NULL), `outcome tinyint` (`CallOutcome`; canlıyken 0, bitişte bir kez yazılır), `start_request_id uniqueidentifier`
+- M5: `version bigint` (her yazmada bir artar; oluşturmada 1), `ring_deadline datetime2(3)` (çalmanın bittiği an; **yalnız bir
+  satır `RINGING` iken dolu**: çalma kişinindir, grupta biri yanıtlayınca ötekiler bitişe dek çalar; hiçbir satırı çalmayı bırakan
+  yazma onu NULL yapar, `CallDecision.RingDeadline`; toplantıda hep NULL), `outcome tinyint` (`CallOutcome`; canlıyken 0, bitişte bir kez yazılır), `start_request_id uniqueidentifier`
   (başlatmanın istek kimliği), `media_node varchar(32)` ve `media_room_id varchar(64)` (odanın yeri ve LiveKit'in oda kimliği;
   yerleşene kadar NULL; ikili harmanlama), `webinar bit` (toplantı dışında 0), `link_secret binary(32)` (bağlantılı toplantının
   sırrı; olduğu gibi saklanır, sabit zamanlı karşılaştırılır, günlüğe yazılmaz, yalnız toplantının içindekilere döner; bağlantı
@@ -595,12 +596,14 @@ LiveKit'e ya da aktarıcıya yapılan bir çağrıyı kapsamaz. FK yoktur (geçm
 | `IX (state) WHERE state < 2` | (ilk göç) bütün canlı aramalar, sayfa sayfa (`ICallStore.ReadLiveCallsAsync`): anahtar kümelenmiş `id`'yi de taşır, imleç `(state, id)`'dir (`WHERE state < 2 AND (state > @state OR (state = @state AND id > @id)) ORDER BY state, id`; sıralama yok, biten aramalar taranmaz). Küme bağlantısı geri gelince onarımın okuması (T1 d; düğüm, bağlantısı olan kişilerinkini ayıklar) ve mutabakatın hiçbir düğüm listesinin kapsamadığı canlı aramaları (hiç yerleşmemiş ya da artık yapılandırılmamış düğümdeki) ve oturumu biten koltukları bulması |
 | `UX_calls_live_conversation UNIQUE (conversation_id) INCLUDE (kind, state, version, started_by, started_at, ring_deadline, webinar) WHERE conversation_id IS NOT NULL AND state < 2` | **Konuşma başına tek canlı arama (T3), veritabanı zorlar**: ikinci başlatma, ifadeler hangi sırayla gelirse gelsin (ekleme ya da biten aramayı yeniden canlandıran güncelleme) bu indekste 2601 hatasıyla kaybeder; `CallSchema.IsLiveConversationConflict` bunu başka her hatadan ayırır ve depo `LiveCallExists` ile canlı aramayı döner (başlatan ona katılır). Bağlantılı toplantı (konuşmasız) süzgecin dışındadır. Ayrıca "çalan ve süren aramalarım"ın ikinci yarısı: kişinin her üyeliği için anahtar araması olmadan tek arama |
 | `UX_calls_start_request UNIQUE (started_by, start_request_id) WHERE start_request_id IS NOT NULL` | Başlatmanın (ve bağlantılı toplantı oluşturmanın) yinelenmesi: aynı istek aynı aramayı adlandırır (`CallSchema.IsRepeatedStart`) |
-| `IX_calls_ringing (ring_deadline) INCLUDE (version) WHERE state = 0` | T4: çalma süresi işinin "süresi geçenler" taraması, yeniden duyurunun listesi; kaybolan ya da sahipsiz kalan çalma süresi işinin işi buradan yeniden bulunur (çalan her arama buradadır) |
+| `IX_calls_ringing (ring_deadline) INCLUDE (version) WHERE state < 2 AND ring_deadline IS NOT NULL` | T4: çalma süresi işinin "süresi geçenler" taraması, yeniden duyurunun listesi; kaybolan ya da sahipsiz kalan çalma süresi işinin işi buradan yeniden bulunur. `ring_deadline` tam bir satır çalarken dolu olduğundan çalan arama ile öteki üyeleri hâlâ çalan sürmekte olan grup araması aynı ucuzlukta bulunur, yanıtlanmış arama son çalması bitince indeksten çıkar. (`state = 0` süzgeci sürmekte olan aramanın çalan satırlarını göremezdi; yalnız `state < 2` süzgeci her yanıtlanmış grup aramasını ömrü boyunca indekste tutardı.) |
 | `IX_calls_live_node (media_node) INCLUDE (media_room_id, version) WHERE state < 2 AND media_node IS NOT NULL` | T4: mutabakatın düğüm başına canlı aramaları; T6: yerleştirme için düğüm yükleri (oturanlar sonra `call_participants`'ın anahtarında sayılır) |
 | `IX_calls_uncarded (ended_at) WHERE state = 2 AND card_message_id IS NULL AND conversation_id IS NOT NULL` | T10: kartı henüz yazılmamış biten konuşma aramaları, en eskisi önce: düğümle kaybolan kart işinin işi yeniden bulunur. Yalnız birikmiş işi taşır |
 
 **`call_participants`** — Bir kişinin bir aramadaki satırı; PK `(call_id, user_id)`: kişi başına arama başına tek koltuk (T5).
-Çalan aramada arayan ve çaldırılan herkes için, toplantıda en az bir kez katılan herkes için satır vardır.
+Çalan aramada arayan ve çaldırılan herkes için, toplantıda en az bir kez katılan herkes için satır vardır. Satırın durumu kişinindir:
+çalması (`RINGING` → kabul, ret ya da bitişte `MISSED`) aramanın durumundan bağımsız sürer; bir kişinin cevapsız araması, satırının
+`MISSED` bitmesidir (push kuralı buradan okur; `docs/protocol.md` "Arama kartı ve konuşmada süren arama").
 - İlk göçten: `state`, `invited_at` (çaldırıldığı ya da ilk katıldığı an), `joined_at` (koltuğu son aldığı an), `left_at`,
   `duration_seconds`. **Kullanılmayan**: `device_id` (telde cihaz kimliği yoktur, P2; koltuğu istek kimliği tutar).
 - M5: `role tinyint` (`CallParticipantRole`), `seat_request_id uniqueidentifier` (koltuğu tutan kabul ya da katılım isteği;
@@ -614,6 +617,17 @@ LiveKit'e ya da aktarıcıya yapılan bir çağrıyı kapsamaz. FK yoktur (geçm
 | PK `(call_id, user_id)` kümelenmiş | Arama ve kişiden katılımcı; bir aramanın bütün katılımcıları (mutabakat, çıkarılanlar listesi, oturan sayısı, katılımcı sınırı) |
 | `IX (user_id, invited_at)` | (ilk göç) "arama geçmişim" |
 | `IX_call_participants_live_user (user_id) INCLUDE (state, role, seat_request_id) WHERE state IN (1, 2)` | "Çalan ve süren aramalarım"ın ilk yarısı: kişinin çalan ya da oturduğu satırlar. Aramanın her bitişi çalan satırları cevapsız, oturanları ayrıldı yapar (`CallStateMachine`), indeks yalnız canlı satırları taşır |
+
+**Arama kartının saklanması** (T10). Türü `call` (3) olan mesajın kartı (aramanın kimliği, türü, sonucu, başlangıcı, süresi)
+mesaj satırının kendisinde, `messages.metadata` sütunundadır: Core'da bir kez tanımlı tek sabit biçimle (`CallCardForm`;
+sürümlü bir JSON dizisi, 46–67 ASCII karakter, ör. `[1,"0193c8a1b2c3d4e5f60718293a4b5c6d",1,1,1797238800123,754]`: biçimin sürümü,
+tiresiz kimlik, saklanan tür ve sonuç sayıları, başlangıç Unix milisaniyesi, süre saniyesi). Sütunun `ISJSON` denetimi onu kabul
+eder. Geçmiş, değişiklikler, eşitleme ve oynatma kartı zaten okudukları sütunla taşır: **birleştirme yoktur ve hiçbir okuma
+yolunun SQL'i değişmez**; `ChatMessageRecord.Call` onu yalnız türü `call` olan mesajda çözer, tel eşlemeleri (`ChatFrames`,
+`ChatHttp`) kartı `call` olarak yazar, saklanan metni hiçbir zaman `metadata` olarak göndermez. Silme `metadata`'yı zaten boşalttığı
+için kart da gider. Biçimin en kısa hâli (46) boyut formülünün kart terimine (`CallCardUnits`, 43) eşit ya da büyüktür: tepkinin
+"gövde + `metadata` birimleri" ölçümü kartı değişmeden sayar. Arama dizini yalnız gövdeyi okur, kartı dizinlemez. Kartı yazan
+`m5-calls-jobs`'tır (`CallCardForm.Encode` satırın içeriğini verir).
 
 **"Çalan ve süren aramalarım" okuması** (T1 a, T11; `ICallStore.ReadLiveCallsForUserAsync`, uygulaması `m5-calls`'un). Her
 bağlantı açılışında ve her yeniden eşitlemede koşar; sıcak yanda olduğu için biçimi ve bedeli burada sabitlenir:
@@ -1071,7 +1085,7 @@ SQL Server 2025 ve EF Core 10 yerel `json` tipini destekler, ama v0'da kullanıl
   (mevcut bir AG'ye taşınma, kademeli sürüm yükseltme) veritabanı bir süre daha düşük seviyede
   kalabilir; `nvarchar(max)` her seviyede aynı çalışır.
 - `metadata` sunucu için **opaktır**: sıcak yolda hiçbir sorgu içine bakmaz, indekslenmez,
-  filtrelenmez. Yerel tipin sunacağı sorgu ve depolama avantajlarının hiçbiri bu kolonda geçerli
+  filtrelenmez (M5: arama mesajının kartını burada sunucu yazar ve yalnız C# eşlemesi çözer; "Aramalar (M5)"). Yerel tipin sunacağı sorgu ve depolama avantajlarının hiçbiri bu kolonda geçerli
   değil.
 - `CHECK (metadata IS NULL OR ISJSON(metadata) = 1)` doğrulamanın tamamını, göç riski olmadan verir.
 - `ISJSON` maliyeti NULL değerde ihmal edilebilir, ki mesajların çoğunda `metadata` NULL'dır.
@@ -1421,7 +1435,9 @@ M4'ün tek göçü (`m4-files-store`; dalga 1 paketleri göç eklemez). Yeni tab
 M5'in tek göçü (`m5-schema`; dalga 1 paketleri göç eklemez). Yalnız ekleme:
 
 - Yeni tablolar `web_push_subscriptions` ve `cluster_secrets` (yukarıda "Kimlik").
-- `calls` ve `call_participants`'a boş bırakılabilir, varsayılansız sütunlar ve yukarıdaki indeksler ("Aramalar (M5)"). İki tablo
+- `calls` ve `call_participants`'a boş bırakılabilir, varsayılansız sütunlar ve yukarıdaki indeksler ("Aramalar (M5)").
+  `IX_calls_ringing`'in süzgeci dalga 0'ın sonunda göçün kendisinde düzeltildi (`state = 0` → `state < 2 AND ring_deadline IS NOT
+  NULL`; çalma kişinindir): göç kalıcı hiçbir yere uygulanmamıştı, ikinci göç eklenmedi. İki tablo
   ilk göçten beri vardır ve M5'ten önce hiçbir kod onlara yazmaz: sütunlar yalnız meta veridir, indeksler boş tablo üzerinde
   kurulur, büyük bir tabloda uzun kilit yoktur. Göç `LargeTableMigrations`'ta değildir.
 - Başka tabloya dokunulmaz: `sessions` yalnız aboneliklerin yabancı anahtarının hedefi olarak adlandırılır (şeması değişmez);

@@ -24,7 +24,7 @@ namespace Yanki.Server.Endpoints.Calls;
 /// <param name="Outcome">Written once when the call ends; omitted while it lives.</param>
 /// <param name="AnsweredAt">When it became active (a meeting: when it started); omitted while it rings and when it never became active.</param>
 /// <param name="EndedAt">When it ended; omitted while it lives.</param>
-/// <param name="RingDeadline">While it rings: the instant the ring ends, set by the server (remaining = this − <c>serverTime</c> of the same answer); omitted otherwise.</param>
+/// <param name="RingDeadline">While a participant row rings (a ringing call, or an active group call whose other members still ring): the instant the ring ends, set by the server (remaining = this − <c>serverTime</c> of the same answer); omitted otherwise.</param>
 /// <param name="Webinar">A meeting in webinar mode (T9: only hosts and cohosts publish); fixed at creation; omitted when false.</param>
 /// <param name="Title">A link meeting's optional title; omitted when none.</param>
 /// <param name="Secret">A link meeting's secret (base64url, 43 characters): only to a person with a participant row in it that is not removed (P4); omitted otherwise.</param>

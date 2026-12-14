@@ -2244,7 +2244,7 @@ export interface components {
       endedAt?: null | string;
       /**
        * Format: date-time
-       * @description While it rings: the instant the ring ends, set by the server (remaining = this − `serverTime` of the same answer); omitted otherwise.
+       * @description While a participant row rings (a ringing call, or an active group call whose other members still ring): the instant the ring ends, set by the server (remaining = this − `serverTime` of the same answer); omitted otherwise.
        */
       ringDeadline?: null | string;
       /**

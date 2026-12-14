@@ -668,11 +668,11 @@ enum CallOutcome {
   CALL_OUTCOME_UNSPECIFIED = 0;
   // It was active and ended normally.
   CALL_OUTCOME_COMPLETED = 1;
-  // The ring ran out.
+  // The ring ran out with nobody answering.
   CALL_OUTCOME_MISSED = 2;
   // 1:1: the other person declined; group: every rung member declined.
   CALL_OUTCOME_DECLINED = 3;
-  // The caller gave up while it rang.
+  // The caller gave up while it rang, before anybody answered.
   CALL_OUTCOME_CANCELLED = 4;
   // No media node, or the media side ended it abnormally.
   CALL_OUTCOME_FAILED = 5;
@@ -686,6 +686,8 @@ enum CallParticipantState {
   CALL_PARTICIPANT_STATE_JOINED = 2;
   CALL_PARTICIPANT_STATE_LEFT = 3;
   CALL_PARTICIPANT_STATE_DECLINED = 4;
+  // Rung and neither answered nor declined: the ring ran out, or the call ended while it rang. A
+  // missed call is this, the person's own row; the card of the call says nothing about the reader.
   CALL_PARTICIPANT_STATE_MISSED = 5;
   // Taken out by a host: kept out, no token for this call again.
   CALL_PARTICIPANT_STATE_REMOVED = 6;
@@ -708,12 +710,15 @@ message CallHint {
   CallOutcome outcome = 5;
   // Raised by every transition of the call or of one of its participants.
   int64 version = 6;
-  // While the call rings: the milliseconds the ring has left when the frame was built; absent otherwise.
+  // While a participant row of the call rings (a ringing call, or an active group call whose other
+  // members still ring): the milliseconds the ring has left when the frame was built; absent otherwise.
   // A client stops ringing by itself when they have passed (its own monotonic clock).
   uint32 ring_remaining_ms = 7;
   // Who started the call (the caller, or the meeting's creator).
   string started_by = 8;
-  // Only in the hint to the recipient's own connections: the recipient's state in the call.
+  // Only in the hint to the recipient's own connections: the recipient's state in the call. Ringing is
+  // each person's own: a client rings while kind is DIRECT or GROUP, this is RINGING and state is not
+  // ENDED (a group call may already be ACTIVE), and stops when it is not or the ring's time has passed.
   CallParticipantState own_state = 9;
   // Only in the hint to the recipient's own connections: the client-made request id that holds the
   // recipient's seat. A device whose own request it is not stops ringing, or shows "continued on another

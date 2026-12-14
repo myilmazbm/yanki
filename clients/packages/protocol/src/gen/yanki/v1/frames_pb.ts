@@ -3172,7 +3172,8 @@ export type CallHint = Message<"yanki.v1.CallHint"> & {
   version: bigint;
 
   /**
-   * While the call rings: the milliseconds the ring has left when the frame was built; absent otherwise.
+   * While a participant row of the call rings (a ringing call, or an active group call whose other
+   * members still ring): the milliseconds the ring has left when the frame was built; absent otherwise.
    * A client stops ringing by itself when they have passed (its own monotonic clock).
    *
    * @generated from field: uint32 ring_remaining_ms = 7;
@@ -3187,7 +3188,9 @@ export type CallHint = Message<"yanki.v1.CallHint"> & {
   startedBy: string;
 
   /**
-   * Only in the hint to the recipient's own connections: the recipient's state in the call.
+   * Only in the hint to the recipient's own connections: the recipient's state in the call. Ringing is
+   * each person's own: a client rings while kind is DIRECT or GROUP, this is RINGING and state is not
+   * ENDED (a group call may already be ACTIVE), and stops when it is not or the ring's time has passed.
    *
    * @generated from field: yanki.v1.CallParticipantState own_state = 9;
    */
@@ -3252,7 +3255,8 @@ export type CallHintJson = {
   version?: string;
 
   /**
-   * While the call rings: the milliseconds the ring has left when the frame was built; absent otherwise.
+   * While a participant row of the call rings (a ringing call, or an active group call whose other
+   * members still ring): the milliseconds the ring has left when the frame was built; absent otherwise.
    * A client stops ringing by itself when they have passed (its own monotonic clock).
    *
    * @generated from field: uint32 ring_remaining_ms = 7;
@@ -3267,7 +3271,9 @@ export type CallHintJson = {
   startedBy?: string;
 
   /**
-   * Only in the hint to the recipient's own connections: the recipient's state in the call.
+   * Only in the hint to the recipient's own connections: the recipient's state in the call. Ringing is
+   * each person's own: a client rings while kind is DIRECT or GROUP, this is RINGING and state is not
+   * ENDED (a group call may already be ACTIVE), and stops when it is not or the ring's time has passed.
    *
    * @generated from field: yanki.v1.CallParticipantState own_state = 9;
    */
@@ -3805,7 +3811,7 @@ export enum CallOutcome {
   COMPLETED = 1,
 
   /**
-   * The ring ran out.
+   * The ring ran out with nobody answering.
    *
    * @generated from enum value: CALL_OUTCOME_MISSED = 2;
    */
@@ -3819,7 +3825,7 @@ export enum CallOutcome {
   DECLINED = 3,
 
   /**
-   * The caller gave up while it rang.
+   * The caller gave up while it rang, before anybody answered.
    *
    * @generated from enum value: CALL_OUTCOME_CANCELLED = 4;
    */
@@ -3879,6 +3885,9 @@ export enum CallParticipantState {
   DECLINED = 4,
 
   /**
+   * Rung and neither answered nor declined: the ring ran out, or the call ended while it rang. A
+   * missed call is this, the person's own row; the card of the call says nothing about the reader.
+   *
    * @generated from enum value: CALL_PARTICIPANT_STATE_MISSED = 5;
    */
   MISSED = 5,

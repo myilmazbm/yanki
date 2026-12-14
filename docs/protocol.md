@@ -287,7 +287,8 @@ Kurallar:
   `Ack`'ten uygular (gövdeyi kendisi bilir; `id`, `seq`, `createdAt` ack'tedir) ve olayı `(conversationId, seq)` ile tekilleştirir.
 - Gönderenin okuma imlecinin ilerlemesi için ayrı bir `ReadUpdated` gönderilmez. Gönderenin diğer cihazları kuralı kendileri
   uygular: `senderId` kendileri olan bir `MessageAppended` gelince `lastReadSeq := max(lastReadSeq, seq)`. (**M3 değişikliği**:
-  yalnız `parentId` taşımayan mesajda; "Thread (T1)", Okundu.)
+  yalnız `parentId` taşımayan mesajda; "Thread (T1)", Okundu. **M5 değişikliği**: `kind`'ı `MESSAGE_KIND_CALL` olan mesajda değil;
+  arama kartını sunucu yazar ve kimsenin imlecini ilerletmez, "Arama kartı ve konuşmada süren arama (T10, T11)".)
 - `CONFLICT`, `LIMIT_EXCEEDED`, `INVALID_FRAME`, `NOT_FOUND`, `FORBIDDEN` kalıcıdır: aynı istek aynı yanıtı alır. `RATE_LIMITED`,
   `UNAVAILABLE`, `INTERNAL`, zaman aşımı ve bağlantı kopması geçicidir: istemci aynı `clientMsgId` ile yeniden dener
   ("Outbox kuralları").
@@ -941,7 +942,8 @@ thread sayfası, oynatma ve canlı teslim kökü ve yanıtı ayrı ayrı süzer.
 - Kök mesaj gönderimi gönderenin imlecini M2'deki gibi `seq`'e ilerletir; **yanıt gönderimi ilerletmez** (thread'de yazan biri
   kanalın görmediği mesajlarını okunmuş yapmaz).
 - Gönderenin öteki cihazları: `senderId` kendileri olan ve `parentId` taşımayan bir `MessageAppended` gelince `lastReadSeq :=
-  max(lastReadSeq, seq)`; `parentId` taşıyan kendi yanıtları imleci değiştirmez.
+  max(lastReadSeq, seq)`; `parentId` taşıyan kendi yanıtları imleci değiştirmez. **M5**: `kind`'ı `MESSAGE_KIND_CALL` olan kendi
+  mesajı (başlattığı aramanın kartı) da imleci değiştirmez.
 - İstemci ana görünüm konuşmanın sonundayken ve odaktayken `MarkRead{seq: W}` gönderir (yanıtları da okunmuş sayar); thread
   paneli `MarkRead` göndermez.
 
@@ -1130,7 +1132,9 @@ sonra alırsa ack'inkinin üzerine uygular; iki durumda da `deletedByModerator` 
      öteki cihazında gönderilmiş, `senderId`'si kendisi olan ve `parentId` taşımayan bir `MessageAppended`: `r = s`, `W`'ye
      bakılmadan. Sunucu sayacı tam o gönderimde sıfırlar ve sonraki mention'ları sayar; ack, `seq`'i daha büyük canlı çerçevelerden
      sonra gelebileceği için (b) imlecin `W`'ye ulaşmasını beklemez. İstemci aynı anda `lastReadSeq := max(lastReadSeq, s)` yapar
-     (M2: gönderenin imleci kök gönderiminde `seq`'e ilerler). Kendi yanıtı sıfırlama noktası değildir.
+     (M2: gönderenin imleci kök gönderiminde `seq`'e ilerler). Kendi yanıtı sıfırlama noktası değildir. **M5 değişikliği**:
+     `kind`'ı `MESSAGE_KIND_CALL` olan, `senderId`'si kendisi olan mesaj (başlattığı aramanın sunucunun yazdığı kartı) kök gönderimi
+     değildir: sıfırlama noktası olmaz ve imleci ilerletmez (sunucu kartla sayacı ve imleci değiştirmez).
   Formül iki `/sync` arasında bir tahmindir; istemci `/sync`'le aynı sayıya yakınsar.
 - **Herkese seslenme göstergesi**: `E = max(/sync lastEveryoneSeq, ilk kez rev = 0 ile uygulanan, everyone: true taşıyan ve
   senderId'si kendisi olmayan mesajların seq'i)`; gösterge `E > lastReadSeq` iken yanar, ama istemci `seq = E` olan mesajı tutuyor
@@ -2191,8 +2195,8 @@ yerde o kuralın yanında "**M5 değişikliği**" notu bu bölüme gösterir.
 |---|---|---|
 | Tür | `CALL_KIND_DIRECT`, `CALL_KIND_GROUP`, `CALL_KIND_MEETING` | birebir konuşmada çalan arama; üye sayısı `ringMaxMembers`'ı aşmayan grupta çalan arama; toplantı (hiç çalmaz; bir konuşmaya bağlıdır ya da bağlantıyla açılmıştır ve konuşmasızdır) |
 | Durum | `CALL_STATE_RINGING`, `CALL_STATE_ACTIVE`, `CALL_STATE_ENDED` | çalıyor; sürüyor (toplantı burada başlar); bitti |
-| Sonuç | `CALL_OUTCOME_COMPLETED`, `…_MISSED`, `…_DECLINED`, `…_CANCELLED`, `…_FAILED` | arama bitince bir kez yazılır; yaşarken yoktur: tamamlandı (sürmüştü ve olağan bitti); cevapsız (çalma süresi doldu); reddedildi (birebirde aranan reddetti; grupta çaldırılan herkes reddetti); iptal (arayan çalarken vazgeçti); başarısız (medya düğümü yok ya da medya tarafı aramayı olağandışı bitirdi) |
-| Katılımcı durumu | `CALL_PARTICIPANT_STATE_RINGING`, `…_JOINED`, `…_LEFT`, `…_DECLINED`, `…_MISSED`, `…_REMOVED` | çalıyor; koltuğu var; ayrıldı (ya da oturumu bittiği için sunucu çıkardı); reddetti; cevapsız kaldı (çalma doldu ya da arayan iptal etti); toplantı sahibi çıkardı, dışarıda tutulur |
+| Sonuç | `CALL_OUTCOME_COMPLETED`, `…_MISSED`, `…_DECLINED`, `…_CANCELLED`, `…_FAILED` | arama bitince bir kez yazılır; yaşarken yoktur: tamamlandı (sürmüştü ve olağan bitti); cevapsız (kimse yanıtlamadan çalma süresi doldu); reddedildi (birebirde aranan reddetti; grupta çaldırılan herkes reddetti); iptal (arayan, kimse yanıtlamadan vazgeçti); başarısız (medya düğümü yok ya da medya tarafı aramayı olağandışı bitirdi) |
+| Katılımcı durumu | `CALL_PARTICIPANT_STATE_RINGING`, `…_JOINED`, `…_LEFT`, `…_DECLINED`, `…_MISSED`, `…_REMOVED` | çalıyor; koltuğu var; ayrıldı (ya da oturumu bittiği için sunucu çıkardı); reddetti; cevapsız kaldı (kişi yanıtlamadan ve reddetmeden çalması bitti: bitiş geçti ya da arama o çalarken bitti, örneğin arayan iptal etti); toplantı sahibi çıkardı, dışarıda tutulur |
 | Rol (yalnız HTTP) | `participant`, `host`, `cohost`, `viewer` | çalan aramada herkes `participant`; toplantıyı başlatan `host`; `host`'un ortak sahip yaptığı `cohost`; webinar'da sahipler dışındakiler `viewer` (yayınlayamaz) |
 
 - Telde türün ve durumun numarası saklanan değerin bir fazlasıdır (saklanan `Direct` 0'dır; saklanan durumların 3–5'i emekli
@@ -2204,15 +2208,23 @@ yerde o kuralın yanında "**M5 değişikliği**" notu bu bölüme gösterir.
 - **Sürüm** (T1). Aramanın ve herhangi bir katılımcısının her geçişi aramanın sürümünü bir artırır; her ipucu ve her okuma onu taşır
   (`int64`, JSON'da dizge). Susturma bir satır geçişi değildir ("Arama uçları").
 - **Çalma bitişi** (T1 b). Sunucu koyar: başlatma anı artı `ringSeconds`. Okuma onu an olarak (`ringDeadline`) ve yanıtın
-  `serverTime`'ıyla verir; ipucu çerçevenin kurulduğu andaki kalan süreyi milisaniye olarak (`ringRemainingMs`).
+  `serverTime`'ıyla verir; ipucu çerçevenin kurulduğu andaki kalan süreyi milisaniye olarak (`ringRemainingMs`). Arama bitişi
+  **satırlarından biri `RINGING` iken** taşır (çalan arama, ya da biri yanıtlamış ve öteki üyeleri hâlâ çalan grup araması); hiçbir
+  satır çalmayınca bitiş silinir, okuma ve ipucu onu yazmaz.
+- **Çalma kişinindir** (`DIRECT`, `GROUP`). Çaldırılan her kişinin satırı, o kişi kabul edene, reddedene, bitiş geçene (`MISSED`) ya
+  da arama bitene dek `RINGING`'dir. Grupta ilk kabul aramayı `ACTIVE` yapar ve **ötekiler bitişe dek çalmayı sürdürür**; bitişte
+  satırları `MISSED` olur, arama kalanlarla sürer. Satırı `RINGING`, `MISSED` ya da `DECLINED` olan kişi canlı aramaya sonradan
+  girebilir (kabul ya da katılım boş bir koltuk alır). Arama hangi nedenle biterse bitsin, hâlâ `RINGING` olan satırlar `MISSED` olur.
 - **Konuşma başına tek canlı arama** (T3). Bir konuşmada aynı anda en çok bir `RINGING` ya da `ACTIVE` arama vardır; bunu
   veritabanı zorlar. Bağlantılı toplantı bu sınıra girmez.
 - **Koltuk** (T5, P1, P2). Bir kişi bir aramada tek cihazla bulunur. Telde cihaz kimliği yoktur: başlatma, kabul, katılım ve
   `locate` istemcinin ürettiği bir `requestId` (UUID; bir cihazdaki bir koltuk için bir kez üretilir, her yinelemede aynıdır) taşır.
   `JOINED` satır koltuğu tutan isteği ve isteğin geldiği oturumu hatırlar. Aynı istek yinelenirse aynı koltuk için yeni bir medya
   çifti döner. Başka bir istekten gelen katılım (`join`) koltuğu devralır: öteki cihaz ipucundan "başka cihazda sürüyor" der,
-  LiveKit aynı kimliğin ikinci bağlantısında ilkini düşürür. Kabul ve `locate` koltuğu devralmaz (`409 seat_moved`): iki cihazın
-  aynı anda kabulü ve kopan medyanın yeniden bağlanması koltuğu iki cihaz arasında gidip getirmez.
+  LiveKit aynı kimliğin ikinci bağlantısında ilkini düşürür. Kabul boş bir koltuk alır, ilk kabul kazanır; kabul ve `locate` koltuğu
+  hiçbir zaman devralmaz: koltuğu başka bir istek tutuyorsa `409 seat_moved` alır ("başka cihazda yanıtlandı"; ikinci cihazın
+  çalmasını durduran budur). İki cihazın aynı anda kabulü ve kopan medyanın yeniden bağlanması koltuğu iki cihaz arasında gidip
+  getirmez; koltuğu yalnız kullanıcının açık "burada sürdür" eylemi (`join`) devralır.
 - **Koltuğun ardındaki oturum** (P1). Koltuğu tutan oturum bitince (çıkış, iptal, süre dolması, hesabın kapatılması) sunucu kişiyi
   aramadan çıkarır (satır `LEFT`, ayrılışın sonuçlarıyla), en geç T4'ün mutabakatında; iyi niyetli bir istemciye dayanmaz.
 - **Çıkarılan dışarıda kalır** (T5). `REMOVED` satırı olan kişi o arama için hiçbir cihazdan medya belirteci alamaz
@@ -2234,18 +2246,19 @@ sıralayıcıdan geçmez, kaçırılan ipucu yeniden gönderilmez; doğrusu `GET
 | `callId` | İpucunun anahtarıdır: sürüm karşılaştırması ve okuma onunla yapılır. |
 | `conversationId` | Konuşmadaki "sürüyor, katıl" bandı (T11) ve çalan aramanın konuşması okumasız çizilir; kalıcı ipucunun kuyruk taşmasındaki kapsamıdır. Bağlantılı toplantıda yoktur. |
 | `kind` | Çalınacak mı (`DIRECT`, `GROUP`) yoksa yalnız band mı gösterilecek (`MEETING`), okumadan önce karar verilir. |
-| `state` | Çalmayı başlatan ve durduran değerdir: bir cihazda kabul, bağlı öteki cihazlarda çalmayı bir saniye içinde durdurur (§1.3 madde 4 b); araya giren bir okuma bu süreye eklenirdi. |
+| `state` | Aramanın evresidir: band ve kapanış satırı ondan çizilir; `ENDED` her cihazda çalmayı durdurur. Çalmanın kendisi kişinindir (`ownState`). |
 | `outcome` | Aramanın son ipucunun parçasıdır: her cihazın kapanış satırı ("reddetti", "cevap yok", "vazgeçti") okumasız yazılır; yoksa her bitiş her katılımcının her cihazından bir okuma dalgası doğururdu. |
 | `version` | Eski ipucunu tanımak için (T1). |
-| `ringRemainingMs` | İstemcinin saatine dayanmadan, sunucunun verdiği anda susmak için (T1 b); bir okuma bir gidiş-dönüş eskir. |
+| `ringRemainingMs` | İstemcinin saatine dayanmadan, sunucunun verdiği anda susmak için (T1 b); bir okuma bir gidiş-dönüş eskir. Aramada `RINGING` bir satır varken yazılır. |
 | `startedBy` | Zil arayanın adını gösterir (istemci adı dizin önbelleğinden çözer); yoksa çalan her cihaz zilden önce bir okumayı beklerdi. |
-| `ownState` | Yalnız kişinin kendi bağlantılarına: kişinin bu aramadaki yeri. Grupta arama sürerken çaldırılan, çıkarılan ya da sunucunun aramadan aldığı kişi için tek işarettir. |
+| `ownState` | Yalnız kişinin kendi bağlantılarına: kişinin bu aramadaki yeri. **Çalmayı başlatan ve durduran değerdir** (çalma kişinindir): bir cihazda kabul, bağlı öteki cihazlarda çalmayı bir saniye içinde durdurur (§1.3 madde 4 b; araya giren bir okuma bu süreye eklenirdi); grupta biri yanıtlayınca öteki çaldırılanlara giden ipucu `ACTIVE` ile birlikte `RINGING` taşır ve onlar çalmayı sürdürür. Çıkarılan, sunucunun aramadan aldığı ve cevapsız kalan (`MISSED`) kişi için tek işarettir. |
 | `seatRequestId` | Yalnız kişinin kendi bağlantılarına: koltuğu tutan istek (P2). Kendi isteğini görmeyen cihaz susar ya da "başka cihazda sürüyor" der. Başka hiç kimseye gitmez. |
 
 - **Kime, hangi kodlamayla.** Bir geçiş commit edildikten sonra sunucu iki tür ipucu yayımlar:
   1. **Kişiye ait ipucu**: aramada satırı olan her kişiye (`EVENT_KIND_USER_HINT`, `userIds` = o kişi), o kişinin `ownState`'i ve
      varsa `seatRequestId`'siyle. Kişi başına bir kez kodlanır; kişinin her bağlantısı aynı baytları alır. Aramanın her durum
-     geçişinde ve kişinin kendi satırının her geçişinde gider.
+     geçişinde satırı olan herkese, öteki geçişlerde satırı değişen kişiye gider. Cevapsız arama kişiye bununla söylenir (`ownState`
+     `MISSED`); ayrı bir bildirim çerçevesi yoktur.
   2. **Konuşma ipucu**: konuşmaya bağlı aramanın durumu değiştiğinde (başladı, sürüyor oldu, bitti), konuşmanın üyelerine
      (`EVENT_KIND_CONVERSATION_HINT`), kişiye özgü alan olmadan; bir kez kodlanır.
 
@@ -2261,10 +2274,11 @@ sıralayıcıdan geçmez, kaçırılan ipucu yeniden gönderilmez; doğrusu `GET
      uygulanır ve hiçbir şeyi geri almaz.
   2. `ownState` ve `seatRequestId` yalnız onları taşıyan ipucundan alınır (sürümü tutulandan küçük değilse); onları taşımayan
      ipucu (konuşma ipucu) tutulan değerleri değiştirmez.
-  3. **Çalma.** İstemci `state` `RINGING`, `kind` `DIRECT` ya da `GROUP` ve kendi `ownState`'i `RINGING` iken, bitiş gelmeden
-     çalar. Kişi aynı anda başka bir canlı aramada `JOINED` ise zil sessizdir: yalnız görsel bildirim (K8; arayana "meşgul" denmez,
-     süre dolunca cevapsız arama düşer). Tanımadığı bir `kind` ya da `state` (sonraki düzeyler) taşıyan ipucu çalmaz; istemci
-     aramayı okur.
+  3. **Çalma.** İstemci `kind` `DIRECT` ya da `GROUP`, kendi `ownState`'i `RINGING` ve `state` `ENDED` değilken çalar, aramanın
+     kendi durumu ne olursa olsun (grupta biri yanıtlamış, arama `ACTIVE` olabilir), ve bitişte kendiliğinden susar (kural 4).
+     `ownState` `RINGING` değilse ya da `state` `ENDED` ise susar. Kişi aynı anda başka bir canlı aramada `JOINED` ise zil sessizdir:
+     yalnız görsel bildirim (K8; arayana "meşgul" denmez, süre dolunca cevapsız arama düşer). Tanımadığı bir `kind` ya da `state`
+     (sonraki düzeyler) taşıyan ipucu çalmaz; istemci aramayı okur.
   4. **Çalma bitişi.** İstemci bitişi, ipucunun geldiği an (kendi monoton saatiyle) artı `ringRemainingMs` olarak hesaplar; aynı
      sürümün sonraki bir ipucu bitişi öne alabilir, ileri alamaz. Bitiş geçince istemci, başka ipucu ya da okuma beklemeden susar
      (T1 b). Okumadan gelen bitiş, yanıtın geldiği andan sayılan `ringDeadline − serverTime`'dır.
@@ -2281,9 +2295,10 @@ sıralayıcıdan geçmez, kaçırılan ipucu yeniden gönderilmez; doğrusu `GET
      pahalı bulursa düzey dondurulmadan önce bu madde şöyle değişir: sunucu her `Welcome`'dan hemen sonra, o bağlantıya, başka hiçbir
      çerçeveden önce tek bir `callList` gönderir; istemci her öğesini bir `CallHint` gibi uygular ve o bağlantı için kural 6'nın
      `Welcome` okumasını yapmaz (`ResyncRequired`'dan sonrakini yapar).
-- **Sunucunun kuralı** (T1 d). (i) Çalan arama, çaldığı sürece en çok beş saniyede bir (`CallContract.MaxReannounceSeconds`)
-  çaldırılan katılımcılarına kişiye ait ipucuyla yeniden duyurulur (aynı sürüm, güncel `ringRemainingMs`): yayımlayan düğüm
-  yazdıktan sonra ölse de karşı taraf çalar. (ii) Düğümler arası bir bağlantı her kurulduğunda (ilk kuruluş ve kopuştan sonraki
+- **Sunucunun kuralı** (T1 d). (i) `RINGING` bir satırı olan her canlı arama (çalan arama, ya da biri yanıtlamış ve öteki üyeleri
+  hâlâ çalan grup araması), o satırlar çaldıkça en çok beş saniyede bir (`CallContract.MaxReannounceSeconds`) satırı `RINGING`
+  olan katılımcılarına kişiye ait ipucuyla yeniden duyurulur (aynı sürüm, güncel `ringRemainingMs`): yayımlayan düğüm yazdıktan
+  sonra ölse de karşı taraf çalar. (ii) Düğümler arası bir bağlantı her kurulduğunda (ilk kuruluş ve kopuştan sonraki
   kuruluş) düğüm, yerel bağlantısı olan kişilerin canlı aramalarını SQL'den okur ve kişiye ait ipuçlarını yeniden gönderir. Bu
   yüzden istemci aynı ipucunu iki kez almaya hazırdır (kural 1).
 - Süren aramada medya bağlantısı ikinci tanıktır (T1 e): oda kapanınca istemci bunu LiveKit'ten de görür ve aramayı okur.
@@ -2296,11 +2311,12 @@ konuşmaya bağlı aramada konuşmanın şu anki üyesi; bağlantılı toplantı
 doğru sırrı veren kişiyi kabul eder). Göremeyen herkes, aramanın var olup olmadığından bağımsız olarak, her uçta aynı
 `404 not_found`'u alır, hiçbir zaman `403` almaz (T3). **Hız** (T3): yeni arama ve yeni bağlantılı toplantı kullanıcı başına ayrı bir
 başlatma kovasındandır (yalnız `201` düşer: canlı aramanın ya da aynı `requestId`'nin yanıtı düşmez); öteki arama yazmaları ortak bir
-arama kovasındandır (varsayılanlar `CallContract`'ta); okumalar kovasızdır. Bütün `requestId`'ler UUID'dir (UUIDv7 önerilir).
+arama kovasındandır (ayarlar `Yanki:Media:CallStartsPerMinute`, `CallStartBurst`, `CallRequestsPerSecond`, `CallRequestBurst`;
+varsayılanlar `CallContract`'ta); okumalar kovasızdır. Bütün `requestId`'ler UUID'dir (UUIDv7 önerilir).
 
 **Arama nesnesi** (`CallDto`; boş alanlar yazılmaz): `id`, `kind`, `state`, `version`, `startedBy`, `startedAt`; `conversationId`
 (bağlantılı toplantıda yok), `outcome` (yaşarken yok), `answeredAt` (sürüyor olduğu an; toplantıda başlangıç), `endedAt`, `ringDeadline`
-(yalnız çalarken), `webinar` (yalnız `true`), `title` (bağlantılı toplantının isteğe bağlı başlığı), `secret` (bağlantılı toplantının
+(yalnız aramada `RINGING` bir satır varken: çalan arama ya da öteki üyeleri hâlâ çalan grup araması), `webinar` (yalnız `true`), `title` (bağlantılı toplantının isteğe bağlı başlığı), `secret` (bağlantılı toplantının
 sırrı: yalnız aramada `REMOVED` olmayan satırı olan kişiye, P4), `seat` (çağıranın kendi yeri: `{"state", "role", "requestId"?}`;
 satırı yoksa yok; `requestId` yalnız koltuğu bir istek tutuyorsa), `participants` (yalnız `GET /api/v1/calls/{id}`:
 `[{"userId", "state", "role"}]`; başkasının koltuk isteği hiçbir zaman yazılmaz).
@@ -2319,11 +2335,11 @@ hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 | `POST /api/v1/meetings` | `{"requestId", "title"?, "webinar"?}` → `201`; tekrar `200` | biçim (`title` dizge değil ya da boş) → `400`; `title` grup başlığı sınırını aşar → `422 limit_exceeded`; medya yapılandırılmamış → `503 media_unavailable`; aynı anahtar → `200` (bittiyse `409 call_ended`); başlatma kovası → `429`; sağlıklı düğüm yok → `503 media_unavailable`; oluşturma (`MEETING`, konuşmasız, `ACTIVE`, yeni sır, oluşturan `host`) |
 | `GET /api/v1/calls` | → `200 {"calls", "serverTime"}` | — |
 | `GET /api/v1/calls/{id}` | → `200 {"call", "serverTime"}` (`participants` ile) | göremeyen → `404` |
-| `POST /api/v1/calls/{id}/accept` | `{"requestId"}` → `200` (medya ile) | biçim → `400`; göremeyen → `404`; arama kovası → `429`; çağıranın satırı `REMOVED` → `403 call_removed`; arama bitti ya da çalma bitişi geçti → `409 call_ended`; çağıranın koltuğunu başka bir istek tutuyor → `409 seat_moved`; koltuk sınırı → `422 call_full`; sağlıklı düğüm yok → `503 media_unavailable`; kabul (çağıran `JOINED`, koltuk bu istek; arama `RINGING` ise `ACTIVE` olur). Çalmayan bir aramada kabul, koltuğu devralmayan bir katılımdır |
-| `POST /api/v1/calls/{id}/decline` | → `200` | göremeyen → `404`; arama kovası → `429`; çağıranın satırı `RINGING` ise `DECLINED` ("Durum makinesi"); değilse değişiklik yok, aynı yanıt |
-| `POST /api/v1/calls/{id}/cancel` | → `200` | göremeyen → `404`; çağıran arayan değil → `403`; arama kovası → `429`; arama `RINGING` ise biter (`CANCELLED`); değilse değişiklik yok (kabul edilmiş arama bitmez) |
+| `POST /api/v1/calls/{id}/accept` | `{"requestId"}` → `200` (medya ile) | biçim → `400`; göremeyen → `404`; arama kovası → `429`; çağıranın satırı `REMOVED` → `403 call_removed`; arama bitti ya da kimsenin yanıtlamadığı aramada çalma bitişi geçti (arama `MISSED` biter) → `409 call_ended`; çağıranın koltuğunu başka bir istek tutuyor → `409 seat_moved`; koltuk sınırı → `422 call_full`; sağlıklı düğüm yok → `503 media_unavailable`; kabul (çağıran `JOINED`, koltuk bu istek; arama `RINGING` ise `ACTIVE` olur, grupta öteki çaldırılanlar çalmayı sürdürür). Satırı çalmayan kişinin (reddetmiş, cevapsız kalmış, ayrılmış ya da satırsız) canlı aramadaki kabulü koltuğu devralmayan bir katılımdır; sürmekte olan aramada kendi bitişinden sonra gelen kabul de öyledir |
+| `POST /api/v1/calls/{id}/decline` | → `200` | göremeyen → `404`; arama kovası → `429`; çağıranın satırı `RINGING` ise, bitiş geçmiş olsa da, `DECLINED` ("Durum makinesi"; sürmekte olan aramada yalnız o satır değişir); değilse değişiklik yok, aynı yanıt |
+| `POST /api/v1/calls/{id}/cancel` | → `200` | göremeyen → `404`; çağıran arayan değil → `403`; arama kovası → `429`; arama `RINGING` ise (kimse yanıtlamadı) biter (`CANCELLED`); değilse değişiklik yok (yanıtlanmış arama bitmez; arayan ayrılır) |
 | `POST /api/v1/calls/{id}/leave` | → `200` | göremeyen → `404`; arama kovası → `429`; çağıranın satırı `JOINED` ise `LEFT` ("Durum makinesi"); değilse değişiklik yok |
-| `POST /api/v1/calls/{id}/end` | → `200` | göremeyen → `404`; yetki yok (çalan aramada arayan dışındakiler; toplantıda `host` ve `cohost` dışındakiler) → `403`; arama kovası → `429`; canlıysa herkes için biter; değilse değişiklik yok |
+| `POST /api/v1/calls/{id}/end` | → `200` | göremeyen → `404`; yetki yok → `403` (yetki: `DIRECT`'te arayan; `MEETING`'de `host` ve `cohost`; `GROUP`'ta hiç kimse: arayan, çalarken ve kimse yanıtlamamışken `cancel` eder, sürerken herkes gibi ayrılır); arama kovası → `429`; canlıysa herkes için biter (`DIRECT` çalarken `CANCELLED`, öteki durumlarda `COMPLETED`); değilse değişiklik yok |
 | `POST /api/v1/calls/{id}/join` | `{"requestId", "secret"?}` → `200` (medya ile) | biçim → `400`; göremeyen (bağlantılı toplantıda satırı olmayıp sırrı yanlış ya da eksik olan dahil) → `404`; arama kovası → `429`; `REMOVED` → `403 call_removed`; bitti → `409 call_ended`; koltuk sınırı → `422 call_full`; sağlıklı düğüm yok → `503 media_unavailable`; katılım (aynı istek: aynı koltuk; başka istek: koltuğu devralır; çağıran bu aramada çalıyorsa kabuldür) |
 | `POST /api/v1/calls/{id}/locate` | `{"requestId"}` → `200` (medya ile) | biçim → `400`; göremeyen → `404`; arama kovası → `429`; `REMOVED` → `403 call_removed`; bitti → `409 call_ended`; bu istek koltuğu tutmuyor → `409 seat_moved`; sağlıklı düğüm yok → `503 media_unavailable`; aynı koltuk için yeni çift. Aramanın düğümü sağlıksızsa oda önce sağlıklı bir düğüme taşınır (T6; durum korumalı: ilk `locate` taşır, ötekiler aynı düğümü alır; eski düğüme ulaşılabiliyorsa oda orada silinir) |
 | `POST /api/v1/calls/{id}/participants/{userId}/mute` | → `200` | göremeyen → `404`; çalan arama (`DIRECT`, `GROUP`) ya da çağıran `host`/`cohost` değil → `403`; arama kovası → `429`; hedefin satırı yok → `404`; hedef `JOINED` değil → değişiklik yok; hedefin mikrofonu LiveKit'in oda hizmetiyle susturulur (uzaktan açma yoktur). Satır geçişi değildir: sürüm artmaz, ipucu gitmez; susturulan bunu medya kitaplığından görür |
@@ -2341,12 +2357,12 @@ hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 |---|---|---|---|---|
 | başlatma `ring` | DM'nin ya da küçük grubun üyesi | yeni, `RINGING`; bitiş = şimdi + `ringSeconds` | arayan `JOINED` (koltuk başlatmanın isteği), öteki üyeler `RINGING` | — |
 | başlatma `meeting`, bağlantılı toplantı | konuşmanın üyesi; oturum açmış herkes | yeni, `ACTIVE` | başlatan `JOINED`, `host` | — |
-| kabul, ya da çaldırılanın katılımı | çaldırılan (ya da aramayı görebilen) | `RINGING` ise `ACTIVE` | çağıran `JOINED` | — |
-| ret | satırı `RINGING` olan | `DIRECT`: biter; `GROUP`: `RINGING` satır kalmadıysa ve arayandan başka kimse katılmadıysa biter | `DECLINED` | `DECLINED` |
-| iptal; arayanın çalarken ayrılması ya da herkes için bitirmesi | arayan | `RINGING` ise biter | `RINGING` → `MISSED` | `CANCELLED` |
-| çalma bitişi (sunucunun işi) | sunucu | `RINGING` ise biter; `ACTIVE` ise değişmez | `RINGING` → `MISSED` | `RINGING` idiyse `MISSED` |
-| ayrılış; koltuğu tutan oturumun bitişi; bu koltuğun LiveKit oturumunun ayrıldığı (webhook ya da mutabakat) | `JOINED` | `ACTIVE` `DIRECT`: biter; `ACTIVE` `GROUP` ve `MEETING`: `JOINED` satır kalmadıysa biter | `LEFT`; arama biterse `RINGING` → `MISSED` | biterse `COMPLETED` |
-| herkes için bitirme | `host`, `cohost`; sürüyorken arayan | canlıysa biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `COMPLETED` (çalarken arayan bitirirse `CANCELLED`) |
+| kabul, ya da çaldırılanın katılımı | çaldırılan (ya da aramayı görebilen) | `RINGING` ise `ACTIVE` | çağıran `JOINED`; grupta öteki `RINGING` satırlar bitişe dek çalmayı sürdürür | — |
+| ret | satırı `RINGING` olan (bitiş geçmiş olsa da) | `RINGING` `DIRECT`: biter; `RINGING` `GROUP`: `RINGING` satır kalmadıysa biter; `ACTIVE`: değişmez | `DECLINED` | biterse `DECLINED` |
+| iptal (kimse yanıtlamamışken); arayanın çalarken ayrılması; `DIRECT`'te arayanın çalarken herkes için bitirmesi | arayan | `RINGING` ise biter; `ACTIVE` ise değişmez | `RINGING` → `MISSED` | `CANCELLED` |
+| çalma bitişi (sunucunun işi; bitişi geçmiş satırları bulan her olay da önce bunu uygular) | sunucu | `RINGING` ise biter; `ACTIVE` ise sürer | `RINGING` → `MISSED` | `RINGING` idiyse `MISSED` (son çalan satır bitişle birlikte reddedildiyse `DECLINED`) |
+| ayrılış; koltuğu tutan oturumun bitişi; bu koltuğun LiveKit oturumunun ayrıldığı (webhook ya da mutabakat) | `JOINED` | `ACTIVE` `DIRECT`: biter; `ACTIVE` `GROUP` ve `MEETING`: `JOINED` satır kalmadıysa biter (kalan `RINGING` satırlar o zamana dek çalmayı sürdürür) | `LEFT`; arama biterse `RINGING` → `MISSED` | biterse `COMPLETED` |
+| herkes için bitirme | `DIRECT`'in arayanı; `MEETING`'in `host`'u ve `cohost`'ları (`GROUP`'ta kimse) | canlıysa biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `COMPLETED` (`DIRECT` çalarken `CANCELLED`) |
 | çıkarma | `host`, `cohost` | `JOINED` satır kalmadıysa biter | hedef `REMOVED` | biterse `COMPLETED` |
 | oda bitti (webhook ya da mutabakat; bu düğüm ve oda kimliği) | sunucu | canlıysa biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `JOINED` satır kalmamışsa `COMPLETED`, kalmışsa `FAILED` |
 | medya düğümü kalmadı, medya tarafı olağandışı | sunucu | biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `FAILED` |
@@ -2355,14 +2371,20 @@ Her geçiş tek bir durum korumalı güncellemedir: ya kazanır ya da bulduğu d
 aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
 
 - **İki cihazın aynı anda kabulü.** Aynı kişinin iki ayrı isteği: satır `RINGING` → `JOINED` güncellemesinden ilki kazanır (koltuk
-  onun isteği, arama `ACTIVE`). İkincisi satırı başka bir istekle `JOINED` bulur ve `409 seat_moved` alır; o cihaz zaten
-  `seatRequestId`'yi taşıyan kişiye ait ipucunu alır ve susar.
+  onun isteği, arama `ACTIVE`). İkincisi satırı başka bir istekle `JOINED` bulur ve `409 seat_moved` alır ("başka cihazda
+  yanıtlandı"); o cihaz zaten `seatRequestId`'yi taşıyan kişiye ait ipucunu alır ve susar. Koltuğu yalnız `join` devralır;
+  `locate` koltuğu tutmayan bir istekle aynı `409`'u alır.
 - **Kabul ile iptal.** Arama durumu üzerindeki güncellemelerden ilki kazanır. İptal önce commit ederse kabul `409 call_ended` alır.
   Kabul önce commit ederse iptal aramayı `ACTIVE` bulur, değişiklik yapmaz ve `200` ile güncel durumu döner: arayan zaten koltuğundadır
   ve isterse ayrılır.
-- **Kabul ile çalma bitişi.** Kabul yalnız `şimdi < ringDeadline` iken kazanır; koşul güncellemenin içindedir, bitiş işinin koşup
-  koşmadığından bağımsızdır. Bitişten sonra gelen kabul `409 call_ended` alır ve arama `MISSED` biter. Bitiş işi aramayı
-  `RINGING` bulmazsa (kabul önce commit etti) aramayı değiştirmez; yalnız hâlâ `RINGING` olan satırları `MISSED` yapar.
+- **Kabul ile çalma bitişi.** Bitişe sunucunun saati karar verir: bitişi geçmiş `RINGING` satırları bulan her olay önce onları
+  `MISSED` yapar (aynı güncellemede; bitiş işinin koşup koşmadığından bağımsız), olayı ondan sonra karara bağlar. Kimsenin
+  yanıtlamadığı aramada bitişten sonra gelen kabul `409 call_ended` alır ve arama `MISSED` biter. Sürmekte olan aramada (grupta biri
+  yanıtlamış) kişinin kendi bitişinden sonra gelen kabulü satırını önce `MISSED` yapar, sonra boş koltuğu alan bir katılım olarak
+  işler: kişi aramaya girer, satırı `JOINED` biter. Bitiş işi çalan satır bulmazsa hiçbir şey değiştirmez.
+- **Ret ile çalma bitişi.** Bitişten sonra gelen ret kişinin kendi yanıtıdır: satırı `DECLINED` olur, hiçbir zaman `MISSED` olmaz;
+  öteki çalan satırlar aynı güncellemede `MISSED` olur. Kimsenin yanıtlamadığı arama biter: bitişle `MISSED` olan satır varsa
+  `MISSED`, yoksa `DECLINED`.
 - **Aynı konuşmada ikinci başlatma.** Tekil dizinde kaybeden başlatma var olan canlı aramayı okur ve onunla yanıt verir (`200`,
   canlı aramayı bulan yol). İki kişinin birbirini aynı anda araması böylece tek aramada buluşur: ikinci başlatan ilk aramada
   çaldırılan olduğundan başlatması kabuldür.
@@ -2397,19 +2419,33 @@ aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
 - Konuşmaya bağlı bir arama bittiğinde (hangi sonuçla olursa olsun) sunucu o konuşmaya türü `MESSAGE_KIND_CALL` olan **tek** bir
   mesaj yazar. Göndereni aramayı başlatandır (arayan ya da toplantıyı başlatan); kart üyelik kanıtı istemeyen ayrı bir yazma
   girişiyle yazılır (başlatan o arada konuşmadan ayrılmış olabilir); arama başına bir kez yazıldığını başlatan ile arama kimliğinden
-  türetilen anahtar sağlar. Mesajın gövdesi, `metadata`'sı ve eki yoktur; `call` (`CallCard`) taşır: `callId`, `kind`, `outcome`,
-  `startedAt`, `durationSeconds` (sürmüş olduğu saniye; hiç sürmediyse yok). Kimlerin katıldığı kartta yoktur.
-- Kart sıradaki `seq`'i alır ve geçmiş, değişiklikler, oynatma, eşitleme ile her mesaj gibi akar. Başlatanın kök gönderimi gibi işler:
-  başlatan hâlâ üyeyse okuma imleci kartın `seq`'ine ilerler ve mention sayacı sıfırlanır ("Mention ve sayaçlar (T4)" kural 2 (b)
-  değişmeden geçerlidir; istemci kartı göndereninin kendi kök mesajı olarak sayar).
-- **Cevapsız arama.** Kart, göndereni olmayan üye için `outcome` `MISSED` ya da `CANCELLED` ise cevapsız aramadır; cevapsız aramanın
-  bildirimi ve sayacı bu mesajdan doğar.
+  türetilen anahtar sağlar. Telde mesajın gövdesi, `metadata`'sı ve eki yoktur; `call` (`CallCard`) taşır: `callId`, `kind`,
+  `outcome`, `startedAt`, `durationSeconds` (sürmüş olduğu saniye; hiç sürmediyse yok). Kimlerin katıldığı kartta yoktur. Kart mesaj
+  satırının kendisinde saklanır (`docs/data-model.md` "Arama kartının saklanması"): geçmiş, değişiklikler, oynatma ve eşitleme onu
+  birleştirme olmadan, var olan okumalarıyla taşır.
+- Kart sıradaki `seq`'i alır ve geçmiş, değişiklikler, oynatma, eşitleme ile her mesaj gibi akar. **Kart kimsenin okuma yerini
+  oynatmaz**: başlatan dahil hiçbir üyenin okuma imleci ilerlemez; mention sayacı ve `lastEveryoneSeq` kimse için değişmez (kartın
+  mention listesi yoktur). Sunucunun sayımıyla kart konuşmanın `lastSeq`'ini bir artırır: `/sync`'in `lastSeq − lastReadSeq`'i (bir
+  üst sınır, "Okunmamış sayısı (istemci)") başlatan dahil her üye için bir büyür, `mentionCount` hiçbir üye için değişmez.
+  İstemcide başlatan dışındaki üyeler kartı her mesaj gibi okunmamış sayar; başlatanın istemcisi onu kendi mesajı olarak (`X`'e
+  girer) okunmamış saymaz, ama imlecini ve mention tabanını onunla ilerletmez ("Mention ve sayaçlar (T4)" kural 2 (b)'nin ve
+  "Okundu"nun M5 istisnası). Düzey 4 sekme kartı "desteklenmeyen mesaj" olarak gösterir ve kendi kök mesajı sayıp yerel imlecini
+  ilerletebilir; bir sonraki `/sync`'ine dek ayrışır (kabul edilen geçiş durumu, "Düzey 5 (T16)").
+- **Cevapsız arama kişinindir.** Bir kişi için cevapsız arama, o kişinin aramadaki satırının `MISSED` bitmesidir: çaldırıldı,
+  yanıtlamadı ve reddetmedi; çalması bitişte doldu ya da arama o çalarken bitti (arayan vazgeçti, son oturan ayrıldı). Reddeden,
+  yanıtlayan ve hiç çaldırılmamış üye (örneğin aramadan sonra konuşmaya katılan) için cevapsız arama yoktur. Açık istemci bunu
+  kişinin kendi bağlantılarına giden ipucundan (`ownState` `MISSED`) ya da okumadan öğrenir; push kuralının cevapsız araması da bu
+  satırdan doğar ("Push kuralı (T15 a)"). Ayrı bir cevapsız arama sayacı yoktur: kart, öteki her mesaj gibi okunmamış bir mesajdır.
+  Kartın metni aramayı anlatır (şu kadar sürdü; kimse yanıtlamadı; arayan vazgeçti), okuyanı değil: kart kişiye özgü alan
+  taşımaz.
 - **Mesaj işlemleri.** Kart düzenlenemez (`EditMessage` → `FORBIDDEN`, M3 tablosunun kodu). Silme her mesajdaki gibidir (gönderen,
   kanalda moderatör); silme `call`'ı da boşaltır, `kind` kalır. Kart bir thread kökü olabilir ve tepki alabilir (kural değişmez).
   Gövdesi olmadığı için mesaj aramasında ("Arama (M3, T10)") hiçbir zaman isabet değildir; `has=file` onu bulmaz.
 - **Çerçeveye sığma.** Kart sabit bir terimle formüle girer: `MessageStateSize.CallCardBytes` = 256 bayt (en uzun tür ve sonuç
   adları, en geç an dokuz kesir hanesiyle, en büyük süre; birim testi en kötü kartı telin kodlayıcısıyla kurar). Kartlı mesaja
-  tepkinin sığma denetimi gövde ve `metadata` birimlerine `CallCardUnits` (43) ekler; kartsız mesaj M4'teki gibi ölçülür.
+  tepkinin sığma denetimi gövde ve `metadata` birimlerine `CallCardUnits` (43) ekler; kartsız mesaj M4'teki gibi ölçülür. Kartın
+  saklanan biçimi satırın `metadata` sütunundadır ve en kısa hâli 46 birimdir: SQL yanının "gövde + `metadata` birimleri" ölçümü bu
+  terimi değişmeden sayar.
 - Düzey 4 istemci kartı "desteklenmeyen mesaj" olarak gösterir ("Düzey 5 (T16)").
 - **Süren arama konuşmada** (T11). Kart bitişte yazıldığı için süren aramayı mesaj değil canlı durum gösterir: `GET /api/v1/calls`
   kişinin üyesi olduğu konuşmalardaki canlı aramaları da döner; başlangıç ve bitiş konuşma ipucuyla duyurulur. Web konuşmanın üstündeki
@@ -2422,10 +2458,10 @@ WebSocket'te yeni kod yoktur. HTTP'de yeni `code`'lar yalnız M5 uçlarındadır
 | HTTP | `code` | Ne zaman | İstemci |
 |---|---|---|---|
 | 422 | `ring_not_allowed` | `ring` ile başlatma kanalda ya da üye sayısı `ringMaxMembers`'ı aşan grupta | kalıcı; orada yalnız toplantı sunar |
-| 409 | `call_ended` | kabul, katılım, `locate` ya da başlatma tekrarı bitmiş aramaya, ya da bitişi geçmiş zile | kalıcı; çalmayı durdurur, aramayı okur |
+| 409 | `call_ended` | kabul, katılım, `locate` ya da başlatma tekrarı bitmiş aramaya, ya da kimsenin yanıtlamadığı, bitişi geçmiş zile | kalıcı; çalmayı durdurur, aramayı okur |
 | 403 | `call_removed` | çıkarılmış kişinin kabulü, katılımı, `locate`'i ya da canlı aramaya başlatmayla girişi | kalıcı; "toplantıdan çıkarıldınız" |
 | 422 | `call_full` | koltuk sınırı (`maxCallParticipants`) | kalıcı; kullanıcı isterse yeniden dener |
-| 409 | `seat_moved` | kabul ya da `locate`: kişinin koltuğunu başka bir istek tutuyor | kalıcı; "başka cihazda sürüyor"; bu cihaz ancak kullanıcı isterse yeni bir istekle `join` eder |
+| 409 | `seat_moved` | kabul ya da `locate`: kişinin koltuğunu başka bir istek tutuyor | kalıcı; çalmayı durdurur, "başka cihazda yanıtlandı" ya da "başka cihazda sürüyor"; bu cihaz ancak kullanıcı isterse yeni bir istekle `join` eder |
 | 503 | `media_unavailable` | sağlıklı medya düğümü yok ya da hiç yapılandırılmamış (sohbet sürer; `api` düğümü hazır kalır, T6) | başlatma, kabul ve katılım kendiliğinden yinelenmez, kullanıcıya söylenir; `locate` (medya kitaplığı yeniden bağlanırken) geri çekilmeyle yinelenir |
 
 Öteki yanıtlar sohbet API'sinin kodlarıdır: `400 bad_request`, `403 forbidden` (eylem yetkisi: arayan olmayanın iptali, sahip olmayanın
@@ -2459,7 +2495,7 @@ toplantıda satır yok ve sır yanlış) ayırt edilince bir şeyin varlığın�
   kapalıdır. Web uygulaması yalnız duyuru varken ve kişi tarayıcı bildirimlerini açmışken abone olur; çıkışta `DELETE` ile siler ve
   tarayıcıdaki aboneliği bırakır. Push kapalıyken sunucu dışarı istek atmaz.
 - **Yük.** Push içerik taşımaz: şifrelenmeden önce UTF-8 JSON `{"kind", "conversationId", "messageId"?, "callId"?}`; `kind` `message`
-  (yeni mesaj; `messageId`), `missed_call` (cevapsız aramanın kartı; `messageId` ve `callId`) ya da `incoming_call` (`callId`). Ad,
+  (yeni mesaj; `messageId`), `missed_call` (kişinin satırı `MISSED` bitti; `callId`) ya da `incoming_call` (`callId`). Ad,
   metin, başlık yoktur. Yük aboneliğin anahtarlarıyla `aes128gcm` olarak şifrelenir (RFC 8291) ve VAPID ile imzalanır (RFC 8292);
   ikisi de iç düğümde yapılır. Başlıklar: `TTL` (gelen aramada çalmanın kalan saniyesi, ötekilerde 86.400), `Urgency` (gelen aramada
   `high`, ötekilerde `normal`), `Topic` (mesaj ve cevapsız aramada konuşmanın, gelen aramada aramanın kimliğinin tiresiz 32 onaltılık
@@ -2493,7 +2529,7 @@ için iş yapılmaz. M6'nın beş saniyelik hedefi tasarımı yönetir (mesajın
 |---|---|---|
 | DM ya da grupta yeni mesaj (yanıt ve dosya mesajı dahil, arama kartı hariç) | her üye | `muted` değil; `notifyLevel` `all`, ya da `mentions` ve kişi anılmış (`mentions.userIds`) ya da herkese seslenilmiş |
 | kanalda yeni mesaj | anılan her üye; herkese seslenmede `notifyLevel`'ı `all` olan her üye | `muted` değil, `notifyLevel` `none` değil |
-| arama kartı | kartın cevapsız arama olduğu her üye ("Arama kartı") | `muted` değil, `notifyLevel` `none` değil |
+| cevapsız arama | satırı `MISSED` biten her katılımcı (arama geçişlerinden; "Arama kartı ve konuşmada süren arama"): reddeden, yanıtlayan ve çaldırılmamış kimse | `muted` değil, `notifyLevel` `none` değil |
 | gelen arama | satırı `RINGING` olan her katılımcı | yok: zil arama kuralıdır, sessize alma ve bildirim düzeyi onu durdurmaz (K8) |
 
 Cihaz başına (plan-v1 §3.10):
@@ -2561,7 +2597,10 @@ zorunludur (T4). Gövde ve `Authorization` başlığı günlüğe yazılmaz.
 çok 5 sn arayla; push'un öteki cihaz gecikmesi 10 sn; cihaz adı 100, uygulama sürümü 32, abonelik adresi 2.048 karakter; bildirim metni
 200 UTF-16 birimi; aktarıcının gövdesi 4.096 bayt, bekleme sınırı 30 sn, başlık değeri 4.096 karakter; medya düğümü adı 1–32
 (`a-z 0-9 -`); LiveKit'in verdiği kimlikler en çok 64 ASCII karakter. Başlatma kovası ve arama kovası düğüm başınadır ("Sınırlar ve hız
-(T7)"); varsayılanları `CallContract`'tadır.
+(T7)"); ayarları `Yanki:Media:CallStartsPerMinute`, `CallStartBurst`, `CallRequestsPerSecond` ve `CallRequestBurst`'tür
+(`docs/configuration.md`), varsayılanları `CallContract`'tadır. **Sınırın tek yeri**: telde ya da bir HTTP yanıtında görünen her sınır
+`CallContract`'ta ya da `PushContract`'tadır; ayarların doğrulaması o sabitlere başvurur ve bir birim testi ayarın aralığını sözleşmeye
+sabitler.
 
 ### Medya ve push yönetimi (M5)
 
@@ -2847,7 +2886,7 @@ yükselişi de yalnız sabit değişikliğidir. Yapının düzeyindeki ve altın
 - *Soket konuşmasının ortasında HTTP isteği*: biçimde vardı (`http` adımı). Arama ve toplantı kimlikleri yanıttan `{{bind:…}}` ile
   bağlanır ve sonraki adımlarda `{{ref:…}}` ile kullanılır; `requestId`'ler akışın yazdığı sabit UUID'lerdir.
 - `server-action` `{action: "ring-expire", call?}`: `call` (daha önce bağlanmış bir `{{ref:…}}`) aramasının çalması bitişine şimdi
-  ulaşır, çalma süresi geçmiş gibi; `call` yoksa çalan her arama. Adım, bitişin geçişleri, ipuçları ve arama kartı commit edilip
+  ulaşır, çalma süresi geçmiş gibi; `call` yoksa `RINGING` satırı olan her arama (biri yanıtlamış grup araması dahil). Adım, bitişin geçişleri, ipuçları ve arama kartı commit edilip
   yayımlanınca biter. Akış düzeneklerinde çalma kendiliğinden bitmez (sürenin akışa sızmaması için düzenek bitiş işini zamanla
   koşturmaz); bitiş yalnız bu eylemle gelir.
 - `server-action` `{action: "media-event", event, call, user?}`: aramanın medya düğümü, webhook'un getireceği olayı bildirir:
@@ -2873,7 +2912,8 @@ yükselişi de yalnız sabit değişikliğidir. Yapının düzeyindeki ve altın
 | `m5_call_ring_accept` | birebir arama arananın iki cihazında çalar; birinde kabul: arayana ve iki cihaza ipucu, öteki cihaz `seatRequestId`'den susar; ikinci cihazın kabulü `409 seat_moved` | `m5-calls` |
 | `m5_call_decline` | ret: arama `DECLINED` biter, iki yana ipucu | `m5-calls` |
 | `m5_call_cancel` | arayanın iptali: `CANCELLED`, aranan susar; iptalden sonra kabul `409 call_ended` | `m5-calls` |
-| `m5_call_ring_timeout` | `ring-expire`: `MISSED`, ipuçları, geçmişte arama kartı (`call`, cevapsız) | `m5-calls-jobs` |
+| `m5_call_ring_timeout` | `ring-expire`: `MISSED`, ipuçları, geçmişte arama kartı (`call`, sonuç `MISSED`) | `m5-calls-jobs` |
+| `m5_call_group_ring` | üç kişilik grupta arama: biri kabul eder, arama `ACTIVE`, ötekine giden kişiye ait ipucu `ACTIVE` ile `RINGING` taşır; `ring-expire`: onun satırı `MISSED` (kendisine ipucu), arama sürer; sonra `join` ile girer | `m5-calls-jobs` |
 | `m5_call_reconnect_ringing` | çalarken düşen aranan yeniden bağlanır, `GET /api/v1/calls` çalan aramayı ve bitişini döner; biten arama listede yoktur | `m5-calls` |
 | `m5_call_not_member` | üye olmayan başlatma, okuma, kabul ve katılımda `404` alır | `m5-calls` |
 | `m5_call_live_in_conversation` | grupta toplantı: üyelere konuşma ipucu, listede canlı arama; `ring` sınırın üstündeki grupta `422 ring_not_allowed` | `m5-calls` |

@@ -90,7 +90,7 @@ public static class CallEndpoints
 
         group.MapPost(CallsPath + "/{id}/accept", AcceptCallAsync)
             .WithName("CallsAccept")
-            .WithSummary("M5: answers a ringing call; the request id takes the seat (a repeat gets a fresh token for the same seat).")
+            .WithSummary("M5: answers a ring; the request id takes a free seat, never one another request holds (a repeat gets a fresh token for the same seat).")
             .Accepts<CallSeatRequest>("application/json")
             .WithMetadata(new ChatRateLimitMetadata(ChatRateBucket.CallRequest))
             .ChatProblemResponses(
@@ -121,7 +121,7 @@ public static class CallEndpoints
 
         group.MapPost(CallsPath + "/{id}/end", EndCallAsync)
             .WithName("CallsEnd")
-            .WithSummary("M5: ends the call for everyone (the caller of a ringing call, a meeting's host or cohost); idempotent.")
+            .WithSummary("M5: ends the call for everyone (the caller of a 1:1 call, a meeting's host or cohost; nobody in a group call); idempotent.")
             .WithMetadata(new ChatRateLimitMetadata(ChatRateBucket.CallRequest))
             .ChatProblemResponses(StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound, StatusCodes.Status429TooManyRequests);
 
