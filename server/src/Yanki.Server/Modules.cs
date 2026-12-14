@@ -39,7 +39,8 @@ namespace Yanki.Server;
 /// <see cref="MapModules"/>. Wired: Yanki.Data, Yanki.Realtime, Yanki.Identity, (M2) the chat module (business rules in
 /// Yanki.Core/Chat, HTTP endpoints in Endpoints/Chat) and (M3, m3-contracts-seams) the wave-1 modules: teams, users,
 /// search (index, node, endpoint, mesh service), operations and the admin panel; (M4) the files module with its check
-/// job, sweeper and file messages. Owned by the lead since wave 0 of M3.
+/// job, sweeper and file messages; (M5, m5-integration) calls with meetings, media, the signalling proxy, the call jobs,
+/// push and the push relay. Owned by the lead since wave 0 of M3.
 /// </summary>
 /// <remarks>
 /// Role gating (docs/configuration.md "Roller"): every module registers its services on every node (an
