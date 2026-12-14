@@ -22,6 +22,7 @@ import {
   Failure,
   invoke,
   median,
+  OWN_DESKTOP,
   updaterRelaunch,
   waitUntil,
   withShell,
@@ -38,6 +39,7 @@ import { presenceFlows, processName } from './presence.ts';
 import { fallbackScenario, nowebviewScenario } from './fallback.ts';
 import { quitScenario } from './quit.ts';
 import { MEDIA_NO_NODE, mediaScenarios } from './media.ts';
+import { RING_NO_NODE, ringScenarios } from './ring.ts';
 
 export interface Context {
   readonly rig: Rig;
@@ -234,8 +236,11 @@ function relaunchedByUpdater(shell: Shell): void {
   );
 }
 
-/** Scenarios that need no node (main.ts starts none for a run that names only these): the media scenarios (media.ts). */
-export const NO_NODE: ReadonlySet<string> = MEDIA_NO_NODE;
+/**
+ * Scenarios that need no node (main.ts starts none for a run that names only these): the media scenarios (media.ts) and
+ * the call's (ring.ts).
+ */
+export const NO_NODE: ReadonlySet<string> = new Set([...MEDIA_NO_NODE, ...RING_NO_NODE]);
 
 /** Scenarios that start no test build of the shell (main.ts does not ask for it). */
 export const NO_SHELL: ReadonlySet<string> = new Set(['updatereal', 'cut-web']);
@@ -275,6 +280,8 @@ export const scenarios: Record<string, Scenario> = {
   quit: quitScenario,
   /** Camera, microphone and the start of a screen capture, without a node (media.ts). */
   ...mediaScenarios,
+  /** The ring of an incoming call, the tray's question during a call, the update held by a call (ring.ts). */
+  ...ringScenarios,
   /** The pin happens only after the shell's own confirmation; until then every command is refused. */
   async pin(ctx) {
     const { rig } = ctx;
@@ -308,7 +315,7 @@ export const scenarios: Record<string, Scenario> = {
           expect(grant.t - loaded.t >= 3500, 'granted before the delayed ping answered');
           const later = await invoke(page, 'desktop_hello');
           expect(
-            later.ok && (later.value as { version?: number }).version === 1,
+            later.ok && (later.value as { version?: number }).version === 2,
             `hello after the pin: ${String(later.error)}`,
           );
           const shellPings = rig.front.pings.filter((p) => p.at >= shell.spawnedAt && !p.cookie);
@@ -968,6 +975,13 @@ export const scenarios: Record<string, Scenario> = {
    * `DESKTOP_REAL_FOCUS=1`: with another program in front, see `REAL_FOCUS`).
    */
   async basics(ctx) {
+    // Its second half shows the window on screen (the updater's relaunch, at its saved place): only on a desktop of the
+    // harness's own (the lead's decision after m5-shell-media; the harness refuses it elsewhere).
+    if (!OWN_DESKTOP)
+      return {
+        skipped:
+          'shows the window on screen: runs only on a desktop of the harness (the CI runner, DESKTOP_REAL_FOCUS=1); this machine is not one',
+      };
     const { rig } = ctx;
     const data = await freshData(ctx, 'basics');
     const other = join(ctx.out, 'basics-other');

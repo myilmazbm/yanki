@@ -34,7 +34,7 @@ export const FAKE_DEVICES = [
 const CAMERA = '{ video: true }';
 const BOTH = '{ video: true, audio: true }';
 
-interface Run {
+export interface Run {
   readonly shell: Shell;
   readonly page: Observer;
   /** The page's own call, awaited (`window.probe.<expression>`). */
@@ -44,7 +44,7 @@ interface Run {
 }
 
 /** Starts a hidden shell on A (data folder `data`), waits for the pin and the page's script, runs `body`, quits. */
-async function withMediaShell<T>(
+export async function withMediaShell<T>(
   name: string,
   data: string,
   pair: { a: Origin },
@@ -92,7 +92,9 @@ async function withMediaShell<T>(
   }
 }
 
-async function withPair<T>(body: (pair: { a: Origin; b: Origin }) => Promise<T>): Promise<T> {
+export async function withPair<T>(
+  body: (pair: { a: Origin; b: Origin }) => Promise<T>,
+): Promise<T> {
   const pair = await startPair();
   try {
     return await body(pair);
@@ -106,7 +108,7 @@ async function withPair<T>(body: (pair: { a: Origin; b: Origin }) => Promise<T>)
  * A fresh data folder directly under the run's output folder, with a short name: a WebView2 profile's deepest files reach
  * the 260-character path limit otherwise.
  */
-function fresh(_ctx: Ctx, name: string): string {
+export function fresh(_ctx: Ctx, name: string): string {
   const data = join(outRoot(), name);
   rmSync(data, { recursive: true, force: true });
   return data;
@@ -338,8 +340,7 @@ export const mediaScenarios: Record<string, Scenario> = {
   /**
    * The start of a screen capture: from a same-origin frame and from a frame of another origin it is cancelled at the
    * event (the page sees NotAllowedError, no picker); from the pinned main frame it would go on to WebView2's picker,
-   * which a test build stops at the event (`held`). Also the CI probe's ring, recorded: raised and withdrawn by a second
-   * launch.
+   * which a test build stops at the event (`held`).
    */
   async 'media-capture'(ctx) {
     return withPair(async (pair) => {
@@ -375,17 +376,6 @@ export const mediaScenarios: Record<string, Scenario> = {
             );
           results[name] = { error: got.name, decision: e.decision, held: e.held, reason: e.reason };
         }
-        const id = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
-        const at = Date.now();
-        await run.shell.second(['--test-ring', id]);
-        const ring = await run.shell.waitFor('seam.ring', (e) => e.t >= at && e.tag === id, 15_000);
-        await run.shell.second(['--test-ring-end', id]);
-        await run.shell.waitFor('seam.ring-withdraw', (e) => e.t >= at && e.tag === id, 15_000);
-        await run.shell.second(['--test-ring', 'a&action=answer']);
-        await run.shell.waitFor('ring.refused', (e) => e.t >= at, 15_000);
-        results.ring = {
-          recorded: typeof ring.xml === 'string' && ring.xml.includes('incomingCall'),
-        };
         return results;
       });
     });
@@ -393,7 +383,7 @@ export const mediaScenarios: Record<string, Scenario> = {
 };
 
 /** The DevTools port a media run's shell was given (from its command line, as the harness passed it). */
-function debugPort(run: Run): number {
+export function debugPort(run: Run): number {
   const args = run.shell.child.spawnargs;
   const i = args.indexOf('--test-debug-port');
   return Number(args[i + 1]);

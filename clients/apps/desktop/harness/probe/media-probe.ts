@@ -36,7 +36,7 @@ const { startPair } = await import('./servers.ts');
 const OUT = resolve(process.env.PROBE_OUT ?? join(process.env.RUNNER_TEMP ?? '.', 'media-probe'));
 mkdirSync(OUT, { recursive: true });
 const UIA = join(import.meta.dirname, 'uia.ps1');
-/** The button names of the test build's ring toast (test_ring.rs). */
+/** The button names of the probe's ring (`ring::test_ring`, ring.rs: the product ring with the probe's texts). */
 const ANSWER = 'Probe Answer';
 const DECLINE = 'Probe Decline';
 /** The allow button of WebView2's own permission question (en-US runner). */

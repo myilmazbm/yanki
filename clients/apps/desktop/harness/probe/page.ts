@@ -74,6 +74,29 @@ export const PROBE_JS = String.raw`(() => {
       document.getElementById(frameId).contentWindow.postMessage({ id, fn, args }, '*');
       setTimeout(() => done({ ok: false, name: 'harness-timeout' }), 20000);
     });
+  // The bridge as the web application calls it (main frame only): a command's outcome, and the shell's call events,
+  // recorded with the page's time (and on the console for the harness's observer). On "leave" the page sends its
+  // beacon at once, as the web application leaves its call: the origin records when it arrived.
+  P.invoke = async (cmd, args) => {
+    try {
+      return { ok: true, value: await window.__TAURI_INTERNALS__.invoke(cmd, args) };
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  };
+  P.calls = [];
+  P.listenCalls = async () => {
+    const I = window.__TAURI_INTERNALS__;
+    const handler = I.transformCallback((e) => {
+      const p = e.payload || {};
+      const t = performance.timeOrigin + performance.now();
+      P.calls.push({ ...p, t });
+      if (p.action === 'leave') navigator.sendBeacon('/beacon/leave-' + p.reason, '');
+      console.debug('YANKI-OBS ' + JSON.stringify({ name: 'call-' + p.action, t, vis: document.visibilityState, focus: document.hasFocus() }));
+    });
+    await I.invoke('plugin:event|listen', { event: 'desktop://call', target: { kind: 'Any' }, handler });
+    return true;
+  };
   P.frameReady = (frameId) => {
     const f = document.getElementById(frameId);
     try { return !!(f && f.contentWindow && f.contentWindow.probe); } catch { return 'cross-origin'; }
