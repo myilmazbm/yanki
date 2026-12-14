@@ -180,7 +180,13 @@ internal static class PushRelayHosting
                     : SendsThroughRelay(services, plan, push)
                         ? $"; sends pushes through the relay at {push.Relay?.Url}"
                         : "; sends pushes through a transport this host put in place of the relay's client: dials no relay";
-        return relay + sender;
+
+        // P23: without a usable contact push is not operable and nothing is sent, whatever the route (the key, which
+        // lives in SQL, is the doctor's push row's to judge).
+        string operable = plan.ServesClients && push.Enabled && !PushOptions.IsSubject(push.Subject)
+            ? "; push is not operable until Yanki:Push:Subject is set: nothing is sent"
+            : string.Empty;
+        return relay + sender + operable;
     }
 
     /// <summary>
