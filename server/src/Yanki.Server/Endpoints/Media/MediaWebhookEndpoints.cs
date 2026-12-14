@@ -51,7 +51,8 @@ public static class MediaWebhookEndpoints
         MediaWebhookReceiver? receiver = services.Receiver;
         if (receiver is null)
         {
-            // The media module is not wired on this node (Modules.AddModules has no AddYankiMedia line yet).
+            // The media module is not registered on this host (the product registers it on every node, Modules.AddModules;
+            // a test host may leave it out).
             return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
 

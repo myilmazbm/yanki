@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 5,
-  "description": "M5 (T10, P12, P13; the call card's rule). A direct call ends (here by ring-expire, MISSED): the conversation keeps exactly one message of the call kind, sent by the starter, with no body and the card; history shows it once; an edit of the card is FORBIDDEN for the starter and for the other member alike, spends no rev and leaves the change feed empty; history still shows the same single card. Written by m5-calls-jobs as a draft (kept next to its tests until m5-integration moves it; not run: the flows' runners need the call module and the call jobs registered). Its opening steps are m5_call_ring_timeout's with its own request ids.",
+  "description": "M5 (T1 a, \"Arama ipucu (T1)\" client rule 6). Hints are not replayed: a callee that drops while its call rings gets the ring back from GET /api/v1/calls after the next Welcome, with the server's deadline (ringDeadline and serverTime, never the device's clock) and its own row RINGING. The caller then gives up while nobody answered: the call ends CANCELLED, the callee's row is MISSED and the card is written. A later read does not list the ended call: a client that held it stops ringing and closes it. Written by m5-client-core-calls.",
   "actors": {
     "alice": {
       "user": "alice"
@@ -11,18 +11,12 @@
     }
   },
   "seed": {
-    "users": [
-      "alice",
-      "bob"
-    ],
+    "users": ["alice", "bob"],
     "conversations": [
       {
         "name": "d",
         "type": "dm",
-        "members": [
-          "alice",
-          "bob"
-        ]
+        "members": ["alice", "bob"]
       }
     ]
   },
@@ -31,7 +25,7 @@
       "actor": "alice",
       "dir": "c2s",
       "json": {
-        "rid": "0190f0a1-0000-7000-8000-700000005411",
+        "rid": "0190f0a1-0000-7000-8000-700000005011",
         "hello": {
           "protoVersion": 1,
           "token": "{{token:alice}}",
@@ -61,7 +55,7 @@
       "actor": "bob",
       "dir": "c2s",
       "json": {
-        "rid": "0190f0a1-0000-7000-8000-700000005412",
+        "rid": "0190f0a1-0000-7000-8000-700000005012",
         "hello": {
           "protoVersion": 1,
           "token": "{{token:bob}}",
@@ -94,7 +88,7 @@
         "method": "POST",
         "path": "/api/v1/conversations/{{conv:d}}/calls",
         "json": {
-          "requestId": "0190f0a1-0000-7000-8000-700000005511",
+          "requestId": "0190f0a1-0000-7000-8000-700000005101",
           "mode": "ring"
         }
       },
@@ -113,7 +107,7 @@
             "seat": {
               "state": "CALL_PARTICIPANT_STATE_JOINED",
               "role": "participant",
-              "requestId": "0190f0a1-0000-7000-8000-700000005511"
+              "requestId": "0190f0a1-0000-7000-8000-700000005101"
             }
           },
           "media": {
@@ -138,7 +132,7 @@
             "version": "…",
             "startedBy": "{{user:alice}}",
             "ownState": "CALL_PARTICIPANT_STATE_JOINED",
-            "seatRequestId": "0190f0a1-0000-7000-8000-700000005511",
+            "seatRequestId": "0190f0a1-0000-7000-8000-700000005101",
             "ringRemainingMs": "…"
           }
         },
@@ -192,9 +186,88 @@
       ]
     },
     {
-      "dir": "server-action",
-      "action": "ring-expire",
-      "call": "{{ref:call}}"
+      "actor": "bob",
+      "dir": "drop"
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-700000005013",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c34"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "featureLevel": 5,
+          "limits": {
+            "callsEnabled": true
+          }
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/calls"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "calls": [
+            {
+              "id": "{{ref:call}}",
+              "kind": "CALL_KIND_DIRECT",
+              "state": "CALL_STATE_RINGING",
+              "startedBy": "{{user:alice}}",
+              "conversationId": "{{conv:d}}",
+              "ringDeadline": "…",
+              "outcome": "{{absent}}",
+              "seat": {
+                "state": "CALL_PARTICIPANT_STATE_RINGING",
+                "role": "participant",
+                "requestId": "{{absent}}"
+              }
+            }
+          ],
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/calls/{{ref:call}}/cancel"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "call": {
+            "id": "{{ref:call}}",
+            "state": "CALL_STATE_ENDED",
+            "outcome": "CALL_OUTCOME_CANCELLED",
+            "ringDeadline": "{{absent}}"
+          },
+          "serverTime": "…"
+        }
+      }
     },
     {
       "actor": "alice",
@@ -211,7 +284,7 @@
             "startedBy": "{{user:alice}}",
             "ownState": "CALL_PARTICIPANT_STATE_LEFT",
             "ringRemainingMs": "{{absent}}",
-            "outcome": "CALL_OUTCOME_MISSED"
+            "outcome": "CALL_OUTCOME_CANCELLED"
           }
         },
         {
@@ -224,7 +297,7 @@
             "version": "…",
             "startedBy": "{{user:alice}}",
             "ringRemainingMs": "{{absent}}",
-            "outcome": "CALL_OUTCOME_MISSED",
+            "outcome": "CALL_OUTCOME_CANCELLED",
             "ownState": "{{absent}}",
             "seatRequestId": "{{absent}}"
           }
@@ -242,7 +315,7 @@
               "call": {
                 "callId": "{{ref:call}}",
                 "kind": "CALL_KIND_DIRECT",
-                "outcome": "CALL_OUTCOME_MISSED",
+                "outcome": "CALL_OUTCOME_CANCELLED",
                 "startedAt": "…",
                 "durationSeconds": "{{absent}}"
               }
@@ -266,7 +339,7 @@
             "startedBy": "{{user:alice}}",
             "ownState": "CALL_PARTICIPANT_STATE_MISSED",
             "ringRemainingMs": "{{absent}}",
-            "outcome": "CALL_OUTCOME_MISSED"
+            "outcome": "CALL_OUTCOME_CANCELLED"
           }
         },
         {
@@ -279,7 +352,7 @@
             "version": "…",
             "startedBy": "{{user:alice}}",
             "ringRemainingMs": "{{absent}}",
-            "outcome": "CALL_OUTCOME_MISSED",
+            "outcome": "CALL_OUTCOME_CANCELLED",
             "ownState": "{{absent}}",
             "seatRequestId": "{{absent}}"
           }
@@ -297,7 +370,7 @@
               "call": {
                 "callId": "{{ref:call}}",
                 "kind": "CALL_KIND_DIRECT",
-                "outcome": "CALL_OUTCOME_MISSED",
+                "outcome": "CALL_OUTCOME_CANCELLED",
                 "startedAt": "…",
                 "durationSeconds": "{{absent}}"
               }
@@ -311,78 +384,32 @@
       "dir": "http",
       "request": {
         "method": "GET",
-        "path": "/api/v1/conversations/{{conv:d}}/messages"
+        "path": "/api/v1/calls"
       },
       "response": {
         "status": 200,
         "json": {
-          "messages": [
-            {
-              "id": "{{ref:card}}",
-              "seq": "1",
-              "senderId": "{{user:alice}}",
-              "kind": "MESSAGE_KIND_CALL",
-              "body": "{{absent}}",
-              "call": {
-                "callId": "{{ref:call}}",
-                "kind": "CALL_KIND_DIRECT",
-                "outcome": "CALL_OUTCOME_MISSED",
-                "startedAt": "…",
-                "durationSeconds": "{{absent}}"
-              }
-            }
-          ],
-          "rangeFrom": "1",
-          "rangeTo": "1",
-          "hasMore": false
-        }
-      }
-    },
-    {
-      "actor": "alice",
-      "dir": "c2s",
-      "json": {
-        "rid": "0190f0a1-0000-7000-8000-700000005431",
-        "editMessage": {
-          "conversationId": "{{conv:d}}",
-          "messageId": "{{ref:card}}",
-          "body": "duzelt"
-        }
-      }
-    },
-    {
-      "actor": "alice",
-      "dir": "s2c",
-      "json": {
-        "id": "…",
-        "error": {
-          "rid": "0190f0a1-0000-7000-8000-700000005431",
-          "code": "ERROR_CODE_FORBIDDEN",
-          "message": "…"
+          "calls": [],
+          "serverTime": "…"
         }
       }
     },
     {
       "actor": "bob",
-      "dir": "c2s",
-      "json": {
-        "rid": "0190f0a1-0000-7000-8000-700000005432",
-        "editMessage": {
-          "conversationId": "{{conv:d}}",
-          "messageId": "{{ref:card}}",
-          "body": "duzelt"
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/calls/{{ref:call}}/accept",
+        "json": {
+          "requestId": "0190f0a1-0000-7000-8000-700000005102"
         }
-      }
-    },
-    {
-      "actor": "bob",
-      "dir": "s2c",
-      "json": {
-        "id": "…",
-        "error": {
-          "rid": "0190f0a1-0000-7000-8000-700000005432",
-          "code": "ERROR_CODE_FORBIDDEN",
-          "message": "…"
+      },
+      "response": {
+        "status": 409,
+        "json": {
+          "title": "…",
+          "status": 409,
+          "code": "call_ended"
         }
       }
     },
@@ -393,55 +420,6 @@
     {
       "actor": "bob",
       "dir": "barrier"
-    },
-    {
-      "actor": "bob",
-      "dir": "http",
-      "request": {
-        "method": "GET",
-        "path": "/api/v1/conversations/{{conv:d}}/changes?sinceRev=0"
-      },
-      "response": {
-        "status": 200,
-        "json": {
-          "changes": [],
-          "rangeFromRev": "1",
-          "rangeToRev": "0",
-          "hasMore": false
-        }
-      }
-    },
-    {
-      "actor": "bob",
-      "dir": "http",
-      "request": {
-        "method": "GET",
-        "path": "/api/v1/conversations/{{conv:d}}/messages"
-      },
-      "response": {
-        "status": 200,
-        "json": {
-          "messages": [
-            {
-              "id": "{{ref:card}}",
-              "seq": "1",
-              "senderId": "{{user:alice}}",
-              "kind": "MESSAGE_KIND_CALL",
-              "body": "{{absent}}",
-              "call": {
-                "callId": "{{ref:call}}",
-                "kind": "CALL_KIND_DIRECT",
-                "outcome": "CALL_OUTCOME_MISSED",
-                "startedAt": "…",
-                "durationSeconds": "{{absent}}"
-              }
-            }
-          ],
-          "rangeFrom": "1",
-          "rangeTo": "1",
-          "hasMore": false
-        }
-      }
     }
   ]
 }

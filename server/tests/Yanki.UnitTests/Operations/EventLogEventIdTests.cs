@@ -62,6 +62,41 @@ public sealed partial class EventLogEventIdTests
         Assert.True(shared.Count == 0, $"Event ids shared by different events: {string.Join("; ", shared)}");
     }
 
+    [Fact]
+    public void Every_M5_event_id_is_in_the_range_of_the_package_that_logs_it()
+    {
+        // The lead's P6 ranges (YankiLogEventIds): an id of 5000-5799 is logged only by the code of the range's package, so
+        // the ranges do not overlap and an operator reads the area from the number (m5-integration).
+        (int First, string[] Owners)[] ranges =
+        [
+            (Yanki.Core.Diagnostics.YankiLogEventIds.CallsFirst, ["Yanki.Data.Calls.", "Yanki.Realtime.Hub.Delivery.Call", "Yanki.Realtime.Hub.Inbound.Call", "Yanki.Server.Endpoints.Calls."]),
+            (Yanki.Core.Diagnostics.YankiLogEventIds.CallJobsFirst, ["Yanki.Server.CallJobs."]),
+            (Yanki.Core.Diagnostics.YankiLogEventIds.MeetingsFirst, ["Yanki.Server.Endpoints.Meetings."]),
+            (Yanki.Core.Diagnostics.YankiLogEventIds.LiveKitFirst, ["Yanki.Media.LiveKit.", "Yanki.Media.Nodes.", "Yanki.Media.Rooms.", "Yanki.Media.Webhook.", "Yanki.Server.Endpoints.Media."]),
+            (Yanki.Core.Diagnostics.YankiLogEventIds.MediaProxyFirst, ["Yanki.Media.Proxy."]),
+            (Yanki.Core.Diagnostics.YankiLogEventIds.PushFirst, ["Yanki.Push.Rule.", "Yanki.Push.Sender.", "Yanki.Push.Keys.", "Yanki.Push.Notification.", "Yanki.Push.Push", "Yanki.Server.Endpoints.Push."]),
+            (Yanki.Core.Diagnostics.YankiLogEventIds.PushRelayFirst, ["Yanki.Push.Relay.", "Yanki.Realtime.Cluster.PushRelay", "Yanki.Server.Hosting.PushRelay", "Yanki.Server.Diagnostics.PushRelay"]),
+            (Yanki.Core.Diagnostics.YankiLogEventIds.AdminMediaFirst, ["Yanki.Server.Endpoints.Admin."]),
+        ];
+
+        var misplaced = new List<string>();
+        foreach ((string method, int id) in LoggerMessageIds())
+        {
+            if (id is < 5000 or >= 5800)
+            {
+                continue;
+            }
+
+            (int First, string[] Owners) range = ranges.Single(r => id >= r.First && id < r.First + Yanki.Core.Diagnostics.YankiLogEventIds.RangeSize);
+            if (!range.Owners.Any(owner => method.StartsWith(owner, StringComparison.Ordinal)))
+            {
+                misplaced.Add($"{method}: {id}");
+            }
+        }
+
+        Assert.True(misplaced.Count == 0, $"M5 event ids outside their package's range: {string.Join("; ", misplaced)}");
+    }
+
     /// <summary>Every <c>[LoggerMessage]</c> method with an explicit id in the node's assemblies.</summary>
     private static List<(string Method, int Id)> LoggerMessageIds()
     {

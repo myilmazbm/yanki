@@ -138,6 +138,19 @@ rolüne göre başlar (`AddHostedServiceForRole`), uçlar rolüne göre eşlenir
 | `search` (M3) | — (sorgu hizmeti mesh dinleyicisinde, `m3-search-query`) | indeksin SQL'den beslenmesi, ilk açılışta ve saklama süresinin gerisinde kalınca yeniden kurma, `search_nodes` satırı (`docs/operations.md` 4.5) |
 | `push-relay` (M5) | aktarıcı portu (`Yanki:Push:Relay:Port`), yalnız aktarıcı çağrısı | yok. Tek rol ise SQL'siz düğüm: veri katmanı, `cluster_nodes` satırı, anahtar halkası ve öteki modüller hiç kurulmaz; başka rollerle birlikteyse port yalnız `AllowedClient*` bir iç düğüm adlandırınca açılır (`docs/operations.md` §21) |
 
+**M5'in rolleri** (`m5-integration`). Arama, toplantı, medya, sinyal vekili, arama işleri ve push modülleri her düğümde kaydedilir
+(`Modules.cs`); çalışan ve dinleyen her şey `api` rolündedir:
+
+| Rol | M5'ten açılan | M5'ten çalışan | Bilerek olmayan |
+|---|---|---|---|
+| `api` | arama, toplantı, cihaz ve push uçları (`/api/v1/calls/**`, `/api/v1/conversations/{id}/calls`, `/api/v1/meetings`, `/api/v1/devices/{id}`, `/api/v1/push/**`), medya webhook'u (`/internal/livekit/webhook/{node}`), sinyal vekili (`/media/**`); hepsi istemci portunda | arama işleri (çalma bitişi ve yeniden duyuru, mutabakat zincirleri; küme başına tek zincir), medya düğümü yoklaması, webhook olaylarının işlenmesi, üyelik adımı (P19, P36), küme bağlantısı kurulunca ipuçlarının onarımı, push kuralı (push açıksa, küme başına tek sahip) | — |
+| `worker` | — | — | M5'in hiçbir işi ve ucu; `Yanki:Media` ve `Yanki:Push`'u kullanmaz (`doctor` "Not an api node" der, `config validate` bölümleri tek satırla geçer). İki bölüm yine de her rolde doğrulanır: `Yanki:Push:Enabled` true ise bu düğüm de `AllowedHosts`'u ve (`DirectSend` kapalıyken) `Relay:Url` ile bir aktarıcı sabitlemesini ister, yoksa başlamaz (çıkış kodu 3) |
+| `search` | — | — | `worker` gibi |
+| `push-relay` | aktarıcı portu (yukarıda) | aktarma (istek başına) | tek rolken SQL, arama ve push'un iç tarafı; `Yanki:Media` |
+| `all` | `api` ile `push-relay`'in toplamı | `api`'ninki | — |
+
+İç düğümün aktarıcıya giden istemcisi push'u aktarıcıdan gönderen `api` düğümünde kurulur (`docs/operations.md` §21).
+
 Bir kurulumda en az bir `api` ve en az bir `worker` düğümü olmalıdır (ya da `all`); `worker`
 olmayan kurulumda AD eşitlemesi ve temizlik işleri hiç çalışmaz. Rol kararı açılışta bir kez verilir.
 
@@ -456,7 +469,8 @@ yapılandırması olmadan çalışır); `/updates` uçları da denetlemez (sakla
 ### `Yanki:Media` (M5, `m5-schema`)
 
 Medya düğümleri (LiveKit) ve aramaların yöneticiye bırakılan sınırları (kod: `Yanki.Core/Configuration/MediaOptions.cs`,
-doğrulama `ValidateMediaOptions`). Geçersiz değer açılışı durdurur (çıkış kodu 3) ve `yanki config validate` aynısını söyler;
+doğrulama `ValidateMediaOptions`; bölüm modüllerin kaydedildiği yerde bağlanır, `Modules.cs`). Yalnız `api` düğümü kullanır;
+`config validate` bölümü başka rolde tek satırla geçer. Geçersiz değer açılışı durdurur (çıkış kodu 3) ve `yanki config validate` aynısını söyler;
 doğrulama yalnız biçime bakar, ağa çıkmaz. **Düğümün API anahtarı ve sırrı ayar değildir**: anahtar halkasında durur (yukarıda
 "`Yanki:Identity:KeyRing`"; komutu `m5-livekit`'indir). Düğüm yokken aramalar 503 verir, sohbet etkilenmez (T6). Halka sınırı,
 çalma süresi ve katılımcı sınırı bağlantı açılışında istemcilere duyurulur (`ringMaxMembers`, `ringSeconds`,
@@ -481,7 +495,8 @@ bir birim testi ayarın aralığını sözleşmeye sabitler, ikisi ayrı değer 
 ### `Yanki:Push` (M5, `m5-schema`)
 
 Push kurulumda **kapalıdır** (K4); kapalıyken push'tan başka hiçbir şey istenmez ve ikili dışarı istek atmaz (kod:
-`Yanki.Core/Configuration/PushOptions.cs`, doğrulama `ValidatePushOptions`). Verilen her değerin biçimi push kapalıyken de
+`Yanki.Core/Configuration/PushOptions.cs`, doğrulama `ValidatePushOptions`; bölüm modüllerin kaydedildiği yerde bağlanır,
+`Modules.cs`; `api` ve `push-relay` düğümleri kullanır, `config validate` öteki rollerde bölümü tek satırla geçer). Verilen her değerin biçimi push kapalıyken de
 denetlenir; açıkken iç düğümün gereği de. Geçersiz değer açılışı durdurur (çıkış kodu 3) ve `yanki config validate` aynısını
 söyler; doğrulama sertifika yüklemez, ad çözmez. **Web push anahtar çifti ayar değildir**: anahtar halkasında durur (komutu
 `m5-push-core`'undur). İç düğümler (`api`) push hizmetlerine DMZ'deki aktarıcı (`push-relay` rolü) üzerinden ulaşır; aktarıcı
@@ -489,7 +504,7 @@ SQL'e bağlanmaz, anahtar ve kullanıcı verisi tutmaz, yalnız izinli listeye i
 
 | Anahtar | Tür | Varsayılan | Okuyan | Açıklama |
 |---|---|---|---|---|
-| `Yanki:Push:Enabled` | bool | `false` | iç düğüm | Push açık: iç düğümler push gönderir, web istemcisi abone olabilir; bağlantı açılışında duyurulur |
+| `Yanki:Push:Enabled` | bool | `false` | iç düğüm | Push açık: iç düğümler push gönderir, web istemcisi abone olabilir. Bağlantı açılışında duyurulan anahtar bu ayardan değil, push'un o düğümde işler durumda olmasından gelir (açık, çıkış yolu, `Subject`, anahtar) |
 | `Yanki:Push:DirectSend` | bool | `false` | iç düğüm | İç düğümler push hizmetlerine aktarıcısız, doğrudan gönderir. Yalnız iç düğümleri push hizmetlerine çıkabilen ağ için |
 | `Yanki:Push:AllowedHosts` | string listesi | boş | iç düğüm ve aktarıcı | Push hizmetlerinin ana bilgisayar son ekleri, bütün etiketlerle eşleşir: `notify.windows.com`, `db5p.notify.windows.com`'a izin verir, `evilnotify.windows.com`'a vermez. Yalnız `https` ve 443. Şema, kapı, yol, joker ve IP adresi kabul edilmez. Push açıkken zorunludur. Gönderen iç düğüm ve aktarıcı ayrı ayrı denetler |
 | `Yanki:Push:Subject` | string | – | iç düğüm | Push hizmetlerine imzalı kimlikle (VAPID `sub`) verilen iletişim adresi: `mailto:push-admin@corp.example` ya da mutlak bir `https:` adresi, en çok 256 ASCII karakter. Verilmişse biçimi denetlenir (geçersizse açılış durur). Push açıkken gerekir ama yokluğu açılışı durdurmaz: push "çalışamaz" durumda kalır, hiçbir şey gönderilmez, anahtar duyurulmaz, `yanki doctor`'ın `push` satırı Error der. Sunucunun kendi adresi yerine hiçbir zaman kullanılmaz (P23) |

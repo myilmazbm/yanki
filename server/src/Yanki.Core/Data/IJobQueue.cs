@@ -98,6 +98,38 @@ public interface IJobQueue
     Task<bool> CompletePendingAsync(string dedupeKey, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Puts a running job its worker still holds back into the queue, pending, due at <paramref name="runAt"/> and carrying
+    /// <paramref name="payload"/>: for a standing job that runs again and again (M5's call chains), which keeps one row
+    /// instead of completing a row and inserting its successor at every run. Fenced as <see cref="CompleteAsync"/> is. The
+    /// claim count is kept (it is the fence); the job may be claimed <paramref name="maxAttempts"/> more times before it
+    /// is dead-lettered. Returns false, changing nothing, when the claim is no longer held.
+    /// </summary>
+    /// <param name="claim">The claim as <see cref="ClaimAsync"/> returned it.</param>
+    /// <param name="payload">The payload of the job's next run.</param>
+    /// <param name="runAt">When the job is due again.</param>
+    /// <param name="maxAttempts">Claims allowed from now on before the job is dead-lettered.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    Task<bool> RescheduleAsync(
+        ClaimedJob claim,
+        string payload,
+        DateTimeOffset runAt,
+        int maxAttempts = DefaultMaxAttempts,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deletes the pending job that holds <paramref name="dedupeKey"/>, leaving no row behind: for a standing job that is
+    /// stopped while nothing needs it (M5's call chains at rest). Only a job due before <paramref name="dueBefore"/> is
+    /// deleted: a standing job some worker still keeps is claimed within moments of being due and put back due later, so
+    /// its row is never long overdue, and a worker that decides nothing needs the job (from its own view, which may be
+    /// older or configured differently) cannot take the row from under one that does. A job claimed (running), finished,
+    /// due at or after <paramref name="dueBefore"/> or absent is left alone. Returns true when a pending job was deleted.
+    /// </summary>
+    /// <param name="dedupeKey">The single-flight key the job was written with.</param>
+    /// <param name="dueBefore">Only a job whose <c>run_at</c> is earlier than this is deleted.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    Task<bool> RemovePendingAsync(string dedupeKey, DateTimeOffset dueBefore, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Records a failed attempt. Reschedules with exponential backoff, or moves the job to
     /// <see cref="JobState.Dead"/> once <c>attempts >= max_attempts</c>. Fenced on the claim like
     /// <see cref="CompleteAsync"/>. Returns the resulting state, or null when the claim is no longer

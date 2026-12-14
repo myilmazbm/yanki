@@ -14,8 +14,8 @@ namespace Yanki.Server.CallJobs;
 /// <see cref="CallTransitions"/> calls after the commit that ends a call).
 /// </summary>
 /// <remarks>
-/// <c>Modules.cs</c> is the lead's: the line <c>builder.Services.AddYankiCallJobs();</c> belongs in the api module after
-/// <c>AddYankiCalls()</c> (m5-calls) and <c>AddYankiMedia()</c> (m5-livekit). Needs <c>AddYankiData</c> (the job queue, the
+/// Registered by <c>Modules.AddModules</c> after <c>AddYankiCalls()</c> and <c>AddYankiMedia()</c> (m5-integration); the flows'
+/// host removes the worker (the deadline comes from the <c>ring-expire</c> action there). Needs <c>AddYankiData</c> (the job queue, the
 /// connection source, the UUIDv7 source), the call module, and on api nodes the realtime module (the cards' live frame;
 /// without it a card is still written and reaches clients by history and sync). Every registration is a <c>TryAdd</c>.
 /// </remarks>
@@ -34,6 +34,7 @@ public static class CallJobsRegistration
         services.TryAddSingleton<CallReconcilePass>();
         services.TryAddSingleton<SqlMeetingStore>();
         services.TryAddSingleton<CallMembershipBackstop>();
+        services.TryAddSingleton<CallJobsGate>();
         services.AddHostedServiceForRole<CallJobsWorker>(NodeRole.Api);
         return services;
     }

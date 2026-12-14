@@ -76,6 +76,14 @@ internal static partial class CallJobsLog
     [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 16, Level = LogLevel.Warning,
         Message = "Call {CallId}: the reconciliation could not end a call that was never placed ({Error}); the next pass tries again.")]
     public static partial void UnplacedEndFailed(ILogger logger, Guid callId, string error);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 17, Level = LogLevel.Information,
+        Message = "The call jobs rest on this node: no media node is configured and no call is ringing or live; they look again every {CheckSeconds} s.")]
+    public static partial void Resting(ILogger logger, int checkSeconds);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 18, Level = LogLevel.Information,
+        Message = "The call jobs run on this node without a media node configured: a call is ringing or live and is brought to its end.")]
+    public static partial void RunningForLiveCalls(ILogger logger);
 }
 
 /// <summary>
@@ -85,7 +93,7 @@ internal static partial class CallJobsLog
 public sealed class CallJobsMetrics : IDisposable
 {
     /// <summary>The meter's name.</summary>
-    public const string MeterName = "Yanki.CallJobs";
+    public const string MeterName = Core.Diagnostics.YankiInstruments.Meters.CallJobs;
 
     /// <summary>Counter, <c>{pass}</c>: passes by <c>job</c> and <c>result</c> (<c>ok</c>, <c>failed</c>, <c>overrun</c>).</summary>
     public const string Passes = "yanki.calls.jobs.passes";

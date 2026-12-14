@@ -45,10 +45,13 @@ internal sealed class CallJobsKit : IAsyncDisposable
     private readonly ServiceProvider _services;
     private readonly ServiceProvider? _media;
 
-    public CallJobsKit(YankiDatabaseFixture fixture, bool liveKit = false)
+    /// <param name="fixture">The class's database.</param>
+    /// <param name="liveKit">The media module over the fake LiveKit instead of the stand-in.</param>
+    /// <param name="mediaNodes">False: <c>Yanki:Media:Nodes</c> is empty (calls off; the chains rest, <see cref="CallJobsGate"/>).</param>
+    public CallJobsKit(YankiDatabaseFixture fixture, bool liveKit = false, bool mediaNodes = true)
     {
         Fixture = fixture;
-        MediaNodeOptions[] nodes = liveKit
+        MediaNodeOptions[] nodes = !mediaNodes ? [] : liveKit
             ?
             [
                 new MediaNodeOptions { Name = "media-a", Url = "http://media-a.livekit.test:7880/" },

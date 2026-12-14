@@ -13,8 +13,8 @@ using Yanki.Media.Webhook;
 namespace Yanki.Media;
 
 /// <summary>
-/// The LiveKit integration's registration (m5-livekit): one line in <c>Modules.AddModules</c>, after <c>AddYankiData</c>
-/// (the lead's line, m5-integration). The webhook route is mapped with the chat endpoints (api nodes).
+/// The LiveKit integration's registration (m5-livekit): one line in <c>Modules.AddModules</c>, after <c>AddYankiData</c> and
+/// the call module (m5-integration). The webhook route is mapped with the chat endpoints (api nodes).
 /// </summary>
 public static class MediaRegistration
 {

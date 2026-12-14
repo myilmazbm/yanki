@@ -34,7 +34,7 @@ public sealed class TeamEndpointTests(YankiDatabaseFixture fixture) : IClassFixt
             Use(services, fixture.Resolve<ITeamAccessReader>());
             Use(services, fixture.Resolve<ITeamModerationStore>());
             Use(services, fixture.Resolve<IConversationReader>());
-            Use<IChatEventSink>(services, new DroppingSink());
+            Yanki.Server.Endpoints.Meetings.MeetingsRegistration.ReplaceNodeSink(services, new DroppingSink());
             Use<IConversationMembership>(services, new DroppingSink());
         }));
         using HttpClient a = Client(host, alice);

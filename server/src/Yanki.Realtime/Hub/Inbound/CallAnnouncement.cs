@@ -4,20 +4,21 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Calls;
 using Yanki.Core.Configuration;
-using Yanki.Core.Push;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Hub.Delivery;
 
 namespace Yanki.Realtime.Hub.Inbound;
 
 /// <summary>
-/// M5 (m5-calls; docs/protocol.md "Düzey 5 (T16)", "Sınırlar (M5)"): what a node announcing level 5 adds to
+/// M5 (m5-calls, m5-integration; docs/protocol.md "Düzey 5 (T16)", "Sınırlar (M5)"): what a node announcing level 5 adds to
 /// <c>Welcome.limits</c>: the ring length, the ring limit, the participant limit (<c>Yanki:Media</c>, or the contract's
-/// defaults on a host without the settings), whether calls are available (at least one media node is configured), and
-/// the web push public key while push is on (<c>Yanki:Push:Enabled</c> and a stored key pair).
+/// defaults on a host without the settings), and the two announcements that are not limits, both from the node's one
+/// <see cref="ICallWelcomeSource"/>: whether calls are available (the call module runs here and a media node is
+/// configured) and the web push public key (only while push is operable here: on, with a way out, a contact and a key).
+/// A host without the source (a test host that composes the realtime module alone) announces neither.
 /// </summary>
 /// <remarks>
-/// The settings are read once. The public key is read from <see cref="IWebPushKeyStore"/> and kept for
+/// The settings and the source's two fixed answers are read once. The public key is read from the source and kept for
 /// <see cref="KeyLifetime"/>: a stale value is announced at once while one refresh runs; only the first handshake of the
 /// process waits for the read. A failed refresh keeps announcing the last good key and is retried after
 /// <see cref="RetryAfter"/>. A failed read before any good one caches nothing: the handshakes that waited for it announce no
@@ -33,7 +34,7 @@ internal sealed class CallAnnouncement
     internal static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(10);
 
     private readonly Lazy<Fixed> _fixed;
-    private readonly Lazy<IWebPushKeyStore?> _keys;
+    private readonly Lazy<ICallWelcomeSource?> _source;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
@@ -47,14 +48,14 @@ internal sealed class CallAnnouncement
         _time = time;
         _logger = logger;
         _fixed = new Lazy<Fixed>(() => Read(services));
-        _keys = new Lazy<IWebPushKeyStore?>(services.GetService<IWebPushKeyStore>);
+        _source = new Lazy<ICallWelcomeSource?>(services.GetService<ICallWelcomeSource>);
     }
 
     /// <summary>The values to announce; completes synchronously except before the first key read.</summary>
     public ValueTask<CallWelcome> GetAsync(CancellationToken cancellationToken)
     {
         Fixed values = _fixed.Value;
-        if (!values.PushEnabled || _keys.Value is null)
+        if (!values.PushOperable)
         {
             return ValueTask.FromResult(values.Welcome(null));
         }
@@ -108,7 +109,7 @@ internal sealed class CallAnnouncement
         string? key;
         try
         {
-            byte[]? bytes = await _keys.Value!.GetPublicKeyAsync(cancellationToken);
+            byte[]? bytes = await _source.Value!.GetWebPushPublicKeyAsync(cancellationToken);
             key = bytes is { Length: > 0 } ? Base64Url.EncodeToString(bytes) : null;
         }
         catch (Exception ex)
@@ -136,19 +137,19 @@ internal sealed class CallAnnouncement
         return key;
     }
 
-    private static Fixed Read(IServiceProvider services)
+    private Fixed Read(IServiceProvider services)
     {
         MediaOptions media = services.GetService<IOptions<MediaOptions>>()?.Value ?? new MediaOptions();
-        PushOptions? push = services.GetService<IOptions<PushOptions>>()?.Value;
+        ICallWelcomeSource? source = _source.Value;
         return new Fixed(
             (uint)Math.Clamp(media.RingSeconds, CallContract.MinRingSeconds, CallContract.MaxRingSeconds),
             (uint)Math.Clamp(media.RingLimit, CallContract.MinRingMaxMembers, CallContract.MaxRingMaxMembers),
             (uint)Math.Clamp(media.ParticipantLimit, CallContract.MinMaxParticipants, CallContract.MaxMaxParticipants),
-            media.Nodes is { Length: > 0 },
-            push?.Enabled == true);
+            source?.CallsAvailable == true,
+            source?.WebPushOperable == true);
     }
 
-    private sealed record Fixed(uint RingSeconds, uint RingMaxMembers, uint MaxCallParticipants, bool CallsEnabled, bool PushEnabled)
+    private sealed record Fixed(uint RingSeconds, uint RingMaxMembers, uint MaxCallParticipants, bool CallsEnabled, bool PushOperable)
     {
         public CallWelcome Welcome(string? key) => new(RingSeconds, RingMaxMembers, MaxCallParticipants, CallsEnabled, key);
     }
@@ -158,6 +159,6 @@ internal sealed class CallAnnouncement
 /// <param name="RingSeconds">The ring length.</param>
 /// <param name="RingMaxMembers">The largest group that rings.</param>
 /// <param name="MaxCallParticipants">The seats of a call.</param>
-/// <param name="CallsEnabled">At least one media node is configured.</param>
-/// <param name="WebPushPublicKey">The VAPID public key (base64url) while push is on; null otherwise.</param>
+/// <param name="CallsEnabled">The call module runs on this node and at least one media node is configured.</param>
+/// <param name="WebPushPublicKey">The VAPID public key (base64url) while push is operable on this node; null otherwise.</param>
 internal sealed record CallWelcome(uint RingSeconds, uint RingMaxMembers, uint MaxCallParticipants, bool CallsEnabled, string? WebPushPublicKey);

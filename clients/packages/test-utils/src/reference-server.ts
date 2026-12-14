@@ -28,6 +28,8 @@ import type {
 } from './flow.js';
 import { createIdSource } from './frames.js';
 import { CallHttpError, ReferenceCalls } from './reference-calls.js';
+import { ReferencePush } from './reference-push.js';
+import type { PushAnswer } from './reference-push.js';
 
 /**
  * The minimal reference server of docs/protocol.md (M2 and M3, feature level 3).
@@ -929,6 +931,8 @@ export class ReferenceServer {
   private readonly lossAuditEnabled: boolean;
   /** M5: the calls (docs/protocol.md "M5: aramalar, toplantılar, push"). */
   readonly calls: ReferenceCalls;
+  /** M5: the devices and web push subscriptions ("Cihazlar ve web push (T15)"). */
+  readonly push = new ReferencePush();
   /** The session token of the HTTP request being routed (a call's seat remembers it, P1). */
   private httpToken = '';
 
@@ -1628,13 +1632,24 @@ export class ReferenceServer {
 
   revokeSession(connectionId: number): void {
     const connection = this.connection(connectionId);
-    if (connection.token !== undefined) {
-      const session = this.sessions.get(connection.token);
-      if (session !== undefined) session.revoked = true;
-      // M5 (P1): the server takes the session's seats out of their calls.
-      if (this.m5) this.calls.sessionEnded(connection.token);
-    }
-    for (const other of this.openConnections().filter((c) => c.token === connection.token)) {
+    if (connection.token !== undefined) this.endSession(connection.token);
+    else this.closeSession(connection.token);
+  }
+
+  /**
+   * A session ends (revocation, sign-out): it authenticates nothing from now on; M5: the server
+   * takes its seats out of their calls (P1) and its web push subscriptions go with it (T15 b).
+   */
+  private endSession(token: string): void {
+    const session = this.sessions.get(token);
+    if (session !== undefined) session.revoked = true;
+    if (this.m5) this.calls.sessionEnded(token);
+    this.push.removeForSession(token);
+    this.closeSession(token);
+  }
+
+  private closeSession(token: string | undefined): void {
+    for (const other of this.openConnections().filter((c) => c.token === token)) {
       this.emit(other, {
         error: { code: 'ERROR_CODE_UNAUTHENTICATED', message: 'The session has been revoked.' },
       });
@@ -2686,6 +2701,124 @@ export class ReferenceServer {
     }
   }
 
+  /** M5: the device and web push routes ("Cihazlar ve web push (T15)"), in the protocol's order. */
+  private pushRoute(
+    userId: string,
+    route: string,
+    segment: string | undefined,
+    body: unknown,
+    ok: Ok,
+  ): ReferenceHttpResponse {
+    const session = { token: this.httpToken, userId };
+    const take = (): void => {
+      this.takeManageToken(userId);
+    };
+    let answer: PushAnswer;
+    if (route === 'PUT devices/*') {
+      answer = this.push.registerDevice(session, canonicalUuid(segment), body, take);
+    } else if (route === 'PUT push/*' && segment === 'web') {
+      answer = this.push.putSubscription(session, this.limits.webPushEnabled === 1, body, take);
+    } else if (route === 'DELETE push/*' && segment === 'web') {
+      take();
+      this.push.removeForSession(this.httpToken);
+      return { status: 204, headers: {}, json: undefined };
+    } else if (route === 'POST push/*' && segment === 'notification') {
+      return ok(200, this.pushNotification(userId, body));
+    } else {
+      throw notFound('No such endpoint.');
+    }
+    if ('refused' in answer) {
+      switch (answer.refused) {
+        case 'bad_request':
+          throw badRequest('The request is not valid.');
+        case 'limit_exceeded':
+          throw limitExceeded('A value is too long.');
+        case 'push_disabled':
+          throw httpError(409, 'push_disabled', 'Push is off on this server.');
+        case 'device_required':
+          throw httpError(409, 'device_required', 'Register this device first.');
+        case 'push_endpoint_refused':
+          throw httpError(422, 'push_endpoint_refused', 'The push service is not allowed.');
+      }
+    }
+    return ok(answer.status, answer.json);
+  }
+
+  /**
+   * `POST /api/v1/push/notification`: 400 (body), 404 (the conversation, the message or the call is
+   * not visible to the caller), then {@link notificationContent}.
+   */
+  private pushNotification(userId: string, body: unknown): Json {
+    const fields =
+      typeof body === 'object' && body !== null && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : null;
+    const kind = fields?.kind;
+    const conversationId = canonicalUuid(fields?.conversationId);
+    const optionalId = (value: unknown): string | null | undefined =>
+      value === undefined ? undefined : canonicalUuid(value);
+    const messageId = optionalId(fields?.messageId);
+    const callId = optionalId(fields?.callId);
+    const isMessage = kind === 'message';
+    if (
+      (kind !== 'message' && kind !== 'missed_call' && kind !== 'incoming_call') ||
+      conversationId === null ||
+      messageId === null ||
+      callId === null ||
+      (isMessage ? messageId === undefined : callId === undefined)
+    )
+      throw badRequest('The request is not valid.');
+    const { conversation, member } = this.memberConversation(userId, conversationId);
+    if (isMessage) {
+      const message = this.visibleMessage(conversation, member, messageId ?? '');
+      const live = message.deletedAt === undefined;
+      const readable =
+        live &&
+        (message.kind === undefined ||
+          message.kind === 'MESSAGE_KIND_TEXT' ||
+          message.kind === 'MESSAGE_KIND_FILE');
+      const attachments =
+        live && message.kind === 'MESSAGE_KIND_FILE' ? (message.attachments?.length ?? 0) : 0;
+      return this.notificationContent(
+        conversation,
+        message.senderId,
+        readable ? message.body : undefined,
+        attachments,
+      );
+    }
+    const starter = this.calls.starterOf(conversation.id, callId ?? '');
+    if (starter === undefined) throw notFound();
+    return this.notificationContent(conversation, starter, undefined, 0);
+  }
+
+  /**
+   * The answer of the notification content endpoint, in one place (a field added to the contract
+   * is one line here): the conversation's type, the group's or channel's title (none for a DM, an
+   * untitled group and a team's General), the sender's or caller's display name, the text cut to
+   * 200 UTF-16 units without splitting a surrogate pair, the attachment count.
+   */
+  private notificationContent(
+    conversation: RefConversation,
+    senderId: string,
+    text: string | undefined,
+    attachmentCount: number,
+  ): Json {
+    const json: Json = { conversationType: conversation.type };
+    if (conversation.type !== 'dm' && !conversation.general && conversation.title !== undefined)
+      json.conversationTitle = conversation.title;
+    const sender = this.users.get(senderId);
+    if (sender !== undefined) json.senderName = sender.displayName;
+    if (text !== undefined && text !== '') {
+      const cut =
+        text.length <= 200
+          ? text
+          : text.slice(0, /[\uD800-\uDBFF]/.test(text[199] ?? '') ? 199 : 200);
+      json.text = cut;
+    }
+    if (attachmentCount > 0) json.attachmentCount = attachmentCount;
+    return json;
+  }
+
   private route(
     userId: string,
     request: ReferenceHttpRequest,
@@ -2770,6 +2903,16 @@ export class ReferenceServer {
         return ok(200, this.searchUsers(params));
       default:
         break;
+    }
+    // M1: sign-out ends the calling session (and with it, M5, its seats and its subscriptions).
+    if (route === 'POST auth/*' && a === 'signout') {
+      this.endSession(this.httpToken);
+      return { status: 204, headers: {}, json: undefined };
+    }
+    // M5 ("Cihazlar ve web push (T15)"): devices and web push, on a level-5 node only.
+    if (resource === 'devices' || resource === 'push') {
+      if (!this.m5) throw notFound('No such endpoint.');
+      return this.pushRoute(userId, route, a, body, ok);
     }
     // M5 ("Arama uçları", "Toplantılar"): the call routes, on a level-5 node only.
     if (

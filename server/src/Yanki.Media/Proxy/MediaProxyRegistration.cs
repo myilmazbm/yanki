@@ -8,7 +8,7 @@ namespace Yanki.Media.Proxy;
 
 /// <summary>
 /// The signalling proxy's registration and mapping (T7): one line each in <c>Modules.AddModules</c> and, on api nodes,
-/// <c>Modules.MapModules</c> (the lead's lines; m5-media-proxy's tests add them through the test host).
+/// <c>Modules.MapModules</c> (m5-integration).
 /// </summary>
 public static class MediaProxyRegistration
 {

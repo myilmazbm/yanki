@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 5,
-  "description": "M5 (T9; \"Toplantılar (T9, K9)\": Webinar). A webinar's creator is its host; everyone else who joins is a viewer (the token of a viewer grants no publishing: m5-livekit's and m5-meetings' integration tests read it at the fake LiveKit). The host makes the viewer a co-host: the person's own read says so. Written by m5-meetings (kept next to its tests until m5-integration moves it to api/fixtures/chat).",
+  "description": "M5 (T9; \"Toplantılar (T9, K9)\": Webinar). A webinar's creator is its host; everyone else who joins is a viewer (the token of a viewer grants no publishing: m5-livekit's and m5-meetings' integration tests read it at the fake LiveKit). The host makes the viewer a co-host: the person's own read says so. Written by m5-meetings.",
   "actors": {
     "alice": { "user": "alice" },
     "bob": { "user": "bob" }

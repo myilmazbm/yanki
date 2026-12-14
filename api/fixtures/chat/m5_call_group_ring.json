@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 5,
-  "description": "M5 (P10, T1 d, T4; \"Durum makinesi ve yarışlar\", \"Arama ipucu (T1)\"). A group of three: alice rings bob and carol; bob answers and the call goes ACTIVE; carol's own hint carries ACTIVE with her row still RINGING and the ring's time left, so she keeps ringing (ringing is each person's own). At the deadline (ring-expire) carol's row becomes MISSED, told to her alone (no call state changed, so nobody else gets a hint and no conversation hint goes out); the call goes on, with no ring deadline. carol then joins and takes a free seat. Written by m5-calls-jobs as a draft (kept next to its tests until m5-integration moves it; not run: the flows' runners need the call module and the call jobs registered, and the rig must not start the call jobs' worker).",
+  "description": "M5 (P10, T1 d, T4; \"Durum makinesi ve yarışlar\", \"Arama ipucu (T1)\"). A group of three: alice rings bob and carol; bob answers and the call goes ACTIVE; carol's own hint carries ACTIVE with her row still RINGING and the ring's time left, so she keeps ringing (ringing is each person's own). At the deadline (ring-expire) carol's row becomes MISSED, told to her alone (no call state changed, so nobody else gets a hint and no conversation hint goes out); the call goes on, with no ring deadline. carol then joins and takes a free seat. Written by m5-calls-jobs; the rig does not start the call jobs' worker, so the deadline comes from ring-expire alone.",
   "actors": {
     "alice": {
       "user": "alice"
@@ -23,6 +23,7 @@
       {
         "name": "g",
         "type": "group",
+        "owner": "alice",
         "members": [
           "alice",
           "bob",
