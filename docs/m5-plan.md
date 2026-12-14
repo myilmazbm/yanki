@@ -730,6 +730,13 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   sonra paylaşım, sonra 1,5 saniye kesintisiz konuşan; en az 4 saniyede bir değişir; kişinin kendisi büyük
   gösterilmez), ızgarada 16 karo, küçük düzende 4 kişi. (a)–(d) `m5-web-meeting-entry`'nindir; `m5-web-diet`
   birleştikten sonra başlar ve ilk yüke en çok 0,3 kB ekleyebilir.
+  *Kuruldu (aynı gün, `m5-web-meeting-entry`):* (a)–(d). Uygulamanın içindeki bağlantı yönlendirilmez, sekmeye
+  bırakılır (yönlendirme kişiyi konuşmasından çıkarırdı); adres ve geçmiş değişmez. *İki ek karar:* (h) bekleyen
+  bağlantı aynı sekmede oturum kapatılınca silinmelidir (bugün sekmeyle yaşar ve sonraki oturum açana açılır; katılmadan
+  önce aygıt denetimi gösterildiği için sessiz bir katılma olmaz, yine de çıkış oturumun bıraktığını temizlemelidir):
+  web'e dokunan sıradaki pakete yazılır. (i) Bağlantı parçasının (4,06 kB) aramaların olduğu yerde oturum başına bir
+  kez, bildirim parçasının (0,81 kB) öteki yerlerde sayfa başına bir kez boşta alınması kabul edildi: iki bütçenin
+  içinde kalmanın bedeliydi.
 
 ## 4. İş paketleri
 
@@ -1532,6 +1539,29 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   paylaşım yalnız kabuk "ekran paylaşılabilir" dediğinde sunulur; seçici WebView2'nin kendisidir. Medya kitaplığı
   parçasında yer kalmadı (0,58 kB): ona ekleme lider kararıdır. **İkisi birleşik ağaçta** (bu paket ve
   `m5-web-diet`): ilk yük 243,42 / 250 kB, boşta yüklenen parça 24,70 / 25 kB, medya kitaplığı 149,42 / 150 kB, pencere 18,07 / 20 kB, toplantı görünümleri 12,21 / 14 kB, toplantı bağlantısı 3,96 / 4,5 kB; dondurulmuş kurulum, biçim, tür, lint ve testler geçti.
+- **`main` doğrulandı (2026-12-14 23:09Z, `b07b21c7`); gönderim bekletiliyor.** İlk yük diyeti ve toplantı
+  görünümleri birleşmiş hâliyle: .NET 2.383 test ve 21 atlanan; istemci denetimleri; web 45 akış; ilk yük 243,42 /
+  250 kB; kabuk 90 ve 90 test. Kalan yok; gönderim öncesi tarama temiz. **`4e141956` gönderiminin CI'ı kırmızı bitti**
+  (masaüstü iş akışı yeşil): sunucu işinde tek test, M2'nin küme testi
+  `MeshFailureTests.NodeBye_triggers_no_catch_up_…`. Bu makinede o gün dört tam koşuda geçmişti. Liderin günlükten
+  okuduğu: ayrılan düğüm `NodeBye` gönderip akışı temiz bitirirken bağlantıyı kuran yanda o anda süren bir yazma
+  düşer ve yazma döngüsü bağlantıyı "taşıma koptu" diye bitirir (telafi tetiklenir); okuma döngüsü `NodeBye`'ı ve
+  temiz bitişi okuyup "denetimli" bitirecekti. Hangi döngü önce varırsa o belirler. Kayıp yok (telafi güvenli yöndür)
+  ama M2'nin kuralı "`NodeBye` ile ayrılış telafi tetiklemez"dir: test haklı, kusur üründe. Başarısız iş yeniden
+  koşturuldu; `m5-mesh-bye-race` yarışı her seferinde gösteren testle kökünden düzeltir (yazma düşünce bağlantının
+  nasıl bittiğine okuma yanı karar verir, kısa bir sınırla). **O birleşip doğrulanana dek hiçbir şey gönderilmez.**
+- **`m5-web-meeting-entry` birleşti (2026-12-14): toplantıya üç yol (P43 a–d).** Yeni sohbet sayfasında "Toplantı
+  başlat" (yalnız aramalar duyurulmuşsa; bağlantı yeniden kurulurken son yanıtı korur). İleti gövdesindeki `/meet`
+  bağlantısı aynı sekmede açılır (tarayıcıda ve kabukta). Motoru başka sekme tutarken açılan bağlantıyı öteki-sekme
+  ekranı bir cümleyle söyler; "burada kullan"dan sonra açılır. Toplantıların olmadığı yerde kişiye bir kez söylenir
+  ve saklanan bağlantı silinir. Gizli parça hiçbir istekte, konsol satırında, dönüş yolunda ve geçmiş kaydında
+  görünmez: dışarıdan açılan bağlantı için yeni bir web akışı (akışların düğümünde medya düğümü yoktur), uygulama
+  içindeki için birim testleri bunu doğrular. Paketin ucunda istemci denetimleri ve **46 web akışı** geçti (web 509
+  test, sonra iki dosya daha); birleşik ağaçta dondurulmuş kurulum, boyutlar (ilk yük 243,67 / 250 kB: izin verilen
+  0,3 kB'ın 0,25'i; boşta yüklenen parça 24,74 / 25 kB; toplantı bağlantısı 4,06 / 4,5 kB), biçim, tür, lint ve
+  testler geçti. Web README'sinin ilk yük sayısı güncellendi (liderin satırı). Okuyucunun altı bulgusundan dördü
+  düzeltildi; ikisi P43'ün ek kararlarıdır. *Gerçek tarayıcıda denenmedi (yalnız birim testleri):* birinci sekme
+  aramadayken ikinci sekmede açılan bağlantı; `m5-e2e-media`'nın listesine.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
