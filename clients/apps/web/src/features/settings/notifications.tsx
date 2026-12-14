@@ -22,6 +22,7 @@ import { settingsMessages } from './messages.ts';
 import { MessageNotifier } from './notifier.ts';
 import { getNotifyPrefs, notificationsAllowed } from './notifyPrefs.ts';
 import type { NotifyContent } from './notifyPrefs.ts';
+import { pagePush, useWebPush } from './push/usePush.ts';
 
 type T = Translate<typeof settingsCatalog>;
 
@@ -128,6 +129,8 @@ export function MessageNotifications({
   lines,
 }: MessageNotificationsProps): null {
   useMessageNotifications(baseline, track, open, openConversation, lines);
+  // Web push (M5, T15 d) rides on this part: loaded in the same idle period, never in the first load.
+  useWebPush(useChatClient(), openConversation);
   return null;
 }
 
@@ -197,6 +200,21 @@ function useMessageNotifications(
           (files, caption) => lines.fileLine(live.current.words, files, caption),
         );
         if (desktopNotify(view.id, title, body, view.id)) return;
+        // While web push is on, through the worker's registration: a push's notification for the
+        // same conversation then replaces this one instead of standing beside it (a page's and a
+        // worker's notifications are kept apart by the browser). Its click is the worker's: the
+        // tab comes forward and opens the conversation (`sw/handlers.ts`).
+        const registration = pagePush().activeRegistration();
+        if (registration !== null) {
+          void registration
+            .showNotification(title, {
+              body,
+              tag: view.id,
+              data: { kind: 'message', conversationId: view.id },
+            })
+            .catch(() => undefined);
+          return;
+        }
         let shown: Notification;
         try {
           // `tag`: a newer message of the same conversation replaces the older notification.

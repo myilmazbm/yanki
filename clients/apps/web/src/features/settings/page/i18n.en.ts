@@ -29,6 +29,19 @@ export default {
   contentSender: 'Only the name of the chat',
   contentHidden: 'No details',
   contentHiddenHint: 'It only says "new message"; choose it when others can see your screen.',
+  pushTitle: 'While Yankı is closed',
+  pushOn:
+    'On: this browser shows notifications for new messages and calls even while Yankı is closed.',
+  pushPending: 'Setting up…',
+  pushOff: 'Off: turn on the notifications above to be notified while Yankı is closed.',
+  pushPermission: 'Off: the browser does not allow notifications for this site.',
+  pushNotOffered: 'This server does not send browser notifications while Yankı is closed.',
+  pushUnsupported: 'This browser cannot be notified while Yankı is closed.',
+  pushDesktop:
+    'This is the desktop application: Windows shows its notifications; no browser notification is needed.',
+  pushRefused:
+    "Your organisation does not allow this browser's notification service; nothing arrives while Yankı is closed.",
+  pushFailed: 'Could not be set up now; it is tried again shortly.',
   account: 'Account',
   signedInAs: 'You are signed in as {name}.',
   signOut: 'Sign out',
