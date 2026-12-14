@@ -225,6 +225,31 @@ export default defineConfig({
     // moved out of dist (buildOutput).
     sourcemap: 'hidden',
     rolldownOptions: {
+      output: {
+        // The first load is two scripts (m5-web-diet): every module the entry reaches by static
+        // imports (rolldown's `$initial` tag) goes into the entry's chunk, the libraries among them
+        // into one chunk of their own. Left to itself, rolldown cut what the entry shares with lazy
+        // parts into a dozen small first-load chunks (13 requests); fewer files compress better and
+        // carry fewer imports and exports between the pieces: 6.43 kB gzip less, 4 requests (the
+        // two scripts, rolldown's 0.4 kB runtime helper, the stylesheet; README, "İlk yük"). Two
+        // scripts, not one: one script of 720 kB made the cold open 30 to 140 ms slower at native
+        // speed in two passes of web-perf (likely the lost parallel compile); the two scripts
+        // measured even with the old split in two passes. Lazy parts import what they
+        // share with the first load from these chunks, already loaded; what only lazy parts share
+        // stays in shared lazy chunks. A module reached from the entry by a chain of static imports
+        // ships whole in the entry's chunk, exports only lazy parts use included. For the app's own
+        // barrels (no `sideEffects: false`) a re-export counts as reaching the module, so a module
+        // only lazy parts use is imported from its own path, never through `ui/` or `data/`. For
+        // @yanki/core and @yanki/hooks (`sideEffects: false`) a barrel's re-export does not count;
+        // an import from first-load code does, even of a constant that gets inlined (this is how
+        // core's sync/featureLevel.ts came in). Lazy-only code is not added to such a module.
+        codeSplitting: {
+          groups: [
+            { name: 'vendor', tags: ['$initial'], test: /[\\/]node_modules[\\/]/, priority: 1 },
+            { name: 'app', tags: ['$initial'] },
+          ],
+        },
+      },
       // Every other log goes on to Vite's own handler unchanged: it prints warnings and fails the
       // build on an import it cannot resolve.
       onLog(level, log, handler) {

@@ -124,8 +124,8 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   düzey 4 ya da üstünü duyurunca sayfa başladıktan sonraki ilk boşta bir kez istenir (`attach.ts`; ilk yükün dışında ve
   ölçüsüne girmez); bu erken istek başarısız olursa ses çıkarmaz, parça dosyalar ilk verildiğinde yeniden istenir. Bir mesajın dosyalarının
   kapladığı yer de ilk yüktedir (`box.tsx`): görselin kutusu mesajdaki boyutlardan önceden bellidir, kod yüklenirken boş kutular
-  çizilir, hiçbir şey kaymaz. Tembel parçalar ilk yükün hiçbir modülünü içe aktarmaz (aktarırsa o modül ayrı bir paylaşılan parça
-  olur ve ilk yükü büyütür); gerekeni `FilesBridge` ve bileşen özellikleriyle alırlar.
+  çizilir, hiçbir şey kaymaz. Tembel parçalar gerekeni `FilesBridge` ve bileşen özellikleriyle alırlar (ilk yükün modülünü doğrudan içe aktarmak
+  M4'te ilk yükü bölüyordu; `m5-web-diet`'ten beri bölmez, aşağıdaki "İlk yük").
 - **Tembel parçalar** ve bütçeleri (`scripts/measure-size.mjs`): yüklemeler, küçük resim üretimi ve yazma alanının parçası
   (`runtime/`, 14,5 kB), dosya kutuları (`view/`, 5,5 kB), görsel görüntüleyici (`viewer/`, 2,5 kB), blurhash (1,25 kB).
 - **Bir seçim, bırakma ya da yapıştırma bir mesajdır.** On dosyadan fazlası, boş dosya ve M4'ün tavanından (128 MiB) büyük
@@ -200,27 +200,55 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
 ## İlk yük (bütçe 250 kB gzip)
 
 Tarayıcının ilk ekrandan önce indirdiği: giriş betiği, `index.html`'in `modulepreload` ettiği parçalar ve stil dosyası
-(`scripts/measure-size.mjs`). **245,69 / 250 kB**, 13 parça (`m4-first-load-room`, 2026-12-06, `clients/`'tan `pnpm size`;
-öncesi 249,94, yine 13 parça). Sınır yükseltilmez: ilk yüke bir şey ekleyen önce yer açar. Kaynak haritalarıyla ölçülen dökümü
-(245,49 kB'lık ara ölçümden; JS 238,00 kB + CSS 7,49 kB; bir parçanın gzip'i kaynaklarına sıkıştırılmış paylarıyla bölündü,
-yaklaşıktır):
+(`scripts/measure-size.mjs`). **243,38 / 250 kB**, 4 dosya: uygulamanın betiği, kütüphanelerin betiği, rolldown'ın 0,4 kB'lık
+yardımcısı ve stil dosyası (`m5-web-diet`, 2026-12-14, `clients/`'tan `pnpm size --force`; öncesi 249,81, 13 dosya). Sınır
+yükseltilmez: ilk yüke bir şey ekleyen önce yer açar.
 
-| Ne                                          |    kB | Ne                                    |    kB |
-| ------------------------------------------- | ----: | ------------------------------------- | ----: |
-| react-dom (scheduler ile)                   | 56,82 | `features/composer`                   |  6,06 |
-| radix-ui (floating-ui, kaydırma kilidi ile) | 30,89 | `features/auth` (oturum açma sayfası) |  4,75 |
-| TanStack Router                             | 25,90 | `text` (biçimli metin)                |  4,37 |
-| react-virtuoso                              | 17,13 | kataloglar, Türkçe                    |  4,33 |
-| `features/timeline`                         | 14,83 | kataloglar, İngilizce                 |  3,91 |
-| `shell`                                     | 11,49 | lucide-react                          |  3,14 |
-| `@yanki/hooks`                              | 10,48 | `@yanki/core` (hatalar, oturum, uuid) |  2,36 |
-| `data`                                      |  9,50 | `platform`, `files`, `@yanki/i18n`    |  6,40 |
-| `ui`                                        |  8,45 | kalan (react, tepkiler, yollar …)     | 10,22 |
-| `features/sidebar`                          |  6,97 | CSS                                   |  7,49 |
+- **İlk yük iki betiktir** (`vite.config.ts`, `codeSplitting`): girişin statik içe aktarmalarla ulaştığı her modül
+  (rolldown'ın `$initial` etiketi) girişin parçasına, bunlardan `node_modules`'tekiler `vendor` parçasına girer. Rolldown kendi
+  başına girişin tembel parçalarla paylaştığını bir düzine küçük ilk yük parçasına bölüyordu (`ui`, `data`, `useNavigate`,
+  `PartBoundary` …); az dosya daha iyi sıkışır ve parçalar arasında daha az içe ve dışa aktarma satırı taşır: 6,43 kB daha az,
+  13 yerine 4 istek. Kullanıcının gördüğü hiçbir şey değişmedi; ilk yüke tek bir modül girdi (`featureLevel.ts`, aşağıda).
+  Tek betik (4,85 kB daha az, 2 istek) denendi ve bırakıldı: web-perf'in iki geçişinde doğal hızda soğuk açılışı 30–140 ms
+  yavaşlattı (büyük olasılıkla tarayıcı ayrı betikleri paralel derliyor); iki betik iki geçişte öncekiyle aynı ölçüldü. Tembel
+  parçalar ilk yükle paylaştıklarını bu iki parçadan alır (zaten yüklüdür); yalnız tembel parçaların paylaştığı kod paylaşılan
+  tembel parçalarda kalır.
+- **Döküm** (kaynak haritalarıyla, `m5-web-diet` sonrası; her dosyanın gzip'i kaynaklarına, her kaynağın kendi kodunun tek başına
+  sıkıştırılmış boyu oranında bölündü, yaklaşıktır):
 
-- **Dizin dosyası ilk yüke çekebilir.** `ui/index.ts` ya da `data/index.ts`'in dışa aktardığı bir modül, ilk yükte kullanılmasa
-  da ilk yüke girebilir (`RadioGroup` ile `Switch` girmişti, `messageLink.ts` girmedi; paketlerin `sideEffects: false`'ı
-  uygulamanın kendi modüllerinde yoktur). Yalnız tembel ekranların kullandığı modül kendi yolundan içe aktarılır: `ui/RadioGroup.tsx`, `ui/Switch.tsx`, `data/people/UserPicker.tsx`, `data/paged.ts`.
+| Ne                                          |    kB | Ne                                     |   kB |
+| ------------------------------------------- | ----: | -------------------------------------- | ---: |
+| react-dom (scheduler ile)                   | 55,74 | `features/composer`                    | 5,01 |
+| radix-ui (floating-ui, kaydırma kilidi ile) | 35,67 | `features/auth` (oturum açma sayfası)  | 3,96 |
+| TanStack Router                             | 26,52 | kataloglar, Türkçe                     | 3,74 |
+| react-virtuoso                              | 17,13 | `text` (biçimli metin)                 | 3,67 |
+| `features/timeline`                         | 12,64 | kataloglar, İngilizce                  | 3,35 |
+| `shell`                                     |  9,43 | react                                  | 2,93 |
+| `data`                                      |  9,31 | `platform`                             | 2,47 |
+| `@yanki/hooks`                              |  8,92 | `@yanki/core`                          | 2,20 |
+| `ui`                                        |  7,89 | `files`, `@yanki/i18n`                 | 3,29 |
+| CSS                                         |  7,50 | öteki özellikler (tepkiler, ayarlar …) | 6,89 |
+| lucide-react                                |  6,31 | kalan (eşleşmeyen, zustand, …)         | 3,37 |
+| `features/sidebar`                          |  6,05 |                                        |      |
+
+- **Girişten statik içe aktarma zinciriyle ulaşılan modül ilk yüke bütünüyle girer**, yalnız tembel parçaların kullandığı
+  dışa aktarımlarıyla birlikte. Neyin "ulaşmak" sayıldığı pakete göre değişir:
+  - Uygulamanın kendi dizin dosyaları (`ui/index.ts`, `data/index.ts`; `sideEffects: false` yok): dizin dosyasının dışa aktarması
+    ulaşmak sayılır. Dışa aktardığı bir modül, ilk yükte kullanılmasa da herhangi bir parça (tembel olsa da) onu kullanınca ilk
+    yüke girer: etiket ağaç sallamadan önce okunur. Yalnız tembel parçaların kullandığı modül kendi yolundan içe aktarılır:
+    `ui/RadioGroup.tsx`, `ui/Switch.tsx`, `data/people/UserPicker.tsx`, `data/paged.ts`, `data/messageLink.ts`
+    (`m5-web-diet`'te taşındı, 0,29 kB).
+  - `@yanki/core` ve `@yanki/hooks` (`sideEffects: false`): girişin dışa aktarması ulaşmak sayılmaz; çekirdeğin girişinin
+    dışa aktardığı `text/foldName.ts`, `text/emoji.ts`, `api/admin.ts` tembel parçalardadır. Sayılan, ilk yük kodunun modülden bir
+    şey içe aktarmasıdır, derlemede satır içine alınan bir sabit bile. `sync/featureLevel.ts` böyle girdi: ilk yükteki
+    `data/featureGate.ts` ve `features/timeline/Timeline.tsx` `FEATURE_LEVEL_M3`'ü içe aktarır; önceki bölmede sabit satır içine
+    alınıyor, modülün kendisi tembel bir parçada kalıyordu, şimdi ilk yükün betiğinde olduğundan bütünüyle girer, yalnız tembel
+    parçaların kullandığı `YankiFeatureLevelError` ile (0,27 kB). Tembel kullanıcıların modülü kendi yolundan alması bir şey
+    değiştirmez (ilk yük ona zaten ulaşır; çekirdeğin `exports`'u o yolu sunmaz da). O 0,27 kB ancak çekirdek
+    `YankiFeatureLevelError` ve `isYankiFeatureLevelError`'ı kendi modüllerine taşırsa geri gelir: çekirdeğin sahibinin işi,
+    lider üzerinden.
+  - Tuzak: ilk yük kodunun bir şey (bir sabit bile) içe aktardığı bir modüle eklenen yalnız tembel kod ilk yükü uyarısız
+    büyütür. Böyle modüllere tembel kod eklenmez; ayrı bir modüle konur.
 - **Yalnız bir etkileşimden sonra gereken tembel parçadır**: "Sohbete git" (`features/sidebar/parts.ts`, kendi kataloğu
   `jump/`; kısayol kapısının ilk boş anında, her bölümde yüklenir; kodu beklenen bir istekte Enter tutulur, yazılan gönderilmez)
   ve sekmenin mesaj bildirimleri (`features/settings/parts.ts`, sayfanın ilk boş anında yüklenir, kodu gelince çizilir;
@@ -230,11 +258,12 @@ yaklaşıktır):
   gönderilmemiş işler sorusu (çevrimdışıyken çıkar), hata ekranları ve hata raporlayıcı (parça yüklenemediğinde de çalışmalı),
   menüler ve ipuçları (açılınca odak ilk öğeye hemen gider), ikinci dil (dil çalışırken bilinir; CSP satır içi betiğe izin
   vermediğinden yalnız gösterilen dili önceden yükletmenin yolu yok, tembel katalog İngilizce ekranı bir gidiş dönüş geciktirirdi).
-- **Tembel parça ilk yükün modülünü içe aktarınca ilk yük bölünebilir.** Bu paketin ilk hâlinde "Sohbete git" `useNavigate`'i,
-  bildirimler `useParams`/`useRouter`'ı ve `text/plainText.ts`'i içe aktarıyordu: `text/format.ts` (3,53 kB), kabuğun kataloğu
-  ve yönlendiricinin bir parçası ayrı ilk yük parçalarına bölündü (13 yerine 16 parça). Şimdi ikisi de bunları ilk yükteki
-  sahiplerinden props ile alıyor (`openConversation`, `open`, `lines`). Bölünme `pnpm size`'ın listesinde yeni bir ilk yük parçası
-  olarak görünür: her taşımadan sonra parça sayısına da bakın.
+- **Tembel parça ilk yükün modülünü içe aktarınca ilk yük artık bölünmez** (`m5-web-diet`'ten beri): modül hangi yoldan
+  içe aktarılırsa aktarılsın ilk yükün iki betiğinden birinde kalır (denendi: "Sohbete git" `Dialog`'u ve `data/hooks.ts`'i kendi
+  yollarından alınca ilk yük aynı kaldı). Önceden bölünüyordu (M3'te "Sohbete git" ve bildirimler 13 yerine 16 parça yapmıştı);
+  o yüzden kurulan props köprüleri (`openConversation`, `open`, `lines`, `FilesBridge`, `CallsContext`) yerinde kalır,
+  zararsızdır. İlk yükte `index`, `vendor` ve `rolldown-runtime` dışında bir betik görünürse kural bozulmuştur: `pnpm size`
+  bunu hata sayar ve başarısız olur.
 - **Aramalar (M5, `features/calls`)**: ilk yükte yalnız yükleyici (`loader.tsx`, kabuk kapısı) ve yuva kaydı (`slots.tsx`)
   durur. Çekirdeğin arama girişi, zil, arama penceresinin yeri ve sonraki paketlerin başlık düğmeleri ile "sürüyor, katıl"
   bandı tek bir parçadadır (`calls.lazy.tsx`, bütçesi "calls: idle chunk"): sohbet bağlantısını taşıyan sekmede, istemci

@@ -2,12 +2,8 @@ import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { MessageView, StoredMessage } from '@yanki/core';
 import { Link, MessageSquareReply, MoreHorizontal, Pencil, Trash2, Users } from 'lucide-react';
 import { Suspense, use, useState } from 'react';
-import {
-  formatMessageLink,
-  useConversation,
-  useFeatureLevel,
-  useMessageLimits,
-} from '../../data/index.ts';
+import { useConversation, useFeatureLevel, useMessageLimits } from '../../data/index.ts';
+import { formatMessageLink } from '../../data/messageLink.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { announce, IconButton, Menu, MenuItem, MenuSeparator, useT } from '../../ui/index.ts';
 import { timelineActionMessages } from './actions/messages.ts';

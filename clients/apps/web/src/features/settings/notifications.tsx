@@ -38,8 +38,9 @@ const allConversations = (state: ChatState): readonly ConversationView[] => stat
 
 /**
  * The one-line forms of a message (`text/plainText.ts`, which the first load holds): given by the
- * tab notifier, so this lazy part does not import the text parser (that would split it out of
- * the first load into a chunk of its own, README "İlk yük").
+ * tab notifier, so this lazy part does not import the text parser (built while that split it out
+ * of the first load; since m5-web-diet it no longer does and the bridge is harmless, README
+ * "İlk yük").
  */
 export interface TextLines {
   readonly plainText: typeof plainText;
@@ -120,8 +121,9 @@ export interface MessageNotificationsProps {
   readonly track: (notification: Notification) => void;
   /**
    * The conversation open on the screen (the route's), and how a clicked notification opens one:
-   * given by the tab notifier, so this part imports nothing of the router (a lazy chunk importing
-   * a first-load module splits the first load, README "İlk yük").
+   * given by the tab notifier, so this part imports nothing of the router (built while a lazy
+   * import of a first-load module split the first load; since m5-web-diet it no longer does and
+   * the bridge is harmless, README "İlk yük").
    */
   readonly open: string | undefined;
   readonly openConversation: (conversationId: string) => void;

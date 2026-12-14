@@ -35,8 +35,9 @@ export const FILE_KIND = 2;
 
 /**
  * `MessageKind.CALL`: a call card (M5). The same number as `CALL_KIND` of `text/callLine.ts`,
- * written again here: the lazy message actions import this module, and a first-load module that a
- * lazy part imports is split out of the first load into a chunk of its own (README "İlk yük").
+ * written again here: the lazy message actions import this module, and a lazy import of a
+ * first-load module used to split it out of the first load (since m5-web-diet it no longer does,
+ * README "İlk yük"; the copy is harmless).
  */
 export const CALL_KIND = 3;
 
