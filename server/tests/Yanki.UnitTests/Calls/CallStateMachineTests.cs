@@ -5,8 +5,10 @@ using Yanki.Core.Media;
 namespace Yanki.UnitTests.Calls;
 
 /// <summary>
-/// M5 (m5-schema): the call state machine's table (T3, the shared vocabulary) and the races of the plan's section 5,
-/// decided once in <see cref="CallStateMachine"/>. A race is two decisions in the order the database committed them.
+/// M5 (m5-schema, m5-wave0-unify): the call state machine's table (T3; docs/protocol.md "Durum makinesi ve yarışlar (T3)")
+/// and the races of the plan's section 5, decided once in <see cref="CallStateMachine"/>. A race is two decisions in the
+/// order the database committed them. Ringing is each person's own; only a join takes a seat over; a group call has no
+/// end for everyone.
 /// </summary>
 public sealed class CallStateMachineTests
 {
@@ -41,10 +43,16 @@ public sealed class CallStateMachineTests
         Assert.Equal(CallAnswer.Repeat, repeat.Answer);
         Assert.False(repeat.Write);
 
-        // Two devices accepted at once: the first commit holds the seat, the second stops ringing.
+        // Two devices accepted at once: the first commit holds the seat, the second stops ringing (409 seat_moved).
         CallDecision second = Decide(answered, new CallAcceptEvent(Callee, RequestB, SessionB));
         Assert.Equal(CallAnswer.AnsweredElsewhere, second.Answer);
         Assert.False(second.Write);
+
+        // Only a join takes the seat over; the first device's accept, repeated after that, finds the seat taken.
+        CallSnapshot moved = Apply(answered, Decide(answered, new CallJoinEvent(Callee, RequestB, SessionB)));
+        Assert.Equal((RequestB, SessionB), (moved.SeatOf(Callee)!.SeatRequestId, moved.SeatOf(Callee)!.SeatSessionId));
+        Assert.Equal(CallAnswer.AnsweredElsewhere, Decide(moved, new CallAcceptEvent(Callee, RequestA, SessionA)).Answer);
+        Assert.Equal(CallAnswer.Repeat, Decide(moved, new CallJoinEvent(Callee, RequestB, SessionB)).Answer);
     }
 
     [Fact]
@@ -104,15 +112,101 @@ public sealed class CallStateMachineTests
     }
 
     [Fact]
-    public void In_an_answered_group_call_the_deadline_stops_only_the_rows_still_ringing()
+    public void In_a_group_call_ringing_is_each_persons_own_until_the_deadline()
     {
-        CallSnapshot group = GroupRinging(Callee, Third);
-        CallSnapshot answered = Apply(group, Decide(group, new CallAcceptEvent(Callee, RequestA, SessionA)));
+        // Four people: the first accept makes the call active and the others keep ringing.
+        CallSnapshot group = GroupRinging(Callee, Third, Fourth);
+        CallDecision accept = Decide(group, new CallAcceptEvent(Callee, RequestA, SessionA));
+        Assert.Equal((CallState.Active, (DateTime?)Deadline), (accept.State, accept.RingDeadline));
+        Assert.Equal(Callee, Assert.Single(accept.Changes).UserId);
+        CallSnapshot call = Apply(group, accept);
+        Assert.Equal(CallParticipantState.Ringing, call.SeatOf(Third)!.State);
 
-        CallDecision due = CallStateMachine.Decide(answered, new CallRingTimeoutEvent(), Deadline, CallRules.Default);
-        Assert.Equal(CallState.Active, due.State);
+        // One declines: only that row changes, the call goes on and the last one still rings.
+        CallDecision decline = Decide(call, new CallDeclineEvent(Third));
+        Assert.Equal((CallState.Active, CallParticipantState.Declined, (DateTime?)Deadline), (decline.State, Assert.Single(decline.Changes).To, decline.RingDeadline));
+        call = Apply(call, decline);
+
+        // The caller leaves first: the call goes on with the one who answered; the caller can no longer cancel it.
+        Assert.Equal(CallAnswer.Unchanged, Decide(call, new CallCancelEvent(Caller)).Answer);
+        call = Apply(call, Decide(call, new CallLeaveEvent(Caller)));
+        Assert.Equal(CallState.Active, call.State);
+
+        // A job that runs early changes nothing; at the deadline the last ringing row is missed, the call goes on and
+        // leaves the ringing index (no row rings any more).
+        Assert.False(Decide(call, new CallRingTimeoutEvent()).Write);
+        CallDecision due = CallStateMachine.Decide(call, new CallRingTimeoutEvent(), Deadline, CallRules.Default);
+        Assert.Equal((CallAnswer.Ok, CallState.Active, (DateTime?)null), (due.Answer, due.State, due.RingDeadline));
         CallSeatChange missed = Assert.Single(due.Changes);
-        Assert.Equal((Third, CallParticipantState.Missed), (missed.UserId, missed.To));
+        Assert.Equal((Fourth, CallParticipantState.Missed), (missed.UserId, missed.To));
+        call = Apply(call, due);
+
+        // The one who let it ring out joins later, and so may the one who declined.
+        CallDecision late = CallStateMachine.Decide(call, new CallJoinEvent(Fourth, RequestB, SessionB), Deadline.AddMinutes(1), CallRules.Default);
+        Assert.Equal((CallAnswer.Ok, CallParticipantState.Joined), (late.Answer, Assert.Single(late.Changes).To));
+        Assert.Equal(CallAnswer.Ok, CallStateMachine.Decide(call, new CallAcceptEvent(Third, RequestB, SessionB), Deadline.AddMinutes(1), CallRules.Default).Answer);
+    }
+
+    [Fact]
+    public void The_one_who_answered_leaves_while_others_still_ring()
+    {
+        CallSnapshot call = GroupRinging(Callee, Third);
+        call = Apply(call, Decide(call, new CallAcceptEvent(Callee, RequestA, SessionA)));
+
+        // The caller is still seated: the call goes on and the other member keeps ringing.
+        CallDecision leave = Decide(call, new CallLeaveEvent(Callee));
+        Assert.Equal((CallState.Active, (DateTime?)Deadline), (leave.State, leave.RingDeadline));
+        call = Apply(call, leave);
+        Assert.Equal(CallParticipantState.Ringing, call.SeatOf(Third)!.State);
+
+        // The last seated person leaves: the call ends and the row still ringing is missed.
+        CallDecision last = Decide(call, new CallLeaveEvent(Caller));
+        Assert.Equal((CallState.Ended, CallOutcome.Completed, (DateTime?)null), (last.State, last.Outcome, last.RingDeadline));
+        Assert.Contains(last.Changes, c => c.UserId == Third && c.To == CallParticipantState.Missed);
+    }
+
+    [Fact]
+    public void An_accept_or_a_decline_in_flight_at_the_deadline()
+    {
+        // In an active group call an accept after the person's own deadline (the job has not run) still takes a free seat;
+        // the rows still ringing are missed in the same write.
+        CallSnapshot call = GroupRinging(Callee, Third, Fourth);
+        call = Apply(call, Decide(call, new CallAcceptEvent(Callee, RequestA, SessionA)));
+        CallDecision late = CallStateMachine.Decide(call, new CallAcceptEvent(Third, RequestB, SessionB), Deadline, CallRules.Default);
+        Assert.Equal((CallAnswer.Ok, CallState.Active, (DateTime?)null), (late.Answer, late.State, late.RingDeadline));
+        Assert.Contains(late.Changes, c => c.UserId == Third && c.To == CallParticipantState.Joined);
+        Assert.Contains(late.Changes, c => c.UserId == Fourth && c.To == CallParticipantState.Missed);
+
+        // A decline after the deadline is the person's own answer: declined, never missed.
+        CallDecision direct = CallStateMachine.Decide(DirectRinging(), new CallDeclineEvent(Callee), Deadline, CallRules.Default);
+        Assert.Equal((CallAnswer.Ok, CallState.Ended, CallOutcome.Declined), (direct.Answer, direct.State, direct.Outcome));
+        Assert.Contains(direct.Changes, c => c.UserId == Callee && c.To == CallParticipantState.Declined);
+        CallDecision group = CallStateMachine.Decide(GroupRinging(Callee, Third), new CallDeclineEvent(Callee), Deadline, CallRules.Default);
+        Assert.Equal((CallState.Ended, CallOutcome.Missed), (group.State, group.Outcome));
+        Assert.Contains(group.Changes, c => c.UserId == Callee && c.To == CallParticipantState.Declined);
+        Assert.Contains(group.Changes, c => c.UserId == Third && c.To == CallParticipantState.Missed);
+    }
+
+    [Fact]
+    public void Ending_for_everyone_is_the_one_to_one_callers_and_the_meeting_hosts()
+    {
+        // A 1:1 call: its caller (cancelled while it rings, completed once active); not the callee.
+        Assert.Equal((CallAnswer.Ok, CallOutcome.Cancelled), Pair(Decide(DirectRinging(), new CallEndEvent(Caller))));
+        CallSnapshot direct = Apply(DirectRinging(), Decide(DirectRinging(), new CallAcceptEvent(Callee, RequestA, SessionA)));
+        Assert.Equal((CallAnswer.Ok, CallOutcome.Completed), Pair(Decide(direct, new CallEndEvent(Caller))));
+        Assert.Equal(CallAnswer.NotAllowed, Decide(direct, new CallEndEvent(Callee)).Answer);
+
+        // A group call: nobody, its caller included, ringing or active.
+        CallSnapshot group = GroupRinging(Callee, Third);
+        Assert.Equal(CallAnswer.NotAllowed, Decide(group, new CallEndEvent(Caller)).Answer);
+        CallSnapshot answered = Apply(group, Decide(group, new CallAcceptEvent(Callee, RequestA, SessionA)));
+        Assert.Equal(CallAnswer.NotAllowed, Decide(answered, new CallEndEvent(Caller)).Answer);
+        Assert.Equal(CallAnswer.NotAllowed, Decide(answered, new CallEndEvent(Callee)).Answer);
+
+        // A meeting: the host and a co-host; not a participant.
+        CallSnapshot meeting = Meeting(webinar: false, (Caller, CallParticipantRole.Host), (Callee, CallParticipantRole.Cohost), (Third, CallParticipantRole.Participant));
+        Assert.Equal(CallAnswer.NotAllowed, Decide(meeting, new CallEndEvent(Third)).Answer);
+        Assert.Equal((CallAnswer.Ok, CallOutcome.Completed), Pair(Decide(meeting, new CallEndEvent(Callee))));
     }
 
     [Fact]
@@ -177,6 +271,12 @@ public sealed class CallStateMachineTests
         CallDecision back = Decide(after, new CallMediaJoinedEvent(Here, Third, "PA_back"));
         Assert.False(back.Write);
         Assert.Equal([Third], back.Effects.RemoveFromRoom);
+
+        // After the meeting ends the removed person is still told they were removed, not that it ended.
+        CallSnapshot over = Apply(after, Decide(after, new CallEndEvent(Caller)));
+        Assert.Equal(CallAnswer.Removed, Decide(over, new CallJoinEvent(Third, RequestB, SessionB)).Answer);
+        Assert.Equal(CallAnswer.Removed, Decide(over, new CallAcceptEvent(Third, RequestB, SessionB)).Answer);
+        Assert.Equal(CallAnswer.Ended, Decide(over, new CallJoinEvent(Callee, RequestB, SessionB)).Answer);
 
         // A co-host has the controls, except over the host.
         CallSnapshot cohosted = Apply(meeting, Decide(meeting, new CallSetCohostEvent(Caller, Callee, Cohost: true)));
@@ -292,9 +392,6 @@ public sealed class CallStateMachineTests
         CallSnapshot link = meeting with { ConversationId = null };
         CallDecision end = Decide(link, new CallEndEvent(Caller));
         Assert.Equal((CallOutcome.Completed, false, true), (end.Outcome, end.Effects.WriteCard, end.Effects.DeleteRoom));
-        // The vocabulary's reading ("the caller of a 1:1 or a host"); the protocol draft also lets a group's caller end it.
-        // Open for the lead: this line changes with the decision.
-        Assert.Equal(CallAnswer.NotAllowed, Decide(GroupRinging(Callee), new CallEndEvent(Caller)).Answer);
     }
 
     /// <summary>Every event on an ended call: requests that need a live call are told it ended, the rest change nothing.</summary>
@@ -331,6 +428,8 @@ public sealed class CallStateMachineTests
         }
     }
 
+    private static (CallAnswer Answer, CallOutcome Outcome) Pair(CallDecision decision) => (decision.Answer, decision.Outcome);
+
     private static CallDecision Decide(CallSnapshot call, CallEvent callEvent) =>
         CallStateMachine.Decide(call, callEvent, During, CallRules.Default);
 
@@ -352,7 +451,14 @@ public sealed class CallStateMachineTests
                 change.RemovedBy ?? seats.GetValueOrDefault(change.UserId)?.RemovedBy);
         }
 
-        return call with { State = decision.State, Outcome = decision.Outcome, Version = call.Version + 1, Participants = [.. seats.Values] };
+        return call with
+        {
+            State = decision.State,
+            Outcome = decision.Outcome,
+            RingDeadline = decision.RingDeadline,
+            Version = call.Version + 1,
+            Participants = [.. seats.Values],
+        };
     }
 
     private static CallSnapshot DirectRinging() => Ringing(CallKind.Direct, Callee);

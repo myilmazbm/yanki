@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Data;
 using System.Security.Cryptography;
 using Microsoft.Data.SqlClient;
+using Yanki.Core.Calls;
 using Yanki.Core.Identity;
 using Yanki.Core.Media;
 using Yanki.Core.Push;
@@ -95,7 +96,7 @@ internal sealed class SqlClusterSecretStore(
     public Task SetAsync(WebPushKeyPair pair, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(pair);
-        if (pair.PublicKey is not { Length: PushBounds.ServerPublicKeyLength } || pair.PublicKey[0] != 0x04)
+        if (pair.PublicKey is not { Length: PushContract.VapidPublicKeyBytes } || pair.PublicKey[0] != 0x04)
         {
             throw new ArgumentException("The public key is not an uncompressed P-256 point.", nameof(pair));
         }
@@ -109,7 +110,7 @@ internal sealed class SqlClusterSecretStore(
     }
 
     private static string MediaNodeSlot(string nodeName) =>
-        MediaNames.IsValidNodeName(nodeName)
+        CallContract.IsMediaNodeName(nodeName)
             ? MediaNodeSlotPrefix + nodeName
             : throw new ArgumentException("Not a valid media node name.", nameof(nodeName));
 

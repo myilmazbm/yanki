@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Options;
+using Yanki.Core.Calls;
 using Yanki.Core.Configuration;
-using Yanki.Core.Media;
 
 namespace Yanki.Media.Proxy;
 
@@ -27,7 +27,7 @@ public sealed class MediaSignalAddress
         ArgumentNullException.ThrowIfNull(media);
         _origin = SocketOrigin(server.Value.PublicUrl);
         _nodes = new HashSet<string>(
-            (media.Value.Nodes ?? []).Where(static n => n is not null && MediaNames.IsValidNodeName(n.Name)).Select(static n => n.Name),
+            (media.Value.Nodes ?? []).Where(static n => n is not null && CallContract.IsMediaNodeName(n.Name)).Select(static n => n.Name),
             StringComparer.Ordinal);
     }
 

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Yanki.Core.Calls;
 using Yanki.Core.Configuration;
 using Yanki.Core.Data;
 using Yanki.Core.Hosting;
@@ -117,7 +118,7 @@ internal sealed class MediaSignalProxy : IDisposable
         _nodes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (MediaNodeOptions? node in media.Value.Nodes ?? [])
         {
-            if (node is not null && MediaNames.IsValidNodeName(node.Name))
+            if (node is not null && CallContract.IsMediaNodeName(node.Name))
             {
                 _nodes[node.Name] = node.Url;
             }

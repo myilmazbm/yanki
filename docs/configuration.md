@@ -459,7 +459,10 @@ Medya düğümleri (LiveKit) ve aramaların yöneticiye bırakılan sınırları
 doğrulama `ValidateMediaOptions`). Geçersiz değer açılışı durdurur (çıkış kodu 3) ve `yanki config validate` aynısını söyler;
 doğrulama yalnız biçime bakar, ağa çıkmaz. **Düğümün API anahtarı ve sırrı ayar değildir**: anahtar halkasında durur (yukarıda
 "`Yanki:Identity:KeyRing`"; komutu `m5-livekit`'indir). Düğüm yokken aramalar 503 verir, sohbet etkilenmez (T6). Halka sınırı,
-çalma süresi ve katılımcı sınırı bağlantı açılışında istemcilere duyurulur. Bütün düğümlerde aynı olmalıdır.
+çalma süresi ve katılımcı sınırı bağlantı açılışında istemcilere duyurulur (`ringMaxMembers`, `ringSeconds`,
+`maxCallParticipants`). Bütün düğümlerde aynı olmalıdır. **Sınırların tek yeri sözleşmedir**: duyurulan üç ayarın ve iki
+kovanın varsayılanı ve izin verilen aralığı `Yanki.Core.Calls.CallContract`'ın sabitleridir (`docs/protocol.md` "Sınırlar (M5)");
+bir birim testi ayarın aralığını sözleşmeye sabitler, ikisi ayrı değer taşıyamaz.
 
 | Anahtar | Tür | Varsayılan | Aralık | Açıklama |
 |---|---|---|---|---|
@@ -469,6 +472,10 @@ doğrulama yalnız biçime bakar, ağa çıkmaz. **Düğümün API anahtarı ve 
 | `Yanki:Media:RingSeconds` | int | `30` | 10–120 | Bir aramanın çalma süresi (T1, T3) |
 | `Yanki:Media:RingLimit` | int | `8` | 2–50; `ParticipantLimit`'ten büyük olamaz | Grup, üye sayısı en çok bu kadarken çaldırılabilir; daha büyük grup ve kanalda yalnız toplantı başlatılır (K8) |
 | `Yanki:Media:ParticipantLimit` | int | `50` | 2–500 | Bir aramada aynı anda en çok oturan kişi (T9); üretim değeri Spike A'dan sonra konur |
+| `Yanki:Media:CallStartsPerMinute` | double | `10` | 0,1–100.000 | Başlatma kovası, kullanıcı ve düğüm başına (T3): yeni arama ve yeni bağlantılı toplantı, dakikada. Canlı aramayla ya da aynı `requestId`'yle verilen yanıt kovadan düşmez. Aşan `429 rate_limited` alır |
+| `Yanki:Media:CallStartBurst` | int | `5` | 1–100.000 | Başlatma kovasının patlaması |
+| `Yanki:Media:CallRequestsPerSecond` | double | `5` | 0,1–100.000 | Arama kovası, kullanıcı ve düğüm başına (T2): öteki bütün arama yazmaları (kabul, ret, iptal, ayrılma, herkes için bitirme, katılım, `locate`, sahip denetimleri), saniyede. Okumalar kovasızdır |
+| `Yanki:Media:CallRequestBurst` | int | `20` | 1–100.000 | Arama kovasının patlaması |
 | `Yanki:Media:TokenLifetimeSeconds` | int | `120` | 30–900 | Medya belirtecinin ilk bağlantı için geçerli kaldığı süre (T5). Kısadır: belirteç hemen kullanılmak içindir (LiveKit süreyi yalnız bağlantı açılırken denetler ve bağlı istemcinin belirtecini kendisi yeniler); yenisi "aramam nerede" isteğiyle alınır (T6) |
 
 ### `Yanki:Push` (M5, `m5-schema`)

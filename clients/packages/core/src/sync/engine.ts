@@ -985,6 +985,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       case 'reconnect':
       case undefined:
         return;
+      // M5 (m5-contracts): the call hint and the reserved call list belong to the call entry
+      // (m5-client-core-calls); the chat engine ignores them as before the level knew them.
+      case 'callHint':
+      case 'callList':
+        return;
     }
   }
 
@@ -1870,6 +1875,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         // Not queued as frames (see handleFrame).
         case 'conversationUpdated':
         case 'teamUpdated':
+        case 'callHint':
+        case 'callList':
         case 'welcome':
         case 'pong':
         case 'ack':

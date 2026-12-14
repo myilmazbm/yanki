@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.ValueGeneration;
 using Yanki.Core.Calls;
 using Yanki.Core.Domain;
-using Yanki.Core.Media;
 using Yanki.Data.Modeling;
 
 namespace Yanki.Data.Configurations;
@@ -24,9 +23,9 @@ internal sealed class CallConfiguration : IEntityTypeConfiguration<Call>
         builder.Property(x => x.EndReason).HasMaxLength(64);
         builder.Property(x => x.RecordingKey).HasMaxLength(400);
 
-        builder.Property(x => x.MediaNode).HasMaxLength(MediaNames.NodeNameMaxLength).IsUnicode(false).UseCollation(Collations.Binary);
-        builder.Property(x => x.MediaRoomId).HasMaxLength(MediaNames.OpaqueIdMaxLength).IsUnicode(false).UseCollation(Collations.Binary);
-        builder.Property(x => x.LinkSecret).HasColumnType(CallSchema.LinkSecretType).HasMaxLength(CallBounds.LinkSecretLength).IsFixedLength();
+        builder.Property(x => x.MediaNode).HasMaxLength(CallContract.MaxMediaNodeNameLength).IsUnicode(false).UseCollation(Collations.Binary);
+        builder.Property(x => x.MediaRoomId).HasMaxLength(CallContract.MaxLiveKitIdLength).IsUnicode(false).UseCollation(Collations.Binary);
+        builder.Property(x => x.LinkSecret).HasColumnType(CallSchema.LinkSecretType).HasMaxLength(CallContract.LinkSecretBytes).IsFixedLength();
         builder.Property(x => x.Title).HasMaxLength(CallBounds.TitleMaxUnits);
         builder.Property(x => x.CardMessageId).IsMessageId();
 
@@ -54,10 +53,13 @@ internal sealed class CallConfiguration : IEntityTypeConfiguration<Call>
             .IsUnique()
             .HasFilter("[start_request_id] IS NOT NULL");
 
-        // T4: the ringing calls by deadline: the ring-deadline job's scan ("past the deadline"), the re-announce's list,
-        // and the recovery of a lost or orphaned ring-deadline job (every ringing call is here).
+        // T4 (D1: ringing is each person's own): the calls with a ringing row, by deadline: the ring-deadline job's scan
+        // ("past the deadline"), the re-announce's list, and the recovery of a lost or orphaned ring-deadline job. A call
+        // keeps ring_deadline exactly while one of its rows rings (CallDecision.RingDeadline: the write that leaves no row
+        // ringing clears it), so a ringing call and an active group call whose other members still ring are found alike,
+        // and an answered call leaves the index as soon as its last ring ends.
         builder.HasIndex(x => x.RingDeadline, "IX_calls_ringing")
-            .HasFilter("[state] = 0")
+            .HasFilter("[state] < 2 AND [ring_deadline] IS NOT NULL")
             .IncludeProperties(x => x.Version);
 
         // T4, T6: the live calls of a media node: the reconciliation's list per node, and the node loads for placement
@@ -83,7 +85,7 @@ internal sealed class CallParticipantConfiguration : IEntityTypeConfiguration<Ca
         builder.Property(x => x.CallId).ValueGeneratedNever();
         builder.Property(x => x.UserId).ValueGeneratedNever();
 
-        builder.Property(x => x.MediaSessionId).HasMaxLength(MediaNames.OpaqueIdMaxLength).IsUnicode(false).UseCollation(Collations.Binary);
+        builder.Property(x => x.MediaSessionId).HasMaxLength(CallContract.MaxLiveKitIdLength).IsUnicode(false).UseCollation(Collations.Binary);
 
         // "my call history".
         builder.HasIndex(x => new { x.UserId, x.InvitedAt });

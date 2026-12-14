@@ -20,7 +20,7 @@ namespace Yanki.Realtime.Contracts;
 /// <see cref="UuidV7.Shared"/>, which is also the event id the frame is published under. Pure functions,
 /// thread-safe.
 /// <para>M3 (docs/protocol.md "Mesaj nesnesinin M3 alanları"): <c>parentId</c>, <c>kind</c>, <c>editedAt</c>,
-/// <c>mentions</c>, <c>reactions</c>, <c>deletedByModerator</c> and (M4) <c>attachments</c> are written only when the record carries a
+/// <c>mentions</c>, <c>reactions</c>, <c>deletedByModerator</c>, (M4) <c>attachments</c> and (M5) <c>call</c> are written only when the record carries a
 /// non-default value, so an M2 record keeps its M2 bytes. <c>thread</c> is the exception the protocol makes: a record
 /// that carries a summary writes it even when it is empty (<c>thread: {}</c>, P8), because "no replies" and "not
 /// carried" differ; a record without one (<see cref="ChatMessageRecord.Thread"/> null) writes nothing. The mapping
@@ -62,6 +62,16 @@ public static class ChatFrames
         if (message.Kind != Core.Domain.MessageKind.Text)
         {
             wire.Kind = (MessageKind)(int)message.Kind;
+            if (message.Kind == Core.Domain.MessageKind.Call)
+            {
+                // M5 (T10): a call message's metadata column holds its card's stored form, which never goes on the wire;
+                // the card goes as `call` (absent once deleted).
+                wire.Metadata = string.Empty;
+                if (message.Call is { } card)
+                {
+                    wire.Call = CallCard(card);
+                }
+            }
         }
 
         if (message.EditedAt is { } editedAt)
@@ -125,6 +135,37 @@ public static class ChatFrames
             HasPreview = attachment.HasPreview,
         };
         return wire;
+    }
+
+    /// <summary>
+    /// M5 (T10): the wire form of a call card. Kind and outcome are mapped by name (the wire numbers are not the stored
+    /// ones); a duration of 0 stays absent. The card's bounds keep it inside <see cref="MessageStateSize.CallCardBytes"/>.
+    /// </summary>
+    public static CallCard CallCard(Core.Calls.CallCardRecord card)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        return new CallCard
+        {
+            CallId = card.CallId.ToString("D"),
+            Kind = card.Kind switch
+            {
+                Core.Domain.CallKind.Direct => CallKind.Direct,
+                Core.Domain.CallKind.Group => CallKind.Group,
+                Core.Domain.CallKind.Meeting => CallKind.Meeting,
+                _ => CallKind.Unspecified,
+            },
+            Outcome = card.Outcome switch
+            {
+                Core.Domain.CallOutcome.Completed => CallOutcome.Completed,
+                Core.Domain.CallOutcome.Missed => CallOutcome.Missed,
+                Core.Domain.CallOutcome.Declined => CallOutcome.Declined,
+                Core.Domain.CallOutcome.Cancelled => CallOutcome.Cancelled,
+                Core.Domain.CallOutcome.Failed => CallOutcome.Failed,
+                _ => CallOutcome.Unspecified,
+            },
+            StartedAt = ToTimestamp(card.StartedAt),
+            DurationSeconds = (uint)Math.Max(0, card.DurationSeconds),
+        };
     }
 
     /// <summary>The wire form of a mention list (<c>everyone</c> absent when false).</summary>

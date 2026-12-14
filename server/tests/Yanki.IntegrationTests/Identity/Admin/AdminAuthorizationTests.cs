@@ -59,6 +59,11 @@ public sealed class AdminAuthorizationTests(AdminHostFixture host) : IClassFixtu
         { "PUT", "/api/v1/admin/files/policy", """{"maxFileBytes":"104857600","blockedExtensions":["exe"],"unscannedDownloadAllowed":false,"revision":"00000000000000000000000000000000"}""" },
         { "GET", "/api/v1/admin/files?state=harmful", null },
         { "GET", "/api/v1/admin/files/scanners", null },
+
+        // M5 media and push reads (m5-contracts; bodies filled by m5-admin-media).
+        { "GET", "/api/v1/admin/media/nodes", null },
+        { "GET", "/api/v1/admin/media/calls", null },
+        { "GET", "/api/v1/admin/push", null },
     };
 
     [RequiresSqlServerTheory]

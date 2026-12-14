@@ -3,7 +3,10 @@ using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.OpenApi;
 using Yanki.Server.Endpoints.Admin;
+using Yanki.Server.Endpoints.Calls;
 using Yanki.Server.Endpoints.Files;
+using Yanki.Server.Endpoints.Media;
+using Yanki.Server.Endpoints.Push;
 using Yanki.Server.Endpoints.Updates;
 
 namespace Yanki.Server.Endpoints.Chat;
@@ -27,6 +30,12 @@ public static class ChatEndpointsRegistration
         services.AddYankiFileEndpoints();
         services.AddYankiUpdateEndpoints();
         services.AddYankiAdminFileEndpoints();
+
+        // M5 (m5-contracts): the services of the call, push, admin media and media webhook routes, here for the same reason.
+        services.AddYankiCallEndpoints();
+        services.AddYankiPushEndpoints();
+        services.AddYankiAdminMediaEndpoints();
+        services.AddYankiMediaWebhookEndpoints();
 
         // Every problem body on a chat route, whoever writes it (the handlers, the session challenge's empty
         // 401 through UseStatusCodePages, the exception handler's 500), has the protocol's shape. Frozen.
@@ -116,6 +125,12 @@ public static class ChatEndpointsRegistration
         // M4 (m4-contracts): the upload routes and the desktop update routes (the downloads are below /conversations).
         ChatEndpoints.RoutePrefix + FileEndpoints.UploadsPath,
         UpdateEndpoints.RoutePrefix,
+
+        // M5 (m5-contracts): the call, meeting, device and push routes (a call's start is below /conversations).
+        ChatEndpoints.RoutePrefix + CallEndpoints.CallsPath,
+        ChatEndpoints.RoutePrefix + CallEndpoints.MeetingsPath,
+        ChatEndpoints.RoutePrefix + PushEndpoints.DevicesPath,
+        ChatEndpoints.RoutePrefix + PushEndpoints.PushPath,
     ];
 
     private static string? CodeFor(int? status) => status switch

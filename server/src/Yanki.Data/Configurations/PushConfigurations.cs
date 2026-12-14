@@ -18,7 +18,7 @@ internal sealed class WebPushSubscriptionConfiguration : IEntityTypeConfiguratio
         builder.HasKey(x => x.Id).IsClustered();
         builder.Property(x => x.Id).ValueGeneratedOnAdd().HasValueGenerator<SequentialGuidValueGenerator>();
 
-        builder.Property(x => x.Endpoint).HasMaxLength(PushBounds.EndpointMaxLength).IsUnicode(false).IsRequired()
+        builder.Property(x => x.Endpoint).HasMaxLength(PushContract.MaxEndpointLength).IsUnicode(false).IsRequired()
             .UseCollation(Collations.Binary);
 
         // The endpoint is too long for an index key: its uniqueness is enforced on a SHA-256 of its bytes, computed by
@@ -28,8 +28,8 @@ internal sealed class WebPushSubscriptionConfiguration : IEntityTypeConfiguratio
             .HasColumnType("binary(32)")
             .HasComputedColumnSql("CONVERT(binary(32), HASHBYTES('SHA2_256', [endpoint]))", stored: true);
 
-        builder.Property(x => x.P256dh).HasColumnType("binary(65)").HasMaxLength(PushBounds.P256dhLength).IsFixedLength().IsRequired();
-        builder.Property(x => x.Auth).HasColumnType("binary(16)").HasMaxLength(PushBounds.AuthLength).IsFixedLength().IsRequired();
+        builder.Property(x => x.P256dh).HasColumnType("binary(65)").HasMaxLength(PushContract.P256dhBytes).IsFixedLength().IsRequired();
+        builder.Property(x => x.Auth).HasColumnType("binary(16)").HasMaxLength(PushContract.AuthSecretBytes).IsFixedLength().IsRequired();
 
         // One subscription per endpoint: registering an endpoint again replaces its row; the sender removes a gone one.
         builder.HasIndex(x => x.EndpointHash).IsUnique();

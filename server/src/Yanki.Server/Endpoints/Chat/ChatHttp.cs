@@ -161,7 +161,7 @@ internal static class ChatHttp
 
     /// <summary>
     /// A message record as <c>yanki.v1.ChatMessage</c> JSON (deleted: no body, metadata, mentions, reactions, edit
-    /// time or attachments). Every M3 field is absent at its default, so a record with M2 data maps to its M2 bytes and an M2 record
+    /// time, attachments or call card; M5: a call message carries its card as <c>call</c> and never its metadata). Every M3 field is absent at its default, so a record with M2 data maps to its M2 bytes and an M2 record
     /// allocates nothing more here.
     /// </summary>
     public static ChatMessageDto ToDto(ChatMessageRecord message) => new(
@@ -173,7 +173,7 @@ internal static class ChatHttp
         Utc(message.CreatedAt),
         message.Rev,
         message.IsDeleted ? null : message.Body,
-        message.IsDeleted ? null : message.Metadata,
+        message.IsDeleted || message.Kind == Core.Domain.MessageKind.Call ? null : message.Metadata,
         message.DeletedAt is { } deletedAt ? Utc(deletedAt) : null,
         message.ParentId,
         (ChatMessageKind)message.Kind,
@@ -182,7 +182,38 @@ internal static class ChatHttp
         message.IsDeleted || message.Reactions is not { Count: > 0 } reactions ? null : ToDtos(reactions),
         message.Thread is { } thread ? ToDto(thread) : null,
         message.DeletedByModerator,
-        message.IsDeleted || message.Attachments is not { Count: > 0 } attachments ? null : ToDtos(attachments));
+        message.IsDeleted || message.Attachments is not { Count: > 0 } attachments ? null : ToDtos(attachments),
+        message.Call is { } card ? ToDto(card) : null);
+
+    /// <summary>
+    /// M5 (T10): a call card as its wire object (the same fields as <c>ChatFrames.CallCard</c>; kind and outcome mapped by
+    /// name). A call message's stored form (its metadata column) is never written: <see cref="ToDto(ChatMessageRecord)"/>
+    /// omits <c>metadata</c> for it.
+    /// </summary>
+    public static Calls.CallCardDto ToDto(Core.Calls.CallCardRecord card)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        return new Calls.CallCardDto(
+            card.CallId,
+            card.Kind switch
+            {
+                Core.Domain.CallKind.Direct => Calls.CallKindDto.Direct,
+                Core.Domain.CallKind.Group => Calls.CallKindDto.Group,
+                Core.Domain.CallKind.Meeting => Calls.CallKindDto.Meeting,
+                _ => Calls.CallKindDto.Unspecified,
+            },
+            card.Outcome switch
+            {
+                Core.Domain.CallOutcome.Completed => Calls.CallOutcomeDto.Completed,
+                Core.Domain.CallOutcome.Missed => Calls.CallOutcomeDto.Missed,
+                Core.Domain.CallOutcome.Declined => Calls.CallOutcomeDto.Declined,
+                Core.Domain.CallOutcome.Cancelled => Calls.CallOutcomeDto.Cancelled,
+                Core.Domain.CallOutcome.Failed => Calls.CallOutcomeDto.Failed,
+                _ => Calls.CallOutcomeDto.None,
+            },
+            Utc(card.StartedAt),
+            Math.Max(0, card.DurationSeconds));
+    }
 
     /// <summary>A sync row as its wire object (M3 and M4 fields absent at their "Yoksa" value).</summary>
     public static SyncConversationDto ToDto(SyncConversationRecord conversation) => new(

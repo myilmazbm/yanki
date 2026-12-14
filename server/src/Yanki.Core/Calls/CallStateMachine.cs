@@ -17,20 +17,37 @@ namespace Yanki.Core.Calls;
 /// every snapshot it is decided on, so an event of the old node never applies to a call that moved. After the commit:
 /// publish the hint (<see cref="ICallHints"/>) and carry out <see cref="CallDecision.Effects"/>. So every race is two
 /// decisions in a row on the same row, in the order the database committed them.</para>
+/// <para><b>Ringing is each person's own</b> (docs/protocol.md "Durum makinesi ve yarışlar (T3)"). A rung person's row
+/// rings until that person accepts, declines, or the ring deadline passes (then missed), or the call ends. In a group
+/// the first accept makes the call active and the others keep ringing until the deadline; at the deadline their rows
+/// become missed and the call goes on. A person whose row rings, was missed or declined may still come into the live call
+/// (an accept or a join takes a free seat). The call keeps its <see cref="CallSnapshot.RingDeadline"/> exactly while a row
+/// rings: <see cref="CallDecision.RingDeadline"/> is null after the write that leaves no row ringing, so the ring-deadline
+/// job and the re-announce find an active call with ringing rows as cheaply as a ringing one (<c>IX_calls_ringing</c>).</para>
 /// <para><b>The races, decided.</b>
 /// Two devices of one person accept: the first commit takes the seat; the second finds the seat held by another request
-/// and is answered <see cref="CallAnswer.AnsweredElsewhere"/> (it stops ringing). A join (unlike an accept) takes a held
-/// seat over: that is "move the call to this device" (T5).
+/// and is answered <see cref="CallAnswer.AnsweredElsewhere"/> (the contract's <c>409 seat_moved</c>: it stops ringing).
+/// Only a join takes a held seat over: that is "move the call to this device" (T5). "Where is my call" (locate) is not an
+/// event here: it never takes a seat over, and a request id that does not hold the seat gets the same 409.
+/// A removed person is told so before anything else, also once the call has ended: an accept or a join of a REMOVED row
+/// is answered <see cref="CallAnswer.Removed"/> (403 call_removed), never <see cref="CallAnswer.Ended"/>; the locate
+/// endpoint keeps the same order (REMOVED, then ended, then the seat).
 /// Accept against cancel: whichever commits first; a cancel that finds the call active changes nothing
 /// (<see cref="CallAnswer.Unchanged"/>, the caller is in an answered call and may leave); an accept that finds it ended
 /// is answered <see cref="CallAnswer.Ended"/>.
-/// Accept against the deadline: the server's clock decides. Any event that finds a ringing call at or past its
-/// deadline first applies the timeout (the call ends missed), so an accept after the deadline ends the call and is
-/// answered <see cref="CallAnswer.Ended"/> even before the ring-deadline job ran.
+/// Accept against the deadline: the server's clock decides. Any event that finds rows still ringing at or past the
+/// deadline first rings them out (they become missed; a ringing call ends missed), so an accept after the deadline of a
+/// call nobody answered ends the call and is answered <see cref="CallAnswer.Ended"/> even before the ring-deadline job
+/// ran; in an active call the accept then takes a free seat like a join (the person may still come in). A decline that
+/// arrives after the deadline is the person's own answer: their row becomes declined, never missed.
 /// A leave that empties the call ends it: a 1:1 call as soon as fewer than two people are seated; a group call or a
 /// meeting when nobody is seated. A ringing call nobody is seated in any more (the caller left) ends cancelled.
 /// The last decline: a 1:1 call ends declined at the callee's decline; a ringing group call ends declined when its last
-/// rung member declines and nobody answered.</para>
+/// rung member declines and nobody answered. A decline in an active group call changes only the decliner's row.
+/// A leave on a row that still rings is that person's decline (hanging up on a ringing call rejects it).
+/// Ending for everyone: the caller of a 1:1 call (cancelled while it rings, completed once active) and a meeting's host
+/// or co-host; nobody in a group call (its caller cancels while it rings and nobody answered, and leaves once it is
+/// active, like anyone else).</para>
 /// <para><b>What ending does.</b> Every ringing row becomes missed and every seated row left (seat cleared); the room is
 /// to be deleted (unless the media side already finished it) and the card written when the call has a conversation.</para>
 /// </remarks>
@@ -45,7 +62,7 @@ public static class CallStateMachine
 
         if (call.State == CallState.Ended)
         {
-            return Nothing(call, OnEnded(callEvent));
+            return Nothing(call, OnEnded(call, callEvent));
         }
 
         if (!IsForPlacement(call, callEvent))
@@ -56,11 +73,20 @@ public static class CallStateMachine
         }
 
         var draft = new Draft(call);
-        if (call.State == CallState.Ringing && call.RingDeadline is { } deadline && now >= deadline)
+        if (call.RingDeadline is { } deadline && now >= deadline &&
+            (call.State == CallState.Ringing || draft.CountIn(CallParticipantState.Ringing) > 0))
         {
-            // The ring ran out: whatever arrived, the timeout comes first (accept against the deadline).
-            draft.EndAll(CallOutcome.Missed);
-            return draft.Finish(callEvent is CallRingTimeoutEvent ? CallAnswer.Ok : OnEnded(callEvent));
+            // The ring ran out for every row that still rings: whatever arrived, that comes first (accept against the
+            // deadline). A decline is the person's own answer and is kept: their row becomes declined, not missed.
+            bool declined = callEvent is CallDeclineEvent decline && draft.DeclineRow(decline.UserId);
+            bool wasRinging = draft.State == CallState.Ringing;
+            draft.RingOut();
+            if (wasRinging || declined || callEvent is CallRingTimeoutEvent)
+            {
+                return draft.Finish(wasRinging && !declined && callEvent is not CallRingTimeoutEvent ? OnEnded(draft.Call, callEvent) : CallAnswer.Ok);
+            }
+
+            // An active call goes on: the event is decided on the rows as the deadline left them.
         }
 
         return callEvent switch
@@ -71,7 +97,7 @@ public static class CallStateMachine
             CallCancelEvent e => Cancel(draft, e.UserId),
             CallLeaveEvent e => Leave(draft, e.UserId),
             CallEndEvent e => EndForEveryone(draft, e.UserId),
-            CallRingTimeoutEvent => RingTimeout(draft, now),
+            CallRingTimeoutEvent => RingTimeout(draft),
             CallMediaJoinedEvent e => MediaJoined(draft, e),
             CallMediaLeftEvent e => MediaLeft(draft, e),
             CallMediaAbsentEvent e => MediaAbsent(draft, e, now, rules),
@@ -102,11 +128,14 @@ public static class CallStateMachine
         return call.Webinar ? CallParticipantRole.Viewer : CallParticipantRole.Participant;
     }
 
-    // What a request or event gets from an ended call: requests that need a live call are told it ended; requests
-    // that are already true (decline, cancel, leave, end, host controls) answer the present state; media events and
-    // job ticks are stale.
-    private static CallAnswer OnEnded(CallEvent callEvent) => callEvent switch
+    // What a request or event gets from an ended call: requests that need a live call are told it ended, except a removed
+    // person's, who is told they were removed (the protocol lists REMOVED before "ended" for accept, join and locate);
+    // requests that are already true (decline, cancel, leave, end, host controls) answer the present state; media events
+    // and job ticks are stale.
+    private static CallAnswer OnEnded(CallSnapshot call, CallEvent callEvent) => callEvent switch
     {
+        CallAcceptEvent e when call.SeatOf(e.UserId)?.State == CallParticipantState.Removed => CallAnswer.Removed,
+        CallJoinEvent e when call.SeatOf(e.UserId)?.State == CallParticipantState.Removed => CallAnswer.Removed,
         CallAcceptEvent or CallJoinEvent => CallAnswer.Ended,
         CallDeclineEvent or CallCancelEvent or CallLeaveEvent or CallEndEvent or CallRemoveEvent or CallSetCohostEvent or CallMuteEvent
             => CallAnswer.Unchanged,
@@ -186,13 +215,14 @@ public static class CallStateMachine
             return draft.Finish(CallAnswer.Unchanged);
         }
 
-        draft.Put(seat with { State = CallParticipantState.Declined }, seatTaken: false);
+        draft.DeclineRow(userId);
         if (draft.State == CallState.Ringing &&
             (draft.Call.Kind == CallKind.Direct || draft.CountIn(CallParticipantState.Ringing) == 0))
         {
             draft.EndAll(CallOutcome.Declined);
         }
 
+        // In an active call (a group answered by someone) only the decliner's row changes.
         return draft.Finish(CallAnswer.Ok);
     }
 
@@ -205,7 +235,7 @@ public static class CallStateMachine
 
         if (draft.State != CallState.Ringing)
         {
-            // The accept committed first: the call is answered; the caller may leave.
+            // Somebody answered (the accept committed first): the call is not cancelled any more; the caller may leave.
             return draft.Finish(CallAnswer.Unchanged);
         }
 
@@ -236,9 +266,8 @@ public static class CallStateMachine
         return draft.Finish(CallAnswer.Ok);
     }
 
-    // Who may end for everyone follows the shared vocabulary ("the caller of a 1:1 or a host"). The protocol draft of
-    // m5-contracts also lets a group call's caller end it (cancelled while ringing, completed once active): which reading
-    // stands is the lead's decision, open at the end of wave 0; a group call's caller is refused here until then.
+    // Who may end for everyone: the caller of a 1:1 call, a meeting's host and co-hosts; nobody in a group call (its caller
+    // cancels while it rings and nobody answered, and leaves once it is active).
     private static CallDecision EndForEveryone(Draft draft, Guid userId)
     {
         bool allowed = draft.Call.Kind switch
@@ -256,26 +285,9 @@ public static class CallStateMachine
         return draft.Finish(CallAnswer.Ok);
     }
 
-    private static CallDecision RingTimeout(Draft draft, DateTime now)
-    {
-        // A ringing call past its deadline was handled before the switch; here the call is either ringing before its
-        // deadline (a job that ran early: nothing to do) or active with rows still ringing (a group call answered by
-        // someone: the rest stop ringing at the deadline).
-        if (draft.State == CallState.Ringing || draft.Call.RingDeadline is not { } deadline || now < deadline)
-        {
-            return draft.Finish(CallAnswer.Unchanged);
-        }
-
-        foreach (CallSeat seat in draft.Seats())
-        {
-            if (seat.State == CallParticipantState.Ringing)
-            {
-                draft.Put(seat with { State = CallParticipantState.Missed }, seatTaken: false);
-            }
-        }
-
-        return draft.Finish(draft.HasChanges ? CallAnswer.Ok : CallAnswer.Unchanged);
-    }
+    // Rows ringing at or past the deadline were rung out before the switch; here the job ran early, or nothing rings any
+    // more (the deadline was cleared with the last ring).
+    private static CallDecision RingTimeout(Draft draft) => draft.Finish(CallAnswer.Unchanged);
 
     private static CallDecision MediaJoined(Draft draft, CallMediaJoinedEvent e)
     {
@@ -474,7 +486,7 @@ public static class CallStateMachine
     };
 
     private static CallDecision Nothing(CallSnapshot call, CallAnswer answer) =>
-        new(answer, Write: false, call.State, call.Outcome, [], CallEffects.None);
+        new(answer, Write: false, call.State, call.Outcome, call.RingDeadline, [], CallEffects.None);
 
     /// <summary>A working copy of the call: rows put here become the decision's changes.</summary>
     private sealed class Draft(CallSnapshot call)
@@ -492,8 +504,6 @@ public static class CallStateMachine
         public CallState State { get; set; } = call.State;
 
         public CallOutcome Outcome { get; private set; } = call.Outcome;
-
-        public bool HasChanges => _taken.Count > 0;
 
         public CallSeat? Seat(Guid userId) => _seats.GetValueOrDefault(userId);
 
@@ -524,6 +534,40 @@ public static class CallStateMachine
         public void SetCanPublish(Guid userId, bool canPublish) => _setCanPublish.Add(new(userId, canPublish));
 
         public void Mute(Guid userId) => _mute = userId;
+
+        /// <summary>The person's own decline: a ringing row becomes declined. False when the row does not ring.</summary>
+        public bool DeclineRow(Guid userId)
+        {
+            if (Seat(userId) is not { State: CallParticipantState.Ringing } seat)
+            {
+                return false;
+            }
+
+            Put(seat with { State = CallParticipantState.Declined }, seatTaken: false);
+            return true;
+        }
+
+        /// <summary>
+        /// The deadline passed: every row that still rings becomes missed. A call nobody answered ends: missed when a row
+        /// was rung out, declined when every rung person declined (a decline decided with the deadline).
+        /// </summary>
+        public void RingOut()
+        {
+            bool missed = false;
+            foreach (CallSeat seat in Seats())
+            {
+                if (seat.State == CallParticipantState.Ringing)
+                {
+                    Put(seat with { State = CallParticipantState.Missed }, seatTaken: false);
+                    missed = true;
+                }
+            }
+
+            if (State == CallState.Ringing)
+            {
+                EndAll(missed ? CallOutcome.Missed : CallOutcome.Declined);
+            }
+        }
 
         /// <summary>After a seat was vacated: a 1:1 call needs two people, any other call one; a ringing call nobody is in is cancelled.</summary>
         public void EndIfEmpty()
@@ -583,9 +627,11 @@ public static class CallStateMachine
                     after.State == CallParticipantState.Removed ? after.RemovedBy : null));
             }
 
-            bool write = changes.Count > 0 || State != Call.State || Outcome != Call.Outcome;
+            // The deadline is kept exactly while a row rings (D1): the write that leaves no row ringing clears it.
+            DateTime? ringDeadline = State != CallState.Ended && CountIn(CallParticipantState.Ringing) > 0 ? Call.RingDeadline : null;
+            bool write = changes.Count > 0 || State != Call.State || Outcome != Call.Outcome || ringDeadline != Call.RingDeadline;
             var effects = new CallEffects([.. _removeFromRoom], [.. _setCanPublish], _mute, _deleteRoom, _writeCard);
-            return new CallDecision(answer, write, State, Outcome, changes, effects);
+            return new CallDecision(answer, write, State, Outcome, ringDeadline, changes, effects);
         }
     }
 }

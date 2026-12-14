@@ -19,7 +19,10 @@ namespace Yanki.Core.Conversations;
 /// <param name="SenderId">Author.</param>
 /// <param name="ClientMsgId">The sender's idempotency key.</param>
 /// <param name="Body">Text; null once deleted.</param>
-/// <param name="Metadata">JSON object text, or null when none or once deleted.</param>
+/// <param name="Metadata">
+/// JSON object text, or null when none or once deleted. M5: a <see cref="MessageKind.Call"/> message stores its card here
+/// in <see cref="Calls.CallCardForm"/>'s form (read it as <see cref="Call"/>); the wire mappings never send it.
+/// </param>
 /// <param name="CreatedAt">Stored creation time (UTC, the writing node's clock); advisory only, order is <paramref name="Seq"/>.</param>
 /// <param name="DeletedAt">Set once deleted (K5).</param>
 /// <param name="ParentId">M3 (T1): the thread root when the message is a reply; null on a root. Never changes.</param>
@@ -68,6 +71,14 @@ public sealed record ChatMessageRecord(
 {
     /// <summary>True once the message is deleted.</summary>
     public bool IsDeleted => DeletedAt is not null;
+
+    /// <summary>
+    /// M5 (T10): the card of a <see cref="MessageKind.Call"/> message, decoded from its stored form in
+    /// <see cref="Metadata"/> (<see cref="Calls.CallCardForm"/>); null on any other message, once deleted (the delete
+    /// empties the metadata, so the card goes with it), and when the stored text is not a card. Computed on each read, and
+    /// only for a call message: every reader and writer of message rows carries it without knowing about cards.
+    /// </summary>
+    public Calls.CallCardRecord? Call => Kind == MessageKind.Call && !IsDeleted ? Calls.CallCardForm.Decode(Metadata) : null;
 
     /// <summary>Ids and counters only; never the body or the metadata.</summary>
     public override string ToString() =>

@@ -189,6 +189,9 @@ internal sealed class ServerFlowHostBuilder
                 // M4: the share of a level-4 flow; no check job worker (verdicts come from scan-settle only); for a flow
                 // that sets the file policy, a Welcome that reads the policy without the announcement's snapshot.
                 FlowFiles.Configure(services, shareDirectory);
+
+                // M5 ("M5 ekleri"): the fake media node, the ring clock's hook and the push knobs of a level-5 flow (FlowCalls).
+                FlowCalls.Configure(services, fixture);
                 if (fixture.Steps.Any(s => s is { Dir: "server-action", Action: "file-policy" }))
                 {
                     FlowFiles.ConfigurePolicyWithoutSnapshot(services);
@@ -302,6 +305,13 @@ internal sealed class ServerFlowHost : IFlowHost
         _policyWritten = true;
         await FlowFiles.SetUnscannedDownloadAllowedAsync(_factory.Services, allowed, cancellationToken);
     }
+
+    // M5 (docs/protocol.md "M5 ekleri"): the ring's deadline and the media node's events through FlowCalls' hooks.
+    public Task RingExpireAsync(Guid? callId, CancellationToken cancellationToken) =>
+        FlowCalls.RingExpireAsync(_factory.Services, callId, cancellationToken);
+
+    public Task MediaEventAsync(string mediaEvent, Guid callId, Guid? userId, CancellationToken cancellationToken) =>
+        FlowCalls.MediaEventAsync(_factory.Services, mediaEvent, callId, userId, cancellationToken);
 
     public async ValueTask DisposeAsync()
     {

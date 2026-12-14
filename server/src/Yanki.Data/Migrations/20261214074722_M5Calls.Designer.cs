@@ -390,7 +390,7 @@ namespace Yanki.Data.Migrations
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "MediaNode" }, "IX_calls_live_node"), new[] { "MediaRoomId", "Version" });
 
                     b.HasIndex(new[] { "RingDeadline" }, "IX_calls_ringing")
-                        .HasFilter("[state] = 0");
+                        .HasFilter("[state] < 2 AND [ring_deadline] IS NOT NULL");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "RingDeadline" }, "IX_calls_ringing"), new[] { "Version" });
 

@@ -454,7 +454,8 @@ class YankiWsClient implements WsClient {
         return;
       // Chat events and hints reach the sync engine through the 'frame' event above. A frame
       // whose body this client does not know (an empty or unknown oneof) is ignored silently:
-      // no state change, no error event (docs/protocol.md "Duyuru ve sürüm uyumu (T8)").
+      // no state change, no error event (docs/protocol.md "Duyuru ve sürüm uyumu (T8)"). M5: the
+      // call hint and the reserved call list reach the call entry the same way.
       case 'messageAppended':
       case 'messageChanged':
       case 'readUpdated':
@@ -465,6 +466,8 @@ class YankiWsClient implements WsClient {
       case 'ownReactionsUpdated':
       case 'conversationUpdated':
       case 'teamUpdated':
+      case 'callHint':
+      case 'callList':
       case undefined:
         return;
     }

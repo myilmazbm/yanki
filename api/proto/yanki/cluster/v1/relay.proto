@@ -1,0 +1,115 @@
+// Yanki push relay (M5, T15 c): the one service a `push-relay` node in the DMZ serves.
+//
+// The relay is a gate, not a mesh peer. An inner node (the one that runs the push rule and holds the
+// keys) always dials the relay, at the address its configuration names; the relay never dials in and
+// never opens or accepts a MeshService.Stream. The connection is mutual TLS: the relay accepts only the
+// inner nodes' client identities of its own configuration, and the inner node accepts only the relay's
+// server identity of its configuration. The relay's identity is recognised for this connection only:
+// the inner nodes' mesh listener does not accept it as a peer or as a client, so a relay that is taken
+// over reaches neither the broadcast nor search. The sending role's client certificate works in a
+// single-server installation without a mesh too.
+//
+// What crosses, by construction (docs/protocol.md "Aktarıcı (T15 c)"):
+//   * the target url (a browser's push subscription address: https, port 443, its host on the
+//     allow-list), the body's bytes (already encrypted on the inner node for web push, RFC 8291) and
+//     the few headers of RelayHeaderName (a closed set), and a deadline;
+//   * no user id, no conversation id, no device id, no key: the signing and the encryption happen on
+//     the inner node; the only credential is the short-lived Authorization header value the inner node
+//     signed (VAPID's for web push; a provider's bearer token in M6);
+//   * back: the push service's status code with the one response header a sender acts on, or the
+//     relay's own refusal.
+// The relay holds no state between calls, no SQL connection and no key; it starts without SQL. It
+// checks the allow-list again (the inner node checked it before calling: a subscription address comes
+// from a browser), never follows a redirect, and logs no url, header value or body.
+//
+// Additive like the rest of yanki.cluster.v1: M6 adds header names and allow-list entries, never a
+// changed meaning.
+syntax = "proto3";
+
+package yanki.cluster.v1;
+
+option csharp_namespace = "Yanki.Cluster.V1";
+
+service PushRelayService {
+  // One push request to one push service. Status codes: OK with exactly one of `delivered` and
+  // `refused`; INVALID_ARGUMENT for a request outside the bounds below (the relay sends nothing);
+  // UNAVAILABLE when the relay is shutting down. The caller's own gRPC deadline is at least
+  // `deadline_ms` plus its margin.
+  rpc Send(PushSendRequest) returns (PushSendResponse);
+}
+
+message PushSendRequest {
+  // The push service's address: absolute, https, port 443 (written or implied), no user info, no
+  // fragment, at most 2048 ASCII characters; its host matches an entry of the allow-list on whole
+  // labels. Never logged.
+  string target_url = 1;
+  // The headers to send, each name at most once. Nothing but these names can be expressed; the relay
+  // writes no header of its own except Content-Length and Host.
+  repeated RelayHeader headers = 2;
+  // The request body, sent as is: for web push the aes128gcm record (RFC 8188, 8291) of the payload;
+  // at most 4096 bytes.
+  bytes body = 3;
+  // How long the relay waits for the push service's answer, 1 to 30000 ms; past it the answer is
+  // RELAY_REFUSAL_REASON_DEADLINE.
+  uint32 deadline_ms = 4;
+}
+
+// One header of the closed set. `value` is ASCII without control characters, at most 4096 characters
+// (VAPID's Authorization header and an M6 provider's bearer token fit it), never logged.
+message RelayHeader {
+  RelayHeaderName name = 1;
+  string value = 2;
+}
+
+// The headers Web Push needs (RFC 8030, 8291, 8292) and the authorization header of M6's providers.
+enum RelayHeaderName {
+  RELAY_HEADER_NAME_UNSPECIFIED = 0;
+  // TTL: seconds the push service keeps an undelivered message.
+  RELAY_HEADER_NAME_TTL = 1;
+  // Urgency: very-low | low | normal | high.
+  RELAY_HEADER_NAME_URGENCY = 2;
+  // Topic: replaces an undelivered message with the same topic (at most 32 base64url characters).
+  RELAY_HEADER_NAME_TOPIC = 3;
+  // Content-Encoding: aes128gcm.
+  RELAY_HEADER_NAME_CONTENT_ENCODING = 4;
+  // Content-Type: application/octet-stream.
+  RELAY_HEADER_NAME_CONTENT_TYPE = 5;
+  // Authorization: `vapid t=<jwt>, k=<public key>` for web push; a provider's bearer token in M6.
+  RELAY_HEADER_NAME_AUTHORIZATION = 6;
+}
+
+message PushSendResponse {
+  oneof result {
+    // The push service answered (any status, success or not).
+    PushServiceAnswer delivered = 1;
+    // The relay sent nothing, or the exchange did not end with an answer.
+    RelayRefusal refused = 2;
+  }
+}
+
+// What the push service said, as far as a sender acts on it: 201 sent; 404 or 410 the subscription is
+// gone (the inner node deletes it); 413 too large; 429 or 5xx retry later (after `retry_after_seconds`
+// when given).
+message PushServiceAnswer {
+  uint32 status_code = 1;
+  // The Retry-After header as whole seconds (a date is converted); 0 = none.
+  uint32 retry_after_seconds = 2;
+}
+
+message RelayRefusal {
+  RelayRefusalReason reason = 1;
+}
+
+enum RelayRefusalReason {
+  RELAY_REFUSAL_REASON_UNSPECIFIED = 0;
+  // The target's host is not on the relay's allow-list.
+  RELAY_REFUSAL_REASON_NOT_ALLOWED = 1;
+  // The target is not https on port 443.
+  RELAY_REFUSAL_REASON_NOT_HTTPS_443 = 2;
+  // The push service answered with a redirect; the relay does not follow it.
+  RELAY_REFUSAL_REASON_REDIRECT = 3;
+  // No answer within `deadline_ms`.
+  RELAY_REFUSAL_REASON_DEADLINE = 4;
+  // The push service could not be reached (name resolution, connection or TLS failed).
+  RELAY_REFUSAL_REASON_UNREACHABLE = 5;
+}

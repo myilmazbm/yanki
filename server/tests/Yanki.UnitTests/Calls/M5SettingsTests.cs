@@ -1,15 +1,19 @@
+using System.ComponentModel.DataAnnotations;
+using System.Globalization;
+using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Yanki.Core.Calls;
 using Yanki.Core.Configuration;
 using Yanki.Core.Push;
 
 namespace Yanki.UnitTests.Calls;
 
 /// <summary>
-/// M5 (m5-schema): <c>Yanki:Media</c> and <c>Yanki:Push</c> refuse what they must (the vocabulary's node names, unique;
+/// M5 (m5-schema, m5-wave0-unify): <c>Yanki:Media</c> and <c>Yanki:Push</c> refuse what they must (the contract's node names, unique;
 /// well-formed addresses; push off needs nothing, on needs its list and its relay; allow-list entries are whole-label host
-/// suffixes), and the allow-list matches whole labels only.
+/// suffixes), the call settings' bounds are the contract's, and the allow-list matches whole labels only.
 /// </summary>
 public sealed class M5SettingsTests
 {
@@ -18,9 +22,29 @@ public sealed class M5SettingsTests
     {
         (MediaOptions media, PushOptions push) = Bind([]);
         Assert.Empty(media.Nodes);
-        Assert.Equal((30, 8, 50), (media.RingSeconds, media.RingLimit, media.ParticipantLimit));
         Assert.False(push.Enabled);
         Assert.False(push.DirectSend);
+    }
+
+    /// <summary>
+    /// One place for a bound: what a client is announced (<c>ringSeconds</c>, <c>ringMaxMembers</c>,
+    /// <c>maxCallParticipants</c>) and the two call buckets take their defaults and allowed ranges from
+    /// <see cref="CallContract"/>; a setting cannot allow a value the protocol declares out of range.
+    /// </summary>
+    [Fact]
+    public void The_call_settings_take_their_defaults_and_ranges_from_the_contract()
+    {
+        var media = new MediaOptions();
+        Assert.Equal(
+            (CallContract.DefaultRingSeconds, CallContract.DefaultRingMaxMembers, CallContract.DefaultMaxParticipants),
+            (media.RingSeconds, media.RingLimit, media.ParticipantLimit));
+        Assert.Equal(
+            (CallContract.DefaultStartsPerMinute, CallContract.DefaultStartBurst, CallContract.DefaultCallRequestsPerSecond, CallContract.DefaultCallRequestBurst),
+            (media.CallStartsPerMinute, media.CallStartBurst, media.CallRequestsPerSecond, media.CallRequestBurst));
+
+        Assert.Equal((CallContract.MinRingSeconds, CallContract.MaxRingSeconds), RangeOf(nameof(MediaOptions.RingSeconds)));
+        Assert.Equal((CallContract.MinRingMaxMembers, CallContract.MaxRingMaxMembers), RangeOf(nameof(MediaOptions.RingLimit)));
+        Assert.Equal((CallContract.MinMaxParticipants, CallContract.MaxMaxParticipants), RangeOf(nameof(MediaOptions.ParticipantLimit)));
     }
 
     [Theory]
@@ -110,6 +134,12 @@ public sealed class M5SettingsTests
         Assert.Equal(PushRefusal.NotAllowed, list.Check(new Uri("https://notify.windows.com.corp.example/w")));
         Assert.Equal(PushRefusal.NotHttps443, list.Check(new Uri("http://db5p.notify.windows.com/w")));
         Assert.Equal(PushRefusal.NotHttps443, list.Check(new Uri("https://db5p.notify.windows.com:8443/w")));
+    }
+
+    private static (int Min, int Max) RangeOf(string property)
+    {
+        RangeAttribute range = typeof(MediaOptions).GetProperty(property)!.GetCustomAttribute<RangeAttribute>()!;
+        return (Convert.ToInt32(range.Minimum, CultureInfo.InvariantCulture), Convert.ToInt32(range.Maximum, CultureInfo.InvariantCulture));
     }
 
     private static (MediaOptions Media, PushOptions Push) Bind(Dictionary<string, string?> settings)

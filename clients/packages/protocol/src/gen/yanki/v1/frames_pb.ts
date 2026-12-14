@@ -20,6 +20,11 @@
 // a client sends an M4 request only on a connection whose Welcome announced it (docs/protocol.md
 // "M4: dosyalar"). The upload, the download and the update routes are HTTP only.
 //
+// M5 (calls, meetings, push) adds one small call hint frame, the call card of a MESSAGE_KIND_CALL
+// message and the call and push announcements of ServerLimits, again additively: a node announces M5
+// with Welcome.feature_level = 5. Every call, meeting, device and push request is HTTP; no client
+// frame is added (docs/protocol.md "M5: aramalar, toplantılar, push").
+//
 // Rules (see docs/protocol.md):
 //   * Only additive changes inside a major version. Never renumber or reuse field numbers.
 //   * Every client→server frame that expects a reply carries `rid`; the server answers with
@@ -41,7 +46,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file yanki/v1/frames.proto.
  */
 export const file_yanki_v1_frames: GenFile = /*@__PURE__*/
-  fileDesc("ChV5YW5raS92MS9mcmFtZXMucHJvdG8SCHlhbmtpLnYxIqEECgtDbGllbnRGcmFtZRILCgNyaWQYASABKAkSIAoFaGVsbG8YCiABKAsyDy55YW5raS52MS5IZWxsb0gAEh4KBHBpbmcYCyABKAsyDi55YW5raS52MS5QaW5nSAASHAoDYnllGAwgASgLMg0ueWFua2kudjEuQnllSAASLQoMc2VuZF9tZXNzYWdlGA0gASgLMhUueWFua2kudjEuU2VuZE1lc3NhZ2VIABIxCg5kZWxldGVfbWVzc2FnZRgOIAEoCzIXLnlhbmtpLnYxLkRlbGV0ZU1lc3NhZ2VIABInCgltYXJrX3JlYWQYDyABKAsyEi55YW5raS52MS5NYXJrUmVhZEgAEiAKBWZvY3VzGBAgASgLMg8ueWFua2kudjEuRm9jdXNIABIiCgZ0eXBpbmcYESABKAsyEC55YW5raS52MS5UeXBpbmdIABI5ChJwcmVzZW5jZV9zdWJzY3JpYmUYEiABKAsyGy55YW5raS52MS5QcmVzZW5jZVN1YnNjcmliZUgAEi0KDGVkaXRfbWVzc2FnZRgTIAEoCzIVLnlhbmtpLnYxLkVkaXRNZXNzYWdlSAASLQoMYWRkX3JlYWN0aW9uGBQgASgLMhUueWFua2kudjEuQWRkUmVhY3Rpb25IABIzCg9yZW1vdmVfcmVhY3Rpb24YFSABKAsyGC55YW5raS52MS5SZW1vdmVSZWFjdGlvbkgAQgYKBGJvZHkiqwYKC1NlcnZlckZyYW1lEgoKAmlkGAEgASgJEiQKB3dlbGNvbWUYCiABKAsyES55YW5raS52MS5XZWxjb21lSAASHgoEcG9uZxgLIAEoCzIOLnlhbmtpLnYxLlBvbmdIABIcCgNhY2sYDCABKAsyDS55YW5raS52MS5BY2tIABIgCgVlcnJvchgNIAEoCzIPLnlhbmtpLnYxLkVycm9ySAASMwoPcmVzeW5jX3JlcXVpcmVkGA4gASgLMhgueWFua2kudjEuUmVzeW5jUmVxdWlyZWRIABIoCglyZWNvbm5lY3QYDyABKAsyEy55YW5raS52MS5SZWNvbm5lY3RIABI1ChBtZXNzYWdlX2FwcGVuZGVkGBAgASgLMhkueWFua2kudjEuTWVzc2FnZUFwcGVuZGVkSAASMwoPbWVzc2FnZV9jaGFuZ2VkGBEgASgLMhgueWFua2kudjEuTWVzc2FnZUNoYW5nZWRIABItCgxyZWFkX3VwZGF0ZWQYEiABKAsyFS55YW5raS52MS5SZWFkVXBkYXRlZEgAEjkKEm1lbWJlcnNoaXBfY2hhbmdlZBgTIAEoCzIbLnlhbmtpLnYxLk1lbWJlcnNoaXBDaGFuZ2VkSAASNQoQdHlwaW5nX2luZGljYXRvchgUIAEoCzIZLnlhbmtpLnYxLlR5cGluZ0luZGljYXRvckgAEjMKD3ByZXNlbmNlX3VwZGF0ZRgVIAEoCzIYLnlhbmtpLnYxLlByZXNlbmNlVXBkYXRlSAASMwoPcmVwbGF5X2NvbXBsZXRlGBYgASgLMhgueWFua2kudjEuUmVwbGF5Q29tcGxldGVIABI+ChVvd25fcmVhY3Rpb25zX3VwZGF0ZWQYFyABKAsyHS55YW5raS52MS5Pd25SZWFjdGlvbnNVcGRhdGVkSAASPQoUY29udmVyc2F0aW9uX3VwZGF0ZWQYGCABKAsyHS55YW5raS52MS5Db252ZXJzYXRpb25VcGRhdGVkSAASLQoMdGVhbV91cGRhdGVkGBkgASgLMhUueWFua2kudjEuVGVhbVVwZGF0ZWRIAEIGCgRib2R5IqICCgVIZWxsbxIVCg1wcm90b192ZXJzaW9uGAEgASgNEg0KBXRva2VuGAIgASgJEhEKCWRldmljZV9pZBgDIAEoCRIkCgZjbGllbnQYBCABKAsyFC55YW5raS52MS5DbGllbnRJbmZvEikKBXNpbmNlGAUgAygLMhoueWFua2kudjEuSGVsbG8uU2luY2VFbnRyeRIwCglzaW5jZV9yZXYYBiADKAsyHS55YW5raS52MS5IZWxsby5TaW5jZVJldkVudHJ5GiwKClNpbmNlRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgDOgI4ARovCg1TaW5jZVJldkVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoAzoCOAEiTwoKQ2xpZW50SW5mbxIQCghwbGF0Zm9ybRgBIAEoCRITCgthcHBfdmVyc2lvbhgCIAEoCRIKCgJvcxgDIAEoCRIOCgZsb2NhbGUYBCABKAki5gEKB1dlbGNvbWUSEgoKc2Vzc2lvbl9pZBgBIAEoCRIPCgd1c2VyX2lkGAIgASgJEg8KB25vZGVfaWQYAyABKAkSLwoLc2VydmVyX3RpbWUYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEh0KFWhlYXJ0YmVhdF9pbnRlcnZhbF9tcxgFIAEoDRIWCg5zZXJ2ZXJfdmVyc2lvbhgGIAEoCRImCgZsaW1pdHMYByABKAsyFi55YW5raS52MS5TZXJ2ZXJMaW1pdHMSFQoNZmVhdHVyZV9sZXZlbBgIIAEoDSKqAwoMU2VydmVyTGltaXRzEhcKD21heF9ib2R5X2xlbmd0aBgBIAEoDRIaChJtYXhfbWV0YWRhdGFfYnl0ZXMYAiABKA0SEQoJbWF4X2ZvY3VzGAMgASgNEiIKGm1heF9wcmVzZW5jZV9zdWJzY3JpcHRpb25zGAQgASgNEiAKGG1heF9yZXN1bWVfY29udmVyc2F0aW9ucxgFIAEoDRIgChhtYXhfbWVudGlvbnNfcGVyX21lc3NhZ2UYBiABKA0SIQoZbWF4X3JlYWN0aW9uc19wZXJfbWVzc2FnZRgHIAEoDRIbChNlZGl0X3dpbmRvd19zZWNvbmRzGAggASgNEhwKFGV2ZXJ5b25lX21heF9tZW1iZXJzGAkgASgNEhwKFHJlYWN0aW9uc19wZXJfc2Vjb25kGAogASgNEhYKDnJlYWN0aW9uX2J1cnN0GAsgASgNEhoKEmxvc3NfYXVkaXRfZW5hYmxlZBgMIAEoCBIWCg5tYXhfZmlsZV9ieXRlcxgNIAEoDRIiChp1bnNjYW5uZWRfZG93bmxvYWRfYWxsb3dlZBgOIAEoCCISCgRQaW5nEgoKAnRzGAEgASgDIkMKBFBvbmcSCgoCdHMYASABKAMSLwoLc2VydmVyX3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIgUKA0J5ZSJoCgNBY2sSCwoDcmlkGAEgASgJEgoKAmlkGAIgASgJEgsKA3NlcRgDIAEoAxILCgNyZXYYBCABKAMSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiYAoFRXJyb3ISCwoDcmlkGAEgASgJEiEKBGNvZGUYAiABKA4yEy55YW5raS52MS5FcnJvckNvZGUSDwoHbWVzc2FnZRgDIAEoCRIWCg5yZXRyeV9hZnRlcl9tcxgEIAEoDSI4Cg5SZXN5bmNSZXF1aXJlZBIYChBjb252ZXJzYXRpb25faWRzGAEgAygJEgwKBGZ1bGwYAiABKAgiLQoJUmVjb25uZWN0EhAKCGRlbGF5X21zGAEgASgNEg4KBnJlYXNvbhgCIAEoCSKhBAoLQ2hhdE1lc3NhZ2USCgoCaWQYASABKAkSFwoPY29udmVyc2F0aW9uX2lkGAIgASgJEgsKA3NlcRgDIAEoAxILCgNyZXYYBCABKAMSEQoJc2VuZGVyX2lkGAUgASgJEhUKDWNsaWVudF9tc2dfaWQYBiABKAkSDAoEYm9keRgHIAEoCRIQCghtZXRhZGF0YRgIIAEoCRIuCgpjcmVhdGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpkZWxldGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCglwYXJlbnRfaWQYCyABKAkSIwoEa2luZBgMIAEoDjIVLnlhbmtpLnYxLk1lc3NhZ2VLaW5kEi0KCWVkaXRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASJAoIbWVudGlvbnMYDiABKAsyEi55YW5raS52MS5NZW50aW9ucxIqCglyZWFjdGlvbnMYDyADKAsyFy55YW5raS52MS5SZWFjdGlvbkdyb3VwEicKBnRocmVhZBgQIAEoCzIXLnlhbmtpLnYxLlRocmVhZFN1bW1hcnkSHAoUZGVsZXRlZF9ieV9tb2RlcmF0b3IYESABKAgSKQoLYXR0YWNobWVudHMYEiADKAsyFC55YW5raS52MS5BdHRhY2htZW50IrsBCgpBdHRhY2htZW50EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEgoKbWVkaWFfdHlwZRgDIAEoCRIMCgRzaXplGAQgASgDEg0KBXdpZHRoGAUgASgNEg4KBmhlaWdodBgGIAEoDRITCgtwbGFjZWhvbGRlchgHIAEoCRIoCgVzdGF0ZRgIIAEoDjIZLnlhbmtpLnYxLkF0dGFjaG1lbnRTdGF0ZRITCgtoYXNfcHJldmlldxgJIAEoCCIuCghNZW50aW9ucxIQCgh1c2VyX2lkcxgBIAMoCRIQCghldmVyeW9uZRgCIAEoCCI/Cg1SZWFjdGlvbkdyb3VwEg0KBWVtb2ppGAEgASgJEg0KBWNvdW50GAIgASgNEhAKCHVzZXJfaWRzGAMgAygJIm8KDVRocmVhZFN1bW1hcnkSEwoLcmVwbHlfY291bnQYASABKA0SFgoObGFzdF9yZXBseV9zZXEYAiABKAMSMQoNbGFzdF9yZXBseV9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAirgEKC1NlbmRNZXNzYWdlEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRIVCg1jbGllbnRfbXNnX2lkGAIgASgJEgwKBGJvZHkYAyABKAkSEAoIbWV0YWRhdGEYBCABKAkSEQoJcGFyZW50X2lkGAUgASgJEiQKCG1lbnRpb25zGAYgASgLMhIueWFua2kudjEuTWVudGlvbnMSFgoOYXR0YWNobWVudF9pZHMYByADKAkiPAoNRGVsZXRlTWVzc2FnZRIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCSJuCgtFZGl0TWVzc2FnZRIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCRIMCgRib2R5GAMgASgJEiQKCG1lbnRpb25zGAQgASgLMhIueWFua2kudjEuTWVudGlvbnMiSQoLQWRkUmVhY3Rpb24SFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSDQoFZW1vamkYAyABKAkiTAoOUmVtb3ZlUmVhY3Rpb24SFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSDQoFZW1vamkYAyABKAkiMAoITWFya1JlYWQSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEgsKA3NlcRgCIAEoAyIhCgVGb2N1cxIYChBjb252ZXJzYXRpb25faWRzGAEgAygJIiEKBlR5cGluZxIXCg9jb252ZXJzYXRpb25faWQYASABKAkiJQoRUHJlc2VuY2VTdWJzY3JpYmUSEAoIdXNlcl9pZHMYASADKAkiXwoPTWVzc2FnZUFwcGVuZGVkEiYKB21lc3NhZ2UYASABKAsyFS55YW5raS52MS5DaGF0TWVzc2FnZRIkCgRwYXRoGAIgASgOMhYueWFua2kudjEuRGVsaXZlcnlQYXRoIl4KDk1lc3NhZ2VDaGFuZ2VkEiYKB21lc3NhZ2UYASABKAsyFS55YW5raS52MS5DaGF0TWVzc2FnZRIkCgRwYXRoGAIgASgOMhYueWFua2kudjEuRGVsaXZlcnlQYXRoIj0KC1JlYWRVcGRhdGVkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRIVCg1sYXN0X3JlYWRfc2VxGAIgASgDInMKEU1lbWJlcnNoaXBDaGFuZ2VkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRITCgttZW1iZXJzX3JldhgCIAEoAxIWCg5hZGRlZF91c2VyX2lkcxgDIAMoCRIYChByZW1vdmVkX3VzZXJfaWRzGAQgAygJIjsKD1R5cGluZ0luZGljYXRvchIXCg9jb252ZXJzYXRpb25faWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCSJKCg1QcmVzZW5jZUVudHJ5Eg8KB3VzZXJfaWQYASABKAkSKAoGc3RhdHVzGAIgASgOMhgueWFua2kudjEuUHJlc2VuY2VTdGF0dXMiOgoOUHJlc2VuY2VVcGRhdGUSKAoHZW50cmllcxgBIAMoCzIXLnlhbmtpLnYxLlByZXNlbmNlRW50cnkiOQoOUmVwbGF5Q29tcGxldGUSJwoHY3Vyc29ycxgBIAMoCzIWLnlhbmtpLnYxLlJlcGxheUN1cnNvciJ7CgxSZXBsYXlDdXJzb3ISFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhgKC3Rocm91Z2hfc2VxGAIgASgDSACIAQESGAoLdGhyb3VnaF9yZXYYAyABKANIAYgBAUIOCgxfdGhyb3VnaF9zZXFCDgoMX3Rocm91Z2hfcmV2Il8KE093blJlYWN0aW9uc1VwZGF0ZWQSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSCwoDcmV2GAMgASgDEg4KBmVtb2ppcxgEIAMoCSIuChNDb252ZXJzYXRpb25VcGRhdGVkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCSIeCgtUZWFtVXBkYXRlZBIPCgd0ZWFtX2lkGAEgASgJKrkDCglFcnJvckNvZGUSGgoWRVJST1JfQ09ERV9VTlNQRUNJRklFRBAAEh4KGkVSUk9SX0NPREVfVU5BVVRIRU5USUNBVEVEEAESKwonRVJST1JfQ09ERV9QUk9UT0NPTF9WRVJTSU9OX1VOU1VQUE9SVEVEEAISHAoYRVJST1JfQ09ERV9JTlZBTElEX0ZSQU1FEAMSHQoZRVJST1JfQ09ERV9IRUxMT19SRVFVSVJFRBAEEiQKIEVSUk9SX0NPREVfQUxSRUFEWV9BVVRIRU5USUNBVEVEEAUSGwoXRVJST1JfQ09ERV9SQVRFX0xJTUlURUQQBhIYChRFUlJPUl9DT0RFX0ZPUkJJRERFThAHEhgKFEVSUk9SX0NPREVfTk9UX0ZPVU5EEAgSGgoWRVJST1JfQ09ERV9VTkFWQUlMQUJMRRAJEhcKE0VSUk9SX0NPREVfSU5URVJOQUwQChIXChNFUlJPUl9DT0RFX0NPTkZMSUNUEAsSHQoZRVJST1JfQ09ERV9MSU1JVF9FWENFRURFRBAMEiIKHkVSUk9SX0NPREVfQVRUQUNITUVOVF9SRUpFQ1RFRBANKnIKC01lc3NhZ2VLaW5kEhwKGE1FU1NBR0VfS0lORF9VTlNQRUNJRklFRBAAEhcKE01FU1NBR0VfS0lORF9TWVNURU0QARIVChFNRVNTQUdFX0tJTkRfRklMRRACEhUKEU1FU1NBR0VfS0lORF9DQUxMEAMqrAEKD0F0dGFjaG1lbnRTdGF0ZRIgChxBVFRBQ0hNRU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASGgoWQVRUQUNITUVOVF9TVEFURV9DTEVBThABEhwKGEFUVEFDSE1FTlRfU1RBVEVfSEFSTUZVTBACEhsKF0FUVEFDSE1FTlRfU1RBVEVfRkFJTEVEEAMSIAocQVRUQUNITUVOVF9TVEFURV9OT1RfU0NBTk5FRBAEKp4BCgxEZWxpdmVyeVBhdGgSHQoZREVMSVZFUllfUEFUSF9VTlNQRUNJRklFRBAAEhoKFkRFTElWRVJZX1BBVEhfR0FQX0ZJTEwQARIaChZERUxJVkVSWV9QQVRIX0NBVENIX1VQEAISGAoUREVMSVZFUllfUEFUSF9SRVBMQVkQAxIdChlERUxJVkVSWV9QQVRIX1JFQlJPQURDQVNUEAQqagoOUHJlc2VuY2VTdGF0dXMSHwobUFJFU0VOQ0VfU1RBVFVTX1VOU1BFQ0lGSUVEEAASGgoWUFJFU0VOQ0VfU1RBVFVTX09OTElORRABEhsKF1BSRVNFTkNFX1NUQVRVU19PRkZMSU5FEAJCFKoCEVlhbmtpLlByb3RvY29sLlYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("ChV5YW5raS92MS9mcmFtZXMucHJvdG8SCHlhbmtpLnYxIqEECgtDbGllbnRGcmFtZRILCgNyaWQYASABKAkSIAoFaGVsbG8YCiABKAsyDy55YW5raS52MS5IZWxsb0gAEh4KBHBpbmcYCyABKAsyDi55YW5raS52MS5QaW5nSAASHAoDYnllGAwgASgLMg0ueWFua2kudjEuQnllSAASLQoMc2VuZF9tZXNzYWdlGA0gASgLMhUueWFua2kudjEuU2VuZE1lc3NhZ2VIABIxCg5kZWxldGVfbWVzc2FnZRgOIAEoCzIXLnlhbmtpLnYxLkRlbGV0ZU1lc3NhZ2VIABInCgltYXJrX3JlYWQYDyABKAsyEi55YW5raS52MS5NYXJrUmVhZEgAEiAKBWZvY3VzGBAgASgLMg8ueWFua2kudjEuRm9jdXNIABIiCgZ0eXBpbmcYESABKAsyEC55YW5raS52MS5UeXBpbmdIABI5ChJwcmVzZW5jZV9zdWJzY3JpYmUYEiABKAsyGy55YW5raS52MS5QcmVzZW5jZVN1YnNjcmliZUgAEi0KDGVkaXRfbWVzc2FnZRgTIAEoCzIVLnlhbmtpLnYxLkVkaXRNZXNzYWdlSAASLQoMYWRkX3JlYWN0aW9uGBQgASgLMhUueWFua2kudjEuQWRkUmVhY3Rpb25IABIzCg9yZW1vdmVfcmVhY3Rpb24YFSABKAsyGC55YW5raS52MS5SZW1vdmVSZWFjdGlvbkgAQgYKBGJvZHki/QYKC1NlcnZlckZyYW1lEgoKAmlkGAEgASgJEiQKB3dlbGNvbWUYCiABKAsyES55YW5raS52MS5XZWxjb21lSAASHgoEcG9uZxgLIAEoCzIOLnlhbmtpLnYxLlBvbmdIABIcCgNhY2sYDCABKAsyDS55YW5raS52MS5BY2tIABIgCgVlcnJvchgNIAEoCzIPLnlhbmtpLnYxLkVycm9ySAASMwoPcmVzeW5jX3JlcXVpcmVkGA4gASgLMhgueWFua2kudjEuUmVzeW5jUmVxdWlyZWRIABIoCglyZWNvbm5lY3QYDyABKAsyEy55YW5raS52MS5SZWNvbm5lY3RIABI1ChBtZXNzYWdlX2FwcGVuZGVkGBAgASgLMhkueWFua2kudjEuTWVzc2FnZUFwcGVuZGVkSAASMwoPbWVzc2FnZV9jaGFuZ2VkGBEgASgLMhgueWFua2kudjEuTWVzc2FnZUNoYW5nZWRIABItCgxyZWFkX3VwZGF0ZWQYEiABKAsyFS55YW5raS52MS5SZWFkVXBkYXRlZEgAEjkKEm1lbWJlcnNoaXBfY2hhbmdlZBgTIAEoCzIbLnlhbmtpLnYxLk1lbWJlcnNoaXBDaGFuZ2VkSAASNQoQdHlwaW5nX2luZGljYXRvchgUIAEoCzIZLnlhbmtpLnYxLlR5cGluZ0luZGljYXRvckgAEjMKD3ByZXNlbmNlX3VwZGF0ZRgVIAEoCzIYLnlhbmtpLnYxLlByZXNlbmNlVXBkYXRlSAASMwoPcmVwbGF5X2NvbXBsZXRlGBYgASgLMhgueWFua2kudjEuUmVwbGF5Q29tcGxldGVIABI+ChVvd25fcmVhY3Rpb25zX3VwZGF0ZWQYFyABKAsyHS55YW5raS52MS5Pd25SZWFjdGlvbnNVcGRhdGVkSAASPQoUY29udmVyc2F0aW9uX3VwZGF0ZWQYGCABKAsyHS55YW5raS52MS5Db252ZXJzYXRpb25VcGRhdGVkSAASLQoMdGVhbV91cGRhdGVkGBkgASgLMhUueWFua2kudjEuVGVhbVVwZGF0ZWRIABInCgljYWxsX2hpbnQYGiABKAsyEi55YW5raS52MS5DYWxsSGludEgAEicKCWNhbGxfbGlzdBgbIAEoCzISLnlhbmtpLnYxLkNhbGxMaXN0SABCBgoEYm9keSKiAgoFSGVsbG8SFQoNcHJvdG9fdmVyc2lvbhgBIAEoDRINCgV0b2tlbhgCIAEoCRIRCglkZXZpY2VfaWQYAyABKAkSJAoGY2xpZW50GAQgASgLMhQueWFua2kudjEuQ2xpZW50SW5mbxIpCgVzaW5jZRgFIAMoCzIaLnlhbmtpLnYxLkhlbGxvLlNpbmNlRW50cnkSMAoJc2luY2VfcmV2GAYgAygLMh0ueWFua2kudjEuSGVsbG8uU2luY2VSZXZFbnRyeRosCgpTaW5jZUVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoAzoCOAEaLwoNU2luY2VSZXZFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAM6AjgBIk8KCkNsaWVudEluZm8SEAoIcGxhdGZvcm0YASABKAkSEwoLYXBwX3ZlcnNpb24YAiABKAkSCgoCb3MYAyABKAkSDgoGbG9jYWxlGAQgASgJIuYBCgdXZWxjb21lEhIKCnNlc3Npb25faWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIPCgdub2RlX2lkGAMgASgJEi8KC3NlcnZlcl90aW1lGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIdChVoZWFydGJlYXRfaW50ZXJ2YWxfbXMYBSABKA0SFgoOc2VydmVyX3ZlcnNpb24YBiABKAkSJgoGbGltaXRzGAcgASgLMhYueWFua2kudjEuU2VydmVyTGltaXRzEhUKDWZlYXR1cmVfbGV2ZWwYCCABKA0irQQKDFNlcnZlckxpbWl0cxIXCg9tYXhfYm9keV9sZW5ndGgYASABKA0SGgoSbWF4X21ldGFkYXRhX2J5dGVzGAIgASgNEhEKCW1heF9mb2N1cxgDIAEoDRIiChptYXhfcHJlc2VuY2Vfc3Vic2NyaXB0aW9ucxgEIAEoDRIgChhtYXhfcmVzdW1lX2NvbnZlcnNhdGlvbnMYBSABKA0SIAoYbWF4X21lbnRpb25zX3Blcl9tZXNzYWdlGAYgASgNEiEKGW1heF9yZWFjdGlvbnNfcGVyX21lc3NhZ2UYByABKA0SGwoTZWRpdF93aW5kb3dfc2Vjb25kcxgIIAEoDRIcChRldmVyeW9uZV9tYXhfbWVtYmVycxgJIAEoDRIcChRyZWFjdGlvbnNfcGVyX3NlY29uZBgKIAEoDRIWCg5yZWFjdGlvbl9idXJzdBgLIAEoDRIaChJsb3NzX2F1ZGl0X2VuYWJsZWQYDCABKAgSFgoObWF4X2ZpbGVfYnl0ZXMYDSABKA0SIgoadW5zY2FubmVkX2Rvd25sb2FkX2FsbG93ZWQYDiABKAgSFAoMcmluZ19zZWNvbmRzGA8gASgNEhgKEHJpbmdfbWF4X21lbWJlcnMYECABKA0SHQoVbWF4X2NhbGxfcGFydGljaXBhbnRzGBEgASgNEhUKDWNhbGxzX2VuYWJsZWQYEiABKAgSGwoTd2ViX3B1c2hfcHVibGljX2tleRgTIAEoCSISCgRQaW5nEgoKAnRzGAEgASgDIkMKBFBvbmcSCgoCdHMYASABKAMSLwoLc2VydmVyX3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIgUKA0J5ZSJoCgNBY2sSCwoDcmlkGAEgASgJEgoKAmlkGAIgASgJEgsKA3NlcRgDIAEoAxILCgNyZXYYBCABKAMSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiYAoFRXJyb3ISCwoDcmlkGAEgASgJEiEKBGNvZGUYAiABKA4yEy55YW5raS52MS5FcnJvckNvZGUSDwoHbWVzc2FnZRgDIAEoCRIWCg5yZXRyeV9hZnRlcl9tcxgEIAEoDSI4Cg5SZXN5bmNSZXF1aXJlZBIYChBjb252ZXJzYXRpb25faWRzGAEgAygJEgwKBGZ1bGwYAiABKAgiLQoJUmVjb25uZWN0EhAKCGRlbGF5X21zGAEgASgNEg4KBnJlYXNvbhgCIAEoCSLDBAoLQ2hhdE1lc3NhZ2USCgoCaWQYASABKAkSFwoPY29udmVyc2F0aW9uX2lkGAIgASgJEgsKA3NlcRgDIAEoAxILCgNyZXYYBCABKAMSEQoJc2VuZGVyX2lkGAUgASgJEhUKDWNsaWVudF9tc2dfaWQYBiABKAkSDAoEYm9keRgHIAEoCRIQCghtZXRhZGF0YRgIIAEoCRIuCgpjcmVhdGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpkZWxldGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCglwYXJlbnRfaWQYCyABKAkSIwoEa2luZBgMIAEoDjIVLnlhbmtpLnYxLk1lc3NhZ2VLaW5kEi0KCWVkaXRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASJAoIbWVudGlvbnMYDiABKAsyEi55YW5raS52MS5NZW50aW9ucxIqCglyZWFjdGlvbnMYDyADKAsyFy55YW5raS52MS5SZWFjdGlvbkdyb3VwEicKBnRocmVhZBgQIAEoCzIXLnlhbmtpLnYxLlRocmVhZFN1bW1hcnkSHAoUZGVsZXRlZF9ieV9tb2RlcmF0b3IYESABKAgSKQoLYXR0YWNobWVudHMYEiADKAsyFC55YW5raS52MS5BdHRhY2htZW50EiAKBGNhbGwYEyABKAsyEi55YW5raS52MS5DYWxsQ2FyZCK7AQoKQXR0YWNobWVudBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhIKCm1lZGlhX3R5cGUYAyABKAkSDAoEc2l6ZRgEIAEoAxINCgV3aWR0aBgFIAEoDRIOCgZoZWlnaHQYBiABKA0SEwoLcGxhY2Vob2xkZXIYByABKAkSKAoFc3RhdGUYCCABKA4yGS55YW5raS52MS5BdHRhY2htZW50U3RhdGUSEwoLaGFzX3ByZXZpZXcYCSABKAgiLgoITWVudGlvbnMSEAoIdXNlcl9pZHMYASADKAkSEAoIZXZlcnlvbmUYAiABKAgiPwoNUmVhY3Rpb25Hcm91cBINCgVlbW9qaRgBIAEoCRINCgVjb3VudBgCIAEoDRIQCgh1c2VyX2lkcxgDIAMoCSJvCg1UaHJlYWRTdW1tYXJ5EhMKC3JlcGx5X2NvdW50GAEgASgNEhYKDmxhc3RfcmVwbHlfc2VxGAIgASgDEjEKDWxhc3RfcmVwbHlfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIq4BCgtTZW5kTWVzc2FnZRIXCg9jb252ZXJzYXRpb25faWQYASABKAkSFQoNY2xpZW50X21zZ19pZBgCIAEoCRIMCgRib2R5GAMgASgJEhAKCG1ldGFkYXRhGAQgASgJEhEKCXBhcmVudF9pZBgFIAEoCRIkCghtZW50aW9ucxgGIAEoCzISLnlhbmtpLnYxLk1lbnRpb25zEhYKDmF0dGFjaG1lbnRfaWRzGAcgAygJIjwKDURlbGV0ZU1lc3NhZ2USFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkibgoLRWRpdE1lc3NhZ2USFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSDAoEYm9keRgDIAEoCRIkCghtZW50aW9ucxgEIAEoCzISLnlhbmtpLnYxLk1lbnRpb25zIkkKC0FkZFJlYWN0aW9uEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRISCgptZXNzYWdlX2lkGAIgASgJEg0KBWVtb2ppGAMgASgJIkwKDlJlbW92ZVJlYWN0aW9uEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRISCgptZXNzYWdlX2lkGAIgASgJEg0KBWVtb2ppGAMgASgJIjAKCE1hcmtSZWFkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRILCgNzZXEYAiABKAMiIQoFRm9jdXMSGAoQY29udmVyc2F0aW9uX2lkcxgBIAMoCSIhCgZUeXBpbmcSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJIiUKEVByZXNlbmNlU3Vic2NyaWJlEhAKCHVzZXJfaWRzGAEgAygJIl8KD01lc3NhZ2VBcHBlbmRlZBImCgdtZXNzYWdlGAEgASgLMhUueWFua2kudjEuQ2hhdE1lc3NhZ2USJAoEcGF0aBgCIAEoDjIWLnlhbmtpLnYxLkRlbGl2ZXJ5UGF0aCJeCg5NZXNzYWdlQ2hhbmdlZBImCgdtZXNzYWdlGAEgASgLMhUueWFua2kudjEuQ2hhdE1lc3NhZ2USJAoEcGF0aBgCIAEoDjIWLnlhbmtpLnYxLkRlbGl2ZXJ5UGF0aCI9CgtSZWFkVXBkYXRlZBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSFQoNbGFzdF9yZWFkX3NlcRgCIAEoAyJzChFNZW1iZXJzaGlwQ2hhbmdlZBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEwoLbWVtYmVyc19yZXYYAiABKAMSFgoOYWRkZWRfdXNlcl9pZHMYAyADKAkSGAoQcmVtb3ZlZF91c2VyX2lkcxgEIAMoCSI7Cg9UeXBpbmdJbmRpY2F0b3ISFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEg8KB3VzZXJfaWQYAiABKAkiSgoNUHJlc2VuY2VFbnRyeRIPCgd1c2VyX2lkGAEgASgJEigKBnN0YXR1cxgCIAEoDjIYLnlhbmtpLnYxLlByZXNlbmNlU3RhdHVzIjoKDlByZXNlbmNlVXBkYXRlEigKB2VudHJpZXMYASADKAsyFy55YW5raS52MS5QcmVzZW5jZUVudHJ5IjkKDlJlcGxheUNvbXBsZXRlEicKB2N1cnNvcnMYASADKAsyFi55YW5raS52MS5SZXBsYXlDdXJzb3IiewoMUmVwbGF5Q3Vyc29yEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRIYCgt0aHJvdWdoX3NlcRgCIAEoA0gAiAEBEhgKC3Rocm91Z2hfcmV2GAMgASgDSAGIAQFCDgoMX3Rocm91Z2hfc2VxQg4KDF90aHJvdWdoX3JldiJfChNPd25SZWFjdGlvbnNVcGRhdGVkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRISCgptZXNzYWdlX2lkGAIgASgJEgsKA3JldhgDIAEoAxIOCgZlbW9qaXMYBCADKAkiLgoTQ29udmVyc2F0aW9uVXBkYXRlZBIXCg9jb252ZXJzYXRpb25faWQYASABKAkiHgoLVGVhbVVwZGF0ZWQSDwoHdGVhbV9pZBgBIAEoCSKuAgoIQ2FsbEhpbnQSDwoHY2FsbF9pZBgBIAEoCRIXCg9jb252ZXJzYXRpb25faWQYAiABKAkSIAoEa2luZBgDIAEoDjISLnlhbmtpLnYxLkNhbGxLaW5kEiIKBXN0YXRlGAQgASgOMhMueWFua2kudjEuQ2FsbFN0YXRlEiYKB291dGNvbWUYBSABKA4yFS55YW5raS52MS5DYWxsT3V0Y29tZRIPCgd2ZXJzaW9uGAYgASgDEhkKEXJpbmdfcmVtYWluaW5nX21zGAcgASgNEhIKCnN0YXJ0ZWRfYnkYCCABKAkSMQoJb3duX3N0YXRlGAkgASgOMh4ueWFua2kudjEuQ2FsbFBhcnRpY2lwYW50U3RhdGUSFwoPc2VhdF9yZXF1ZXN0X2lkGAogASgJIi0KCENhbGxMaXN0EiEKBWNhbGxzGAEgAygLMhIueWFua2kudjEuQ2FsbEhpbnQirwEKCENhbGxDYXJkEg8KB2NhbGxfaWQYASABKAkSIAoEa2luZBgCIAEoDjISLnlhbmtpLnYxLkNhbGxLaW5kEiYKB291dGNvbWUYAyABKA4yFS55YW5raS52MS5DYWxsT3V0Y29tZRIuCgpzdGFydGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIYChBkdXJhdGlvbl9zZWNvbmRzGAUgASgNKrkDCglFcnJvckNvZGUSGgoWRVJST1JfQ09ERV9VTlNQRUNJRklFRBAAEh4KGkVSUk9SX0NPREVfVU5BVVRIRU5USUNBVEVEEAESKwonRVJST1JfQ09ERV9QUk9UT0NPTF9WRVJTSU9OX1VOU1VQUE9SVEVEEAISHAoYRVJST1JfQ09ERV9JTlZBTElEX0ZSQU1FEAMSHQoZRVJST1JfQ09ERV9IRUxMT19SRVFVSVJFRBAEEiQKIEVSUk9SX0NPREVfQUxSRUFEWV9BVVRIRU5USUNBVEVEEAUSGwoXRVJST1JfQ09ERV9SQVRFX0xJTUlURUQQBhIYChRFUlJPUl9DT0RFX0ZPUkJJRERFThAHEhgKFEVSUk9SX0NPREVfTk9UX0ZPVU5EEAgSGgoWRVJST1JfQ09ERV9VTkFWQUlMQUJMRRAJEhcKE0VSUk9SX0NPREVfSU5URVJOQUwQChIXChNFUlJPUl9DT0RFX0NPTkZMSUNUEAsSHQoZRVJST1JfQ09ERV9MSU1JVF9FWENFRURFRBAMEiIKHkVSUk9SX0NPREVfQVRUQUNITUVOVF9SRUpFQ1RFRBANKnIKC01lc3NhZ2VLaW5kEhwKGE1FU1NBR0VfS0lORF9VTlNQRUNJRklFRBAAEhcKE01FU1NBR0VfS0lORF9TWVNURU0QARIVChFNRVNTQUdFX0tJTkRfRklMRRACEhUKEU1FU1NBR0VfS0lORF9DQUxMEAMqrAEKD0F0dGFjaG1lbnRTdGF0ZRIgChxBVFRBQ0hNRU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASGgoWQVRUQUNITUVOVF9TVEFURV9DTEVBThABEhwKGEFUVEFDSE1FTlRfU1RBVEVfSEFSTUZVTBACEhsKF0FUVEFDSE1FTlRfU1RBVEVfRkFJTEVEEAMSIAocQVRUQUNITUVOVF9TVEFURV9OT1RfU0NBTk5FRBAEKp4BCgxEZWxpdmVyeVBhdGgSHQoZREVMSVZFUllfUEFUSF9VTlNQRUNJRklFRBAAEhoKFkRFTElWRVJZX1BBVEhfR0FQX0ZJTEwQARIaChZERUxJVkVSWV9QQVRIX0NBVENIX1VQEAISGAoUREVMSVZFUllfUEFUSF9SRVBMQVkQAxIdChlERUxJVkVSWV9QQVRIX1JFQlJPQURDQVNUEAQqagoOUHJlc2VuY2VTdGF0dXMSHwobUFJFU0VOQ0VfU1RBVFVTX1VOU1BFQ0lGSUVEEAASGgoWUFJFU0VOQ0VfU1RBVFVTX09OTElORRABEhsKF1BSRVNFTkNFX1NUQVRVU19PRkZMSU5FEAIqZwoIQ2FsbEtpbmQSGQoVQ0FMTF9LSU5EX1VOU1BFQ0lGSUVEEAASFAoQQ0FMTF9LSU5EX0RJUkVDVBABEhMKD0NBTExfS0lORF9HUk9VUBACEhUKEUNBTExfS0lORF9NRUVUSU5HEAMqbAoJQ2FsbFN0YXRlEhoKFkNBTExfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJDQUxMX1NUQVRFX1JJTkdJTkcQARIVChFDQUxMX1NUQVRFX0FDVElWRRACEhQKEENBTExfU1RBVEVfRU5ERUQQAyqwAQoLQ2FsbE91dGNvbWUSHAoYQ0FMTF9PVVRDT01FX1VOU1BFQ0lGSUVEEAASGgoWQ0FMTF9PVVRDT01FX0NPTVBMRVRFRBABEhcKE0NBTExfT1VUQ09NRV9NSVNTRUQQAhIZChVDQUxMX09VVENPTUVfREVDTElORUQQAxIaChZDQUxMX09VVENPTUVfQ0FOQ0VMTEVEEAQSFwoTQ0FMTF9PVVRDT01FX0ZBSUxFRBAFKpICChRDYWxsUGFydGljaXBhbnRTdGF0ZRImCiJDQUxMX1BBUlRJQ0lQQU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASIgoeQ0FMTF9QQVJUSUNJUEFOVF9TVEFURV9SSU5HSU5HEAESIQodQ0FMTF9QQVJUSUNJUEFOVF9TVEFURV9KT0lORUQQAhIfChtDQUxMX1BBUlRJQ0lQQU5UX1NUQVRFX0xFRlQQAxIjCh9DQUxMX1BBUlRJQ0lQQU5UX1NUQVRFX0RFQ0xJTkVEEAQSIQodQ0FMTF9QQVJUSUNJUEFOVF9TVEFURV9NSVNTRUQQBRIiCh5DQUxMX1BBUlRJQ0lQQU5UX1NUQVRFX1JFTU9WRUQQBkIUqgIRWWFua2kuUHJvdG9jb2wuVjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
 
 /**
  * Client → Server.
@@ -348,6 +353,25 @@ export type ServerFrame = Message<"yanki.v1.ServerFrame"> & {
      */
     value: TeamUpdated;
     case: "teamUpdated";
+  } | {
+    /**
+     * M5 hint (docs/protocol.md "Arama ipucu (T1)"): not ordered, not replayed; the truth is
+     * GET /api/v1/calls and GET /api/v1/calls/{id}. A client that does not know it ignores it.
+     *
+     * @generated from field: yanki.v1.CallHint call_hint = 26;
+     */
+    value: CallHint;
+    case: "callHint";
+  } | {
+    /**
+     * M5, reserved: the list a node would send unasked after Welcome instead of the client's
+     * GET /api/v1/calls. NOT sent at level 5 unless m5-calls' measurement decides so
+     * (docs/protocol.md "Arama ipucu (T1)", the after-Welcome read).
+     *
+     * @generated from field: yanki.v1.CallList call_list = 27;
+     */
+    value: CallList;
+    case: "callList";
   } | { case: undefined; value?: undefined };
 };
 
@@ -448,6 +472,23 @@ export type ServerFrameJson = {
    * @generated from field: yanki.v1.TeamUpdated team_updated = 25;
    */
   teamUpdated?: TeamUpdatedJson;
+
+  /**
+   * M5 hint (docs/protocol.md "Arama ipucu (T1)"): not ordered, not replayed; the truth is
+   * GET /api/v1/calls and GET /api/v1/calls/{id}. A client that does not know it ignores it.
+   *
+   * @generated from field: yanki.v1.CallHint call_hint = 26;
+   */
+  callHint?: CallHintJson;
+
+  /**
+   * M5, reserved: the list a node would send unasked after Welcome instead of the client's
+   * GET /api/v1/calls. NOT sent at level 5 unless m5-calls' measurement decides so
+   * (docs/protocol.md "Arama ipucu (T1)", the after-Welcome read).
+   *
+   * @generated from field: yanki.v1.CallList call_list = 27;
+   */
+  callList?: CallListJson;
 };
 
 /**
@@ -687,6 +728,9 @@ export type Welcome = Message<"yanki.v1.Welcome"> & {
    * M4: 4 on an M4 node, which also fills the M4 fields of `limits`; a client sends a SendMessage
    * with attachment_ids or an empty-bodied EditMessage, and calls the upload routes, only after a
    * Welcome with feature_level >= 4 (docs/protocol.md "M4: dosyalar").
+   * M5: 5 on an M5 node, which also fills the M5 fields of `limits`; a client calls the call,
+   * meeting, device and push routes only after a Welcome with feature_level >= 5 (docs/protocol.md
+   * "Düzey 5 (T16)").
    *
    * @generated from field: uint32 feature_level = 8;
    */
@@ -753,6 +797,9 @@ export type WelcomeJson = {
    * M4: 4 on an M4 node, which also fills the M4 fields of `limits`; a client sends a SendMessage
    * with attachment_ids or an empty-bodied EditMessage, and calls the upload routes, only after a
    * Welcome with feature_level >= 4 (docs/protocol.md "M4: dosyalar").
+   * M5: 5 on an M5 node, which also fills the M5 fields of `limits`; a client calls the call,
+   * meeting, device and push routes only after a Welcome with feature_level >= 5 (docs/protocol.md
+   * "Düzey 5 (T16)").
    *
    * @generated from field: uint32 feature_level = 8;
    */
@@ -880,6 +927,49 @@ export type ServerLimits = Message<"yanki.v1.ServerLimits"> & {
    * @generated from field: bool unscanned_download_allowed = 14;
    */
   unscannedDownloadAllowed: boolean;
+
+  /**
+   * M5 (T3). How long a call rings, in seconds (30 by default; the setting allows 10 to 120). The ring's
+   * end is the server's: a hint carries the milliseconds left, a read the instant.
+   *
+   * @generated from field: uint32 ring_seconds = 15;
+   */
+  ringSeconds: number;
+
+  /**
+   * M5 (K8). A ringing call (start mode "ring") is allowed in a 1:1 conversation and in a group with at
+   * most this many members (8 by default); elsewhere a client offers only a meeting.
+   *
+   * @generated from field: uint32 ring_max_members = 16;
+   */
+  ringMaxMembers: number;
+
+  /**
+   * M5 (T9). The most participants one call or meeting seats (50 by default).
+   *
+   * @generated from field: uint32 max_call_participants = 17;
+   */
+  maxCallParticipants: number;
+
+  /**
+   * M5. Not a limit: this node has at least one media node configured, so calls and meetings can be
+   * started (a client offers the buttons). Absent or false: a call is neither started nor joined
+   * here (503 media_unavailable) and a client offers no button. Whether a media node is healthy
+   * right now is the routes' answer, not this flag's.
+   *
+   * @generated from field: bool calls_enabled = 18;
+   */
+  callsEnabled: boolean;
+
+  /**
+   * M5 (T15 e, K4). Not a limit: web push is on, and this is the server's VAPID public key (an
+   * uncompressed P-256 point, 65 bytes, base64url without padding) a browser subscribes with. Absent:
+   * push is off and a web client does not subscribe. A changed key invalidates every subscription: the
+   * client subscribes again.
+   *
+   * @generated from field: string web_push_public_key = 19;
+   */
+  webPushPublicKey: string;
 };
 
 /**
@@ -996,6 +1086,49 @@ export type ServerLimitsJson = {
    * @generated from field: bool unscanned_download_allowed = 14;
    */
   unscannedDownloadAllowed?: boolean;
+
+  /**
+   * M5 (T3). How long a call rings, in seconds (30 by default; the setting allows 10 to 120). The ring's
+   * end is the server's: a hint carries the milliseconds left, a read the instant.
+   *
+   * @generated from field: uint32 ring_seconds = 15;
+   */
+  ringSeconds?: number;
+
+  /**
+   * M5 (K8). A ringing call (start mode "ring") is allowed in a 1:1 conversation and in a group with at
+   * most this many members (8 by default); elsewhere a client offers only a meeting.
+   *
+   * @generated from field: uint32 ring_max_members = 16;
+   */
+  ringMaxMembers?: number;
+
+  /**
+   * M5 (T9). The most participants one call or meeting seats (50 by default).
+   *
+   * @generated from field: uint32 max_call_participants = 17;
+   */
+  maxCallParticipants?: number;
+
+  /**
+   * M5. Not a limit: this node has at least one media node configured, so calls and meetings can be
+   * started (a client offers the buttons). Absent or false: a call is neither started nor joined
+   * here (503 media_unavailable) and a client offers no button. Whether a media node is healthy
+   * right now is the routes' answer, not this flag's.
+   *
+   * @generated from field: bool calls_enabled = 18;
+   */
+  callsEnabled?: boolean;
+
+  /**
+   * M5 (T15 e, K4). Not a limit: web push is on, and this is the server's VAPID public key (an
+   * uncompressed P-256 point, 65 bytes, base64url without padding) a browser subscribes with. Absent:
+   * push is off and a web client does not subscribe. A changed key invalidates every subscription: the
+   * client subscribes again.
+   *
+   * @generated from field: string web_push_public_key = 19;
+   */
+  webPushPublicKey?: string;
 };
 
 /**
@@ -1433,6 +1566,7 @@ export type ChatMessage = Message<"yanki.v1.ChatMessage"> & {
   /**
    * M3 (T6). Absent (MESSAGE_KIND_UNSPECIFIED) is a text message; M3 produces nothing else.
    * M4 (T10): MESSAGE_KIND_FILE for a message sent with attachment_ids.
+   * M5 (T10): MESSAGE_KIND_CALL for the call card the server writes when a call of the conversation ends.
    *
    * @generated from field: yanki.v1.MessageKind kind = 12;
    */
@@ -1484,6 +1618,15 @@ export type ChatMessage = Message<"yanki.v1.ChatMessage"> & {
    * @generated from field: repeated yanki.v1.Attachment attachments = 18;
    */
   attachments: Attachment[];
+
+  /**
+   * M5 (T10). The call card of a MESSAGE_KIND_CALL message: written once, when the call ends, never
+   * changed. Emptied when the message is deleted. A level-4 client ignores the field and shows the
+   * message as unsupported.
+   *
+   * @generated from field: yanki.v1.CallCard call = 19;
+   */
+  call?: CallCard | undefined;
 };
 
 /**
@@ -1565,6 +1708,7 @@ export type ChatMessageJson = {
   /**
    * M3 (T6). Absent (MESSAGE_KIND_UNSPECIFIED) is a text message; M3 produces nothing else.
    * M4 (T10): MESSAGE_KIND_FILE for a message sent with attachment_ids.
+   * M5 (T10): MESSAGE_KIND_CALL for the call card the server writes when a call of the conversation ends.
    *
    * @generated from field: yanki.v1.MessageKind kind = 12;
    */
@@ -1616,6 +1760,15 @@ export type ChatMessageJson = {
    * @generated from field: repeated yanki.v1.Attachment attachments = 18;
    */
   attachments?: AttachmentJson[];
+
+  /**
+   * M5 (T10). The call card of a MESSAGE_KIND_CALL message: written once, when the call ends, never
+   * changed. Emptied when the message is deleted. A level-4 client ignores the field and shows the
+   * message as unsupported.
+   *
+   * @generated from field: yanki.v1.CallCard call = 19;
+   */
+  call?: CallCardJson;
 };
 
 /**
@@ -2971,6 +3124,291 @@ export const TeamUpdatedSchema: GenMessage<TeamUpdated, {jsonType: TeamUpdatedJs
   messageDesc(file_yanki_v1_frames, 38);
 
 /**
+ * M5 (T1). Server → client: a call or the recipient's own place in it changed. A hint: the truth is
+ * GET /api/v1/calls (after every Welcome and every ResyncRequired) and GET /api/v1/calls/{id}. Every
+ * field is here because a client acts on it before any read could answer (docs/protocol.md "Arama
+ * ipucu (T1)"). Encoded once per audience: once without the own fields for the conversation's members,
+ * and once per participant with that participant's own fields (every connection of that person gets
+ * the same bytes). A client ignores a hint whose version is below the one it holds and takes the same
+ * hint twice without harm.
+ *
+ * @generated from message yanki.v1.CallHint
+ */
+export type CallHint = Message<"yanki.v1.CallHint"> & {
+  /**
+   * @generated from field: string call_id = 1;
+   */
+  callId: string;
+
+  /**
+   * Absent for a meeting opened by a link (bound to no conversation).
+   *
+   * @generated from field: string conversation_id = 2;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: yanki.v1.CallKind kind = 3;
+   */
+  kind: CallKind;
+
+  /**
+   * @generated from field: yanki.v1.CallState state = 4;
+   */
+  state: CallState;
+
+  /**
+   * Absent while the call lives.
+   *
+   * @generated from field: yanki.v1.CallOutcome outcome = 5;
+   */
+  outcome: CallOutcome;
+
+  /**
+   * Raised by every transition of the call or of one of its participants.
+   *
+   * @generated from field: int64 version = 6;
+   */
+  version: bigint;
+
+  /**
+   * While a participant row of the call rings (a ringing call, or an active group call whose other
+   * members still ring): the milliseconds the ring has left when the frame was built; absent otherwise.
+   * A client stops ringing by itself when they have passed (its own monotonic clock).
+   *
+   * @generated from field: uint32 ring_remaining_ms = 7;
+   */
+  ringRemainingMs: number;
+
+  /**
+   * Who started the call (the caller, or the meeting's creator).
+   *
+   * @generated from field: string started_by = 8;
+   */
+  startedBy: string;
+
+  /**
+   * Only in the hint to the recipient's own connections: the recipient's state in the call. Ringing is
+   * each person's own: a client rings while kind is DIRECT or GROUP, this is RINGING and state is not
+   * ENDED (a group call may already be ACTIVE), and stops when it is not or the ring's time has passed.
+   *
+   * @generated from field: yanki.v1.CallParticipantState own_state = 9;
+   */
+  ownState: CallParticipantState;
+
+  /**
+   * Only in the hint to the recipient's own connections: the client-made request id that holds the
+   * recipient's seat. A device whose own request it is not stops ringing, or shows "continued on another
+   * device". Never in a hint to anybody else.
+   *
+   * @generated from field: string seat_request_id = 10;
+   */
+  seatRequestId: string;
+};
+
+/**
+ * M5 (T1). Server → client: a call or the recipient's own place in it changed. A hint: the truth is
+ * GET /api/v1/calls (after every Welcome and every ResyncRequired) and GET /api/v1/calls/{id}. Every
+ * field is here because a client acts on it before any read could answer (docs/protocol.md "Arama
+ * ipucu (T1)"). Encoded once per audience: once without the own fields for the conversation's members,
+ * and once per participant with that participant's own fields (every connection of that person gets
+ * the same bytes). A client ignores a hint whose version is below the one it holds and takes the same
+ * hint twice without harm.
+ *
+ * @generated from message yanki.v1.CallHint
+ */
+export type CallHintJson = {
+  /**
+   * @generated from field: string call_id = 1;
+   */
+  callId?: string;
+
+  /**
+   * Absent for a meeting opened by a link (bound to no conversation).
+   *
+   * @generated from field: string conversation_id = 2;
+   */
+  conversationId?: string;
+
+  /**
+   * @generated from field: yanki.v1.CallKind kind = 3;
+   */
+  kind?: CallKindJson;
+
+  /**
+   * @generated from field: yanki.v1.CallState state = 4;
+   */
+  state?: CallStateJson;
+
+  /**
+   * Absent while the call lives.
+   *
+   * @generated from field: yanki.v1.CallOutcome outcome = 5;
+   */
+  outcome?: CallOutcomeJson;
+
+  /**
+   * Raised by every transition of the call or of one of its participants.
+   *
+   * @generated from field: int64 version = 6;
+   */
+  version?: string;
+
+  /**
+   * While a participant row of the call rings (a ringing call, or an active group call whose other
+   * members still ring): the milliseconds the ring has left when the frame was built; absent otherwise.
+   * A client stops ringing by itself when they have passed (its own monotonic clock).
+   *
+   * @generated from field: uint32 ring_remaining_ms = 7;
+   */
+  ringRemainingMs?: number;
+
+  /**
+   * Who started the call (the caller, or the meeting's creator).
+   *
+   * @generated from field: string started_by = 8;
+   */
+  startedBy?: string;
+
+  /**
+   * Only in the hint to the recipient's own connections: the recipient's state in the call. Ringing is
+   * each person's own: a client rings while kind is DIRECT or GROUP, this is RINGING and state is not
+   * ENDED (a group call may already be ACTIVE), and stops when it is not or the ring's time has passed.
+   *
+   * @generated from field: yanki.v1.CallParticipantState own_state = 9;
+   */
+  ownState?: CallParticipantStateJson;
+
+  /**
+   * Only in the hint to the recipient's own connections: the client-made request id that holds the
+   * recipient's seat. A device whose own request it is not stops ringing, or shows "continued on another
+   * device". Never in a hint to anybody else.
+   *
+   * @generated from field: string seat_request_id = 10;
+   */
+  seatRequestId?: string;
+};
+
+/**
+ * Describes the message yanki.v1.CallHint.
+ * Use `create(CallHintSchema)` to create a new message.
+ */
+export const CallHintSchema: GenMessage<CallHint, {jsonType: CallHintJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 39);
+
+/**
+ * M5, reserved (docs/protocol.md "Arama ipucu (T1)"): the recipient's ringing and live calls as the
+ * list read gives them, in hint form, sent unasked right after Welcome. NOT sent at level 5 unless
+ * m5-calls' measurement decides so; a client that receives it applies each entry as a CallHint.
+ *
+ * @generated from message yanki.v1.CallList
+ */
+export type CallList = Message<"yanki.v1.CallList"> & {
+  /**
+   * @generated from field: repeated yanki.v1.CallHint calls = 1;
+   */
+  calls: CallHint[];
+};
+
+/**
+ * M5, reserved (docs/protocol.md "Arama ipucu (T1)"): the recipient's ringing and live calls as the
+ * list read gives them, in hint form, sent unasked right after Welcome. NOT sent at level 5 unless
+ * m5-calls' measurement decides so; a client that receives it applies each entry as a CallHint.
+ *
+ * @generated from message yanki.v1.CallList
+ */
+export type CallListJson = {
+  /**
+   * @generated from field: repeated yanki.v1.CallHint calls = 1;
+   */
+  calls?: CallHintJson[];
+};
+
+/**
+ * Describes the message yanki.v1.CallList.
+ * Use `create(CallListSchema)` to create a new message.
+ */
+export const CallListSchema: GenMessage<CallList, {jsonType: CallListJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 40);
+
+/**
+ * M5 (T10). The card of an ended call, carried by its MESSAGE_KIND_CALL message. Who took part is not
+ * in it (GET /api/v1/calls/{id} for whoever may read the call).
+ *
+ * @generated from message yanki.v1.CallCard
+ */
+export type CallCard = Message<"yanki.v1.CallCard"> & {
+  /**
+   * @generated from field: string call_id = 1;
+   */
+  callId: string;
+
+  /**
+   * @generated from field: yanki.v1.CallKind kind = 2;
+   */
+  kind: CallKind;
+
+  /**
+   * @generated from field: yanki.v1.CallOutcome outcome = 3;
+   */
+  outcome: CallOutcome;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp started_at = 4;
+   */
+  startedAt?: Timestamp | undefined;
+
+  /**
+   * Seconds the call was active; 0 (absent) when it never became active.
+   *
+   * @generated from field: uint32 duration_seconds = 5;
+   */
+  durationSeconds: number;
+};
+
+/**
+ * M5 (T10). The card of an ended call, carried by its MESSAGE_KIND_CALL message. Who took part is not
+ * in it (GET /api/v1/calls/{id} for whoever may read the call).
+ *
+ * @generated from message yanki.v1.CallCard
+ */
+export type CallCardJson = {
+  /**
+   * @generated from field: string call_id = 1;
+   */
+  callId?: string;
+
+  /**
+   * @generated from field: yanki.v1.CallKind kind = 2;
+   */
+  kind?: CallKindJson;
+
+  /**
+   * @generated from field: yanki.v1.CallOutcome outcome = 3;
+   */
+  outcome?: CallOutcomeJson;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp started_at = 4;
+   */
+  startedAt?: TimestampJson;
+
+  /**
+   * Seconds the call was active; 0 (absent) when it never became active.
+   *
+   * @generated from field: uint32 duration_seconds = 5;
+   */
+  durationSeconds?: number;
+};
+
+/**
+ * Describes the message yanki.v1.CallCard.
+ * Use `create(CallCardSchema)` to create a new message.
+ */
+export const CallCardSchema: GenMessage<CallCard, {jsonType: CallCardJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 41);
+
+/**
  * M3: a server never answers a request defined at feature level N with a code added after N; a
  * client still treats a code it does not know, in an Error with a rid, as a permanent failure of
  * that request (docs/protocol.md "Duyuru ve sürüm uyumu (T8)").
@@ -3099,6 +3537,8 @@ export enum MessageKind {
   FILE = 2,
 
   /**
+   * M5 (T10): the card of an ended call (ChatMessage.call); no body, no metadata, no attachments.
+   *
    * @generated from enum value: MESSAGE_KIND_CALL = 3;
    */
   CALL = 3,
@@ -3261,4 +3701,216 @@ export type PresenceStatusJson = "PRESENCE_STATUS_UNSPECIFIED" | "PRESENCE_STATU
  */
 export const PresenceStatusSchema: GenEnum<PresenceStatus, PresenceStatusJson> = /*@__PURE__*/
   enumDesc(file_yanki_v1_frames, 4);
+
+/**
+ * M5 (T3). calls.kind. The wire numbers are the stored values plus one (the stored Direct is 0).
+ *
+ * @generated from enum yanki.v1.CallKind
+ */
+export enum CallKind {
+  /**
+   * @generated from enum value: CALL_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * A ringing call in a 1:1 conversation.
+   *
+   * @generated from enum value: CALL_KIND_DIRECT = 1;
+   */
+  DIRECT = 1,
+
+  /**
+   * A ringing call in a group of at most ring_max_members members.
+   *
+   * @generated from enum value: CALL_KIND_GROUP = 2;
+   */
+  GROUP = 2,
+
+  /**
+   * A meeting: never rings; bound to a conversation of any kind, or opened by a link and bound to none.
+   *
+   * @generated from enum value: CALL_KIND_MEETING = 3;
+   */
+  MEETING = 3,
+}
+
+/**
+ * M5 (T3). calls.kind. The wire numbers are the stored values plus one (the stored Direct is 0).
+ *
+ * @generated from enum yanki.v1.CallKind
+ */
+export type CallKindJson = "CALL_KIND_UNSPECIFIED" | "CALL_KIND_DIRECT" | "CALL_KIND_GROUP" | "CALL_KIND_MEETING";
+
+/**
+ * Describes the enum yanki.v1.CallKind.
+ */
+export const CallKindSchema: GenEnum<CallKind, CallKindJson> = /*@__PURE__*/
+  enumDesc(file_yanki_v1_frames, 5);
+
+/**
+ * M5 (T3). calls.state. The wire numbers are the stored values plus one; the stored values 3 to 5 are
+ * retired (they are outcomes now) and have no wire value.
+ *
+ * @generated from enum yanki.v1.CallState
+ */
+export enum CallState {
+  /**
+   * @generated from enum value: CALL_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CALL_STATE_RINGING = 1;
+   */
+  RINGING = 1,
+
+  /**
+   * A meeting starts active.
+   *
+   * @generated from enum value: CALL_STATE_ACTIVE = 2;
+   */
+  ACTIVE = 2,
+
+  /**
+   * @generated from enum value: CALL_STATE_ENDED = 3;
+   */
+  ENDED = 3,
+}
+
+/**
+ * M5 (T3). calls.state. The wire numbers are the stored values plus one; the stored values 3 to 5 are
+ * retired (they are outcomes now) and have no wire value.
+ *
+ * @generated from enum yanki.v1.CallState
+ */
+export type CallStateJson = "CALL_STATE_UNSPECIFIED" | "CALL_STATE_RINGING" | "CALL_STATE_ACTIVE" | "CALL_STATE_ENDED";
+
+/**
+ * Describes the enum yanki.v1.CallState.
+ */
+export const CallStateSchema: GenEnum<CallState, CallStateJson> = /*@__PURE__*/
+  enumDesc(file_yanki_v1_frames, 6);
+
+/**
+ * M5 (T3). Written once, when the call ends. Absent (UNSPECIFIED) while the call lives.
+ *
+ * @generated from enum yanki.v1.CallOutcome
+ */
+export enum CallOutcome {
+  /**
+   * @generated from enum value: CALL_OUTCOME_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * It was active and ended normally.
+   *
+   * @generated from enum value: CALL_OUTCOME_COMPLETED = 1;
+   */
+  COMPLETED = 1,
+
+  /**
+   * The ring ran out with nobody answering.
+   *
+   * @generated from enum value: CALL_OUTCOME_MISSED = 2;
+   */
+  MISSED = 2,
+
+  /**
+   * 1:1: the other person declined; group: every rung member declined.
+   *
+   * @generated from enum value: CALL_OUTCOME_DECLINED = 3;
+   */
+  DECLINED = 3,
+
+  /**
+   * The caller gave up while it rang, before anybody answered.
+   *
+   * @generated from enum value: CALL_OUTCOME_CANCELLED = 4;
+   */
+  CANCELLED = 4,
+
+  /**
+   * No media node, or the media side ended it abnormally.
+   *
+   * @generated from enum value: CALL_OUTCOME_FAILED = 5;
+   */
+  FAILED = 5,
+}
+
+/**
+ * M5 (T3). Written once, when the call ends. Absent (UNSPECIFIED) while the call lives.
+ *
+ * @generated from enum yanki.v1.CallOutcome
+ */
+export type CallOutcomeJson = "CALL_OUTCOME_UNSPECIFIED" | "CALL_OUTCOME_COMPLETED" | "CALL_OUTCOME_MISSED" | "CALL_OUTCOME_DECLINED" | "CALL_OUTCOME_CANCELLED" | "CALL_OUTCOME_FAILED";
+
+/**
+ * Describes the enum yanki.v1.CallOutcome.
+ */
+export const CallOutcomeSchema: GenEnum<CallOutcome, CallOutcomeJson> = /*@__PURE__*/
+  enumDesc(file_yanki_v1_frames, 7);
+
+/**
+ * M5 (T3, T5). call_participants.state, the same numbers as stored; the stored 0 (invited) is not
+ * used by M5 and is the wire's "absent".
+ *
+ * @generated from enum yanki.v1.CallParticipantState
+ */
+export enum CallParticipantState {
+  /**
+   * @generated from enum value: CALL_PARTICIPANT_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CALL_PARTICIPANT_STATE_RINGING = 1;
+   */
+  RINGING = 1,
+
+  /**
+   * @generated from enum value: CALL_PARTICIPANT_STATE_JOINED = 2;
+   */
+  JOINED = 2,
+
+  /**
+   * @generated from enum value: CALL_PARTICIPANT_STATE_LEFT = 3;
+   */
+  LEFT = 3,
+
+  /**
+   * @generated from enum value: CALL_PARTICIPANT_STATE_DECLINED = 4;
+   */
+  DECLINED = 4,
+
+  /**
+   * Rung and neither answered nor declined: the ring ran out, or the call ended while it rang. A
+   * missed call is this, the person's own row; the card of the call says nothing about the reader.
+   *
+   * @generated from enum value: CALL_PARTICIPANT_STATE_MISSED = 5;
+   */
+  MISSED = 5,
+
+  /**
+   * Taken out by a host: kept out, no token for this call again.
+   *
+   * @generated from enum value: CALL_PARTICIPANT_STATE_REMOVED = 6;
+   */
+  REMOVED = 6,
+}
+
+/**
+ * M5 (T3, T5). call_participants.state, the same numbers as stored; the stored 0 (invited) is not
+ * used by M5 and is the wire's "absent".
+ *
+ * @generated from enum yanki.v1.CallParticipantState
+ */
+export type CallParticipantStateJson = "CALL_PARTICIPANT_STATE_UNSPECIFIED" | "CALL_PARTICIPANT_STATE_RINGING" | "CALL_PARTICIPANT_STATE_JOINED" | "CALL_PARTICIPANT_STATE_LEFT" | "CALL_PARTICIPANT_STATE_DECLINED" | "CALL_PARTICIPANT_STATE_MISSED" | "CALL_PARTICIPANT_STATE_REMOVED";
+
+/**
+ * Describes the enum yanki.v1.CallParticipantState.
+ */
+export const CallParticipantStateSchema: GenEnum<CallParticipantState, CallParticipantStateJson> = /*@__PURE__*/
+  enumDesc(file_yanki_v1_frames, 8);
 

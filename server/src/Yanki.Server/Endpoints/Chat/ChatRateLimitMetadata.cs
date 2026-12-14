@@ -39,4 +39,16 @@ public enum ChatRateBucket
 
     /// <summary>M3 (T11): client error reports: <c>OperationsOptions.ClientErrorsPerMinute</c>, <c>ClientErrorBurst</c> (m3-ops).</summary>
     ClientError = 7,
+
+    /// <summary>
+    /// M5 (T3): call starts and link meeting creations (<c>201</c> only; an answer with a live call or a repeated
+    /// request id does not draw): <c>MediaOptions.CallStartsPerMinute</c>, <c>CallStartBurst</c> (m5-calls; defaults in <c>CallContract</c>).
+    /// </summary>
+    CallStart = 8,
+
+    /// <summary>
+    /// M5 (T2): every other call write (accept, decline, cancel, leave, end, join, locate, the host controls):
+    /// <c>MediaOptions.CallRequestsPerSecond</c>, <c>CallRequestBurst</c> (m5-calls; defaults in <c>CallContract</c>).
+    /// </summary>
+    CallRequest = 9,
 }

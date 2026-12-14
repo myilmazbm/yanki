@@ -56,7 +56,7 @@ public interface IPushSubscriptionStore
 /// <summary>A subscription to put.</summary>
 /// <param name="UserId">The calling session's user.</param>
 /// <param name="SessionId">The calling session.</param>
-/// <param name="Endpoint">Passes <see cref="PushBounds.IsValidEndpoint"/>.</param>
+/// <param name="Endpoint">Passes <see cref="PushContract.IsEndpoint"/>.</param>
 /// <param name="P256dh">65 bytes, an uncompressed P-256 point.</param>
 /// <param name="Auth">16 bytes.</param>
 /// <param name="Now">The node's clock, UTC.</param>

@@ -33,6 +33,11 @@ namespace Yanki.Core.Conversations;
 /// <c>ISNULL(DATALENGTH(metadata), 0) / 2</c> of the stored <c>nvarchar</c>; for a reaction
 /// <c>ISNULL(DATALENGTH(body), 0) / 2 + ISNULL(DATALENGTH(metadata), 0) / 2</c>. The write is refused
 /// (<c>TooLarge</c>, no rev spent) when <c>units &gt; MaxTextUnits</c>. Nothing else is measured in SQL.</para>
+/// <para><b>M5 (T10), a call message.</b> Its card takes <see cref="CallCardUnits"/> of the same bound, a constant term
+/// (<see cref="CallCardBytes"/>); on the wire the message has no body, metadata or attachments, so a reaction on it always
+/// fits at the defaults. The card is stored in the message's <c>metadata</c> column (<see cref="Calls.CallCardForm"/>),
+/// whose shortest text is at least <see cref="CallCardUnits"/> units: the SQL side's "body units + metadata units"
+/// therefore already counts the card's term, with no change to the batches.</para>
 /// <para>The bound is an upper bound, not an exact encoding: a state it refuses could in a rare case have fit. With the
 /// defaults (body 4,000 units, metadata 4,096 bytes, 20 mentions, 20 emojis, 64 KiB frames) no state reaches it; only a
 /// raised metadata limit or a lowered frame limit can (M4: with ten attachments at their worst the bound still holds
@@ -90,6 +95,24 @@ public static class MessageStateSize
     /// </summary>
     public static int AttachmentUnits(int count) =>
         (int)((AttachmentListBytes(count) + MaxEscapedBytesPerUnit - 1) / MaxEscapedBytesPerUnit);
+
+    /// <summary>
+    /// M5 (T10): the call card of a <c>MESSAGE_KIND_CALL</c> message at its worst: 256 bytes hold the key <c>call</c>, the
+    /// call's id, the longest kind and outcome names, the latest start instant with nine fractional digits, the largest
+    /// duration and every inner key (the unit test encodes the worst card with the wire's encoder and holds it to this
+    /// bound). A call message has no body, no metadata and no attachments, so this is its only term beside M3's.
+    /// </summary>
+    public const int CallCardBytes = 256;
+
+    /// <summary>
+    /// M5 (T10): what a call card takes from <see cref="MaxTextUnits"/>, in units (<see cref="CallCardBytes"/> over
+    /// <see cref="MaxEscapedBytesPerUnit"/>, rounded up); 0 for any other message. This is the floor the card's stored
+    /// form (<see cref="Calls.CallCardForm.MinLength"/>, in the message's <c>metadata</c>) must meet, not a term to add:
+    /// the SQL side's "body units + metadata units" already counts the card through its stored form, and the edit and
+    /// reaction batches add nothing for a card.
+    /// </summary>
+    public static int CallCardUnits(bool hasCard) =>
+        hasCard ? (CallCardBytes + MaxEscapedBytesPerUnit - 1) / MaxEscapedBytesPerUnit : 0;
 
     /// <summary>
     /// The bound the write batch checks (<c>MessageEditRequest.MaxTextUnits</c>, <c>ReactionWriteRequest.MaxTextUnits</c>):
