@@ -5,6 +5,8 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Yanki.Core.Hosting;
 using Yanki.Core.Media;
@@ -296,15 +298,114 @@ public sealed class MediaProxyTests : IAsyncLifetime
         }
     }
 
-    private async Task<WebApplication> StartNodeAsync(params string[] settings)
+    [Fact]
+    public async Task An_http2_websocket_crosses_as_an_http11_upgrade_and_an_http2_validation_with_a_body_is_refused()
+    {
+        // Behind TLS, Chromium (Edge, WebView2) opens the signalling WebSocket over HTTP/2 (extended CONNECT); the media
+        // node speaks HTTP/1.1. Here h2c with prior knowledge on an HTTP/2-only loopback endpoint (Kestrel refuses h2c on
+        // an HTTP/1.1-and-2 endpoint): the same frames without a certificate.
+        await using WebApplication app = await StartNodeAsync(
+            new FixedKeys(new MediaNodeKey(ApiKey, _secret)),
+            services => services.Configure<KestrelServerOptions>(kestrel =>
+                kestrel.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http2)));
+        Uri node = RoleHost.ClientAddress(app);
+        string token = Token(DateTimeOffset.UtcNow.AddMinutes(2));
+        using var invoker = new HttpMessageInvoker(new SocketsHttpHandler());
+
+        using (var socket = new ClientWebSocket())
+        {
+            socket.Options.HttpVersion = HttpVersion.Version20;
+            socket.Options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            socket.Options.SetRequestHeader("Cookie", "yanki_session=session-secret");
+            // RequestVersionExact: the handshake fails rather than fall back to HTTP/1.1.
+            await socket.ConnectAsync(SocketAddress(node, Node, "rtc/v1", token), invoker, CancellationToken.None);
+
+            Assert.Equal(FakeMediaNode.Greeting, await ReceiveTextAsync(socket));
+            await socket.SendAsync(Encoding.UTF8.GetBytes("ping"), WebSocketMessageType.Text, true, CancellationToken.None);
+            Assert.Equal("ping", await ReceiveTextAsync(socket));
+            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+        }
+
+        FakeMediaNode.SeenRequest seen = Assert.Single(_media.Requests);
+        Assert.Equal("GET", seen.Method);
+        Assert.Equal("/rtc/v1", seen.Path);
+        Assert.Equal("HTTP/1.1", seen.Protocol);
+        Assert.Equal("websocket", seen.Headers["Upgrade"], ignoreCase: true);
+        Assert.Contains("upgrade", seen.Headers["Connection"], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("13", seen.Headers["Sec-WebSocket-Version"]);
+        Assert.Equal(16, Convert.FromBase64String(seen.Headers["Sec-WebSocket-Key"]).Length);
+        string[] allowed =
+        [
+            "Host", "Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Extensions",
+            "Sec-WebSocket-Protocol", "User-Agent", "Accept", "X-Forwarded-For",
+        ];
+        Assert.All(seen.Headers.Keys, header => Assert.Contains(header, allowed, StringComparer.OrdinalIgnoreCase));
+
+        // An HTTP/2 GET on a validation route whose HEADERS frame does not end the stream: DATA frames, no Content-Length.
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(node, $"/media/{Node}/rtc/v1/validate?access_token={token}&join_request={JoinRequest}"))
+        {
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            Content = new UnknownLengthContent("body"),
+        };
+        using HttpResponseMessage withBody = await invoker.SendAsync(request, CancellationToken.None);
+        Assert.Equal(HttpStatusCode.BadRequest, withBody.StatusCode);
+        Assert.Single(_media.Requests);
+    }
+
+    [Fact]
+    public async Task A_database_that_is_away_answers_503_and_a_value_that_is_no_token_does_not_read_the_key()
+    {
+        var keys = new UnreachableDatabaseKeys();
+        await using (WebApplication app = await StartNodeAsync(keys))
+        {
+            Uri node = RoleHost.ClientAddress(app);
+            using var client = new HttpClient { BaseAddress = node };
+
+            using (HttpResponseMessage garbage = await client.GetAsync(new Uri($"/media/{Node}/rtc/v1/validate?access_token=x", UriKind.Relative)))
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, garbage.StatusCode);
+            }
+
+            Assert.Equal(0, keys.Reads);
+
+            for (int i = 0; i < 2; i++)
+            {
+                using HttpResponseMessage away = await client.GetAsync(new Uri($"/media/{Node}/rtc/v1/validate?access_token={Token(DateTimeOffset.UtcNow.AddMinutes(2))}", UriKind.Relative));
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, away.StatusCode);
+            }
+
+            Assert.Equal(2, keys.Reads);
+        }
+
+        Assert.Empty(_media.Requests);
+
+        // One rate-gated 5403 line, and no line of a /media request carries the store's SqlException or an Error (the
+        // node's background services log their own failed polls; those are not looked at).
+        string[] lines = Directory.GetFiles(Path.Combine(_dataDirectory, "logs")).SelectMany(File.ReadAllLines).ToArray();
+        Assert.Single(lines, line => line.Contains("\"EventId\":{\"Id\":5403", StringComparison.Ordinal));
+        string[] media = lines.Where(line => line.Contains("/media/", StringComparison.Ordinal)).ToArray();
+        Assert.NotEmpty(media);
+        Assert.DoesNotContain(media, line => line.Contains("SqlException", StringComparison.Ordinal) ||
+                                             line.Contains("\"@l\":\"Error\"", StringComparison.Ordinal));
+    }
+
+    private Task<WebApplication> StartNodeAsync(params string[] settings) =>
+        StartNodeAsync(new FixedKeys(new MediaNodeKey(ApiKey, _secret)), settings);
+
+    private Task<WebApplication> StartNodeAsync(IMediaNodeKeyStore keys, params string[] settings) =>
+        StartNodeAsync(keys, more: null, settings);
+
+    private async Task<WebApplication> StartNodeAsync(IMediaNodeKeyStore keys, Action<IServiceCollection>? more, params string[] settings)
     {
         WebApplication app = RoleHost.Build(
             "api",
             _dataDirectory,
             services =>
             {
-                services.AddSingleton<IMediaNodeKeyStore>(new FixedKeys(new MediaNodeKey(ApiKey, _secret)));
+                services.AddSingleton(keys);
                 services.AddYankiMediaProxy();
+                more?.Invoke(services);
             },
             [
                 $"Yanki:Media:Nodes:0:Name={Node}",
@@ -392,5 +493,38 @@ public sealed class MediaProxyTests : IAsyncLifetime
 
         public Task SetAsync(string nodeName, MediaNodeKey key, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+    }
+
+    /// <summary>A store whose cache entry has expired while SQL is away: every read is a real, refused SQL connection.</summary>
+    private sealed class UnreachableDatabaseKeys : IMediaNodeKeyStore
+    {
+        private int _reads;
+
+        public int Reads => Volatile.Read(ref _reads);
+
+        public async ValueTask<MediaNodeKey?> GetAsync(string nodeName, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _reads);
+            await using var connection = new SqlConnection(
+                "Server=tcp:127.0.0.1,1;Database=yanki_unused;Integrated Security=true;Connect Timeout=1;Encrypt=false;Pooling=false;ConnectRetryCount=0");
+            await connection.OpenAsync(cancellationToken);
+            return null;
+        }
+
+        public Task SetAsync(string nodeName, MediaNodeKey key, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>A body sent without a length: over HTTP/2, DATA frames with neither Content-Length nor Transfer-Encoding.</summary>
+    private sealed class UnknownLengthContent(string text) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            stream.WriteAsync(Encoding.UTF8.GetBytes(text)).AsTask();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 }

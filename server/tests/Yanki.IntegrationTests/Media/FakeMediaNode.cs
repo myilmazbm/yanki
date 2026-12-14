@@ -68,6 +68,7 @@ internal sealed class FakeMediaNode : IAsyncDisposable
         HttpRequest request = context.Request;
         Requests.Enqueue(new SeenRequest(
             request.Method,
+            request.Protocol,
             request.Path.Value ?? string.Empty,
             request.QueryString.Value ?? string.Empty,
             request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase)));
@@ -120,6 +121,6 @@ internal sealed class FakeMediaNode : IAsyncDisposable
         await context.Response.WriteAsync("validated", context.RequestAborted);
     }
 
-    /// <summary>One request as the media node saw it.</summary>
-    internal sealed record SeenRequest(string Method, string Path, string Query, IReadOnlyDictionary<string, string> Headers);
+    /// <summary>One request as the media node saw it (<paramref name="Protocol"/>: <c>HTTP/1.1</c>, <c>HTTP/2</c>).</summary>
+    internal sealed record SeenRequest(string Method, string Protocol, string Path, string Query, IReadOnlyDictionary<string, string> Headers);
 }

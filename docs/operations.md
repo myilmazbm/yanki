@@ -3555,7 +3555,7 @@ uygulamasının sayfasını ya da `PublicUrl` yönlendirmesini almaz. Üst akı�
 **Belirteç denetimi.** Vekil, iletmeden önce adresteki `access_token`'ın imzasını (HS256, düğümün API sırrıyla), düzenleyenini
 (düğümün API anahtarı) ve süresini (LiveKit'in kendi altmış saniyelik payıyla) denetler; tutmayan istek 401 alır. Düğümün
 anahtarı okunamıyorsa (anahtar girilmemiş, bu düğümde sır koruması yok, veritabanı yok) istekler 503 alır ve 5403 yazılır.
-İzinlerin anlamına medya düğümü karar verir.
+Belirteç biçiminde olmayan bir değer anahtar hiç okunmadan 401 alır. İzinlerin anlamına medya düğümü karar verir.
 
 **Başlıklar.** Medya düğümüne yalnız WebSocket el sıkışmasının başlıkları, `User-Agent` ve `Accept` gider; çerez,
 `Authorization` ve istemcinin bütün iletim başlıkları (`X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `CF-Connecting-IP`)

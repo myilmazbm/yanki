@@ -35,6 +35,34 @@ internal static class MediaTokenEnvelope
 
     private static ReadOnlySpan<byte> ExpectedAlgorithm => "HS256"u8;
 
+    /// <summary>
+    /// The token's shape alone, without a key: a compact JWT of printable ASCII within <see cref="MaxTokenLength"/>,
+    /// a header naming HS256, and a signature of 32 bytes. The proxy runs this before it reads the node's key, so a value
+    /// that cannot be a token never makes the key store read the database.
+    /// </summary>
+    /// <param name="token">The value of the address's <c>access_token</c>.</param>
+    /// <returns><see cref="TokenCheck.Valid"/> when the shape holds (the signature and the claims are not looked at),
+    /// else <see cref="TokenCheck.Malformed"/> or <see cref="TokenCheck.Invalid"/>.</returns>
+    public static TokenCheck CheckShape(string token)
+    {
+        ArgumentNullException.ThrowIfNull(token);
+        if (token.Length == 0 || token.Length > MaxTokenLength)
+        {
+            return TokenCheck.Malformed;
+        }
+
+        byte[] ascii = ArrayPool<byte>.Shared.Rent(token.Length);
+        try
+        {
+            Span<byte> given = stackalloc byte[SignatureLength];
+            return Shape(token, ascii, given, out _, out _);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(ascii, clearArray: true);
+        }
+    }
+
     /// <summary>Checks <paramref name="token"/> against <paramref name="key"/> at <paramref name="now"/>.</summary>
     /// <param name="token">The value of the address's <c>access_token</c>.</param>
     /// <param name="key">The node's key pair, read from the key store for this request.</param>
@@ -50,42 +78,20 @@ internal static class MediaTokenEnvelope
             return TokenCheck.Malformed;
         }
 
-        int firstDot = token.IndexOf('.', StringComparison.Ordinal);
-        int lastDot = token.LastIndexOf('.');
-        if (firstDot <= 0 || lastDot == firstDot || lastDot == token.Length - 1 ||
-            token.AsSpan(firstDot + 1, lastDot - firstDot - 1).Contains('.'))
-        {
-            return TokenCheck.Malformed;
-        }
-
-        // Every byte of a compact JWT is ASCII; anything else is not one.
         byte[] ascii = ArrayPool<byte>.Shared.Rent(token.Length);
         byte[]? secret = null;
         try
         {
-            if (!TryAscii(token, ascii))
+            Span<byte> given = stackalloc byte[SignatureLength];
+            TokenCheck shape = Shape(token, ascii, given, out int firstDot, out int lastDot);
+            if (shape != TokenCheck.Valid)
             {
-                return TokenCheck.Malformed;
+                return shape;
             }
 
             ReadOnlySpan<byte> all = ascii.AsSpan(0, token.Length);
-            ReadOnlySpan<byte> header = all[..firstDot];
             ReadOnlySpan<byte> signingInput = all[..lastDot];
             ReadOnlySpan<byte> payload = all[(firstDot + 1)..lastDot];
-            ReadOnlySpan<byte> signature = all[(lastDot + 1)..];
-
-            if (!HeaderIsHs256(header))
-            {
-                return TokenCheck.Invalid;
-            }
-
-            Span<byte> given = stackalloc byte[SignatureLength];
-            if (Base64Url.GetMaxDecodedLength(signature.Length) < SignatureLength ||
-                Base64Url.DecodeFromUtf8(signature, given, out int consumed, out int written) != OperationStatus.Done ||
-                consumed != signature.Length || written != SignatureLength)
-            {
-                return TokenCheck.Invalid;
-            }
 
             // LiveKit uses the secret's bytes as the HMAC key ([]byte(secret)).
             secret = Encoding.UTF8.GetBytes(key.ApiSecret);
@@ -107,6 +113,43 @@ internal static class MediaTokenEnvelope
 
             ArrayPool<byte>.Shared.Return(ascii, clearArray: true);
         }
+    }
+
+    /// <summary>
+    /// The key-free part of the check on a token of 1 to <see cref="MaxTokenLength"/> characters: fills
+    /// <paramref name="ascii"/> with its bytes and <paramref name="signature"/> with its decoded signature.
+    /// </summary>
+    private static TokenCheck Shape(string token, byte[] ascii, Span<byte> signature, out int firstDot, out int lastDot)
+    {
+        firstDot = token.IndexOf('.', StringComparison.Ordinal);
+        lastDot = token.LastIndexOf('.');
+        if (firstDot <= 0 || lastDot == firstDot || lastDot == token.Length - 1 ||
+            token.AsSpan(firstDot + 1, lastDot - firstDot - 1).Contains('.'))
+        {
+            return TokenCheck.Malformed;
+        }
+
+        // Every byte of a compact JWT is ASCII; anything else is not one.
+        if (!TryAscii(token, ascii))
+        {
+            return TokenCheck.Malformed;
+        }
+
+        ReadOnlySpan<byte> all = ascii.AsSpan(0, token.Length);
+        if (!HeaderIsHs256(all[..firstDot]))
+        {
+            return TokenCheck.Invalid;
+        }
+
+        ReadOnlySpan<byte> encoded = all[(lastDot + 1)..];
+        if (Base64Url.GetMaxDecodedLength(encoded.Length) < SignatureLength ||
+            Base64Url.DecodeFromUtf8(encoded, signature, out int consumed, out int written) != OperationStatus.Done ||
+            consumed != encoded.Length || written != SignatureLength)
+        {
+            return TokenCheck.Invalid;
+        }
+
+        return TokenCheck.Valid;
     }
 
     private static bool TryAscii(string value, byte[] destination)

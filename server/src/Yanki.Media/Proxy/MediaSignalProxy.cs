@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -27,8 +28,9 @@ namespace Yanki.Media.Proxy;
 /// <item>the method is the library's: a WebSocket handshake (HTTP/1.1 upgrade or HTTP/2 extended CONNECT) on the two
 /// connection routes, a plain <c>GET</c> on the two validation routes (else 405), without a body (else 400);</item>
 /// <item>this node is not draining (else 503: the library resumes through another node);</item>
-/// <item>the query holds exactly one <c>access_token</c> (else 401), the node's key can be read through
-/// <see cref="IMediaNodeKeyStore"/> (else 503), and the token's envelope holds (<see cref="MediaTokenEnvelope"/>: else
+/// <item>the query holds exactly one <c>access_token</c> of a token's shape (else 401, without reading the key), the
+/// node's key can be read through <see cref="IMediaNodeKeyStore"/> (else 503, also when the database is away), and the
+/// token's envelope holds (<see cref="MediaTokenEnvelope"/>: else
 /// 401).</item>
 /// </list>
 /// The upstream address is the configured node's <c>Url</c> with one of four constant paths and the client's query;
@@ -179,7 +181,10 @@ internal sealed class MediaSignalProxy : IDisposable
             return;
         }
 
-        if (request.ContentLength is > 0 || request.Headers.TransferEncoding.Count > 0)
+        // An HTTP/2 GET whose HEADERS frame lacks END_STREAM carries DATA frames without either header; the server knows
+        // it can have a body. Not on a connection route: an extended CONNECT's stream is open by its nature.
+        if (request.ContentLength is > 0 || request.Headers.TransferEncoding.Count > 0 ||
+            (!MediaSignalPaths.IsConnection(route) && context.Features.Get<IHttpRequestBodyDetectionFeature>() is { CanHaveBody: true }))
         {
             Refuse(context, name, route, RefusalReason.Body);
             return;
@@ -195,6 +200,13 @@ internal sealed class MediaSignalProxy : IDisposable
         if (tokens.Count != 1 || string.IsNullOrEmpty(tokens[0]))
         {
             Refuse(context, name, route, RefusalReason.TokenMissing);
+            return;
+        }
+
+        // The shape first: a value that cannot be a token is refused without reading the key (and the database).
+        if (MediaTokenEnvelope.CheckShape(tokens[0]!) != TokenCheck.Valid)
+        {
+            Refuse(context, name, route, RefusalReason.TokenInvalid);
             return;
         }
 
@@ -262,17 +274,28 @@ internal sealed class MediaSignalProxy : IDisposable
 
             failure = "no key is set";
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
         {
-            failure = "this node has no secret protection";
+            // The client went away; SqlClient reports a cancelled command as a SqlException ("Operation cancelled by user").
+            throw new OperationCanceledException(null, ex, cancellationToken);
         }
-        catch (CryptographicException)
+        catch (DbException)
         {
-            failure = "the stored key cannot be unprotected here";
+            // The store reads SQL on a cache miss (SqlClusterSecretStore): a database that is away is a 503, not a 500.
+            failure = "the database is unavailable";
         }
         catch (DataUnavailableException)
         {
             failure = "the database is unavailable";
+        }
+        catch (InvalidOperationException)
+        {
+            // Raised both when this node has no secret protection and when the connection pool is exhausted.
+            failure = "no secret protection on this node, or no free database connection";
+        }
+        catch (CryptographicException)
+        {
+            failure = "the stored key cannot be unprotected here";
         }
 
         LogRateGate gate = _keyGates.GetOrAdd(node, _ => new LogRateGate(LogInterval, _time));
