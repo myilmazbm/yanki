@@ -55,6 +55,7 @@ internal static class ConfigValidateCommand
                 YankiHostFactory.GuardDevelopmentCertificate(app);
             },
             () => YankiHostFactory.ValidateMesh(app),
+            () => PushRelayHosting.Validate(app),
         ];
         foreach (var guard in guards)
         {
@@ -79,6 +80,9 @@ internal static class ConfigValidateCommand
             .. ConfigurationReport.Rows(bound, app.Services),
             ("Yanki:Web:RootPath", app.Configuration[WebAppHosting.RootPathKey] ?? $"(not set; {WebAppHosting.DefaultRootPath} next to yanki.exe)"),
             ("roles (effective)", NodeRoles.Format(roles)),
+            ("push relay (effective)", PushRelayHosting.Describe(
+                app.Services.GetRequiredService<HostingPlan>(),
+                app.Services.GetRequiredService<IOptions<PushOptions>>().Value)),
             ("log directory (expanded)", YankiLogging.ExpandDirectory(logging.Directory)),
         ];
         if (operations.FaultDrillAfterSeconds > 0)

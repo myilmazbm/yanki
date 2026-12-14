@@ -53,6 +53,12 @@ public static class Modules
     {
         ArgumentNullException.ThrowIfNull(builder);
 
+        // M5 (m5-push-relay, T15 c): a node whose only role is push-relay registers the relay and nothing else (no SQL).
+        if (PushRelayHosting.AddRelayOnlyNode(builder))
+        {
+            return;
+        }
+
         // The process's one monotonic UUIDv7 source, before any module that makes ids.
         builder.Services.AddYankiIds();
         builder.Services.AddYankiData(builder.Configuration);
@@ -94,6 +100,9 @@ public static class Modules
         builder.Services.AddYankiFileScanning();
         builder.Services.AddYankiFileSweeper(builder.Configuration);
         builder.Services.AddYankiFileMessages();
+
+        // M5 (m5-push-relay): the relay's gate and service (served where HostingPlan.RelayListener).
+        PushRelayHosting.AddRelay(builder.Services, builder.Configuration);
 
         // Defaults a module replaces by registering first: the loss audit is off until m3-ops registers its recorder
         // (and then until Yanki:Operations:LossAuditEnabled is true).
@@ -142,6 +151,12 @@ public static class Modules
 
             // M3: the search request/response service on the same listener and allow-list (m3-search-query).
             app.MapYankiSearchService().WithMetadata(MeshEndpointMetadata.Instance);
+        }
+
+        if (plan.RelayListener)
+        {
+            // M5 (m5-push-relay): on the relay port only (MeshListener.GatePorts), relay-only and combined nodes alike.
+            app.MapYankiPushRelay().WithMetadata(RelayEndpointMetadata.Instance);
         }
     }
 }
