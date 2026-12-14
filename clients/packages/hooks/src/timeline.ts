@@ -7,6 +7,7 @@ import type {
   OutboxEntry,
   ReactionGroup,
   StoredAttachment,
+  StoredCallCard,
   StoredMessage,
   ValueSpan,
 } from '@yanki/core';
@@ -1391,8 +1392,8 @@ function inRange(view: MessageView, range: Held): boolean {
  * `createdAt` stores the local time until the event brings the server's. A row draws its stored
  * state and its view (the time, the files' states and previews, the deleted and edited marks, the
  * actions it offers), so a field left out here is a row that can stay stale. The tables below
- * name every field of `MessageView`, `StoredMessage` and `StoredAttachment`: a field added to one
- * of them does not compile until it says how it is compared. The three nested types are compared
+ * name every field of `MessageView`, `StoredMessage`, `StoredAttachment` and (M5) `StoredCallCard`:
+ * a field added to one of them does not compile until it says how it is compared. The three nested types are compared
  * by hand (`sameMentions`, `sameReactions`, the `thread` line; tables for them measured about a
  * fifth slower in a micro-benchmark of the comparison); their guard is the test typed over every field of `MessageMentions`, `ReactionGroup`
  * and `ThreadSummary` (`test/same-view.test.tsx`): a field added to one of them does not compile
@@ -1450,6 +1451,22 @@ function sameAttachments(
   return true;
 }
 
+/** M5: a call card, every field (what the row draws: kind, outcome, start, duration). */
+const CALL_FIELDS: Fields<StoredCallCard> = {
+  callId: is,
+  kind: is,
+  outcome: is,
+  startedAt: is,
+  durationSeconds: is,
+};
+const CALL_KEYS = keysOf(CALL_FIELDS);
+
+function sameCallCard(a: StoredCallCard | undefined, b: StoredCallCard | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  return sameFields(CALL_FIELDS, CALL_KEYS, a, b);
+}
+
 function sameMentions(a: MessageMentions | undefined, b: MessageMentions | undefined): boolean {
   if (a === b) return true;
   if (a === undefined || b === undefined) return false;
@@ -1490,6 +1507,7 @@ const STORED_FIELDS: Fields<StoredMessage> = {
   reactions: sameReactions,
   deletedByModerator: is,
   attachments: sameAttachments,
+  call: sameCallCard,
 };
 const STORED_KEYS = keysOf(STORED_FIELDS);
 

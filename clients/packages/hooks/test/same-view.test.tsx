@@ -8,6 +8,7 @@ import type {
   MessageMentions,
   ReactionGroup,
   StoredAttachment,
+  StoredCallCard,
   StoredMessage,
   ThreadSummary,
 } from '@yanki/core';
@@ -245,6 +246,7 @@ describe('sameView', () => {
     reactions: [{ emoji: '👍', count: 1, userIds: ['u'] }],
     deletedByModerator: false,
     attachments: [{ ...PICTURE, placeholder: 'LEHV6nWB2yk8', state: 1, hasPreview: true }],
+    call: { callId: 'call-1', kind: 1, outcome: 1, startedAt: 5, durationSeconds: 12 },
   };
   const copy = (m: StoredMessage): StoredMessage => structuredClone(m);
 
@@ -272,6 +274,7 @@ describe('sameView', () => {
       reactions: [],
       deletedByModerator: true,
       attachments: undefined,
+      call: undefined,
     };
     for (const key of Object.keys(other) as (keyof StoredMessage)[]) {
       const changed = { ...copy(base), [key]: other[key] };
@@ -295,6 +298,20 @@ describe('sameView', () => {
     if (file === undefined) throw new Error('no file');
     for (const key of Object.keys(other) as (keyof StoredAttachment)[]) {
       const changed = { ...copy(base), attachments: [{ ...file, [key]: other[key] }] };
+      expect([key, sameView(viewOf(base), viewOf(changed))]).toEqual([key, false]);
+    }
+  });
+
+  test('every field of a call card that differs makes another view (M5)', () => {
+    const other: { [K in keyof Required<StoredCallCard>]: StoredCallCard[K] } = {
+      callId: 'call-2',
+      kind: 2,
+      outcome: 2,
+      startedAt: 6,
+      durationSeconds: undefined,
+    };
+    for (const key of Object.keys(other) as (keyof StoredCallCard)[]) {
+      const changed = { ...copy(base), call: { ...base.call, [key]: other[key] } };
       expect([key, sameView(viewOf(base), viewOf(changed))]).toEqual([key, false]);
     }
   });
