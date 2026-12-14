@@ -203,10 +203,13 @@ public sealed class PushRuleTests
         Assert.Equal(source.Start, source.ReadFrom[^1]);
         Assert.Empty(queue.Work);
 
-        // A payload of an older build has no time: the cursor's own time stands for it.
-        engine.Reset(stored, storedAt: null);
+        // A payload of an older build has no time: an upgrade is a hand-over, so it continues, however old its cursor's
+        // message is (on a quiet system the cursor stands still for hours), and follows the handed-over ring.
+        engine.Reset(stored, [(call, bob)], storedAt: null);
         await engine.RunPassAsync(CancellationToken.None);
-        Assert.True(engine.StartedFromNow);
+        Assert.False(engine.StartedFromNow);
+        Assert.Equal(stored, source.ReadFrom[^1]);
+        Assert.Equal(PushPayloadKind.MissedCall, Assert.Single(queue.Work).Payload.Kind);
     }
 
     private static MessageCandidate Row(Guid message, Guid conversation, long seq, Guid recipient) =>

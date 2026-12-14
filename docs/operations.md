@@ -3820,9 +3820,12 @@ sahipsiz kalan işi yirmi saniye sonra serbest bırakır ve yeni sahip en çok s
 iki kez gidebilir), on saniye bekleyen push'lar ise kaybolur. İş, imlecin yazıldığı anı da taşır: yeni sahip imleci SQL
 Server'ın saatine göre bir dakikadan eskiyse (push kapalıydı, ya da iş o kadar süre sahipsiz kaldı; `docs/m5-plan.md` P33)
 kullanmaz, şimdiden başlar ve hiçbir şeyi yeniden oynatmaz: o aradaki mesajların push'u gitmez, devralınan çalan satırlar da
-bırakılır (o an hâlâ çalan satırın zili yeni sayılıp gider). Bir dakikadan yeni imleç (sahip değişimi) kaldığı yerden sürer;
-düğüm ölümünde imleç en çok otuz saniyelik yazım aralığı, yirmi saniyelik serbest bırakma ve iki saniyelik teklif aralığı
-kadar, yani bir dakikanın altında eskimiş olur. İş imleçle birlikte çalmakta olan ve zili bildirilmiş satırları da
+bırakılır (o an hâlâ çalan satırın zili yeni sayılıp gider). Bir dakikadan yeni imleç (sahip değişimi) kaldığı yerden sürer.
+Düğüm ölümünde imlecin yaşı otuz saniyelik yazım aralığı, yirmi saniyelik serbest bırakma ve iki saniyelik teklif aralığıyla
+elli iki saniyeye kadar çıkabilir; yazım anını ölen düğümün kendi saati koyar ve SQL Server'ın saatiyle karşılaştırılır, bu
+yüzden düğüm saatinin kayması, SQL gecikmesi ya da geciken bir yazım kalan sekiz saniyelik payı aşarsa yeni sahip şimdiden
+başlar ve o aradaki push'lar gitmez (açık nokta, lider kararı bekliyor). Yazım anı taşımayan, P33'ten önceki sürümün yükü
+(sürüm yükseltmedeki ilk devir) kaldığı yerden sürer. İş imleçle birlikte çalmakta olan ve zili bildirilmiş satırları da
 taşır: düzenli devirde (düğümün durması, sürüm yükseltme) yeni sahip bu satırları yeniden çaldırmaz ve cevapsız biterlerse
 bildirir. Düğüm ölür ya da sahipliği kaybederse iş en çok otuz saniye önceki yazımdan devralınır: o arada çalmaya başlamış
 satırların zili ikinci kez gidebilir, o arada başlayıp biten satırların cevapsız arama push'u gitmez.

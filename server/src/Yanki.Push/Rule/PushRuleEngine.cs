@@ -93,15 +93,16 @@ internal sealed class PushRuleEngine(
     /// <summary>
     /// Starts over from <paramref name="cursor"/> (a new ownership): nothing delayed, nothing behind the cursor read again,
     /// and only the <paramref name="ringing"/> rows the previous owner handed over followed (already told of their ring;
-    /// their end is told as missed if it is). <paramref name="storedAt"/> is when the cursor was stored (a payload of an
-    /// older build has none: the cursor's own time stands for it); the first pass compares it with SQL Server's clock and
-    /// starts from now when it is more than <see cref="MaxReplay"/> old (P33 b).
+    /// their end is told as missed if it is). <paramref name="storedAt"/> is when the cursor was stored; the first pass
+    /// compares it with SQL Server's clock and starts from now when it is more than <see cref="MaxReplay"/> old (P33 b).
+    /// A payload of a build before P33 has no such time and continues, as it did then (an upgrade is a planned hand-over;
+    /// the cursor's own message time says nothing about when it was stored: it moves only when a message is read).
     /// </summary>
     public void Reset(Guid? cursor, IReadOnlyCollection<(Guid CallId, Guid UserId)>? ringing = null, DateTimeOffset? storedAt = null)
     {
         Cursor = cursor;
         _settled = cursor;
-        _checkStored = cursor is not null;
+        _checkStored = cursor is not null && storedAt is not null;
         _storedAt = storedAt;
         StartedFromNow = false;
         _seen.Clear();
@@ -147,7 +148,7 @@ internal sealed class PushRuleEngine(
             // P33 b: SQL Server's clock is the bound's time plus the margin it was read with.
             Guid now = await source.ReadStartCursorAsync(SettleMargin, cancellationToken);
             _checkStored = false;
-            DateTimeOffset stored = _storedAt ?? MessageTime(Cursor.Value);
+            DateTimeOffset stored = _storedAt!.Value;
             if (MessageTime(now) + SettleMargin - stored > MaxReplay)
             {
                 Cursor = now;
