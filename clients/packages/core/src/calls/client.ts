@@ -908,11 +908,19 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       slot.set(undefined);
       const next = fromDto(answer.body?.call, answer.body?.serverTime, clock());
       if (next === undefined) return refused('failed');
+      // The attached port serves the call held before (in it, or showing why it is out).
+      const portOfAnother = current !== null && current.id !== next.id;
       if (previous !== null && current === previous && !gone(previous) && previous.id !== next.id) {
         // Another call: the previous one's media goes now, its leave is sent behind.
         release();
         current = null;
         void act('POST', callPath(previous.id, 'leave'));
+      }
+      if (portOfAnother) {
+        // That port is the previous call's window: the new call's pair waits for its own window's
+        // port (`PAIR_FRESH_MS` at most) instead of connecting a session about to be thrown away.
+        port = null;
+        placedPort = null;
       }
       current = { id: next.id, mine: requestId, via };
       const result = settle(answer);

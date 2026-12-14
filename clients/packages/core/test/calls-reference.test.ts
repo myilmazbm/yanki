@@ -544,6 +544,24 @@ describe('a connection gone while the seat stays (P40 a): a new pair, whatever i
     expect(locates(callee)).toBe(1);
   });
 
+  it("a new call answered while the previous one's note is up: one pair, on the new window's port", async () => {
+    const w = createWorld();
+    const { callee, id } = await answered(w);
+    w.server.httpOk(w.alice, 'POST', `/api/v1/calls/${id}/end`);
+    await w.settle();
+    expect(callee.calls.getState().current?.out).toBe('ended'); // the old window shows why
+    const next = w.ring(w.alice, w.dm);
+    await w.settle();
+    expect(await callee.calls.accept(next)).toMatchObject({ ok: true });
+    await w.settle();
+    expect(callee.port.connects).toHaveLength(1); // the old window's session got nothing
+    const second = new RecordingPort();
+    callee.calls.attachMedia(second);
+    await w.settle();
+    expect(second.connects).toHaveLength(1);
+    expect(locates(callee)).toBe(0);
+  });
+
   it('a port attached after the pair went to another port gets a fresh pair (a window mounted again)', async () => {
     const w = createWorld();
     const { callee, url } = await answered(w);
