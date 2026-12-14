@@ -48,7 +48,7 @@ The application reads the value when it starts.</string>
 
 Enabled or not configured: given without a question.
 
-Disabled: the user is asked each time, with WebView2's own question, and the answer is not kept: the next start asks again.
+Disabled: the request is left to WebView2's own question. The application clears any camera or microphone answer left in its profile at every start, so the first request after a start asks again; whether a later request in the same session asks again depends on whether WebView2 keeps the user's answer, which has not been verified yet.
 
 Windows' own privacy settings for the camera and the microphone ("Let desktop apps access your camera", and the same for the microphone) still apply to the application: where they are off, the device does not open whatever this policy says, and the application tells the user that the camera or microphone could not be opened and to check the Windows privacy settings.
 

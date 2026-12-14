@@ -48,7 +48,7 @@ Uygulama değeri açılırken okur.</string>
 
 Etkin ya da yapılandırılmamış: sormadan verilir.
 
-Devre dışı: kullanıcıya her seferinde WebView2'nin kendi sorusu sorulur ve yanıt saklanmaz: sonraki açılış yeniden sorar.
+Devre dışı: istek WebView2'nin kendi sorusuna bırakılır. Uygulama profilinde kalmış kamera ve mikrofon yanıtlarını her açılışta siler; bu yüzden açılıştan sonraki ilk istek yeniden sorulur. Aynı oturumdaki sonraki bir isteğin yeniden sorulup sorulmayacağı WebView2'nin kullanıcının yanıtını saklayıp saklamadığına bağlıdır; bu henüz doğrulanmadı.
 
 Windows'un kamera ve mikrofon için kendi gizlilik ayarları ("Masaüstü uygulamalarının kameranıza erişmesine izin verin" ve mikrofon için aynısı) uygulamaya da uygulanır: kapalıysa bu ilke ne derse desin aygıt açılmaz; uygulama kullanıcıya kameranın ya da mikrofonun açılamadığını ve Windows'un gizlilik ayarlarına bakılması gerektiğini söyler.
 

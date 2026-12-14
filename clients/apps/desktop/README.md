@@ -601,7 +601,17 @@ birim testlidir; `webview.rs` WebView2 olaylarını okur ve uygular. İşletim t
   kamera ve mikrofonu kimseye vermez (`frames-unguarded`). Hiçbir yanıt profile kaydedilmez (`SavesInProfile(false)`; her
   karar bir `permission` satırı: aygıt, düzey, yanıt, neden, köken). Profilde kalmış kamera ve mikrofon yanıtları her
   açılışta silinir ve ilk gezinme bunu bekler (en çok 2 sn; `permission.saved`, `permission.cleared`,
-  `permission.clear-timeout`): kaydedilmiş bir "izin ver" varken olay hiç gelmez ve ilke de log da atlanır.
+  `permission.clear-timeout`): kaydedilmiş bir "izin ver" varken olay hiç gelmez ve ilke de log da atlanır. İki güvence de
+  kapalı başarısız olur: silme bitene dek (2 sn'yi aşarsa gezinme sürer, kamera ve mikrofon silme bitince açılır) ve silme
+  başarısız olduysa ya da desteklenmiyorsa o web görünümü için kalıcı olarak (`permission.clear-failed`) kamera ve mikrofon
+  reddedilir (`reason: uncleared`); `SavesInProfile(false)` kurulamazsa da (`unsaved`). Silmenin kuşağı (`CLEAR_GEN`)
+  vardır: bir geri dönüş yeniden kurulumunda eski web görünümünün zamanlayıcısı ya da geç tamamlanan silmesi yenisinin
+  kapısını açmaz. İlke kapalıyken WebView2'nin kendi sorusuna verilen yanıtın aynı oturumda saklanıp saklanmadığı
+  doğrulanmadı: yoklamanın `ask` adımı gösterir.
+- **En düşük çalışma ortamı.** Kurallar WebView2 130.0.2903.40'ı ister (`ICoreWebView2_27`, SDK 1.0.2903.40; `Frame3`,
+  `Profile4`, `PermissionRequestedEventArgs3` daha eskidir). Eksikse açılışta `media.runtime-too-old` satırı
+  (`severity: warning`, eksik arabirimler) yazılır; kamera ve mikrofon kapalı başarısız olur, ekran yakalamanın başlangıcı
+  ise izlenemez (`capture.unsupported`) ve bir çerçeveninki de seçiciye ulaşır (katı kural liderin kararıdır).
 - **İlke.** `AutoGrantCameraMicrophone` (REG_DWORD, `SOFTWARE\Policies\Yanki\Desktop`, önce HKLM sonra HKCU): yok ya da 1
   açık, 0 kapalı; başka sayı ya da tür yok sayılır ve `policy.media-invalid` yazılır; okunan `policy.media`. Kabuğun
   ilkeleri arasında kullanıcı kovanından da okunan tek değerdir (görevin sözü: "makine önce, sonra kullanıcı").
@@ -623,7 +633,9 @@ birim testlidir; `webview.rs` WebView2 olaylarını okur ve uygular. İşletim t
 - **Düzenek.** `harness/lib.ts` kendi masaüstü olmayan makinede (`DESKTOP_REAL_FOCUS=1` ya da GitHub'ın barındırdığı koşucu
   değilse) her kabuğa `--test-offscreen-only` verir, ilk başlatmada `--test-bounds` taşımayan görünür bir başlatmayı ve
   `--use-fake-ui-for-media-stream` geçen her başlatmayı başlatmadan reddeder, `window.show-refused` satırında koşuyu durdurur.
-  Bu yüzden `basics`'in ikinci yarısı (eski yerinde görünür pencere) artık yalnız koşucuda koşar; bu makinede durur.
+  Bu yüzden `basics`'in ikinci yarısı (eski yerinde görünür pencere) bu makinede düzeneğin reddiyle düşer; `basics`'in
+  yalnız koşucuda koşan bir senaryo sayılması (ve `focus` gibi burada sonucuna not düşerek atlanması) liderin kararını
+  bekler: o zamana dek buradaki bir `basics` düşüşü bir gerileme değil, bu reddir.
 - **Senaryolar** (`harness/media.ts`, düğümsüz: iki loopback kökeni `harness/probe/servers.ts`, sayfa `probe/page.ts`; gizli,
   sessiz, yalnız sahte aygıt; çalışma klasörleri `DESKTOP_OUT`'un hemen altında `mg`, `ms`, `mf`, `mc`):
   `media-grant` (ana çerçeveye sorusuz, kaydedilmeden; aynı profille ilke kapalı ikinci açılışta işleyiciye yeniden sorulur
@@ -636,9 +648,11 @@ media-saved media-frames media-capture` (düğüm başlatılmaz, ~20 sn).
 - **CI yoklaması** (`harness/probe/media-probe.ts`, `uia.ps1`, `.github/workflows/desktop-media-probe.yml`): elle başlatılır,
   her adımı başarısız olabilir, iş yeşil biter, hiçbir şey yüklemez, sır okumaz; iki betik GitHub'ın barındırdığı koşucu
   dışında hiçbir şey yapmaz. `facts`, `ring` (üç kayıtla gerçek zil, "Probe Answer"a UI Automation ile basış, basışın
-  çalışan sürece bağımsız değişkenleriyle ulaşıp ulaşmadığı, pencerenin ön planı alıp almadığı, geri çekme), `picker`
-  (seçicinin sekmeleri, girdileri, ses seçeneği; kabuğun kendi penceresi seçilip paylaşılır; aynısı
-  `--auto-select-desktop-capture-source` ile kişisiz).
+  çalışan sürece bağımsız değişkenleriyle ulaşıp ulaşmadığı, pencerenin ön planı alıp almadığı, geri çekme; sonra ikinci
+  bir zilde "Probe Decline"a basış, `decline-reached-shell`), `picker` (seçicinin sekmeleri, girdileri, ses seçeneği;
+  kabuğun kendi penceresi seçilip paylaşılır; aynısı `--auto-select-desktop-capture-source` ile kişisiz), `ask` (ilke
+  kapalı: WebView2'nin kendi sorusuna "Allow" basılır, kamera yeniden istenir; `ask.answer-kept-for-session` yanıtın
+  oturum boyunca saklanıp saklanmadığını söyler).
 
 ## Bilinen ve kabul edilenler
 

@@ -62,7 +62,7 @@
         <decimal value="0" />
       </disabledValue>
     </policy>
-    <!-- REG_DWORD AutoGrantCameraMicrophone, for the computer or a user (the computer's value comes first). Enabled: 1; Disabled: 0 (WebView2's own question every time, the answer not kept); not configured: absent (the application's default: given to the organization's own server without a question). -->
+    <!-- REG_DWORD AutoGrantCameraMicrophone, for the computer or a user (the computer's value comes first). Enabled: 1; Disabled: 0 (left to WebView2's own question; an answer left in the profile is cleared at the next start); not configured: absent (the application's default: given to the organization's own server without a question). -->
     <policy name="AutoGrantCameraMicrophone" class="Both"
             displayName="$(string.AutoGrantCameraMicrophone)" explainText="$(string.AutoGrantCameraMicrophone_Help)"
             key="SOFTWARE\Policies\Yanki\Desktop" valueName="AutoGrantCameraMicrophone">
