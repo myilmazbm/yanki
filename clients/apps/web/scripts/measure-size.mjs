@@ -70,6 +70,24 @@ const LAZY_BUDGETS = [
     count: 1,
     budget: 9 * 1024,
   },
+  // The call's media (docs/m5-plan.md T13; docs/spike-media.md §4; m5-web-call): the media
+  // library with the wrapper of ours (`room/media.ts`, `callMedia.ts`), loaded when a call opens.
+  // The study measured the library's part at 145.59 kB; 148.53 kB with the wrapper. A version
+  // change of the library measures this line again.
+  {
+    label: 'calls: media library',
+    chunks: /^assets\/media-[\w-]+\.js$/,
+    count: 1,
+    budget: 150 * 1024,
+  },
+  // The call window (m5-web-call): the check before joining, the call, the strip; its script and
+  // stylesheet, loaded with the media library. 17.60 kB measured (16.29 + 1.31).
+  {
+    label: 'calls: call window',
+    chunks: /^assets\/CallRoom-[\w-]+\.(js|css)$/,
+    count: 2,
+    budget: 20 * 1024,
+  },
 ];
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const indexPath = join(dist, 'index.html');

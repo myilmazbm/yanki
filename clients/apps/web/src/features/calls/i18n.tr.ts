@@ -67,4 +67,9 @@ export default defineCatalog({
   startNotFound: 'Bu konuşma bulunamadı ya da artık üyesi değilsiniz.',
   joinFailed: 'Aramaya katılınamadı. Yeniden deneyin.',
   joinForbidden: 'Bu aramaya katılamazsınız.',
+
+  // The call window's frame (m5-web-call): while the window's code loads, or when it could not.
+  roomOpening: 'Arama açılıyor…',
+  roomFailed: 'Arama ekranı yüklenemedi. Aramadan ayrılabilir ya da yeniden deneyebilirsiniz.',
+  roomLeave: 'Ayrıl',
 });

@@ -1,0 +1,165 @@
+// Devices of a call: the person's remembered choice (per browser profile, ids only), the lists the
+// browser gives, and what a refused or failed device means in words a person can act on
+// (docs/m5-plan.md T13; docs/spike-shell-media.md: how Windows' privacy setting looks to a page).
+
+/** The kinds a person chooses. */
+export type DeviceKind = 'microphone' | 'camera' | 'speaker';
+
+export interface DeviceOption {
+  readonly id: string;
+  readonly label: string;
+}
+
+export type DeviceLists = Readonly<Record<DeviceKind, readonly DeviceOption[]>>;
+
+/**
+ * Why a microphone or camera could not be used:
+ * - `denied`: the browser's permission was refused (the person changes it in the site's settings);
+ * - `system`: the browser allowed it, but Windows (its privacy setting) or the desktop
+ *   application's administrator did not;
+ * - `in-use`: the device could not be started: another program holds it, or Windows' privacy
+ *   setting blocks it (Chromium reports both alike);
+ * - `none`: no such device;
+ * - `failed`: anything else.
+ */
+export type DeviceProblem = 'denied' | 'system' | 'in-use' | 'none' | 'failed';
+
+/** What the person chose, remembered in this browser profile; ids only. */
+export interface DevicePrefs {
+  readonly microphone?: string;
+  readonly camera?: string;
+  readonly speaker?: string;
+  /** Join with the camera on. */
+  readonly cameraOn: boolean;
+  /** Show the check before a call (the person can turn it off). */
+  readonly check: boolean;
+}
+
+/**
+ * The `localStorage` key of the choice. Ids only: a browser's device ids are already scoped to
+ * the site and reset when the person clears its data. A test rig sets `{"check": false}` here to
+ * join without the check; that is not what a person gets by default (the check is shown, the
+ * camera is off), so a timing measured that way is said to be measured without the check (OPEN
+ * for the lead: whether an answered ring skips the check and a video call starts with the camera
+ * on).
+ */
+export const DEVICE_PREFS_KEY = 'yanki.call.devices';
+
+const DEFAULT_PREFS: DevicePrefs = { cameraOn: false, check: true };
+
+const idOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && value !== '' && value.length <= 512 ? value : undefined;
+
+export function readDevicePrefs(): DevicePrefs {
+  try {
+    const raw = window.localStorage.getItem(DEVICE_PREFS_KEY);
+    if (raw === null) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (typeof parsed !== 'object' || parsed === null) return DEFAULT_PREFS;
+    const microphone = idOf(parsed.microphone);
+    const camera = idOf(parsed.camera);
+    const speaker = idOf(parsed.speaker);
+    return {
+      ...(microphone === undefined ? {} : { microphone }),
+      ...(camera === undefined ? {} : { camera }),
+      ...(speaker === undefined ? {} : { speaker }),
+      cameraOn: parsed.cameraOn === true,
+      check: parsed.check !== false,
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+export function writeDevicePrefs(change: Partial<DevicePrefs>): DevicePrefs {
+  const next = { ...readDevicePrefs(), ...change };
+  try {
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify(next));
+  } catch {
+    // Storage refused (private mode, blocked site data): the choice lasts this call only.
+  }
+  return next;
+}
+
+const KINDS: Readonly<Record<MediaDeviceKind, DeviceKind>> = {
+  audioinput: 'microphone',
+  videoinput: 'camera',
+  audiooutput: 'speaker',
+};
+
+export const NO_DEVICES: DeviceLists = { microphone: [], camera: [], speaker: [] };
+
+/** The browser's devices by kind (labels are empty before a permission was given). */
+export async function listDevices(): Promise<DeviceLists> {
+  const media = navigator.mediaDevices as MediaDevices | undefined;
+  if (media?.enumerateDevices === undefined) return NO_DEVICES;
+  const found = await media.enumerateDevices().catch(() => []);
+  const lists: Record<DeviceKind, DeviceOption[]> = { microphone: [], camera: [], speaker: [] };
+  for (const device of found) {
+    const kind = KINDS[device.kind];
+    // Chromium lists "default" and "communications" next to the real devices; the remembered id is
+    // one of those as well, so they stay. A device without an id is a pre-permission placeholder.
+    if (device.deviceId === '') continue;
+    if (!lists[kind].some((d) => d.id === device.deviceId))
+      lists[kind].push({ id: device.deviceId, label: device.label });
+  }
+  return lists;
+}
+
+/** The output can be chosen (`setSinkId`; Chromium and WebView2). */
+export function speakerChoice(): boolean {
+  return typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
+}
+
+/** The remembered device if it is still there; otherwise the browser's default (`undefined`). */
+export function presentDevice(
+  devices: readonly DeviceOption[],
+  remembered: string | undefined,
+): string | undefined {
+  return remembered !== undefined && devices.some((d) => d.id === remembered)
+    ? remembered
+    : undefined;
+}
+
+/**
+ * What a failed `getUserMedia` means. `permission` is the browser's permission state for the
+ * device, when it could be read; `inShell` says the page runs in the desktop shell (which grants
+ * the pinned origin without a question, K6: a refusal there is Windows' or the administrator's).
+ */
+export function deviceProblem(
+  error: unknown,
+  permission: PermissionState | undefined,
+  inShell: boolean,
+): DeviceProblem {
+  const name = error instanceof Error || error instanceof DOMException ? error.name : '';
+  const message = error instanceof Error || error instanceof DOMException ? error.message : '';
+  switch (name) {
+    case 'NotFoundError':
+    case 'DevicesNotFoundError':
+    case 'OverconstrainedError':
+      return 'none';
+    case 'NotReadableError':
+    case 'TrackStartError':
+    case 'AbortError':
+      return 'in-use';
+    case 'NotAllowedError':
+    case 'PermissionDeniedError':
+      // Chromium says "Permission denied by system" when the operating system refused it.
+      if (inShell || /system/i.test(message)) return 'system';
+      return permission === 'granted' ? 'system' : 'denied';
+    default:
+      return 'failed';
+  }
+}
+
+/** The browser's permission for a device, when the browser says (`undefined` otherwise). */
+export async function permissionOf(
+  kind: 'microphone' | 'camera',
+): Promise<PermissionState | undefined> {
+  try {
+    const status = await navigator.permissions.query({ name: kind });
+    return status.state;
+  } catch {
+    return undefined;
+  }
+}

@@ -1,0 +1,809 @@
+// The call's media on this device (docs/m5-plan.md T6, T13, T17, P28, P29; docs/spike-media.md
+// §2, §6, §9): the media port the core's calls entry drives (`connect` with each new address and
+// token, `disconnect` when the device leaves), the library's events turned into the entry's four
+// signals, this device's microphone and camera, the other people's audio, and a plain picture of
+// it all for the window. It knows the library only through `library.ts` (a test fakes it).
+//
+// The token: `connect` hands it to the library's `connect` and drops it. It is never kept here,
+// never in the picture, never in a log line or an error's text.
+//
+// The library's events and the entry's signals (the study's observations, `docs/spike-media.md`):
+// - `signalReconnecting` -> `lost`: the signal connection dropped. It is the only early sign of a
+//   dead media node (~0.1 s; §6 f), and also what a restart of the `api` node (the proxy) looks
+//   like while media keeps flowing (§2). The entry waits two seconds before it asks (T6).
+// - `reconnecting` -> `reconnecting`: the library began a full reconnect (ICE failed, ~16 s on a
+//   dead node; or a new media process refused to resume the session, §6 f).
+// - `reconnected` -> `back`: the library resumed or rejoined by itself. A connection made for a
+//   new pair is a fresh connect and reports nothing (the entry owes no `back` after a `connect`).
+// - `disconnected` with the server's reason:
+//   - CLIENT_INITIATED (1): ours (a leave, a new pair replacing this room): nothing;
+//   - PARTICIPANT_REMOVED (4), ROOM_DELETED (5), SERVER_SHUTDOWN (3): the server dropped this
+//     connection. The seat may stay: the right to publish was taken back (P28), the room was made
+//     again after a media node restarted (P29), the node is going down; or the person was removed,
+//     or the call ended. The reason alone cannot tell them apart (§6 a: removal is reason 4, §6 g:
+//     a deleted room is reason 5), so it is `lost`: the entry asks where the call is and says the
+//     call ended or the person was removed, or hands a new pair. Never `closed` for these:
+//     `closed` makes the entry read the call, which ends nothing and places nothing.
+//     OPEN (the lead's, in the core): the entry places a located pair only when its address
+//     differs from the one it placed last, and the address is per node. A drop that keeps the
+//     seat on the same node (P28; P29 when the room is made again on the same node; a join that
+//     failed or timed out; the library giving up) gets no new pair today: the entry keeps asking
+//     and the window keeps saying it is reconnecting;
+//   - DUPLICATE_IDENTITY (2): another device of the person joined (T5; §6 d): `closed`, the
+//     entry reads the call (the seat moved: "continues on another device");
+//   - anything else (the library gave up after its attempts, ~86 s, §6 f; a state mismatch; a
+//     failed join; a closed room): `closed`.
+// - The join itself: the library never gives up on a wrong address (§2: 43–45 requests in 20 s),
+//   so a join that has not connected in `JOIN_TIMEOUT_MS` is abandoned and reported `closed`, as a
+//   join the library refused is.
+import type { CallMedia as MediaPair, CallMediaPort, CallMediaSignal } from '@yanki/core/calls';
+import type { DeviceKind, DeviceProblem } from './devices.ts';
+import type {
+  LibLocalTrack,
+  LibParticipant,
+  LibRoom,
+  LibTrack,
+  MediaLibrary,
+  MediaSource,
+  RoomEventName,
+} from './library.ts';
+
+/** A join that has not connected by then is given up (the library would retry forever). */
+export const JOIN_TIMEOUT_MS = 15_000;
+/**
+ * After a publication (and after the library's own full reconnect) the wrapper checks this much
+ * later that the server holds each local track, and publishes again what it does not hold (the
+ * study saw the camera not come back in two of three restarts, §6 f).
+ */
+export const PUBLISH_CHECK_MS = 3_000;
+const PUBLISH_CHECKS = 3;
+/**
+ * On a new pair the old room lets go of the local tracks before the new room publishes them: the
+ * library's disconnect unpublishes every local track when it finishes, and that takes the shared
+ * track's sender away (a camera turned on again or a device switched would then not reach the new
+ * room). The library lets go at once unless a publication of the track is still on its way; that
+ * is waited for this long at most.
+ */
+export const TEARDOWN_WAIT_MS = 2_000;
+
+/** The protocol's disconnect reasons the wrapper tells apart (`livekit.DisconnectReason`). */
+export const DISCONNECT_REASON = {
+  clientInitiated: 1,
+  duplicateIdentity: 2,
+  serverShutdown: 3,
+  participantRemoved: 4,
+  roomDeleted: 5,
+} as const;
+
+/** The entry's signal for a disconnect with `reason`; `null`: ours, nothing to report. */
+export function signalForDisconnect(reason: number | undefined): CallMediaSignal | null {
+  if (reason === DISCONNECT_REASON.clientInitiated) return null;
+  if (
+    reason === DISCONNECT_REASON.participantRemoved ||
+    reason === DISCONNECT_REASON.roomDeleted ||
+    reason === DISCONNECT_REASON.serverShutdown
+  )
+    return 'lost';
+  return 'closed';
+}
+
+/**
+ * Where this device's connection is: `idle` before a pair, `connecting`, `connected`,
+ * `signal-lost` (the library resumes), `reconnecting` (the library rejoins), `dropped` (the server
+ * dropped it; the entry decides), `failed` (the join failed or the library gave up).
+ */
+export type MediaPhase =
+  'idle' | 'connecting' | 'connected' | 'signal-lost' | 'reconnecting' | 'dropped' | 'failed';
+
+export type ConnectionQualityName = 'good' | 'poor' | 'lost';
+
+/** Another person in the room, as the window draws them. */
+export interface RemoteView {
+  /** The library's identity: the person's user id (T5). */
+  readonly identity: string;
+  readonly micOn: boolean;
+  readonly cameraOn: boolean;
+  /** They share a screen (`m5-web-meeting` draws it: `attachVideo(\`${identity}:screen\`)`). */
+  readonly screenOn: boolean;
+  readonly speaking: boolean;
+  readonly quality: ConnectionQualityName;
+}
+
+/** This device. */
+export interface SelfView {
+  readonly micOn: boolean;
+  readonly cameraOn: boolean;
+  readonly speaking: boolean;
+  /** The server lets this device publish (a webinar's viewer cannot, P28). */
+  readonly canPublish: boolean;
+  /** Why the microphone or camera is not available, when it failed. */
+  readonly micProblem?: DeviceProblem;
+  readonly cameraProblem?: DeviceProblem;
+  /** The microphone or camera is being opened. */
+  readonly micBusy: boolean;
+  readonly cameraBusy: boolean;
+}
+
+/** Everything the window draws of the media; plain data (no library object, no token). */
+export interface MediaSnapshot {
+  readonly phase: MediaPhase;
+  /** The person joined (past the check): their tracks are published and the others are heard. */
+  readonly joined: boolean;
+  readonly self: SelfView;
+  readonly remotes: readonly RemoteView[];
+  /** The browser refuses to play the call's sound until the person presses something. */
+  readonly audioBlocked: boolean;
+  /** The chosen speaker (`undefined`: the system's default). */
+  readonly speaker?: string;
+}
+
+/** Plays the others' audio: an element per track, kept out of the layout. */
+export interface AudioHost {
+  add(element: HTMLMediaElement): void;
+  remove(element: HTMLMediaElement): void;
+}
+
+export interface CallMediaOptions {
+  readonly library: MediaLibrary;
+  /** The entry's `mediaSignal`. */
+  readonly signal: (signal: CallMediaSignal) => void;
+  /** What a failed device means (`devices.ts` `deviceProblem`, with the permission and shell). */
+  readonly classify: (error: unknown, kind: 'microphone' | 'camera') => Promise<DeviceProblem>;
+  /**
+   * The browser still lists the device (`devices.ts` `listDevices`): a track that ended on a listed
+   * device was taken (`in-use`), on a device no longer listed it was unplugged (`none`). Without
+   * it an ended track is `in-use`.
+   */
+  readonly listed?: (kind: 'microphone' | 'camera', deviceId: string) => Promise<boolean>;
+  readonly audio: AudioHost;
+}
+
+/**
+ * The call's media. One per call window (a call is one window; a new pair for the same call is a
+ * new room inside it, with the same local tracks).
+ */
+export interface CallMediaSession {
+  /** Attach to the entry (`calls.attachMedia(session.port)`). */
+  readonly port: CallMediaPort;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly getSnapshot: () => MediaSnapshot;
+  /**
+   * Opens the microphone (always) and the camera (when `cameraOn`) on the chosen devices: the
+   * check's previews, and what `join` publishes. A failure is told in the picture, never thrown.
+   */
+  prepare(choice: {
+    readonly microphone?: string | undefined;
+    readonly camera?: string | undefined;
+    readonly cameraOn: boolean;
+  }): Promise<void>;
+  /** Past the check: publish this device's tracks and play the others. */
+  join(): void;
+  setMicrophone(on: boolean): Promise<void>;
+  setCamera(on: boolean): Promise<void>;
+  /** Another device of a kind (a speaker takes effect on the call's sound). */
+  chooseDevice(kind: DeviceKind, deviceId: string): Promise<void>;
+  /** After `audioBlocked`, from the person's press. */
+  startAudio(): Promise<void>;
+  /**
+   * Shows a video in `element`: `self` (this camera), a person's identity (their camera) or
+   * `<identity>:screen`. The library binds the element (adaptive stream follows its size and
+   * visibility; no element, no video received). Returns the release.
+   */
+  attachVideo(key: string, element: HTMLVideoElement): () => void;
+  /** The microphone's level now, 0 to 1 (the check's meter). */
+  microphoneLevel(): number;
+  /** Everything stops: the room, every device (the camera's light goes out), the sound. */
+  dispose(): void;
+}
+
+const NOT_BUSY = { micBusy: false, cameraBusy: false } as const;
+
+export function createCallMediaSession(options: CallMediaOptions): CallMediaSession {
+  const { library, audio } = options;
+  const listeners = new Set<() => void>();
+
+  let room: LibRoom | null = null;
+  /** Bumped by every connect and by the end: events of an older room are not this call's. */
+  let generation = 0;
+  let unbind: (() => void) | null = null;
+  let joinTimer: ReturnType<typeof setTimeout> | undefined;
+  let checkTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+
+  let phase: MediaPhase = 'idle';
+  let joined = false;
+  let audioBlocked = false;
+  let speaker: string | undefined;
+  let microphone: LibLocalTrack | null = null;
+  let camera: LibLocalTrack | null = null;
+  let micProblem: DeviceProblem | undefined;
+  let cameraProblem: DeviceProblem | undefined;
+  let busy: { micBusy: boolean; cameraBusy: boolean } = NOT_BUSY;
+  let analyser: { track: MediaStreamTrack; level(): number; cleanup(): void } | null = null;
+  /** The devices the person chose (a device opened again opens the same one). */
+  const chosen: { microphone?: string | undefined; camera?: string | undefined } = {};
+  /** The old room is letting go of the local tracks (a new pair); publishing waits for it. */
+  let teardown: Promise<void> | null = null;
+
+  /** The others' audio elements, by their track. */
+  const playing = new Map<LibTrack, HTMLMediaElement>();
+  /** The window's video elements by key, and the track bound to each. */
+  const videos = new Map<string, { element: HTMLVideoElement; track: LibTrack | null }>();
+
+  let snapshot: MediaSnapshot = build();
+
+  function build(): MediaSnapshot {
+    const local = room?.localParticipant;
+    const self: SelfView = {
+      micOn: microphone !== null && !microphone.isMuted,
+      cameraOn: camera !== null && !camera.isMuted,
+      speaking: joined && local?.isSpeaking === true,
+      canPublish: publishAllowed(),
+      ...(micProblem === undefined ? {} : { micProblem }),
+      ...(cameraProblem === undefined ? {} : { cameraProblem }),
+      ...busy,
+    };
+    const remotes: RemoteView[] = [];
+    if (room !== null && (phase === 'connected' || phase === 'signal-lost'))
+      for (const participant of room.remoteParticipants.values())
+        remotes.push(remoteView(participant));
+    return {
+      phase,
+      joined,
+      self,
+      remotes,
+      audioBlocked,
+      ...(speaker === undefined ? {} : { speaker }),
+    };
+  }
+
+  function changed(): void {
+    snapshot = build();
+    bindVideos();
+    for (const listener of [...listeners]) listener();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The port
+  // ---------------------------------------------------------------------------------------------
+
+  function connect(pair: MediaPair): void {
+    if (disposed) return;
+    leaveRoom();
+    generation += 1;
+    const mine = generation;
+    const next = library.createRoom(speaker);
+    room = next;
+    phase = 'connecting';
+    unbind = bind(next, mine);
+    joinTimer = setTimeout(() => {
+      if (mine !== generation || phase !== 'connecting') return;
+      // The library keeps trying a wrong address: give it up here.
+      leaveRoom();
+      phase = 'failed';
+      changed();
+      options.signal('closed');
+    }, JOIN_TIMEOUT_MS);
+    changed();
+    // The pair goes to the library here and nowhere else.
+    next.connect(pair.url, pair.token).then(
+      () => {
+        if (mine !== generation) return;
+        clearTimeout(joinTimer);
+        phase = 'connected';
+        audioBlocked = !next.canPlaybackAudio;
+        enforcePermission();
+        if (joined) {
+          publishAll(next, mine);
+          playAll(next);
+        }
+        changed();
+      },
+      () => {
+        // The error's text is the library's and may name the address: it goes nowhere.
+        if (mine !== generation) return;
+        clearTimeout(joinTimer);
+        leaveRoom();
+        phase = 'failed';
+        changed();
+        options.signal('closed');
+      },
+    );
+  }
+
+  /** The current room goes (its own events are no longer heard); the local tracks stay. */
+  function leaveRoom(): void {
+    clearTimeout(joinTimer);
+    clearTimeout(checkTimer);
+    unbind?.();
+    unbind = null;
+    stopPlaying();
+    for (const entry of videos.values()) unbindVideo(entry);
+    const old = room;
+    room = null;
+    generation += 1;
+    if (old === null) return;
+    // The old room lets go of the tracks first (`TEARDOWN_WAIT_MS`), then goes.
+    // Nothing was published before Join.
+    const letGo = (joined ? localTracks() : []).map(([track]) =>
+      old.localParticipant.unpublishTrack(track, false).then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    void old.disconnect(false).catch(() => undefined);
+    if (letGo.length === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, TEARDOWN_WAIT_MS);
+    });
+    const done: Promise<void> = Promise.race([
+      Promise.all(letGo).then(() => undefined),
+      bound,
+    ]).then(() => {
+      clearTimeout(timer);
+      if (teardown === done) teardown = null;
+    });
+    teardown = done;
+  }
+
+  function release(): void {
+    leaveRoom();
+    phase = 'idle';
+    joined = false;
+    analyser?.cleanup();
+    analyser = null;
+    for (const entry of videos.values()) unbindVideo(entry);
+    microphone?.stop();
+    camera?.stop();
+    microphone = null;
+    camera = null;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The library's events
+  // ---------------------------------------------------------------------------------------------
+
+  function bind(target: LibRoom, mine: number): () => void {
+    const offs: (() => void)[] = [];
+    const on = (event: RoomEventName, listener: (...args: never[]) => void): void => {
+      target.on(event, listener);
+      offs.push(() => target.off(event, listener));
+    };
+    const current = (): boolean => mine === generation && !disposed;
+    const report = (next: MediaPhase, signal: CallMediaSignal): void => {
+      if (!current()) return;
+      phase = next;
+      changed();
+      options.signal(signal);
+    };
+    on('signalReconnecting', () => {
+      report('signal-lost', 'lost');
+    });
+    on('reconnecting', () => {
+      report('reconnecting', 'reconnecting');
+    });
+    on('reconnected', () => {
+      if (!current()) return;
+      report('connected', 'back');
+      // The library republishes after a full reconnect; the server is checked anyway (§6 f).
+      if (joined) scheduleCheck(target, mine, 0);
+    });
+    on('disconnected', (reason?: number) => {
+      if (!current()) return;
+      const signal = signalForDisconnect(reason);
+      if (signal === null) return;
+      stopPlaying();
+      report(signal === 'lost' ? 'dropped' : 'failed', signal);
+    });
+    on('trackSubscribed', (track: LibTrack) => {
+      if (!current()) return;
+      if (joined && track.kind === 'audio') play(track);
+      changed();
+    });
+    on('trackUnsubscribed', (track: LibTrack) => {
+      if (!current()) return;
+      stop(track);
+      changed();
+    });
+    on('audioPlaybackChanged', () => {
+      if (!current()) return;
+      audioBlocked = !target.canPlaybackAudio;
+      changed();
+    });
+    const refresh = (): void => {
+      if (current()) changed();
+    };
+    for (const event of [
+      'participantConnected',
+      'participantDisconnected',
+      'trackPublished',
+      'trackUnpublished',
+      'trackMuted',
+      'trackUnmuted',
+      'localTrackPublished',
+      'localTrackUnpublished',
+      'activeSpeakersChanged',
+      'connectionQualityChanged',
+    ] as const)
+      on(event, refresh);
+    // P28: a right to publish taken back stops this device's capture; one given (a viewer made a
+    // co-host, on the live connection) lets the person turn their microphone and camera on.
+    on('participantPermissionsChanged', () => {
+      if (!current()) return;
+      enforcePermission();
+      changed();
+    });
+    return () => {
+      for (const off of offs) off();
+    };
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Publishing (this device) and playing (the others)
+  // ---------------------------------------------------------------------------------------------
+
+  function localTracks(): [LibLocalTrack, MediaSource][] {
+    const tracks: [LibLocalTrack, MediaSource][] = [];
+    if (microphone !== null) tracks.push([microphone, 'microphone']);
+    if (camera !== null) tracks.push([camera, 'camera']);
+    return tracks;
+  }
+
+  function publish(target: LibRoom, track: LibLocalTrack, source: MediaSource): void {
+    void target.localParticipant.publishTrack(track, { source }).catch(() => undefined);
+  }
+
+  /**
+   * The server lets this device publish (P28: a webinar's viewer cannot). Before a connection says,
+   * it may: the check's previews open the devices.
+   */
+  function publishAllowed(target: LibRoom | null = room): boolean {
+    return target?.localParticipant.permissions?.canPublish ?? true;
+  }
+
+  /** Without the right to publish nothing of this device is captured or published. */
+  function enforcePermission(): void {
+    if (publishAllowed()) return;
+    drop('microphone');
+    drop('camera');
+  }
+
+  /** A local track goes: out of the room, stopped (the device's light goes out). */
+  function drop(kind: 'microphone' | 'camera'): void {
+    const track = kind === 'microphone' ? microphone : camera;
+    if (track === null) return;
+    if (kind === 'microphone') {
+      microphone = null;
+      analyser?.cleanup();
+      analyser = null;
+    } else camera = null;
+    if (room !== null)
+      void room.localParticipant.unpublishTrack(track, false).catch(() => undefined);
+    track.stop();
+  }
+
+  function publishAll(target: LibRoom, mine: number): void {
+    const go = (): void => {
+      if (mine !== generation || disposed || !joined || phase !== 'connected') return;
+      if (!publishAllowed(target)) return;
+      for (const [track, source] of localTracks()) publish(target, track, source);
+      scheduleCheck(target, mine, 0);
+    };
+    if (teardown === null) go();
+    else void teardown.then(go);
+  }
+
+  /** The server holds each local track, or it is published again (a few times at most). */
+  function scheduleCheck(target: LibRoom, mine: number, attempt: number): void {
+    clearTimeout(checkTimer);
+    checkTimer = setTimeout(() => {
+      if (mine !== generation || disposed || !joined || phase !== 'connected') return;
+      if (!publishAllowed(target)) return;
+      let missing = false;
+      for (const [track, source] of localTracks()) {
+        const held = target.localParticipant.getTrackPublication(source);
+        if (held?.trackSid !== undefined && held.trackSid !== '' && held.track === track) continue;
+        missing = true;
+        publish(target, track, source);
+      }
+      if (missing && attempt + 1 < PUBLISH_CHECKS) scheduleCheck(target, mine, attempt + 1);
+    }, PUBLISH_CHECK_MS);
+  }
+
+  function play(track: LibTrack): void {
+    if (playing.has(track)) return;
+    const element = track.attach();
+    playing.set(track, element);
+    audio.add(element);
+  }
+
+  function stop(track: LibTrack): void {
+    const element = playing.get(track);
+    if (element === undefined) return;
+    playing.delete(track);
+    track.detach(element);
+    audio.remove(element);
+  }
+
+  function stopPlaying(): void {
+    for (const track of [...playing.keys()]) stop(track);
+  }
+
+  function playAll(target: LibRoom): void {
+    for (const participant of target.remoteParticipants.values()) {
+      const track = participant.getTrackPublication('microphone')?.track;
+      if (track !== undefined) play(track);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Video elements
+  // ---------------------------------------------------------------------------------------------
+
+  function trackFor(key: string): LibTrack | null {
+    if (key === 'self') return camera;
+    if (room === null || (phase !== 'connected' && phase !== 'signal-lost')) return null;
+    const screen = key.endsWith(':screen');
+    const identity = screen ? key.slice(0, -':screen'.length) : key;
+    const participant = room.remoteParticipants.get(identity);
+    return participant?.getTrackPublication(screen ? 'screen_share' : 'camera')?.track ?? null;
+  }
+
+  function unbindVideo(entry: { element: HTMLVideoElement; track: LibTrack | null }): void {
+    if (entry.track !== null) entry.track.detach(entry.element);
+    entry.track = null;
+  }
+
+  function bindVideos(): void {
+    for (const [key, entry] of videos) {
+      const track = trackFor(key);
+      if (track === entry.track) continue;
+      unbindVideo(entry);
+      if (track !== null) {
+        track.attach(entry.element);
+        entry.track = track;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Devices
+  // ---------------------------------------------------------------------------------------------
+
+  function setBusy(kind: 'microphone' | 'camera', value: boolean): void {
+    busy = kind === 'microphone' ? { ...busy, micBusy: value } : { ...busy, cameraBusy: value };
+    changed();
+  }
+
+  /** Keeps `kind`'s problem (`undefined`: none). */
+  function setProblem(kind: 'microphone' | 'camera', problem: DeviceProblem | undefined): void {
+    if (kind === 'microphone') micProblem = problem;
+    else cameraProblem = problem;
+  }
+
+  /** Opens a device; a failure is kept as its problem. */
+  async function open(
+    kind: 'microphone' | 'camera',
+    deviceId: string | undefined,
+  ): Promise<LibLocalTrack | null> {
+    setBusy(kind, true);
+    try {
+      const track =
+        kind === 'microphone'
+          ? await library.createMicrophone(deviceId)
+          : await library.createCamera(deviceId);
+      if (disposed) {
+        track.stop();
+        return null;
+      }
+      setProblem(kind, undefined);
+      watch(track, kind);
+      return track;
+    } catch (error) {
+      setProblem(kind, await options.classify(error, kind));
+      return null;
+    } finally {
+      setBusy(kind, false);
+    }
+  }
+
+  /** Opens `kind` on the chosen device and makes it this device's. */
+  async function openAndAdopt(kind: 'microphone' | 'camera'): Promise<void> {
+    if (!publishAllowed()) return;
+    const track = await open(kind, chosen[kind]);
+    if (track !== null) adopt(track, kind);
+  }
+
+  /**
+   * A device that went away (unplugged, taken by another program or by Windows) is said, and is
+   * off: the track is muted, so the toggle shows it off, and turning it on opens the device again
+   * (the library's unmute captures an ended track anew). Muting first also keeps the library from
+   * moving a published microphone to the default device behind the person's back.
+   */
+  function watch(track: LibLocalTrack, kind: 'microphone' | 'camera'): void {
+    const mine = (): boolean => (kind === 'microphone' ? microphone : camera) === track;
+    const update = (): void => {
+      if (mine()) changed();
+    };
+    track.on('muted', update);
+    track.on('unmuted', update);
+    track.on('restarted', () => {
+      // It captures again (also after the library's own restart): the problem is over.
+      if (!mine()) return;
+      setProblem(kind, undefined);
+      changed();
+    });
+    track.on('ended', () => {
+      if (!mine()) return;
+      void (async () => {
+        await track.mute().catch(() => undefined);
+        const id = await track.getDeviceId(false).catch(() => undefined);
+        const listed =
+          id === undefined || options.listed === undefined
+            ? true
+            : await options.listed(kind, id).catch(() => true);
+        if (!mine() || disposed) return;
+        setProblem(kind, listed ? 'in-use' : 'none');
+        changed();
+      })();
+    });
+  }
+
+  async function prepare(choice: {
+    readonly microphone?: string | undefined;
+    readonly camera?: string | undefined;
+    readonly cameraOn: boolean;
+  }): Promise<void> {
+    if (choice.microphone !== undefined) chosen.microphone = choice.microphone;
+    if (choice.camera !== undefined) chosen.camera = choice.camera;
+    const opening: Promise<void>[] = [];
+    if (microphone === null) opening.push(openAndAdopt('microphone'));
+    if (choice.cameraOn && camera === null) opening.push(openAndAdopt('camera'));
+    await Promise.all(opening);
+  }
+
+  /** A newly opened track becomes this device's (and is published when joined and allowed). */
+  function adopt(track: LibLocalTrack, kind: 'microphone' | 'camera'): void {
+    if (disposed || !publishAllowed() || (kind === 'microphone' ? microphone : camera) !== null) {
+      track.stop();
+      return;
+    }
+    if (kind === 'microphone') microphone = track;
+    else camera = track;
+    if (joined && room !== null && phase === 'connected' && teardown === null) {
+      publish(room, track, kind);
+      scheduleCheck(room, generation, 0);
+    }
+    changed();
+  }
+
+  /** On or off; on again after a failure opens the device anew. */
+  async function setDevice(kind: 'microphone' | 'camera', on: boolean): Promise<void> {
+    if (disposed || !publishAllowed()) return;
+    const track = kind === 'microphone' ? microphone : camera;
+    if (track === null) {
+      if (on) await openAndAdopt(kind);
+      return;
+    }
+    if (!on) {
+      // A muted camera is stopped by the library: its light goes out.
+      await track.mute().catch(() => undefined);
+      changed();
+      return;
+    }
+    setBusy(kind, true);
+    try {
+      await track.unmute();
+      if (!track.isMuted) setProblem(kind, undefined);
+    } catch (error) {
+      setProblem(kind, await options.classify(error, kind));
+    } finally {
+      setBusy(kind, false);
+    }
+  }
+
+  async function chooseDevice(kind: DeviceKind, deviceId: string): Promise<void> {
+    if (disposed) return;
+    if (kind === 'speaker') {
+      speaker = deviceId;
+      if (room !== null) await room.switchActiveDevice('audiooutput', deviceId).catch(() => false);
+      changed();
+      return;
+    }
+    chosen[kind] = deviceId;
+    const track = kind === 'microphone' ? microphone : camera;
+    if (track === null) {
+      await openAndAdopt(kind);
+      return;
+    }
+    setBusy(kind, true);
+    try {
+      await track.restartTrack({ deviceId });
+      setProblem(kind, undefined);
+    } catch (error) {
+      setProblem(kind, await options.classify(error, kind));
+    } finally {
+      setBusy(kind, false);
+    }
+  }
+
+  return {
+    port: {
+      connect,
+      disconnect() {
+        release();
+        changed();
+      },
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => snapshot,
+    prepare,
+    join() {
+      if (disposed || joined) return;
+      joined = true;
+      if (room !== null && phase === 'connected') {
+        publishAll(room, generation);
+        playAll(room);
+      }
+      changed();
+    },
+    setMicrophone: (on) => setDevice('microphone', on),
+    setCamera: (on) => setDevice('camera', on),
+    chooseDevice,
+    async startAudio() {
+      const target = room;
+      if (target === null) return;
+      await target.startAudio().catch(() => undefined);
+      if (target !== room) return;
+      audioBlocked = !target.canPlaybackAudio;
+      changed();
+    },
+    attachVideo(key, element) {
+      const entry = { element, track: null as LibTrack | null };
+      videos.set(key, entry);
+      bindVideos();
+      return () => {
+        if (videos.get(key) !== entry) return;
+        unbindVideo(entry);
+        videos.delete(key);
+      };
+    },
+    microphoneLevel() {
+      if (microphone === null || microphone.isMuted) return 0;
+      if (analyser?.track !== microphone.mediaStreamTrack) {
+        analyser?.cleanup();
+        const made = library.analyse(microphone);
+        analyser = made === null ? null : { track: microphone.mediaStreamTrack, ...made };
+      }
+      return analyser?.level() ?? 0;
+    },
+    dispose() {
+      if (disposed) return;
+      release();
+      disposed = true;
+      changed();
+      listeners.clear();
+    },
+  };
+}
+
+function remoteView(participant: LibParticipant): RemoteView {
+  const mic = participant.getTrackPublication('microphone');
+  const cam = participant.getTrackPublication('camera');
+  const screen = participant.getTrackPublication('screen_share');
+  const quality = participant.connectionQuality;
+  return {
+    identity: participant.identity,
+    micOn: mic !== undefined && !mic.isMuted,
+    cameraOn: cam !== undefined && !cam.isMuted,
+    screenOn: screen !== undefined && !screen.isMuted,
+    speaking: participant.isSpeaking,
+    quality: quality === 'poor' ? 'poor' : quality === 'lost' ? 'lost' : 'good',
+  };
+}

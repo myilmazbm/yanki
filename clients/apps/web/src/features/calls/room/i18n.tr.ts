@@ -1,0 +1,48 @@
+// Texts of the call window (m5-web-call): the source catalog (Turkish). Loaded with the window's
+// lazy chunk.
+import { defineCatalog } from '@yanki/i18n';
+
+export default defineCatalog({
+  windowLabel: 'Arama: {name}',
+  minimise: 'Küçült',
+  connecting: 'Bağlanıyor…',
+  reconnecting: 'Yeniden bağlanıyor…',
+  connectionLost: 'Ses ve görüntü bağlantısı koptu. Arama yeniden aranıyor…',
+  waiting: 'Diğer kişiler bekleniyor…',
+  audioBlocked: 'Tarayıcı aramanın sesini başlatmadı.',
+  audioStart: 'Sesi aç',
+  devices: 'Aygıtlar',
+  retry: 'Yeniden dene',
+  viewerCannotPublish: 'İzleyiciler mikrofonu ve kamerayı açamaz.',
+
+  // Before joining.
+  checkTitle: 'Katılmadan önce',
+  checkJoin: 'Katıl',
+  checkLeave: 'Ayrıl',
+  checkShowAgain: 'Aramalardan önce bu denetimi göster',
+  cameraOffPreview: 'Kamera kapalı',
+
+  // Ending for everyone, asked once.
+  endTitle: 'Arama herkes için bitirilsin mi?',
+  endBody: 'Arama, içindeki herkes için sona erer.',
+  endConfirm: 'Herkes için bitir',
+  endCancel: 'Vazgeç',
+
+  // A microphone or camera that could not be used, in words a person can act on.
+  micDenied:
+    'Tarayıcı mikrofona izin vermiyor. Adres çubuğundaki site simgesinden (kilit) mikrofona izin verin, sonra yeniden deneyin.',
+  cameraDenied:
+    'Tarayıcı kameraya izin vermiyor. Adres çubuğundaki site simgesinden (kilit) kameraya izin verin, sonra yeniden deneyin.',
+  micSystem:
+    'Windows mikrofona erişimi engelliyor. Ayarlar > Gizlilik ve güvenlik > Mikrofon bölümünde erişimi ve masaüstü uygulamalarının erişimini açın, sonra yeniden deneyin.',
+  cameraSystem:
+    'Windows kameraya erişimi engelliyor. Ayarlar > Gizlilik ve güvenlik > Kamera bölümünde erişimi ve masaüstü uygulamalarının erişimini açın, sonra yeniden deneyin.',
+  micInUse:
+    'Mikrofon başlatılamadı. Başka bir program kullanıyor olabilir: o programı kapatın. Değilse Windows’un gizlilik ayarında (Ayarlar > Gizlilik ve güvenlik > Mikrofon) erişimin açık olduğuna bakın.',
+  cameraInUse:
+    'Kamera başlatılamadı. Başka bir program kullanıyor olabilir: o programı kapatın. Değilse Windows’un gizlilik ayarında (Ayarlar > Gizlilik ve güvenlik > Kamera) erişimin açık olduğuna bakın.',
+  micNone: 'Mikrofon bulunamadı. Bir mikrofon takın ya da başkasını seçin.',
+  cameraNone: 'Kamera bulunamadı. Bir kamera takın ya da başkasını seçin.',
+  micFailed: 'Mikrofon açılamadı. Yeniden deneyin.',
+  cameraFailed: 'Kamera açılamadı. Yeniden deneyin.',
+});

@@ -59,4 +59,7 @@ export default {
   startNotFound: 'This conversation was not found, or you are no longer a member.',
   joinFailed: 'The call could not be joined. Try again.',
   joinForbidden: 'You cannot join this call.',
+  roomOpening: 'Opening the call…',
+  roomFailed: 'The call screen could not be loaded. You can leave the call or try again.',
+  roomLeave: 'Leave',
 } satisfies TranslationOf<typeof tr>;

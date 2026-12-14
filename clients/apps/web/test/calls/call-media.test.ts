@@ -1,0 +1,355 @@
+// The call's media wrapper (features/calls/room/callMedia.ts) over a fake library: the library's
+// events as the entry's four signals (the study's table), the two "dropped while the seat stays"
+// cases and a real end, the token reaching nothing but the library, the join's own time limit,
+// the tracks moving to a new room and the server's copy checked, a host's mute, and the release of
+// every device.
+import type { CallMediaSignal } from '@yanki/core/calls';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+  createCallMediaSession,
+  JOIN_TIMEOUT_MS,
+  PUBLISH_CHECK_MS,
+  TEARDOWN_WAIT_MS,
+} from '../../src/features/calls/room/callMedia.ts';
+import type { CallMediaSession } from '../../src/features/calls/room/callMedia.ts';
+import type { DeviceProblem } from '../../src/features/calls/room/devices.ts';
+import { FakeLibrary } from './fakeMedia.ts';
+
+const URL_A = 'wss://yanki.corp.example/media/n1';
+const URL_B = 'wss://yanki.corp.example/media/n2';
+const TOKEN = 'eyJhbGciOiJIUzI1NiJ9.secret-media-token.sig';
+
+let library: FakeLibrary;
+let signals: CallMediaSignal[];
+let played: HTMLMediaElement[];
+let media: CallMediaSession;
+
+function session(classify: DeviceProblem = 'failed', listed = true): CallMediaSession {
+  return createCallMediaSession({
+    library,
+    signal: (signal) => signals.push(signal),
+    classify: () => Promise.resolve(classify),
+    listed: () => Promise.resolve(listed),
+    audio: {
+      add: (element) => played.push(element),
+      remove: (element) => {
+        played = played.filter((e) => e !== element);
+      },
+    },
+  });
+}
+
+/** Connected, past the check, with microphone and camera published. */
+async function inCall(): Promise<void> {
+  await media.prepare({ cameraOn: true });
+  media.join();
+  media.port.connect({ url: URL_A, token: TOKEN });
+  library.room.joined();
+  await vi.advanceTimersByTimeAsync(0);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  library = new FakeLibrary();
+  signals = [];
+  played = [];
+  media = session();
+});
+
+afterEach(() => {
+  media.dispose();
+  vi.useRealTimers();
+});
+
+describe('the library and the entry', () => {
+  test.each([
+    ['signalReconnecting', [], 'lost', 'signal-lost'],
+    ['reconnecting', [], 'reconnecting', 'reconnecting'],
+    // ours: a leave, or the room a new pair replaced
+    ['disconnected', [1], null, 'connected'],
+    // the right to publish taken back (P28) or a removal: the entry asks where the call is
+    ['disconnected', [4], 'lost', 'dropped'],
+    // the room made again after a node restart (P29), or the call ended: the entry asks
+    ['disconnected', [5], 'lost', 'dropped'],
+    ['disconnected', [3], 'lost', 'dropped'],
+    // another device of the person joined
+    ['disconnected', [2], 'closed', 'failed'],
+    // the library gave up
+    ['disconnected', [0], 'closed', 'failed'],
+    ['disconnected', [], 'closed', 'failed'],
+  ] as const)('%s %j -> %s', async (event, args, signal, phase) => {
+    await inCall();
+    library.room.emit(event, ...args);
+    expect(signals).toEqual(signal === null ? [] : [signal]);
+    expect(media.getSnapshot().phase).toBe(phase);
+  });
+
+  test('"reconnected" is "back"; a connect for a new pair reports nothing', async () => {
+    await inCall();
+    library.room.emit('signalReconnecting');
+    library.room.emit('reconnected');
+    expect(signals).toEqual(['lost', 'back']);
+    media.port.connect({ url: URL_B, token: TOKEN });
+    library.room.joined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toEqual(['lost', 'back']);
+    expect(media.getSnapshot().phase).toBe('connected');
+  });
+
+  test("an older room's events are not this call's", async () => {
+    await inCall();
+    const old = library.room;
+    media.port.connect({ url: URL_B, token: TOKEN });
+    old.emit('disconnected', 5);
+    old.emit('signalReconnecting');
+    expect(signals).toEqual([]);
+    expect(old.disconnects).toEqual([false]);
+  });
+
+  test('a join that does not connect in time is given up: closed', async () => {
+    media.port.connect({ url: URL_A, token: TOKEN });
+    await vi.advanceTimersByTimeAsync(JOIN_TIMEOUT_MS - 1);
+    expect(signals).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signals).toEqual(['closed']);
+    expect(library.room.disconnects).toEqual([false]);
+    expect(media.getSnapshot().phase).toBe('failed');
+  });
+
+  test('a real end: the entry disconnects; nothing is reported and every device is released', async () => {
+    await inCall();
+    const remote = library.room.addRemote('u2');
+    expect(played).toHaveLength(1);
+    const tracks = [...library.tracks];
+    media.port.disconnect();
+    expect(signals).toEqual([]);
+    expect(tracks.map((t) => t.stopped)).toEqual([true, true]);
+    expect(library.room.disconnects).toEqual([false]);
+    expect(played).toEqual([]);
+    expect(remote.audio.elements.size).toBe(0);
+    expect(media.getSnapshot().phase).toBe('idle');
+  });
+});
+
+describe('the token', () => {
+  test('goes to the library and nowhere else: not the picture, not the console, not an error', async () => {
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+    const before = window.location.href;
+    media.port.connect({ url: URL_A, token: TOKEN });
+    expect(library.room.connected).toEqual({ url: URL_A, token: TOKEN });
+    // The library refuses, with an error that names the address and its query.
+    library.room.joined(new Error(`could not connect to ${URL_A}/rtc/v1?access_token=${TOKEN}`));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toEqual(['closed']);
+    const seen = JSON.stringify([media.getSnapshot(), Object.keys(media)]);
+    expect(seen).not.toContain(TOKEN);
+    for (const spy of spies) expect(JSON.stringify(spy.mock.calls)).not.toContain(TOKEN);
+    expect(window.location.href).toBe(before);
+    for (const storage of [window.localStorage, window.sessionStorage])
+      for (let i = 0; i < storage.length; i += 1)
+        expect(storage.getItem(storage.key(i) ?? '')).not.toContain(TOKEN);
+    for (const spy of spies) spy.mockRestore();
+  });
+});
+
+describe('publishing', () => {
+  test('nothing is published or played before Join; then both', async () => {
+    await media.prepare({ cameraOn: true });
+    media.port.connect({ url: URL_A, token: TOKEN });
+    library.room.joined();
+    await vi.advanceTimersByTimeAsync(0);
+    library.room.addRemote('u2');
+    expect(library.room.localParticipant.published).toEqual([]);
+    expect(played).toEqual([]);
+    media.join();
+    expect(library.room.localParticipant.published.map(([, s]) => s)).toEqual([
+      'microphone',
+      'camera',
+    ]);
+    expect(played).toHaveLength(1);
+  });
+
+  test('a new place: the same tracks are published in the new room; one the server did not take is published again', async () => {
+    await inCall();
+    const [mic, camera] = library.tracks;
+    library.room.emit('disconnected', 5);
+    media.port.connect({ url: URL_B, token: TOKEN });
+    const moved = library.room;
+    moved.localParticipant.ignoreNext = 2; // the server holds neither at first
+    moved.joined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(moved.localParticipant.published.map(([t]) => t)).toEqual([mic, camera]);
+    await vi.advanceTimersByTimeAsync(PUBLISH_CHECK_MS);
+    expect(moved.localParticipant.published.map(([t]) => t)).toEqual([mic, camera, mic, camera]);
+    expect(moved.localParticipant.getTrackPublication('camera')?.track).toBe(camera);
+    await vi.advanceTimersByTimeAsync(PUBLISH_CHECK_MS * 3);
+    expect(moved.localParticipant.published).toHaveLength(4);
+    expect(mic?.stopped).toBe(false);
+  });
+
+  test('the old room lets go of the tracks before the new room publishes them, however late it ends', async () => {
+    await inCall();
+    const old = library.room;
+    old.holdDisconnect = true; // a dying node: the old room's end comes late
+    media.port.connect({ url: URL_B, token: TOKEN });
+    const moved = library.room;
+    moved.joined();
+    await vi.advanceTimersByTimeAsync(0);
+    old.finishDisconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(library.tracks.map((t) => t.sender)).toEqual([
+      moved.localParticipant,
+      moved.localParticipant,
+    ]);
+  });
+
+  test('a publication still on its way in the old room is waited for, at most a while', async () => {
+    await inCall();
+    const old = library.room;
+    old.localParticipant.unpublishTrack = () => new Promise(() => undefined);
+    media.port.connect({ url: URL_B, token: TOKEN });
+    const moved = library.room;
+    moved.joined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(moved.localParticipant.published).toEqual([]);
+    await vi.advanceTimersByTimeAsync(TEARDOWN_WAIT_MS);
+    expect(moved.localParticipant.published.map(([, s]) => s)).toEqual(['microphone', 'camera']);
+  });
+
+  test("after the library's own full reconnect the server's copy is checked too", async () => {
+    await inCall();
+    const room = library.room;
+    room.localParticipant.publications.delete('camera');
+    room.emit('reconnecting');
+    room.emit('reconnected');
+    await vi.advanceTimersByTimeAsync(PUBLISH_CHECK_MS);
+    expect(room.localParticipant.published.map(([, s]) => s)).toEqual([
+      'microphone',
+      'camera',
+      'camera',
+    ]);
+  });
+});
+
+describe('devices', () => {
+  test("a host's mute shows as off; the person turns it on again", async () => {
+    await inCall();
+    const [mic] = library.tracks;
+    void mic?.mute();
+    expect(media.getSnapshot().self.micOn).toBe(false);
+    await media.setMicrophone(true);
+    expect(media.getSnapshot().self.micOn).toBe(true);
+  });
+
+  test('the camera off stops it; on opens it again; a failure is said', async () => {
+    media = session('in-use');
+    await inCall();
+    const camera = library.tracks[1];
+    await media.setCamera(false);
+    expect(camera?.isMuted).toBe(true);
+    expect(media.getSnapshot().self.cameraOn).toBe(false);
+    if (camera !== undefined) camera.unmuteError = new Error('Could not start video source');
+    await media.setCamera(true);
+    expect(media.getSnapshot().self.cameraProblem).toBe('in-use');
+    expect(media.getSnapshot().self.cameraOn).toBe(false);
+  });
+
+  test('a microphone refused is a problem in the picture, never thrown', async () => {
+    media = session('denied');
+    library.failNext.microphone = Object.assign(new Error('Permission denied'), {
+      name: 'NotAllowedError',
+    });
+    await media.prepare({ cameraOn: false });
+    expect(media.getSnapshot().self).toMatchObject({ micOn: false, micProblem: 'denied' });
+  });
+
+  test('a device taken away is said and is off; turning it on opens it again and the sentence goes', async () => {
+    await inCall();
+    const [mic, camera] = library.tracks;
+    mic?.end();
+    camera?.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(media.getSnapshot().self).toMatchObject({
+      micOn: false,
+      cameraOn: false,
+      micProblem: 'in-use',
+      cameraProblem: 'in-use',
+    });
+    await media.setMicrophone(true);
+    await media.setCamera(true);
+    expect(media.getSnapshot().self).toMatchObject({ micOn: true, cameraOn: true });
+    expect(media.getSnapshot().self.micProblem).toBeUndefined();
+    expect(media.getSnapshot().self.cameraProblem).toBeUndefined();
+    expect(mic?.ended).toBe(false);
+  });
+
+  test('an unplugged device is "none"; the library restarting it ends the sentence', async () => {
+    media = session('failed', false);
+    await inCall();
+    const [mic] = library.tracks;
+    mic?.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(media.getSnapshot().self).toMatchObject({ micOn: false, micProblem: 'none' });
+    mic?.emit('restarted');
+    expect(media.getSnapshot().self.micProblem).toBeUndefined();
+  });
+
+  test('a viewer captures and publishes nothing; given the right, the person turns the microphone on', async () => {
+    await media.prepare({ cameraOn: true });
+    media.join();
+    media.port.connect({ url: URL_A, token: TOKEN });
+    const room = library.room;
+    room.localParticipant.permissions = { canPublish: false, canSubscribe: true };
+    room.joined();
+    await vi.advanceTimersByTimeAsync(PUBLISH_CHECK_MS);
+    expect(library.tracks.map((t) => t.stopped)).toEqual([true, true]);
+    expect(room.localParticipant.published).toEqual([]);
+    expect(media.getSnapshot().self).toMatchObject({
+      micOn: false,
+      cameraOn: false,
+      canPublish: false,
+    });
+    await media.setMicrophone(true);
+    expect(library.tracks).toHaveLength(2);
+    // A co-host now, on the live connection.
+    room.localParticipant.permissions = { canPublish: true, canSubscribe: true };
+    room.emit('participantPermissionsChanged');
+    expect(media.getSnapshot().self).toMatchObject({ micOn: false, canPublish: true });
+    await media.setMicrophone(true);
+    expect(room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
+    expect(media.getSnapshot().self.micOn).toBe(true);
+  });
+
+  test('the right to publish taken back on the live connection stops the capture', async () => {
+    await inCall();
+    const room = library.room;
+    room.localParticipant.permissions = { canPublish: false, canSubscribe: true };
+    room.emit('participantPermissionsChanged');
+    expect(library.tracks.map((t) => t.stopped)).toEqual([true, true]);
+    expect(room.localParticipant.publications.size).toBe(0);
+    expect(media.getSnapshot().self).toMatchObject({ micOn: false, cameraOn: false });
+  });
+
+  test('another microphone replaces the track in place', async () => {
+    await inCall();
+    await media.chooseDevice('microphone', 'headset');
+    expect(library.tracks[0]?.deviceId).toBe('headset');
+    expect(library.tracks).toHaveLength(2);
+  });
+
+  test('dispose releases every track, also one still opening', async () => {
+    let finish: (() => void) | undefined;
+    const slow = library.createMicrophone.bind(library);
+    library.createMicrophone = (id) =>
+      new Promise((resolve) => {
+        finish = () => void slow(id).then(resolve);
+      });
+    const preparing = media.prepare({ cameraOn: false });
+    media.dispose();
+    finish?.();
+    await preparing;
+    expect(library.tracks.map((t) => t.stopped)).toEqual([true]);
+  });
+});
