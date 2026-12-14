@@ -113,7 +113,8 @@ export const MessageRow = memo(function MessageRow({
   // it ends); its row is named by the card's sentence, then by whom and when, like any row.
   const card = stored === undefined ? undefined : callCardOf(stored.message, stored.view);
   const at = card !== undefined && card.startedAt > 0 ? card.startedAt : row.at;
-  const time = at > 0 ? format.time(at) : '';
+  // The row sits under the day its card was written: a call that began the day before says so.
+  const time = at <= 0 ? '' : dayOf(at) === dayOf(row.at) ? format.time(at) : format.dateTime(at);
   // The actions mount while the row is hovered or holds the focus (and while one of its menus or
   // dialogs is open): a row at rest carries none of them.
   const [hover, setHover] = useState(false);
@@ -191,7 +192,7 @@ export const MessageRow = memo(function MessageRow({
         )}
       >
         <span id={labelId} className="sr-only">
-          {card === undefined ? null : `${callLine(words, card.facts, true)}, `}
+          {card === undefined ? null : `${callLine(words, format.locale, card.facts, true)}, `}
           {t('messageFrom', { name, time })}
           {mention === null ? '' : `, ${t(mention === 'you' ? 'mentionsYou' : 'mentionsEveryone')}`}
           {highlighted ? `, ${t('jumpTarget')}` : ''}
@@ -415,21 +416,21 @@ function callCardOf(
 
 /**
  * A call card (M5): one quiet line with an icon, not a message body. The eye reads the short form
- * ("Call, 12 min"), a screen reader the sentence with its units spelled out; the row's name
- * carries the same sentence. One icon for every card (the words say how it ended; each further
+ * ("Call, 12 min"); a screen reader hears the sentence with its units spelled out once, as the
+ * row's name, so the line itself is hidden from it. One icon for every card (the words say how it ended; each further
  * icon costs the first load about 0.15 kB). `data-call-card` holds the call's id (empty for a card
  * this build cannot read): the place a "call back" action attaches to.
  */
 function CallCardLine({ card }: { card: StoredCallCard | undefined }) {
   const words = useT(textMessages);
+  const { locale } = useFormatters();
   return (
     <p
       data-call-card={card?.callId ?? ''}
       className="flex items-center gap-1.5 text-sm text-fg-muted"
     >
       <Phone aria-hidden className="size-(--yk-size-icon-sm) shrink-0" />
-      <span aria-hidden>{callLine(words, card)}</span>
-      <span className="sr-only">{callLine(words, card, true)}</span>
+      <span aria-hidden>{callLine(words, locale, card)}</span>
     </p>
   );
 }

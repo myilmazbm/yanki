@@ -15,11 +15,4 @@ export default {
   callCancelled: 'the caller hung up',
   callFailed: 'could not be set up',
   callCut: 'cut off after {duration}',
-  durationJoin: '{first} {second}',
-  secondsShort: '{count} s',
-  minutesShort: '{count} min',
-  hoursShort: '{count} h',
-  seconds: { one: '{count} second', other: '{count} seconds' },
-  minutes: { one: '{count} minute', other: '{count} minutes' },
-  hours: { one: '{count} hour', other: '{count} hours' },
 } satisfies TranslationOf<typeof tr>;

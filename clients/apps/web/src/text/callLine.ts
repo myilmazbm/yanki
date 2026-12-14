@@ -1,4 +1,4 @@
-import type { Translate } from '@yanki/i18n';
+import type { Locale, Translate } from '@yanki/i18n';
 import type textCatalog from './i18n.tr.ts';
 
 // A call card (M5) as words. Its own module, apart from the body parser (`plainText.ts`): a card
@@ -36,6 +36,7 @@ export interface CallCardFacts {
  */
 export function callLine(
   words: Translate<typeof textCatalog>,
+  locale: Locale,
   card: CallCardFacts | undefined,
   long = false,
 ): string {
@@ -47,7 +48,7 @@ export function callLine(
   switch (card.outcome) {
     case CALL_COMPLETED:
       // A call active for less than a second carries no duration (the wire leaves 0 out).
-      how = durationText(words, lasted ?? 0, long);
+      how = durationText(locale, lasted ?? 0, long);
       break;
     case MISSED:
       how = words('callMissed');
@@ -62,7 +63,7 @@ export function callLine(
       how =
         lasted === undefined
           ? words('callFailed')
-          : words('callCut', { duration: durationText(words, lasted, long) });
+          : words('callCut', { duration: durationText(locale, lasted, long) });
       break;
     default:
       return what;
@@ -70,27 +71,38 @@ export function callLine(
   return words('callLine', { what, how });
 }
 
+/** The platform's unit formatters ("12 dk.", "12 dakika"; "12 min", "12 minutes"), made once each. */
+const units = new Map<string, Intl.NumberFormat>();
+
+function unit(locale: Locale, name: 'second' | 'minute' | 'hour', long: boolean, count: number) {
+  const key = `${locale}|${name}|${String(long)}`;
+  let format = units.get(key);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(locale, {
+      style: 'unit',
+      unit: name,
+      unitDisplay: long ? 'long' : 'short',
+    });
+    units.set(key, format);
+  }
+  return format.format(count);
+}
+
 /**
  * A duration as the application writes one: seconds under a minute, then minutes and seconds,
- * from an hour on hours and minutes; a zero second part is left out ("12 min", "1 h 5 min").
+ * from an hour on hours and minutes; a zero second part is left out ("12 min", "1 hr 5 min"). The
+ * units are the platform's (`Intl.NumberFormat` unit style), not catalog strings: the catalogs are
+ * in the first load twice over.
  */
-export function durationText(
-  words: Translate<typeof textCatalog>,
-  totalSeconds: number,
-  long = false,
-): string {
+export function durationText(locale: Locale, totalSeconds: number, long = false): string {
   const total = Math.max(0, Math.floor(totalSeconds));
-  const part = (unit: 'seconds' | 'minutes' | 'hours', count: number): string =>
-    long ? words(unit, { count }) : words(`${unit}Short`, { count });
   const [first, second] =
     total < 60
-      ? [part('seconds', total), 0]
+      ? [unit(locale, 'second', long, total), 0]
       : total < 3600
-        ? [part('minutes', Math.floor(total / 60)), total % 60]
-        : [part('hours', Math.floor(total / 3600)), Math.floor((total % 3600) / 60)];
+        ? [unit(locale, 'minute', long, Math.floor(total / 60)), total % 60]
+        : [unit(locale, 'hour', long, Math.floor(total / 3600)), Math.floor((total % 3600) / 60)];
   if (second === 0) return first;
-  return words('durationJoin', {
-    first,
-    second: part(total < 3600 ? 'seconds' : 'minutes', second),
-  });
+  // Both languages join a duration's two parts with a space ("1 sa. 5 dk.", "1 hr 5 min").
+  return `${first} ${unit(locale, total < 3600 ? 'second' : 'minute', long, second)}`;
 }

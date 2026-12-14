@@ -15,7 +15,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ConversationView, StoredCallCard, StoredMessage } from '@yanki/core';
 import { ChatClientProvider, DirectoryProvider } from '@yanki/hooks';
-import { createTranslator } from '@yanki/i18n';
+import { createFormatters, createTranslator } from '@yanki/i18n';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { useState } from 'react';
 import { VirtuosoMockContext } from 'react-virtuoso';
@@ -91,8 +91,8 @@ const CASES: readonly {
 }[] = [
   {
     card: card(DIRECT, COMPLETED, 754),
-    tr: ['Arama, 12 dk 34 sn', 'Arama, 12 dakika 34 saniye'],
-    en: ['Call, 12 min 34 s', 'Call, 12 minutes 34 seconds'],
+    tr: ['Arama, 12 dk. 34 sn.', 'Arama, 12 dakika 34 saniye'],
+    en: ['Call, 12 min 34 sec', 'Call, 12 minutes 34 seconds'],
   },
   {
     card: card(GROUP, MISSED),
@@ -116,12 +116,12 @@ const CASES: readonly {
   },
   {
     card: card(DIRECT, FAILED, 61),
-    tr: ['Arama, 1 dk 1 sn sonra kesildi', 'Arama, 1 dakika 1 saniye sonra kesildi'],
-    en: ['Call, cut off after 1 min 1 s', 'Call, cut off after 1 minute 1 second'],
+    tr: ['Arama, 1 dk. 1 sn. sonra kesildi', 'Arama, 1 dakika 1 saniye sonra kesildi'],
+    en: ['Call, cut off after 1 min 1 sec', 'Call, cut off after 1 minute 1 second'],
   },
   {
     card: card(MEETING, COMPLETED, 2700),
-    tr: ['Toplantı, 45 dk', 'Toplantı, 45 dakika'],
+    tr: ['Toplantı, 45 dk.', 'Toplantı, 45 dakika'],
     en: ['Meeting, 45 min', 'Meeting, 45 minutes'],
   },
   // An outcome or a kind of a later level, and a row stored before the card field: a plain line.
@@ -134,32 +134,34 @@ const CASES: readonly {
 test.each(['tr', 'en'] as const)('the short form and the sentence of every card (%s)', (locale) => {
   const words = createTranslator(textMessages, locale);
   for (const { card: call, ...expected } of CASES) {
-    expect([callLine(words, call), callLine(words, call, true)]).toEqual(expected[locale]);
+    expect([callLine(words, locale, call), callLine(words, locale, call, true)]).toEqual(
+      expected[locale],
+    );
   }
-  // Durations: seconds under a minute, minutes and seconds, hours and minutes.
-  const short = [0, 45, 60, 754, 3600, 3900, 7322].map((s) => durationText(words, s));
-  const long = [1, 3661].map((s) => durationText(words, s, true));
+  // Durations: seconds under a minute, minutes and seconds, hours and minutes (the platform's units).
+  const short = [0, 45, 60, 754, 3600, 3900, 7322].map((s) => durationText(locale, s));
+  const long = [1, 3661].map((s) => durationText(locale, s, true));
   expect([...short, ...long]).toEqual(
     locale === 'tr'
       ? [
-          '0 sn',
-          '45 sn',
-          '1 dk',
-          '12 dk 34 sn',
-          '1 sa',
-          '1 sa 5 dk',
-          '2 sa 2 dk',
+          '0 sn.',
+          '45 sn.',
+          '1 dk.',
+          '12 dk. 34 sn.',
+          '1 sa.',
+          '1 sa. 5 dk.',
+          '2 sa. 2 dk.',
           '1 saniye',
           '1 saat 1 dakika',
         ]
       : [
-          '0 s',
-          '45 s',
+          '0 sec',
+          '45 sec',
           '1 min',
-          '12 min 34 s',
-          '1 h',
-          '1 h 5 min',
-          '2 h 2 min',
+          '12 min 34 sec',
+          '1 hr',
+          '1 hr 5 min',
+          '2 hr 2 min',
           '1 second',
           '1 hour 1 minute',
         ],
@@ -204,6 +206,11 @@ test.each(['tr', 'en'] as const)(
       timeline.message(1),
       ...CASES.map((entry, index) => timeline.message(index + 2, callMessage(entry.card))),
       timeline.message(CASES.length + 2, { kind: CALL, body: '', deletedAt: timeline.T0 }),
+      // A meeting that began the day before its card was written.
+      timeline.message(
+        CASES.length + 3,
+        callMessage({ ...card(MEETING, COMPLETED, 60), startedAt: timeline.T0 - 86_400_000 }),
+      ),
     );
     render(<Screen />, { wrapper: timeline.providers(chat) });
     await screen.findByText('message 1');
@@ -220,6 +227,13 @@ test.each(['tr', 'en'] as const)(
     const first = rowsNamed(`${CASES[0]?.[locale][1] ?? '-'}, `)[0];
     expect(first?.querySelector('time')?.getAttribute('dateTime')).toBe(
       new Date(timeline.T0).toISOString(),
+    );
+    // The sentence is heard once, as the row's name; the line is for the eye.
+    expect(screen.queryByText(CASES[0]?.[locale][1] ?? '-')).toBeNull();
+    // A call that began on another day than the one its row sits under says which day.
+    const before = rowsNamed(`${locale === 'tr' ? 'Toplantı, 1 dakika' : 'Meeting, 1 minute'}, `);
+    expect(before.at(-1)?.querySelector('time')?.textContent).toBe(
+      createFormatters(locale).dateTime(timeline.T0 - 86_400_000),
     );
     // A card holds its call's id where a "call back" action attaches; an old row holds none.
     expect(first?.querySelector('[data-call-card]')?.getAttribute('data-call-card')).toBe(CALL_ID);
@@ -284,7 +298,7 @@ test.each(['tr', 'en'] as const)(
         </ChatClientProvider>
       </UiProvider>,
     );
-    expect(await screen.findByText(callLine(words, missed))).toBeTruthy();
+    expect(await screen.findByText(callLine(words, locale, missed))).toBeTruthy();
     expect(
       screen.queryByText(createTranslator(sidebarMessages, locale)('previewUnknown')),
     ).toBeNull();

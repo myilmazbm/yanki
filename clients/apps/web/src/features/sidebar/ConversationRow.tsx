@@ -227,6 +227,7 @@ function LastMessage({
 }) {
   const t = useT(sidebarMessages);
   const words = useT(textMessages);
+  const format = useFormatters();
   const self = useSelfId();
   const message = view.stored;
   const sender = useUserName(group ? message?.senderId : undefined);
@@ -235,7 +236,7 @@ function LastMessage({
   if (message.deletedAt !== undefined || view.pending.includes('delete'))
     return <>{t('previewDeleted')}</>;
   // A call card (M5) is its own line, with no sender in front: it tells about the call.
-  if (message.kind === CALL_KIND) return <>{callLine(words, message.call)}</>;
+  if (message.kind === CALL_KIND) return <>{callLine(words, format.locale, message.call)}</>;
   // A file message (M4) is the only kind with files.
   const files = view.attachments;
   if (message.kind !== undefined && message.kind !== 0 && files === undefined)

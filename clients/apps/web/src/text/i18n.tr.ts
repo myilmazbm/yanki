@@ -23,12 +23,4 @@ export default defineCatalog({
   callCancelled: 'arayan vazgeçti',
   callFailed: 'kurulamadı',
   callCut: '{duration} sonra kesildi',
-  /** A duration's parts, short (the line) and spelled out (a screen reader's sentence). */
-  durationJoin: '{first} {second}',
-  secondsShort: '{count} sn',
-  minutesShort: '{count} dk',
-  hoursShort: '{count} sa',
-  seconds: { other: '{count} saniye' },
-  minutes: { other: '{count} dakika' },
-  hours: { other: '{count} saat' },
 });
