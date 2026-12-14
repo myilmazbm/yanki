@@ -36,7 +36,8 @@ export function JumpDialog({
   readonly onOpenChange: (open: boolean) => void;
   /**
    * Opens a conversation: given by the shortcut gate, so this lazy part imports nothing of the
-   * router (a lazy chunk importing a first-load module splits the first load, README "İlk yük").
+   * router (built while a lazy import of a first-load module split the first load; since
+   * m5-web-diet it no longer does and the bridge is harmless, README "İlk yük").
    */
   readonly openConversation: (conversationId: string) => void;
 }) {
