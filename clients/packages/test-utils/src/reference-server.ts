@@ -2784,28 +2784,32 @@ export class ReferenceServer {
         message.senderId,
         readable ? message.body : undefined,
         attachments,
-        readable ? message.mentions.userIds : [],
+        message.mentions,
       );
     }
     const starter = this.calls.starterOf(conversation.id, callId ?? '');
     if (starter === undefined) throw notFound();
-    return this.notificationContent(conversation, starter, undefined, 0, []);
+    return this.notificationContent(conversation, starter, undefined, 0, {
+      userIds: [],
+      everyone: false,
+    });
   }
 
   /**
    * The answer of the notification content endpoint, in one place (a field added to the contract
    * is one line here): the conversation's type, the group's or channel's title (none for a DM, an
    * untitled group and a team's General), the sender's or caller's display name, the text cut to
-   * 200 UTF-16 units without splitting a surrogate pair, the attachment count, and (P38 b) the
-   * display names of the listed mentions whose canonical token is in the returned text, in the
-   * list's order (every user the directory knows; an unknown id has no name).
+   * 200 UTF-16 units without splitting a surrogate pair, the attachment count, and (P38 b, P44)
+   * every listed mention whose canonical token is in the returned text, in the list's order, with
+   * the display name of a user the directory knows (an unknown id has none), and the stored
+   * everyone flag; the mentions only with the text.
    */
   private notificationContent(
     conversation: RefConversation,
     senderId: string,
     text: string | undefined,
     attachmentCount: number,
-    mentioned: readonly string[],
+    mentioned: { readonly userIds: readonly string[]; readonly everyone: boolean },
   ): Json {
     const json: Json = { conversationType: conversation.type };
     if (conversation.type !== 'dm' && !conversation.general && conversation.title !== undefined)
@@ -2819,12 +2823,13 @@ export class ReferenceServer {
           : text.slice(0, /[\uD800-\uDBFF]/.test(text[199] ?? '') ? 199 : 200);
       json.text = cut;
       const names: Json[] = [];
-      for (const id of mentioned) {
+      for (const id of mentioned.userIds) {
+        if (!cut.includes(`<@${id}>`)) continue;
         const user = this.users.get(id);
-        if (user !== undefined && cut.includes(`<@${id}>`))
-          names.push({ id, displayName: user.displayName });
+        names.push(user === undefined ? { id } : { id, displayName: user.displayName });
       }
       if (names.length > 0) json.mentionNames = names;
+      if (mentioned.everyone) json.mentionsEveryone = true;
     }
     if (attachmentCount > 0) json.attachmentCount = attachmentCount;
     return json;
