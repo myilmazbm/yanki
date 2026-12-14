@@ -1334,6 +1334,19 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   testin dinleyicisine verilemesin). Hiçbir doğrulama gevşemedi; karşılamanın geldiği de artık doğrulanıyor;
   "bağlantıyı kabul edip 101'den önce kesen düğüm 502 alır" durumu kendi adımıyla sabitlendi. Ürün değişmedi. Bu
   test bugün yük altında üç tam koşuda birer kez düşmüştü.
+- **`main` doğrulandı ve gönderildi (2026-12-14 18:36Z, `644254dd`).** Arama penceresi, aramaların kalkanları ve
+  vekil testinin düzeltmesi birleşmiş hâliyle: .NET 2.349 test ve 21 atlanan (sözleşme 159, bütünleştirme 1.026, arama
+  103, birim 977, yük araçları 84); istemci denetimleri; web 45 akış; ilk yük 249,81 / 250 kB; kabuk 90 ve 90 test.
+  Kalan yok. `6be6474f` gönderiminin CI'ı yeşildi. Bu commit'ten `m5-call-relocate` (P40), `m5-web-diet` (ilk yükte en
+  az 3 kB yer; hız ölçümüyle) ve `m5-spike-a` başladı.
+- **Sahibin üç yanıtı (2026-12-14) ve liderin okuyuşu.** (1) Spike A, önerilen boyutla sınama düğümünde koşar: düğüm
+  ölçüm süresince 8 işlemci ve 16 GB'tır (lider uyguladı; ölçüm bitince eski boyutuna döner); sahibin adını vermediği
+  istemci makinesi olduğu gibi kalır ve yük üretecidir (üreteç dar boğaz olursa kayıt bunu söyler). (2) Geliştirme
+  makinesindeki, M0'daki LiveKit denemesinden kalan altı eski güvenlik duvarı kuralı silinebilir: kurallar doğrulandı
+  ve yedeklendi; oturum yönetici olmadığı için silinemedi, komut sahibe verildi. (3) Gerçek zil bildirimi gerçek
+  kişilerle yapılacak pilotta ilk kez görülür (T14 c "belgeden" kalır); sahip daha önce görmek isterse istemci
+  makinesinde beş dakikalık bir oturum yeter. Açık kalanlar: push için laboratuvardan dışarı çıkış (`m5-lab` günü),
+  pilotun yeri ve kişileri.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
