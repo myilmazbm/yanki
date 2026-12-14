@@ -312,12 +312,23 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   tarayıcının kendiliğinden çalma kuralına takılırsa bildirim ve görsel zil kalır (ön çalışma ölçer). Aygıt seçimi,
   katılmadan önce denetim ve izin hatalarının anlaşılır iletileri (Windows gizlilik ayarı dahil) kapsamdadır.
 - **T14. Masaüstü.** (a) Kamera ve mikrofon sabitlenen kökene K6'daki gibi verilir, başka her kökene reddedilir. Yanıt
-  profile kaydedilmez (kaydedilirse sonraki verilişler günlüğe düşmez ve sonradan kapatılan ilke etkisiz kalır); ilke
-  kapalıyken kaydedilmiş durum temizlenir. Zil sesinin kendiliğinden çalma izni aynı kökene verilir (yolu ön çalışmada).
+  profile kaydedilmez (kaydedilirse sonraki verilişler günlüğe düşmez ve sonradan kapatılan ilke etkisiz kalır).
+  *Ön çalışmanın düzelttikleri (2026-12-14, `docs/spike-shell-media.md`):* WebView2 yanıtı kendiliğinden kaydeder ve
+  kaydedilmiş bir yanıt varken olay hiç gelmez; o yüzden işleyici kaydetmeyi açıkça kapatır ve profilde kalmış kamera ile
+  mikrofon yanıtları **her açılışta** silinir. Web görünümünün olayı başka kökenden bir çerçeve için sayfanın kökenini
+  bildirir; o yüzden kamera ve mikrofon **çerçeve düzeyindeki her istekte, kökene bakılmadan** reddedilir (web uygulaması
+  aygıtı yalnız ana çerçevesinden ister). **Kökene verilecek bir kendiliğinden çalma izni yoktur; ilk yazılan cümle
+  kurulamadı.** Yerine: zili kimin çalacağına zil başlarken kabuk karar verir ve köprünün yanıtıyla sayfaya söyler.
+  Pencere önde ve etkinse sayfa çalar (gelen arama kutusu ve sesi; ses reddedilirse görsel zil kalır) ve bildirim
+  gösterilmez; değilse Windows'un gelen arama bildirimi kendi yinelenen sesiyle çalar ve sayfa susar. İkisi birden çalmaz;
+  karar zil sürerken değişmez.
   (b) Ekran yakalamanın başlaması dinlenir: sabitlenen kökenin ana çerçevesi dışındaki her istek iptal edilir; kaynak seçimi
   WebView2'nin kendi seçicisidir (ne listelediği ve ses paylaşımı ön çalışmada görülür). (c) Gelen arama Yanıtla ve Reddet
   düğmeli bildirimle çalar; kabuk pencereyi öne zorlamaz; düğmeye basmak kişinin eylemidir ve pencere o zaman gösterilir.
   Kurulmamış uygulamada düğmelerin etkinleşmesi için gereken (kısayoldaki etkinleştirici dahil) ön çalışmada belirlenir.
+  *Ön çalışma bunu yalnız belgeden yanıtlayabildi (2026-12-14):* iki düğme de ön plan etkinleştirmelidir, basış çalışan
+  süreçteki olayla gelir ve kurulum paketine ek gerekmez. Gerçek bildirim ve basış CI koşucusundaki yoklamayla görülür
+  (`m5-shell-media` yoklamayı `main`'e getirir, lider koşar); olay gelmezse kurulum paketine etkinleştirici kaydı eklenir.
   (d) Arama, sayfanın var olan "elimde iş var" bildirimiyle güncellemeyi bekletir (köprünün bugünkü komutu; kurulu M4
   kabuklarıyla da çalışır; dört saatlik sınır kalır); çıkışın sorusu yeni kabuk işidir. (e) Köprü sürümü 2 olur (zil
   komutları); eski sayfa ile yeni kabuk ve tersi bozulmadan çalışır. (f) Pencere simge durumunda ya da tepsideyken ses sürer;
@@ -415,7 +426,7 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m5-push-relay` | SQL'siz rol, iç düğümden aktarıcıya bağlantı ve kimliği, izinli adres geçidi, alan dışı makinede hizmet kimliği, kurulum yolu, `doctor`, işletim bölümü (T15 c) | `Yanki.Push/Relay`, `Yanki.Server/Hosting`, `Yanki.Data` ve `Yanki.Realtime/Cluster`'ın kayıt satırları, `deploy/windows` |
 | `m5-client-core-calls` | Çekirdeğin arama girişi, sahte ve başvuru sunucuları (T12) | `clients/packages/core`, `test-utils` |
 | `m5-web-ui-kit` | Aygıt listesi, bildirim kutusu, aç/kapa düğmeleri, görüntü karosu, ızgara ilkeli; iki tema (hemen başlar) | `clients/apps/web/src/ui` |
-| `m5-shell-media` | İzinler, ekran yakalama dinleyicisi, ilke değeri ve şablonları (T14 a, b) | `src-tauri` (`webview.rs`, `policy.rs`), `deploy/desktop/policy` |
+| `m5-shell-media` | İzinler, ekran yakalama dinleyicisi, ilke değeri ve şablonları (T14 a, b); ön çalışmanın CI yoklaması (elle başlatılan, hep yeşil biten iş akışı) ve sınama derlemesinde gerektirdikleri | `src-tauri` (`webview.rs`, `policy.rs`; sınama derlemesinin anahtarları ve zil kaydı), `deploy/desktop/policy`, `harness`, yoklamanın iş akışı |
 
 Sonra:
 
@@ -453,11 +464,42 @@ Sonra:
 
 ### Sıra, paralellik ve makine
 `m5-contracts` ve `m5-schema` birleşmeden dalga 1 kesilmez; `m5-spike-a`, `m5-livekit-qualify`'dan sonra koşar ve kodu
-bekletmez; `m5-media-spike` vekil kararını doğrulamadan `m5-media-proxy`, `m5-shell-spike` seçiciyi ve bildirimi görmeden
-kabuk paketleri başlamaz. `m5-web-ui-kit` hemen başlar. Dalga 1'in "sonra" paketleri adı yazılı paketleri bekler. Laboratuvara
+bekletmez; `m5-media-spike` vekil kararını doğrulamadan `m5-media-proxy` başlamaz. `m5-shell-media` ön çalışmanın izin ve yakalama
+hükümleriyle başlar (sözleşmeye ve şemaya dayanmaz); `m5-shell-call`, yoklamanın gerçek bildirim ve seçici üzerine
+hükmünü bekler (ön çalışma bu ikisini geliştirme makinesinde göremezdi: sahibin ekranıdır). `m5-web-ui-kit` hemen başlar. Dalga 1'in "sonra" paketleri adı yazılı paketleri bekler. Laboratuvara
 aynı anda tek mühendis girer; ölçüm koşuları laboratuvar pencereleriyle çakıştırılmaz (aynı makinenin işlemcisi ve belleği).
 Bu makineye hizmet ve MSI kurulmaz; LiveKit yalnız K3 evet ise ve yalnız loopback'te çalışır. Açık dizinlere ve belge
 sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
+
+### Dalga 0'ın durumu ve liderin kararları
+- **Başlangıç (2026-12-14).** Sahibin yanıtıyla aynı gün başladı: `m5-livekit-qualify` (laboratuvar), `m5-media-spike`,
+  `m5-shell-spike`, `m5-contracts`, `m5-schema` ve hemen başlayabilen `m5-web-ui-kit`. Her paket bir Opus mühendisi,
+  bağımsız bir Opus okuyucusu ve tek düzeltme turu.
+- **`m5-web-ui-kit` birleşti (2026-12-14, `d4d046db`).** Arama ve toplantı ekranlarının parçaları
+  `clients/apps/web/src/ui/call`'dadır: gelen arama kutusu, arama çubuğunun düğmeleri, aygıt seçici, görüntü karosu,
+  sayfalanan ızgara (ekrandaki karoları, kutusunu ölçtükten sonra bildirir), "arama sürüyor" bandı; iki dil, iki tema.
+  Yalnız sunumdur ve yalnız tembel parçalar içindir: ilk yük bayt bayt aynıdır (247,08 kB). Okuyucunun beş bulgusundan
+  dördü düzeltildi. *Liderin kararları:* (1) ızgaradaki en küçük karo genişliği sabit sayı olarak kalır (kitin "yalnız
+  belirteç" kuralına gözden geçirilmiş istisna: temanın değil ızgaranın kuralıdır, 6. satırın ölçümüyle oynar, belirteç
+  olsaydı ilk yükün biçem dosyasına girerdi); (2) gelen arama kutusuna odağı taşıyan tuş Ctrl+Shift+Boşluk'tur;
+  (3) kipli bir pencere açıkken odak oradan çıkamaz ve tuş kutuya ulaşmaz: `m5-web-ring` bunu çözer (pencereyi kapatır
+  ya da tuştan doğrudan yanıtlar); (4) arama biçem dosyası (2,53 kB) ilk yüklenen arama parçasıyla gelir, bölünmez.
+- **`m5-shell-spike` bitti (2026-12-14); belgesi `docs/spike-shell-media.md`.** Geliştirme makinesinde, sınama
+  derlemesiyle, sahte aygıtla, pencere ekran dışında. *Görülenler:* kamera ve mikrofon sabitlenen kökene sorusuz verilir
+  ve kaydedilmez, ama üç değişiklikle (T14 a'ya işlendi); ekran yakalama olayı seçiciden önce gelir ve ana çerçeve
+  dışındaki istek iptal edilebilir (T14 b durur); arama sürerken var olan komut güncellemeyi bekletir (T14 d durur);
+  yalnız tepsideki Çık sorabilir, ikinci başlatmanın `--quit`'i ve kurulumun kapatma isteği soramaz (K7 zaten böyle);
+  pencere küçültülmüş ya da tepsideyken ses ve bağlantı aynı hızda sürer, görüntü çizilmez, zamanlayıcılar saniyede bire
+  iner; tepside yedi dakika tutulan aramada da kısma görülmedi (T14 f durur). *Görülemeyenler* (sahibin ekranı): gerçek
+  bildirim ve düğmesine basış, WebView2 seçicisinin listesi, ses seçeneği ve kabuğun kendi penceresinin kişisiz seçimi;
+  bunlar CI koşucusundaki yoklamaya kaldı. *Kayda geçen kusur:* bir koşuda sınama penceresi birkaç saniye ekranda
+  göründü (etkinleşmedi, içinde boş sınama sayfası vardı); neden, ilk başlatmada pencere yeri anahtarının yok
+  sayılmasıdır. *Liderin kararları:* (1) zil sesi: T14 (a)'daki yeni kural (kökene izin yok; zili kimin çalacağına kabuk
+  karar verir); (2) yoklama ayrı paket olmaz: `m5-shell-media` onu ve sınama derlemesinde gerektirdiklerini `main`'e
+  getirir, lider koşar; `m5-shell-call` hükmü bekler (sıra paragrafı düzeltildi); (3) sınama derlemesinin tarayıcı
+  bağımsız değişkeni boşluk içeren değeri taşır ve ilk başlatmada pencere yeri uygulanır: ikisi de `m5-shell-media`'nın
+  işidir; (4) sahte aygıt arayüzü anahtarı (`--use-fake-ui-for-media-stream`) izin işleyicisini atladığı için kabuk
+  düzeneklerinde kullanılmaz; (5) T14 (c) yoklama koşana dek geçicidir.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
