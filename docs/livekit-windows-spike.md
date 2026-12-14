@@ -666,7 +666,10 @@ sayfa `livekit-client` 2.26.3 (npm bütünlük özeti doğrulandı) ve istemcini
 tek bir Edge sürecinde art arda katılımdır. Odada `lk`'nın bir yayıncısı ses ve simulcast görüntü yayımladı (`lk` aynı
 makinede; kısıtlama kuralları yalnız Edge'i adlandırdığı için onun UDP'si açıktı). Kısıtlama koşunun kendi giden
 `Yanki lab:` kurallarıdır (Edge'den düğüme bütün UDP; ikinci seride TCP 7881 de). Sinyalleşme vekilsiz, düğümün 7880'ine
-adresle; `turn.domain` düğümün adresi. Süreler katılımın başından; "ilk ses" ve "ilk görüntü paketi" `getStats()`'ın
+adresle; `turn.domain` düğümün adresi. **Üç seri de tek port yapılandırmasında (`rtc.udp_port: 7882`) ve boş düğümde
+koştu** (18:22–18:33 UTC, yük koşularından önce; ilk aralıklı yapılandırma 19:48'de): seçilen her çiftin uzak
+ucu 7882 ya da 7881'dir, yük koşuları sırasında kısıtlı istemci çalışmadı. Aralıklı yapılandırmada TURN/TLS ölçülmedi.
+Süreler katılımın başından; "ilk ses" ve "ilk görüntü paketi" `getStats()`'ın
 `packetsReceived > 0` olduğu an, "ilk kare" `framesDecoded > 0` (20 ms'de bir yoklandı).
 
 | Seri | Katılım | Seçilen yol (`getStats()`) | Bağlanma: en kısa / ortanca / en uzun | Aktarma adayı | İlk ses | İlk çözülen görüntü karesi |
@@ -677,14 +680,16 @@ adresle; `turn.domain` düğümün adresi. Süreler katılımın başından; "il
 
 - **TURN/TLS ile ilk medya 3 sn'nin çok altında**: on iki katılımın en uzunu bağlanmada 201 ms, ilk seste 232 ms; kayıp 0,
   gidiş-dönüş 1 ms. `m5-lab-turn`'ün aynı yapılandırmadaki serisiyle (`turn.domain` = adres; bağlanma 165 / 166 / 260 ms,
-  §1.10) uyuşuyor: üç saniye bu yolda tutuyor.
+  §1.10) uyuşuyor: üç saniye bu yolda, tek port yapılandırmasında ve boş düğümde tutuyor.
 - **İlk görüntü karesi yolu değil yayıncıyı ölçer**: kısıtsız UDP'de de aynı 1,3–3,5 sn ve iki kümede (~1,5 ve ~3,45 sn).
   SFU yeni aboneye görüntüyü bir anahtar kareyle başlatır; `lk`'nın sentetik yayıncısı hazır kodlanmış bir dosyayı döngüyle
   gönderir ve anahtar kare isteğine yanıt vermez, abone dosyadaki bir sonraki anahtar kareyi bekler. Tarayıcıdaki gerçek
   bir yayıncı isteğe yeni bir anahtar kareyle yanıt verir; bu tur onu ölçmedi.
 - UDP'si kapalı istemci çoğunlukla ICE/TCP'ye (7881) geçti, iki katılımda TURN/TLS'i seçti (yarış); süreler aynı aralıkta.
-- Ölçülmeyenler: vekil üzerinden ve adla sinyalleşme, WebView2, yük altındaki düğümde TURN/TLS (7. çıkış satırı
-  `m5-lab`'ındır).
+- Ölçülmeyenler: vekil üzerinden ve adla sinyalleşme, WebView2, yük altındaki düğümde TURN/TLS, **şablonun gönderdiği
+  aralıklı yapılandırmada (`rtc.udp_port: "7882-7897"`) TURN/TLS** (TURN, `allow_restricted_peer_cidrs` altında
+  `node_ip`'nin birden çok mux portuna aktarır; bu yol hiç sınanmadı). Bunlar `m5-lab`'ın ölçeceklerine girer (7. çıkış
+  satırı `m5-lab`'ındır; aralıktaki TURN/TLS'in o pakete eklenmesi liderin planındadır).
 
 **Betiklerde değişenler** (bu turun gösterdiği):
 - `Install-LiveKitService.ps1`: medya kuralı artık `livekit.yaml`'daki `rtc.udp_port`'u açar (bir port ya da aralık; yoksa
@@ -790,7 +795,7 @@ makinesinin üstünde 8 işlemcili, 16 GB'lık bir sanal makine; yük üreteci a
 | Tepe ana bilgisayar (düğüm) CPU'su | < %60 | %22,7 (tek port); aralıkta %18,0 | Geçti |
 | Paket kaybı (en kötü abone) | < %1 | %0,001 (bir koşuda 3 paket; öteki üçünde 0) | Geçti |
 | Katılım başarısı | 108/108, 0 hata | 108/108, 0 hata, 800/800 iz (dört koşuda da) | Geçti |
-| TURN/TLS geri dönüş süresi | < 3 sn | ICE `relay`/`tls` ile bağlanma en çok 201 ms, ilk ses en çok 232 ms (12 katılım; vekilsiz, adresle) | Geçti |
+| TURN/TLS geri dönüş süresi | < 3 sn | ICE `relay`/`tls` ile bağlanma en çok 201 ms, ilk ses en çok 232 ms (12 katılım; vekilsiz, adresle; **tek UDP portu 7882, düğüm boştayken**; aralıklı yapılandırmada ölçülmedi, `m5-lab`'a kaldı) | Geçti (tek portta) |
 
 Sınır ne düğüm ne üreteçti (düğüm ortalama %7–17, üreteç en çok %67, iki tarafta UDP alma hatası 0). Port kararı:
 **aralık**, en az işlemci sayısı kadar port (tek portta `livekit-server` aynı trafik için ~3 kat işlemci harcadı);
@@ -799,12 +804,13 @@ günlükleri depo dışında.
 
 **Hüküm (geçici):**
 1. "Windows'ta kal" bu ölçümle desteklenir: belgenin profili Windows Server'daki LiveKit'i zorlamadı (8 işlemcinin
-   ortalama %7–17'si, tepe %23), kayıp ve katılım kusursuz, TURN/TLS'e düşen istemci 0,2 sn'de medyada.
+   ortalama %7–17'si, tepe %23), kayıp ve katılım kusursuz, TURN/TLS'e düşen istemci 0,2 sn'de medyada (tek port
+   yapılandırmasında, boş düğümde).
 2. Söyleyemediği: bir sunucunun kaç toplantı taşıdığı ve nerede doyduğu (profil düğümü doyurmadı; tek bir sanal anahtar,
    fiziksel ağ kartı yok, işlemciler paylaşılır; sentetik `lk` istemcileri kodlama ve çözme yapmaz; on dakika).
 3. M7'den önce gerçek donanımda ölçülecek: §2'deki düğüm, fiziksel ağ, birden çok ve daha güçlü üreteç; doyana dek artan
-   eşzamanlı toplantılar (düğüm başı kapasite, %60 noktası), aralıklı yapılandırmayla; bir saatlik koşuda bellek; yük
-   altındaki düğümde TURN/TLS ve vekil üzerinden, adla, gerçek tarayıcı ve WebView2 istemcileriyle katılım.
+   eşzamanlı toplantılar (düğüm başı kapasite, %60 noktası), aralıklı yapılandırmayla; bir saatlik koşuda bellek; aralıklı
+   yapılandırmada ve yük altındaki düğümde TURN/TLS (bu tur yalnız tek portta ve boş düğümde ölçtü; `m5-lab` önce) ve vekil üzerinden, adla, gerçek tarayıcı ve WebView2 istemcileriyle katılım.
 
 ### Gerçek donanım (M7'den önce)
 
