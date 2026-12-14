@@ -348,17 +348,19 @@ function InCall({
         <h2 className="yc:min-w-0 yc:flex-1 yc:truncate yc:text-lg yc:font-semibold">
           {checking ? t('checkTitle') : title}
         </h2>
-        {status === undefined ? null : (
-          <span
-            role="status"
-            className={cx(
-              'yc:text-sm yc:tabular-nums',
-              reconnecting || lost ? 'yc:text-danger-fg' : 'yc:text-fg-muted',
-            )}
-          >
-            {status}
-          </span>
-        )}
+        {/* The connection's state is announced; the ticking length is not. */}
+        <span
+          role="status"
+          className={cx(
+            'yc:text-sm',
+            reconnecting || lost ? 'yc:text-danger-fg' : 'yc:text-fg-muted',
+          )}
+        >
+          {status === duration ? null : status}
+        </span>
+        {status === duration && duration !== undefined ? (
+          <span className="yc:text-sm yc:text-fg-muted yc:tabular-nums">{duration}</span>
+        ) : null}
         <IconButton
           label={t('minimise')}
           icon={<Minimize2 aria-hidden />}
