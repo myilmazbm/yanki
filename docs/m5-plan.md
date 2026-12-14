@@ -697,6 +697,16 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   (dakikada bir yeniden bakar; yapılandırma değişmeden önce kalmış bir arama önce sonuna getirilir). (3) Aramaları
   kullanan kurulumda yöneticinin listesinin bu sürekli satırları nasıl göstereceği `m5-admin-media`'nındır.
   `m5-integration-merge` (1) ve (2)'yi kurar ve bütünleştirmeyi `main`'in ucuna getirir.
+  *Kuruldu (aynı gün):* zincir tek satırdır; düğüm her geçişten sonra kendi satırını bir sonraki durumla yeniden
+  "bekliyor" yapar (push kuralının yenileme kalıbı kullanılmadı: mutabakat geçişten geçişe durum taşır ve satırı
+  elinde tutan bir sahip devralma ve aralık sınırlarını değiştirirdi). Dinlenen düğüm yalnız bir dakikadır kimsenin
+  sahiplenmediği zincir satırını siler (ayarları karışık bir kümede çalışan düğümün satırı silinmesin). Medya düğümü
+  eklemek düğümün yeniden başlatılmasını ister; bütün `api` düğümleri aynı medya düğümü listesini taşımalıdır.
+  *Ek karar:* yapılandırmadan çıkarılmış bir medya düğümüne yerleşmiş canlı aramayı bugün hiçbir şey bitirmez
+  (mutabakat yalnız yapılandırılmış düğümleri listeler; o düğümün webhook'u 404 alır) ve zincirler o arama sürdükçe
+  uyanık kalır. Karar: mutabakat, medya düğümü yapılandırılmış düğümler arasında olmayan canlı aramayı kısa bir
+  bekleme (bir dakika) sonunda "başarısız" bitirir (yerleşmemiş aramanın korumalı geçişiyle; kendi günlük olayıyla).
+  Küçük bir paketin işidir (`m5-calls-orphan-node`); düzey 5'i bekletmez.
 - **P42. Medya düğümü UDP kapı aralığı kullanır (geçici; 2026-12-14).** T8'in sorusu: tek UDP kapısı mı, işlemci
   sayısı kadar kapı mı. Laboratuvar ölçümünde (`m5-spike-a`) tek kapıda `livekit-server` aynı 433 Mbps için bir
   çekirdeğin ~%100'ünü, sekiz kapıda %35–39'unu kullandı; düğümün toplamı %15–17'ye karşı %7–8; iki tekrarda da aynı
@@ -1448,6 +1458,22 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   P42'dedir. *Sahibe söylenenler:* bir yoklama komutu ana makinedeki bütün sanal makinelerin adlarını bir kez karalama
   günlüğüne yazdı (kural: paket onları listelemez; depoya girmedi); SQL makinesinin bir biriminde boş yer 0 GB
   görünüyor (bizim işimiz değil; yalnız gözlem).
+- **`m5-integration-merge` birleşti: bütünleştirme `main`'de, P41 kurulu (2026-12-14).** Bütünleştirmenin kendisi
+  yukarıdaki girdidedir. Bu paket onu `main`'in ucuna getirdi (araya giren paketlerle metin çakışması olmadı) ve
+  zincirleri değiştirdi: bin geçiş zincir başına tek satır bırakır (eski zincirde yüzüncü geçişte 101 satır: test
+  bunu gösterir); medya düğümü yokken ve arama yokken zincir satırı yoktur, geçiş koşmaz; bırakılmış çalan arama önce
+  sonuna getirilir, sonra dinlenilir. Tek koşucu, düğüm ölünce devralma ve yeniden duyurunun sınırı değişmedi (testleri
+  geçer). **Boş dakikanın bedeli azaldı:** tek `api` düğümünde 254 → 210 ifade, ~1.480 → ~1.200 okuma; iki düğümde
+  416 → 372 ifade, ~2.170 → ~1.900 okuma; dinlenen dakika düğüm başına 5 ifade, 8 okuma (paylaşılan makine, tanılama).
+  İş kuyruğuna iki ekleme yapıldı (satırı yeniden zamanlama ve bekleyen satırı kaldırma); sahiplenme, tamamlama, ekleme
+  ve bayatlama ifadeleri `main`'dekiyle bayt bayt aynıdır: kabul edildi. Dalında bütün .NET takımları (sözleşme 174,
+  bütünleştirme 1.043, arama 103, birim 978, yük araçları 84), istemci zinciri ve **web'in 45 akışının tamamı**
+  (yöneticinin iş listesi akışı değişmeden) geçti; son küçük düzeltmeden sonra bütün takımlar koşulamadı (bayrak
+  başkasındaydı): o koşu liderin `main` doğrulamasıdır. Birleşik ağaçta derleme uyarısız; M5, iş ve açılış testleri
+  (241) ile bütün birim testleri (978) geçti. Okuyucunun iki bulgusundan biri düzeltildi; öteki P41'in ek kararıdır.
+  *`m5-admin-media`'ya:* aramalar kullanılırken iş listesi iki sürekli satır gösterir (oluşturulma anı zincirin
+  başlangıcı, deneme sayısı geçiş sayısı, sıradaki koşu anı bir sonraki geçiş). Düzey 5'in üç ön koşulundan ikisi
+  tamam; kalan `m5-push-names` bu commit'ten başladı.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
