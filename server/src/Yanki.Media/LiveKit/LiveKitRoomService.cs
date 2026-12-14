@@ -124,8 +124,12 @@ public sealed class LiveKitRoomService
         return rooms;
     }
 
-    /// <summary><c>ListParticipants</c>: the room's connected participants (a room that is gone has none).</summary>
-    public async Task<IReadOnlyList<LiveKitParticipant>> ListParticipantsAsync(string node, string roomName, CancellationToken cancellationToken)
+    /// <summary>
+    /// <c>ListParticipants</c>: the room's connected participants, or null when LiveKit answers "not_found" (the room is gone:
+    /// it vanished after the <c>ListRooms</c> that named it, e.g. the node restarted in between). A caller must not read that
+    /// answer as an empty room (P29: a vanished room is made again, its people are not reported absent for it).
+    /// </summary>
+    public async Task<IReadOnlyList<LiveKitParticipant>?> ListParticipantsAsync(string node, string roomName, CancellationToken cancellationToken)
     {
         LiveKitAnswer answer = await CallAsync(node, "ListParticipants", LiveKitServiceGrant.RoomAdmin, roomName, writer =>
         {
@@ -133,7 +137,7 @@ public sealed class LiveKitRoomService
         }, cancellationToken).ConfigureAwait(false);
         if (answer.NotFound)
         {
-            return [];
+            return null;
         }
 
         using JsonDocument document = RequireBody(answer, node, "ListParticipants");

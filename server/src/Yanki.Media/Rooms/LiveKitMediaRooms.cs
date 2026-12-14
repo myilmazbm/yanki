@@ -237,19 +237,24 @@ public sealed class LiveKitMediaRooms : IMediaRooms
     public async Task<IReadOnlyList<MediaRoomListing>> ListRoomsAsync(string nodeName, CancellationToken cancellationToken)
     {
         IReadOnlyList<LiveKitRoom> rooms = await _service.ListRoomsAsync(nodeName, names: null, cancellationToken).ConfigureAwait(false);
-        var listings = new MediaRoomListing[rooms.Count];
+        var listings = new MediaRoomListing?[rooms.Count];
         await Parallel.ForAsync(0, rooms.Count, new ParallelOptions { MaxDegreeOfParallelism = ListingParallelism, CancellationToken = cancellationToken },
             async (i, token) =>
             {
                 LiveKitRoom room = rooms[i];
-                IReadOnlyList<LiveKitParticipant> participants =
+                IReadOnlyList<LiveKitParticipant>? participants =
                     await _service.ListParticipantsAsync(nodeName, room.Name, token).ConfigureAwait(false);
-                listings[i] = new MediaRoomListing(
-                    room.Name,
-                    room.Sid,
-                    participants.Select(static p => new MediaParticipantListing(p.Identity, p.Sid)).ToArray());
+
+                // A room that vanished between the two listings is left out: listed empty, its call's seats would be
+                // reported absent and the call ended for a missing room (P29 forbids it); left out, it is made again.
+                listings[i] = participants is null
+                    ? null
+                    : new MediaRoomListing(
+                        room.Name,
+                        room.Sid,
+                        participants.Select(static p => new MediaParticipantListing(p.Identity, p.Sid)).ToArray());
             }).ConfigureAwait(false);
-        return listings;
+        return listings.OfType<MediaRoomListing>().ToArray();
     }
 
     private int Recent(string node, long now)
