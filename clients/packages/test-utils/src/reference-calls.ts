@@ -216,6 +216,7 @@ export class ReferenceCalls {
         return ok(this.leave(call, userId));
       case 'end':
         return ok(this.end(call, userId));
+      case undefined:
       default:
         return undefined;
     }
@@ -335,7 +336,10 @@ export class ReferenceCalls {
       throw badRequest('title must be a non-empty string.');
     if (body.webinar !== undefined && typeof body.webinar !== 'boolean')
       throw badRequest('webinar must be a boolean.');
-    if (typeof title === 'string' && [...title].length > MAX_TITLE_LENGTH)
+    if (
+      typeof title === 'string' &&
+      title.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '_').length > MAX_TITLE_LENGTH
+    )
       throw fail(422, 'limit_exceeded', 'The title is too long.');
     if (!this.configured) throw noMedia();
     const repeated = this.starts.get(`${userId}|${requestId}`);
