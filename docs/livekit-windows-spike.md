@@ -386,11 +386,16 @@ bağlaması yoktu); ikinci adres gerekmedi. LiveKit 443'te dinledi (`turn.portTL
 | Aktarmaya zorlanmadan, istemcide Edge'den düğüme bütün UDP kapalı (`Yanki lab:` giden kuralı), sunucuda UDP TURN açık | İstemci kendiliğinden ICE/TCP'ye geçti: aday çifti yerelde `prflx` TCP, uzakta 7881; bağlanma 255 ms ve 218 ms |
 | Aynısı, 7881 de kapalı | İstemci kendiliğinden TURN/TLS'e geçti: `relay`, `relayProtocol: "tls"`, 443; bağlanma 3176 ms ve 3149 ms; ilk görüntü karesi bağlanmadan 0,1–0,2 sn sonra |
 
-TURN/TLS'li her katılımda sürenin yaklaşık 3,06 sn'si aktarma adayı gelene kadar geçti. Aynı istemcide Edge'in bir
-adı çözmesi IP'ye göre 5 sn'den uzun sürdü (başsız `--dump-dom`, adla 6,4 sn, IP ile 1,1 sn; vekil algılamasını ve
-async DNS'i kapatmak değiştirmedi), Windows'un çözücüsü aynı adı 4 ms'de çözdü: gecikme büyük olasılıkla bu
-laboratuvar istemcisinin Edge'deki ad çözümüdür, kanıtlanmadı. 7. çıkış satırının "3 sn'den kısa" ölçümü bu yüzden
-istemcinin ad çözümüne bakılarak yapılmalıdır (`m5-spike-a`, `m5-lab`). Ayrıca: sunucuda UDP TURN kapalıyken LiveKit
+**7. çıkış satırı bu laboratuvarda karşılanmadı** (işlev denetimi; satırın ölçümü `m5-lab`'ındır): yukarıdaki tablonun TURN/TLS'li üç katılımının üçü de 3 sn'yi aştı (3149, 3176 ve 3256 ms) ve her
+birinde sürenin yaklaşık 3,06 sn'si aktarma adayı gelene kadar geçti; bu aralık, sunucuda UDP TURN kapalıyken
+aktarmaya zorlanan katılımda da aynıydı. **Sebebi bilinmiyor.** Aynı istemcide Edge'in bir adı çözmesi IP'ye göre
+5 sn'den uzun sürdü (başsız `--dump-dom`, adla 6,4 sn, IP ile 1,1 sn; vekil algılamasını ve async DNS'i kapatmak
+değiştirmedi), Windows'un çözücüsü aynı adı 4 ms'de çözdü; ama 5 sn'yi aşan bu fark sabit 3,06 sn'lik aralığa uymaz
+ve ad çözümü sebep olarak gösterilmedi. Aday toplama ya da LiveKit'in TURN/TLS tahsisi de olabilir; öyleyse satır bu
+laboratuvara özgü değildir, her istemcide kaçar. Gereken ölçüm (`m5-spike-a`, `m5-lab`): katılım süresini ad
+çözümüne, TURN/TLS el sıkışmasına ve tahsise ayırmak (`getStats()`'ın aday zaman damgaları ve istemcinin ICE aday
+olayları), `turn.domain` adıyla ve bir `hosts` girdisiyle ayrı ayrı. Planın bu riski nasıl taşıyacağı liderin
+kararıdır. Ayrıca: sunucuda UDP TURN kapalıyken LiveKit
 istemciye kendi STUN adresi yerine genel STUN sunucularını (`stun.l.google.com`, `global.stun.twilio.com`) verdi;
 kurum içi ağda bunlar ulaşılmazdır, UDP TURN açık kalmalıdır (şablondaki gibi). Sertifika dosyası değiştirilip
 servis yeniden başlatılmadan yapılan el sıkışması eski sertifikayı gösterdi, yeniden başlatmadan sonra yenisini:
