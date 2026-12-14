@@ -152,6 +152,13 @@ yoludur; o yüzden sertifikası istemcilerin güvendiği bir yetkiliden olmalıd
 
 - **Ad**: `livekit.yaml`'daki `turn.domain` (ör. `media-01.yanki.corp`); bu ad medya düğümünün adresine (`rtc.node_ip`)
   çözülmeli ve sertifikanın SAN'ında bulunmalıdır. Medya düğümü başına bir ad ve bir sertifika.
+- **Ad `.local` ile bitmemeli**: Chromium tabanlı istemciler (Edge, Chrome; masaüstü uygulamasının WebView2'si aynı
+  motordur) TURN sunucusunun `.local` ile biten adını önce yalnız çok noktaya yayın DNS'iyle (mDNS) çözmeye çalışır,
+  üç saniye bekler, ancak ondan sonra olağan DNS'le bağlanır: TURN/TLS'e düşen her katılım ~3 sn uzar (laboratuvarda
+  3,1–3,2 sn; ad değişince 0,16–0,26 sn; `docs/livekit-windows-spike.md` §1.10). Etki alanı `.local` olan bir kurumda
+  `turn.domain` için `.local` ile bitmeyen bir DNS bölgesinde, `rtc.node_ip`'e çözülen bir ad açın ve sertifikayı o
+  adla alın. Başka yol yoksa `turn.domain` düğümün IP adresi olabilir; o zaman sertifikanın SAN'ında o IP adresi de
+  bulunmalıdır (laboratuvarda denendi). UDP TURN etkilenmez: LiveKit onu istemcilere IP adresiyle verir.
 - **Yetkili**: şirketin sertifika yetkilisi (kurum içi istemciler için); kurum dışından katılım bir gün gerekirse
   istemcilerin güvendiği genel bir yetkili. Edge sertifikayı Windows'un makine deposuna karşı denetler: laboratuvarda
   istemcinin güvenmediği bir kökten gelen sertifikayla TURN/TLS adayı hiç oluşmadı (`701 Failed to establish
@@ -562,8 +569,11 @@ yeni sürümdür (bugün 1.14.0; `docs/livekit-windows-spike.md` §1.9). Arşivi
 `Install-LiveKitService.ps1 -SourceDir <klasör>` WinSW 2.12.0'ın `WinSW-x64.exe` dosyasını o klasörden alır, hiçbir
 şey indirmez ve dosyayı bir şey değiştirmeden önce (ve kurduğu kopyayı bir kez daha) betikte sabitlenmiş özetle
 denetler; uymazsa dosyaya dokunmadan durur. `-SourceDir`, `livekit-service.exe` henüz yokken, yani ilk kurulumda
-gerekir; sonraki çalıştırmalar kurulu dosyayı denetler. (Bu yol laboratuvarda koşulmadı; kabul koşusu WinSW'yi
-`%TEMP%\winsw-download\WinSW-x64-2.12.0.exe` önbelleğinden aldı, `-SourceDir` verilmeyince hâlâ işleyen yol.) Bir
+gerekir; sonraki çalıştırmalar kurulu dosyayı denetler. (Bu yol laboratuvarda, önbellekler boşken, bu sırayla
+koşuldu: `Get-LiveKit.ps1 -SourceDir`, `Install-LiveKitService.ps1 -SourceDir ... -NoStart`, kopyayı doldurma,
+`Install-LiveKitService.ps1 -SourceDir ...`; hiçbir şey indirilmedi, `docs/livekit-windows-spike.md` §1.10.
+`Get-LiveKit.ps1` arşivi `-SourceDir` ile de `%TEMP%\livekit-download\extract-<sürüm>`'e açar ve orada bırakır;
+kurulumdan sonra silinebilir.) Bir
 medya düğümü
 kazara sürüm değiştirmesin diye `-Version latest` hiçbir zaman varsayılan değildir; yalnızca
 açıkça istenir ve önce bir laboratuvar VM'inde kabul testinden geçirilmelidir.
@@ -1403,6 +1413,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | (M3) Aramada yeni mesajlar çıkmıyor ya da arama 503 dönüyor | Hiçbir `search` düğümü hazır değil: kapalı, ilk indeksini kuruyor, SQL'e ulaşamıyor ya da saklama süresinin gerisinde kalıp yeniden kuruyor | `yanki search status` (hazır mı, imleçler, gecikme, son yeniden kurma); `search` düğümünde `doctor` (`search-index`, `search-retention`); düğüm logunda olaylar 3600–3615 (3602 saklama süresi, 3606 başarısız yeniden kurma, 3608 SQL'e ulaşılamadı) |
 | (M3) Silinen bir mesaj aramada hâlâ çıkıyor | Düğüm SQL'e ulaşamıyor (30 sn sonra hazır olmaktan çıkar) ya da beslemesi geride | `yanki search status` (değişiklik imleci ilerliyor mu, gecikme); düğüm logunda 3608 |
 | Toplantıda bağlanıyor ama ses/görüntü yok | TURN aktarım aralığı (30000–40000/UDP) kapalı; ya da `node_ip` yanlış | `Get-NetFirewallRule -Group LiveKit`; `livekit.yaml` içinde `rtc.node_ip` |
+| Yalnız TURN'den geçebilen istemcilerin (UDP'si ve 7881'i kapalı) her katılımı ~3 sn sürüyor, ötekiler hızlı | `turn.domain` `.local` ile bitiyor: Chromium o adı önce mDNS'le çözmeye çalışır ve 3 sn bekler (bölüm 3, TURN/TLS sertifikası) | `livekit.yaml`'da `turn.domain`; tarayıcı `--enable-logging --v=0` ile başlatılırsa profil klasöründeki `chrome_debug.log`'da `Failed to resolve address for <ad>.` |
 | Yalnız TURN'den geçebilen istemciler (UDP'si ve 7881'i kapalı) katılamıyor, ötekiler katılıyor | `turn.allow_restricted_peer_cidrs` `node_ip`'i listelemiyor (TURN özel adrese aktarmayı reddeder); ya da TURN/TLS sertifikasına istemci güvenmiyor, süresi dolmuş ya da adı `turn.domain` değil; ya da 443 başka bir programda | `livekit.yaml`'ın `turn` bölümü; istemciden `Test-NetConnection <turn.domain> -Port 443` ve tarayıcıda sertifikanın zinciri; düğümde `Get-NetTCPConnection -LocalPort 443 -State Listen` |
 | LiveKit servisi başlamıyor ve aynı sunucuda IIS ya da `yanki.exe` var (sebep `livekit-service.out.log`'un son satırında) | Aynı sunucuda IIS ya da `yanki.exe` 443'ü tutuyor | Medya için ikinci adres: `turn.bind_addresses` ve `rtc.node_ip` (bölüm 4.2) |
 | Toplantıya hiç katılınamıyor | 7880 proxy'si veya LiveKit servisi kapalı | `Get-Service LiveKit`, `%ProgramData%\Yanki\logs\livekit\livekit-service.err.log` |

@@ -42,6 +42,11 @@ turn:
   # machine store), so it must come from an authority the clients trust (the company CA);
   # with any other certificate the TURN/TLS path fails and a client that has no other
   # path cannot join.
+  # Do not use a name ending in ".local": Chromium-based clients (Edge, Chrome, WebView2)
+  # resolve such a TURN name through multicast DNS only, give up after 3 s and only then let
+  # DNS resolve it, so every TURN/TLS join takes 3 s longer (docs/livekit-windows-spike.md
+  # 1.10). In an AD domain ending in .local, use a name in another DNS zone, or this node's
+  # IP address (the certificate then carries that address in its SAN).
   domain: "<media-01.yanki.corp>"
   udp_port: 3478
   # TURN over TLS: the path of a client that can only reach this node on TCP 443. LiveKit
