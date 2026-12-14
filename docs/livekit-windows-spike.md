@@ -536,7 +536,7 @@ Kaldırarak kanıt, her biri on katılım, sunucu ve ağ yukarıdaki gibi:
 | Değişiklik | UDP ve 7881 kapalı | Aynısı, aktarma zorlanmış |
 |---|---|---|
 | Yok (yukarıdaki seriler) | 3101 / 3159 / 3223 ms | 3092 / 3113 / 3147 ms |
-| Yalnız tarayıcıya `--disable-features=WebRtcHideLocalIpsWithMdns` | 164 / 166 / 202 ms; aday 71–120 ms | 114 / 117 / 149 ms; aday 74–89 ms |
+| Yalnız tarayıcıya `--disable-features=WebRtcHideLocalIpsWithMdns` | 164 / 166 / 202 ms; aday 71–120 ms | 114 / 117 / 149 ms; aday 74–122 ms |
 | Yalnız LiveKit'te `turn.domain` = düğümün IP adresi (sertifikanın SAN'ında o adres de var; tarayıcıya dokunulmadı) | 165 / 166 / 260 ms; aday 71–182 ms | 114 / 116 / 154 ms; aday 71–118 ms |
 
 İki değişiklik de üç saniyeyi on katılımın onunda götürdü; seçilen yol hep `relay` / `tls` idi (IP'li seride
@@ -554,8 +554,10 @@ Kaldırarak kanıt, her biri on katılım, sunucu ve ağ yukarıdaki gibi:
 - *LiveKit'in TURN'ü*: düğüme üç saniye boyunca 443'ten de 3478'den de hiçbir paket gelmedi (yakalama); ilk SYN'den
   tahsisin yanıtına kadar ~4 ms.
 - *Genel STUN sunucuları ve öteki adaylar*: bu serilerde ICE sunucusu listesinde STUN yoktu (UDP TURN açık); kapalı UDP
-  TURN'ün yeniden denemeleri TLS bağlantı noktasını bekletmiyor (aday tahsisten 1 ms sonra geliyor). §1.9'un UDP TURN
-  kapalı koşusu aynı ad aramasıyla açıklanır.
+  TURN'ün yeniden denemeleri TLS bağlantı noktasını bekletmiyor (aday tahsisten 1 ms sonra geliyor). Genel STUN
+  sunucularının beklemesi yalnız UDP TURN açıkken (şablonun varsayılanı) ayıklandı: §1.9'un UDP TURN kapalı, STUN
+  sunucuları listede olan yapılandırması bu turda yeniden koşulmadı. Onun da aynı ad aramasıyla açıklandığı bir
+  çıkarımdır (aynı `.local` adı, aynı ~3,06 sn), gözlem değil.
 - §1.9'daki "Edge adla açılan sayfayı 5 sn'den geç yüklüyor" gözlemi başka bir yoldur (sayfa yükleme); bu turda
   incelenmedi ve TURN'ün üç saniyesiyle ilgisi yok (TURN yolundaki olağan ad çözümü 2 ms).
 
