@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { mountAnnouncer } from '../../src/ui/announcer.ts';
 import { CallToggle } from '../../src/ui/call/CallControls.tsx';
+import { DeviceSelect } from '../../src/ui/call/DeviceSelect.tsx';
 import { IncomingCallBox, IncomingCallStack } from '../../src/ui/call/IncomingCall.tsx';
 import { TileGrid } from '../../src/ui/call/TileGrid.tsx';
 import { UiProvider } from '../../src/ui/index.ts';
@@ -127,6 +128,41 @@ test('a toggle exposes on, busy and disabled, and ignores presses while busy or 
   expect(screen.getByRole('button', { description: 'İzleyiciler yayın yapamaz.' })).toBe(button);
   fireEvent.click(button);
   expect(onToggle).toHaveBeenCalledTimes(1);
+});
+
+test('a device state that appears later is announced, or takes the focus the field had', () => {
+  vi.useFakeTimers();
+  const microphones = [{ id: 'm1', label: 'Mikrofon dizisi' }];
+  const select = (devices: typeof microphones, blocked: boolean) => (
+    <UiProvider>
+      <DeviceSelect
+        kind="microphone"
+        devices={devices}
+        value="m1"
+        onValueChange={() => undefined}
+        blocked={blocked}
+      />
+    </UiProvider>
+  );
+  const { rerender } = render(select(microphones, false));
+  const polite = () => document.querySelector('[data-announcer="polite"]')?.textContent;
+
+  // The focus on the select: the refusal that replaces it takes the focus (and is read there).
+  screen.getByRole('combobox', { name: 'Mikrofon' }).focus();
+  rerender(select(microphones, true));
+  expect(document.activeElement?.textContent).toBe('Mikrofon izni verilmedi.');
+
+  // The focus elsewhere: the state is announced, once.
+  rerender(select(microphones, false));
+  act(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+  });
+  rerender(select([], false));
+  act(() => {
+    vi.advanceTimersByTime(50);
+  });
+  expect(polite()).toBe('Mikrofon bulunamadı.');
+  expect(document.activeElement).toBe(document.body);
 });
 
 /** A ResizeObserver the test drives: `resize` sets the grid box's size and reports it. */

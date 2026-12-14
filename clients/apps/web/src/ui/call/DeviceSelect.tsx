@@ -13,9 +13,9 @@
  * - `LevelMeter`: a bar for the microphone's level, drawn from a value the caller measures.
  */
 import { CircleAlert } from 'lucide-react';
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { cx, MenuItem, MenuRadioGroup, MenuRadioItem, useT } from '../index.ts';
+import { announce, cx, MenuItem, MenuRadioGroup, MenuRadioItem, useT } from '../index.ts';
 import './call.css';
 import { callMessages } from './messages.ts';
 
@@ -76,8 +76,12 @@ export interface DeviceSelectProps {
 
 /**
  * Labelled choice of one kind of device, with its empty state ("No microphone found.") and its
- * refused state. A state message that appears later (permission refused after asking) is
- * announced politely.
+ * refused state. A state message that appears or changes after the first render (permission
+ * refused after asking, the last microphone unplugged) is announced politely through the page's
+ * live region: a region inserted together with its text is often not read. If the focus was on
+ * the field it replaces, the focus moves to the message instead (which a screen reader then
+ * reads, so it is not announced as well). The message shown at the first render is page content,
+ * read like the rest; the caller announces nothing of this itself.
  */
 export function DeviceSelect({
   kind,
@@ -95,10 +99,34 @@ export function DeviceSelect({
   const id = useId();
   const labelId = `${id}-label`;
   const chosen = devices.some((device) => device.id === value);
+  const hasField = !blocked && devices.length > 0;
+  const message = hasField ? undefined : t(blocked ? blockedTexts[kind] : none[kind]);
+  const messageRef = useRef<HTMLDivElement>(null);
+  // Set while the select has the focus. React ignores the blur its removal causes, so the flag is
+  // still set when the effect below runs.
+  const fieldFocused = useRef(false);
+  // The state, not its text: a change of language is not news.
+  const state = hasField ? 'field' : blocked ? 'blocked' : 'none';
+  const shown = useRef(state);
+  useLayoutEffect(() => {
+    if (shown.current === state) return;
+    shown.current = state;
+    if (message === undefined) return;
+    if (fieldFocused.current) {
+      fieldFocused.current = false;
+      messageRef.current?.focus();
+    } else {
+      announce(message, 'polite');
+    }
+  }, [state, message]);
   let field: ReactNode;
-  if (blocked || devices.length === 0) {
+  if (!hasField) {
     field = (
-      <div role="status" className="yc:flex yc:flex-col yc:gap-1 yc:text-sm yc:text-fg">
+      <div
+        ref={messageRef}
+        tabIndex={-1}
+        className="yc:flex yc:flex-col yc:gap-1 yc:text-sm yc:text-fg"
+      >
         <p className="yc:flex yc:items-start yc:gap-2">
           {blocked ? (
             <CircleAlert
@@ -106,7 +134,7 @@ export function DeviceSelect({
               className="yc:mt-0.5 yc:size-(--yk-size-icon-sm) yc:shrink-0 yc:text-danger-fg"
             />
           ) : null}
-          <span>{t(blocked ? blockedTexts[kind] : none[kind])}</span>
+          <span>{message}</span>
         </p>
         {blocked && hint !== undefined ? <div className="yc:text-fg-muted">{hint}</div> : null}
       </div>
@@ -117,6 +145,12 @@ export function DeviceSelect({
         id={id}
         value={chosen ? value : ''}
         disabled={disabled}
+        onFocus={() => {
+          fieldFocused.current = true;
+        }}
+        onBlur={() => {
+          fieldFocused.current = false;
+        }}
         onChange={(event) => {
           if (event.currentTarget.value !== '') onValueChange(event.currentTarget.value);
         }}
@@ -135,7 +169,6 @@ export function DeviceSelect({
       </select>
     );
   }
-  const hasField = !blocked && devices.length > 0;
   return (
     <div
       role="group"
