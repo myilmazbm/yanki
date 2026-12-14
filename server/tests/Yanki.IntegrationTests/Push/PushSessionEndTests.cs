@@ -48,6 +48,33 @@ public sealed class PushSessionEndTests(YankiDatabaseFixture fixture) : IClassFi
         Assert.Equal(["other", "shared"], await EndpointsAsync(users[1], ct));
     }
 
+    [RequiresSqlServerFact]
+    public async Task Replacing_the_key_needs_confirmation_and_removes_every_subscription()
+    {
+        CancellationToken ct = CancellationToken.None;
+        var parts = new SessionParts(fixture.ConnectionString);
+        var store = new SqlPushSubscriptionStore(parts.Connections);
+        Guid user = (await fixture.CreateUsersAsync(1, "push-key-", ct))[0];
+        Guid session = (await parts.IssueAsync(user, ct)).SessionId;
+        var keys = new Yanki.Push.Sender.FakeWebPushKeyStore(empty: true);
+        var administration = new Yanki.Push.Keys.WebPushKeyAdministration(keys, parts.Connections, Microsoft.Extensions.Logging.Abstractions.NullLogger<Yanki.Push.Keys.WebPushKeyAdministration>.Instance);
+
+        (Yanki.Push.Keys.WebPushKeyResult first, byte[]? firstKey, _) = await administration.GenerateAsync(replace: false, ct);
+        Assert.Equal(Yanki.Push.Keys.WebPushKeyResult.Created, first);
+        await store.PutAsync(Subscription(user, session, "key", parts.Clock.GetUtcNow().UtcDateTime), ct);
+
+        // Without the confirming switch nothing changes.
+        Assert.Equal(Yanki.Push.Keys.WebPushKeyResult.ConfirmationRequired, (await administration.GenerateAsync(replace: false, ct)).Result);
+        Assert.Equal(firstKey, await keys.GetPublicKeyAsync(ct));
+        Assert.Equal(["key"], await EndpointsAsync(user, ct));
+
+        (Yanki.Push.Keys.WebPushKeyResult replaced, byte[]? secondKey, int removed) = await administration.GenerateAsync(replace: true, ct);
+        Assert.Equal(Yanki.Push.Keys.WebPushKeyResult.Replaced, replaced);
+        Assert.NotEqual(firstKey, secondKey);
+        Assert.True(removed >= 1);
+        Assert.Equal(0, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM web_push_subscriptions;", ct));
+    }
+
     private async Task<string[]> EndpointsAsync(Guid user, CancellationToken ct)
     {
         await using var connection = await fixture.OpenAsync(ct);
