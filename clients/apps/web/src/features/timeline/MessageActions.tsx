@@ -12,7 +12,7 @@ import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { announce, IconButton, Menu, MenuItem, MenuSeparator, useT } from '../../ui/index.ts';
 import { timelineActionMessages } from './actions/messages.ts';
 import { isModerator, withinEditWindow } from './permissions.ts';
-import { isKnownKind } from './rows.ts';
+import { isEditableKind, isKnownKind } from './rows.ts';
 import { MessageSlotsContext } from './slots.ts';
 
 /** What the row does when an action is chosen (its dialogs and its editor live in the row). */
@@ -58,7 +58,9 @@ export function MessageActions({
   const ReactButton = slots.ReactButton;
   const openThread = slots.openThread;
   const root = message.parentId === undefined;
-  const editable = own && known && !deleted;
+  // A call card is never edited (the server answers FORBIDDEN); it is deleted, reacted to and
+  // replied to like any message (docs/protocol.md "Arama kartı ve konuşmada süren arama").
+  const editable = own && isEditableKind(message.kind) && !deleted;
   // The clock when the actions appeared (they mount on hover or focus, so it is fresh).
   const [shownAt] = useState(Date.now);
   const editOpen = withinEditWindow(message, limits, shownAt);

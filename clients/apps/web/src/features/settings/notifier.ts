@@ -30,6 +30,12 @@ export interface NotifierDeps {
  */
 const UNKNOWN_WAIT_MS = 5_000;
 
+/**
+ * `MessageKind.CALL`, the call card (`CALL_KIND` of `text/callLine.ts`; written again here so this
+ * lazy part imports nothing the first load holds, README "İlk yük").
+ */
+const CALL_KIND = 3;
+
 /** How far back a burst of new messages is read to find the one to show. */
 const READ_BACK = 20;
 
@@ -40,6 +46,7 @@ const READ_BACK = 20;
  * conversation: the newest message that
  * - someone else sent (never one's own, from this or another device),
  * - is not deleted and is a message of the main timeline, or a reply that mentions the user,
+ * - is not a call card (M5: the ring and the missed-call notice already told the people rung),
  * - passes the conversation's settings: never when muted, never at level `none`, at level
  *   `mentions` only when it mentions the user or everyone (T6; the counters do not change),
  * and only while the user is not reading that conversation. The first state it sees is the
@@ -156,6 +163,9 @@ export class MessageNotifier {
       const message = messages.at(index);
       if (message === undefined || message.seq <= from) break;
       if (message.senderId === self || message.deletedAt !== undefined) continue;
+      // The rule's one exception (M5): a call card raises nothing. Who was rung was told by the
+      // ring and is told of a missed call by its own notice; a card counts as unread all the same.
+      if (message.kind === CALL_KIND) continue;
       const mentionsMe =
         self !== null &&
         (message.mentions?.userIds.includes(self) === true || message.mentions?.everyone === true);

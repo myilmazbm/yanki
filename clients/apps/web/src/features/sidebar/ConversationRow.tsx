@@ -23,6 +23,7 @@ import { Avatar, Badge, cx, useFormatters, useT } from '../../ui/index.ts';
 import { ConversationMenu } from './ConversationMenu.tsx';
 import { listTime, useDayStart } from './day.ts';
 import { sidebarMessages } from './messages.ts';
+import { CALL_KIND, callLine } from '../../text/callLine.ts';
 import { fileLine, plainText } from '../../text/plainText.ts';
 import type { MentionNames } from '../../text/plainText.ts';
 import { textMessages } from '../../text/messages.ts';
@@ -233,6 +234,8 @@ function LastMessage({
   if (message === undefined) return null;
   if (message.deletedAt !== undefined || view.pending.includes('delete'))
     return <>{t('previewDeleted')}</>;
+  // A call card (M5) is its own line, with no sender in front: it tells about the call.
+  if (message.kind === CALL_KIND) return <>{callLine(words, message.call)}</>;
   // A file message (M4) is the only kind with files.
   const files = view.attachments;
   if (message.kind !== undefined && message.kind !== 0 && files === undefined)

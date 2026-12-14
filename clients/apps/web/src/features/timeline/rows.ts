@@ -25,6 +25,7 @@ export function rowFacts(entry: TimelineEntry, self: string | null): RowFacts {
     plain:
       message.deletedAt !== undefined ||
       view.pending.includes('delete') ||
+      message.kind === CALL_KIND ||
       !isKnownKind(message.kind),
   };
 }
@@ -32,9 +33,21 @@ export function rowFacts(entry: TimelineEntry, self: string | null): RowFacts {
 /** `MessageKind.FILE` (docs/protocol.md "Dosya mesajı (T10)"): files with an optional caption. */
 export const FILE_KIND = 2;
 
+/**
+ * `MessageKind.CALL`: a call card (M5). The same number as `CALL_KIND` of `text/callLine.ts`,
+ * written again here: the lazy message actions import this module, and a first-load module that a
+ * lazy part imports is split out of the first load into a chunk of its own (README "İlk yük").
+ */
+export const CALL_KIND = 3;
+
 /** `MessageKind` values this client draws (docs/protocol.md: an unknown kind is a placeholder). */
 export function isKnownKind(kind: number | undefined): boolean {
-  return kind === undefined || kind === 0 || kind === FILE_KIND;
+  return kind === undefined || kind === 0 || kind === FILE_KIND || kind === CALL_KIND;
+}
+
+/** A message of this kind can be edited: text and file messages; a call card never (M5). */
+export function isEditableKind(kind: number | undefined): boolean {
+  return kind !== CALL_KIND && isKnownKind(kind);
 }
 
 /** Local calendar day of a time, as a comparable number (`0` for an unknown time). */
