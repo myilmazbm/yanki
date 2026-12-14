@@ -29,6 +29,9 @@ namespace Yanki.Core.Calls;
 /// and is answered <see cref="CallAnswer.AnsweredElsewhere"/> (the contract's <c>409 seat_moved</c>: it stops ringing).
 /// Only a join takes a held seat over: that is "move the call to this device" (T5). "Where is my call" (locate) is not an
 /// event here: it never takes a seat over, and a request id that does not hold the seat gets the same 409.
+/// A removed person is told so before anything else, also once the call has ended: an accept or a join of a REMOVED row
+/// is answered <see cref="CallAnswer.Removed"/> (403 call_removed), never <see cref="CallAnswer.Ended"/>; the locate
+/// endpoint keeps the same order (REMOVED, then ended, then the seat).
 /// Accept against cancel: whichever commits first; a cancel that finds the call active changes nothing
 /// (<see cref="CallAnswer.Unchanged"/>, the caller is in an answered call and may leave); an accept that finds it ended
 /// is answered <see cref="CallAnswer.Ended"/>.
@@ -59,7 +62,7 @@ public static class CallStateMachine
 
         if (call.State == CallState.Ended)
         {
-            return Nothing(call, OnEnded(callEvent));
+            return Nothing(call, OnEnded(call, callEvent));
         }
 
         if (!IsForPlacement(call, callEvent))
@@ -80,7 +83,7 @@ public static class CallStateMachine
             draft.RingOut();
             if (wasRinging || declined || callEvent is CallRingTimeoutEvent)
             {
-                return draft.Finish(wasRinging && !declined && callEvent is not CallRingTimeoutEvent ? OnEnded(callEvent) : CallAnswer.Ok);
+                return draft.Finish(wasRinging && !declined && callEvent is not CallRingTimeoutEvent ? OnEnded(draft.Call, callEvent) : CallAnswer.Ok);
             }
 
             // An active call goes on: the event is decided on the rows as the deadline left them.
@@ -125,11 +128,14 @@ public static class CallStateMachine
         return call.Webinar ? CallParticipantRole.Viewer : CallParticipantRole.Participant;
     }
 
-    // What a request or event gets from an ended call: requests that need a live call are told it ended; requests
-    // that are already true (decline, cancel, leave, end, host controls) answer the present state; media events and
-    // job ticks are stale.
-    private static CallAnswer OnEnded(CallEvent callEvent) => callEvent switch
+    // What a request or event gets from an ended call: requests that need a live call are told it ended, except a removed
+    // person's, who is told they were removed (the protocol lists REMOVED before "ended" for accept, join and locate);
+    // requests that are already true (decline, cancel, leave, end, host controls) answer the present state; media events
+    // and job ticks are stale.
+    private static CallAnswer OnEnded(CallSnapshot call, CallEvent callEvent) => callEvent switch
     {
+        CallAcceptEvent e when call.SeatOf(e.UserId)?.State == CallParticipantState.Removed => CallAnswer.Removed,
+        CallJoinEvent e when call.SeatOf(e.UserId)?.State == CallParticipantState.Removed => CallAnswer.Removed,
         CallAcceptEvent or CallJoinEvent => CallAnswer.Ended,
         CallDeclineEvent or CallCancelEvent or CallLeaveEvent or CallEndEvent or CallRemoveEvent or CallSetCohostEvent or CallMuteEvent
             => CallAnswer.Unchanged,

@@ -272,6 +272,12 @@ public sealed class CallStateMachineTests
         Assert.False(back.Write);
         Assert.Equal([Third], back.Effects.RemoveFromRoom);
 
+        // After the meeting ends the removed person is still told they were removed, not that it ended.
+        CallSnapshot over = Apply(after, Decide(after, new CallEndEvent(Caller)));
+        Assert.Equal(CallAnswer.Removed, Decide(over, new CallJoinEvent(Third, RequestB, SessionB)).Answer);
+        Assert.Equal(CallAnswer.Removed, Decide(over, new CallAcceptEvent(Third, RequestB, SessionB)).Answer);
+        Assert.Equal(CallAnswer.Ended, Decide(over, new CallJoinEvent(Callee, RequestB, SessionB)).Answer);
+
         // A co-host has the controls, except over the host.
         CallSnapshot cohosted = Apply(meeting, Decide(meeting, new CallSetCohostEvent(Caller, Callee, Cohost: true)));
         Assert.Equal(CallAnswer.Ok, Decide(cohosted, new CallRemoveEvent(Callee, Third)).Answer);
