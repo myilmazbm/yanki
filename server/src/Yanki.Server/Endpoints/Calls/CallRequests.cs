@@ -125,71 +125,105 @@ internal sealed class CallRequests
                 return ChatProblems.Create(StatusCodes.Status422UnprocessableEntity, ChatProblems.Codes.RingNotAllowed, "Ring Not Allowed");
             }
 
-            // başlatma kovası → 429 (only a new call draws)
-            if (!_starts.TryTake(principal.UserId, _media.CallStartsPerMinute / 60d, _media.CallStartBurst, out TimeSpan retryAfter))
+            // başlatma kovası → 429. Only a 201 draws ("yalnız 201 düşer"): every other answer after the draw (no healthy
+            // node, a start that lost to the same request or to the conversation's live call, a failed placement, a
+            // transient failure) gives the token back.
+            double rate = _media.CallStartsPerMinute / 60d;
+            if (!_starts.TryTake(principal.UserId, rate, _media.CallStartBurst, out TimeSpan retryAfter))
             {
                 return ChatProblems.RateLimited(context, retryAfter);
             }
 
-            // sağlıklı medya düğümü yok → 503, nothing written
-            if (!AnyHealthy())
+            Results<Created<CallJoinResponse>, Ok<CallJoinResponse>, ProblemHttpResult> made;
+            try
             {
-                return MediaUnavailable();
+                made = await CreateCallAsync(conversationId, start, body, kind, principal, cancellationToken);
+            }
+            catch
+            {
+                _starts.Refund(principal.UserId, rate, _media.CallStartBurst);
+                throw;
             }
 
-            DateTime now = _transitions.Now();
-            var request = new NewCall(
-                kind,
-                conversationId,
-                principal.UserId,
-                body.RequestId,
-                principal.SessionId,
-                kind == CallKind.Meeting ? null : now.AddSeconds(_media.RingSeconds),
-                Webinar: kind == CallKind.Meeting && body.Webinar,
-                Title: null,
-                LinkSecret: null,
-                Ring: kind == CallKind.Meeting ? [] : start.RingTargets,
-                now);
-            CallCreateResult? created = await _access.CreateAsMemberAsync(request, cancellationToken);
-            if (created is null)
+            if (made.Result is not Created<CallJoinResponse>)
             {
-                return ChatProblems.NotFound();
+                _starts.Refund(principal.UserId, rate, _media.CallStartBurst);
             }
 
-            switch (created.Kind)
-            {
-                case CallCreateKind.Repeated:
-                    return await RepeatStartAsync(created.Call.CallId, principal, body.RequestId, cancellationToken);
-                case CallCreateKind.LiveCallExists:
-                    return await EnterLiveAsync(created.Call.CallId, principal, body.RequestId, cancellationToken);
-            }
-
-            CallSnapshot call = created.Call;
-            await _transitions.PublishCreatedAsync(call, cancellationToken);
-
-            // The room is placed after the call exists (T6), outside any transaction; no node takes it: the call fails.
-            Placed placed = await PlaceAsync(call, expectedNode: null, cancellationToken);
-            if (placed.Ended)
-            {
-                return CallProblem(CallAnswer.Ended);
-            }
-
-            if (placed.Placement is null)
-            {
-                await _transitions.RunAsync(call.CallId, static _ => new CallPlacementFailedEvent(ExpectedNode: null), cancellationToken);
-                return MediaUnavailable();
-            }
-
-            call = call with { MediaNode = placed.Placement.NodeName, MediaRoomId = placed.Placement.RoomId };
-            (MediaSeat? seat, ProblemHttpResult? problem) = await IssueAsync(call, principal.UserId, cancellationToken);
-            return seat is null
-                ? problem!
-                : TypedResults.Created((string?)null, JoinResponse(call, principal.UserId, seat));
+            return made;
         }
         catch (DataUnavailableException ex)
         {
             return Unavailable("POST /api/v1/conversations/{id}/calls", ex);
         }
+    }
+
+    /// <summary>The start's steps after the start bucket: the healthy-node check, the insert, the placement, the seat's pair.</summary>
+    private async Task<Results<Created<CallJoinResponse>, Ok<CallJoinResponse>, ProblemHttpResult>> CreateCallAsync(
+        Guid conversationId,
+        CallStartContext start,
+        StartBody body,
+        CallKind kind,
+        SessionPrincipal principal,
+        CancellationToken cancellationToken)
+    {
+        // sağlıklı medya düğümü yok → 503, nothing written
+        if (!AnyHealthy())
+        {
+            return MediaUnavailable();
+        }
+
+        DateTime now = _transitions.Now();
+        var request = new NewCall(
+            kind,
+            conversationId,
+            principal.UserId,
+            body.RequestId,
+            principal.SessionId,
+            kind == CallKind.Meeting ? null : now.AddSeconds(_media.RingSeconds),
+            Webinar: kind == CallKind.Meeting && body.Webinar,
+            Title: null,
+            LinkSecret: null,
+            Ring: kind == CallKind.Meeting ? [] : start.RingTargets,
+            now);
+        CallCreateResult? created = await _access.CreateAsMemberAsync(request, cancellationToken);
+        if (created is null)
+        {
+            return ChatProblems.NotFound();
+        }
+
+        switch (created.Kind)
+        {
+            case CallCreateKind.Repeated:
+                return await RepeatStartAsync(created.Call.CallId, principal, body.RequestId, cancellationToken);
+            case CallCreateKind.LiveCallExists:
+                return await EnterLiveAsync(created.Call.CallId, principal, body.RequestId, cancellationToken);
+        }
+
+        // Open for the lead: the created call's hints go out before the room is placed, so a placement that then fails
+        // (below) has already rung the members and ends the call FAILED (with its card) while this start answers 503; the
+        // protocol's 503 row says "nothing written" only for the healthy-node check above.
+        CallSnapshot call = created.Call;
+        await _transitions.PublishCreatedAsync(call, cancellationToken);
+
+        // The room is placed after the call exists (T6), outside any transaction; no node takes it: the call fails.
+        Placed placed = await PlaceAsync(call, expectedNode: null, cancellationToken);
+        if (placed.Ended)
+        {
+            return CallProblem(CallAnswer.Ended);
+        }
+
+        if (placed.Placement is null)
+        {
+            await _transitions.RunAsync(call.CallId, static _ => new CallPlacementFailedEvent(ExpectedNode: null), cancellationToken);
+            return MediaUnavailable();
+        }
+
+        call = call with { MediaNode = placed.Placement.NodeName, MediaRoomId = placed.Placement.RoomId };
+        (MediaSeat? seat, ProblemHttpResult? problem) = await IssueAsync(call, principal.UserId, cancellationToken);
+        return seat is null
+            ? problem!
+            : TypedResults.Created((string?)null, JoinResponse(call, principal.UserId, seat));
     }
 
     private async Task<Results<Created<CallJoinResponse>, Ok<CallJoinResponse>, ProblemHttpResult>> RepeatStartAsync(
@@ -310,11 +344,8 @@ internal sealed class CallRequests
                 return limited;
             }
 
-            if (!MediaConfigured)
-            {
-                return MediaUnavailable();
-            }
-
+            // The state's answers (403 call_removed, 409 call_ended, 409 seat_moved, 422 call_full) come before 503: a node
+            // without media answers 503 only through the transition's veto, like a node whose media nodes are all down.
             var answer = await TakeSeatAsync(call, principal, requestId, static (user, request, session) => new CallAcceptEvent(user, request, session), cancellationToken);
             return answer.Result switch
             {
@@ -408,7 +439,7 @@ internal sealed class CallRequests
                 ? new CallAcceptEvent(user, requestId, session)
                 : eventFor(user, requestId, session),
             actor: user,
-            veto: (_, decision) => decision.Answer != CallAnswer.Ok || AnyHealthy(),
+            veto: (_, decision) => decision.Answer != CallAnswer.Ok || (MediaConfigured && AnyHealthy()),
             cancellationToken);
 
         if (result.IsNotVisible || result.Call is null)

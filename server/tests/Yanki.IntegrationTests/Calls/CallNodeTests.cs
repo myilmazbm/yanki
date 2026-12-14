@@ -40,17 +40,17 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
         Guid[] users = await fixture.CreateUsersAsync(3, "callnode-" + Guid.NewGuid().ToString("N")[..6] + "-", ct);
         (Guid alice, Guid bob, Guid carol) = (users[0], users[1], users[2]);
 
-        // Node 0 announces level 5 and runs the call module; node 1 is a level-4 node of today (no peer pinning: they do
-        // not link, the second is here for its Welcome only).
+        // Both nodes run the call module with media configured; node 0 announces level 5, node 1 stays at today's level 4
+        // (no peer pinning: they do not link, the second is here for its Welcome only).
         await using SeamCluster cluster = await SeamCluster.StartAsync(
             fixture.ConnectionString,
             2,
             pins: static (node, peer) => node == peer,
             services: (index, services) =>
             {
+                AddCalls(services, new StandInMediaRooms());
                 if (index == 0)
                 {
-                    AddCalls(services, new StandInMediaRooms());
                     FeatureLevelTestHost.UseFeatureLevel(services, NodeFeatureLevel.M5);
                 }
             },
@@ -67,7 +67,7 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
         await using var level5Socket = new RealtimeTestClient(await OpenAsync(cluster, 0, ct));
         Welcome level5 = await level5Socket.HandshakeAsync(bobToken, ct);
         Assert.Equal((5u, 30u, 8u, 50u, true, string.Empty), (level5.FeatureLevel, level5.Limits.RingSeconds, level5.Limits.RingMaxMembers, level5.Limits.MaxCallParticipants, level5.Limits.CallsEnabled, level5.Limits.WebPushPublicKey));
-        Assert.Equal((4u, 0u, 0u, 0u, false), (level4.FeatureLevel, level4.Limits.RingSeconds, level4.Limits.RingMaxMembers, level4.Limits.MaxCallParticipants, level4.Limits.CallsEnabled));
+        Assert.Equal((4u, 0u, 0u, 0u, false, string.Empty), (level4.FeatureLevel, level4.Limits.RingSeconds, level4.Limits.RingMaxMembers, level4.Limits.MaxCallParticipants, level4.Limits.CallsEnabled, level4.Limits.WebPushPublicKey));
 
         // alice rings bob: 201 with the media pair; bob's connection rings with no seat request of anybody.
         using HttpClient aliceHttp = cluster.Http(0, aliceToken);
@@ -171,6 +171,75 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
         CallHint ring = await NextCallHintAsync(bobOnB, callId, within.Token);
         Assert.Equal(CallParticipantState.Ringing, ring.OwnState);
         Assert.True(ring.RingRemainingMs > 0, $"rang {(DateTime.UtcNow - healed).TotalMilliseconds:0} ms after the heal with no time left");
+    }
+
+    [RequiresSqlServerFact]
+    public async Task The_routes_take_their_steps_in_the_protocols_order_buckets_included()
+    {
+        using var cts = new CancellationTokenSource(Deadline);
+        CancellationToken ct = cts.Token;
+        Guid[] users = await fixture.CreateUsersAsync(3, "callsteps-" + Guid.NewGuid().ToString("N")[..6] + "-", ct);
+        (Guid alice, Guid bob, Guid carol) = (users[0], users[1], users[2]);
+        var rooms = new StandInMediaRooms();
+
+        // One token in each bucket, refilled far slower than the test runs.
+        await using SeamCluster cluster = await SeamCluster.StartAsync(
+            fixture.ConnectionString,
+            1,
+            services: (_, services) =>
+            {
+                AddCalls(services, rooms);
+                FeatureLevelTestHost.UseFeatureLevel(services, NodeFeatureLevel.M5);
+            },
+            settings:
+            [
+                .. MediaSettings,
+                "Yanki:Media:CallStartsPerMinute=0.1",
+                "Yanki:Media:CallStartBurst=1",
+                "Yanki:Media:CallRequestsPerSecond=0.1",
+                "Yanki:Media:CallRequestBurst=1",
+            ]);
+        string aliceToken = await cluster.IssueTokenAsync(alice, ct);
+        Guid conversation = await cluster.CreateGroupAsync(0, aliceToken, [bob, carol], ct);
+        using HttpClient aliceHttp = cluster.Http(0, aliceToken);
+        using HttpClient bobHttp = cluster.Http(0, await cluster.IssueTokenAsync(bob, ct));
+        using HttpClient carolHttp = cluster.Http(0, await cluster.IssueTokenAsync(carol, ct));
+        string start = $"/api/v1/conversations/{conversation:D}/calls";
+
+        // No healthy media node: 503 and the start token stays (only a 201 draws): the second try is 503 again, not 429.
+        rooms.SetHealthy("media-1", false);
+        for (int i = 0; i < 2; i++)
+        {
+            using HttpResponseMessage down = await SendAsync(aliceHttp, "POST", start, new { requestId = Guid.NewGuid(), mode = "ring" }, ct);
+            Assert.True(down.StatusCode == HttpStatusCode.ServiceUnavailable, $"try {i}: {(int)down.StatusCode}");
+        }
+
+        rooms.SetHealthy("media-1", true);
+        using HttpResponseMessage created = await SendAsync(aliceHttp, "POST", start, new { requestId = Guid.NewGuid(), mode = "ring" }, ct);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Guid callId = JsonDocument.Parse(await created.Content.ReadAsStringAsync(ct)).RootElement.GetProperty("call").GetProperty("id").GetGuid();
+
+        // bob starts in the conversation while the call rings him: 200, his accept (the call becomes active, the seat his).
+        Guid bobsRequest = Guid.NewGuid();
+        using HttpResponseMessage met = await SendAsync(bobHttp, "POST", start, new { requestId = bobsRequest, mode = "ring" }, ct);
+        string metText = await met.Content.ReadAsStringAsync(ct);
+        Assert.True(met.StatusCode == HttpStatusCode.OK, metText);
+        JsonElement metCall = JsonDocument.Parse(metText).RootElement.GetProperty("call");
+        Assert.Equal(callId, metCall.GetProperty("id").GetGuid());
+        Assert.Equal("CALL_STATE_ACTIVE", metCall.GetProperty("state").GetString());
+        Assert.Equal(("CALL_PARTICIPANT_STATE_JOINED", bobsRequest), (metCall.GetProperty("seat").GetProperty("state").GetString(), metCall.GetProperty("seat").GetProperty("requestId").GetGuid()));
+
+        // carol spends her one call token on a decline; cancel and end are not hers: 403 before the bucket, then 429.
+        using HttpResponseMessage declined = await SendAsync(carolHttp, "POST", $"/api/v1/calls/{callId:D}/decline", null, ct);
+        Assert.Equal(HttpStatusCode.OK, declined.StatusCode);
+        foreach (string action in new[] { "cancel", "end" })
+        {
+            using HttpResponseMessage refused = await SendAsync(carolHttp, "POST", $"/api/v1/calls/{callId:D}/{action}", null, ct);
+            Assert.True(refused.StatusCode == HttpStatusCode.Forbidden, $"{action}: {(int)refused.StatusCode}");
+        }
+
+        using HttpResponseMessage limited = await SendAsync(carolHttp, "POST", $"/api/v1/calls/{callId:D}/leave", null, ct);
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
     }
 
     private static void AddCalls(IServiceCollection services, IMediaRooms rooms)
