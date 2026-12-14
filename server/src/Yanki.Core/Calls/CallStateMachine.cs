@@ -52,6 +52,10 @@ namespace Yanki.Core.Calls;
 /// Ending for everyone: the caller of a 1:1 call (cancelled while it rings, completed once active) and a meeting's host
 /// or co-host; nobody in a group call (its caller cancels while it rings and nobody answered, and leaves once it is
 /// active, like anyone else).</para>
+/// <para><b>Removal.</b> A meeting's host or co-host removes (<see cref="CallRemoveEvent"/>); in any call of a conversation
+/// the server removes a person who stopped being a member (<see cref="CallMembershipEndedEvent"/>, P19, no remover). A
+/// removed row is kept out for good. A webinar's demotion (a co-host made a viewer again) drops the person from the room
+/// with the revocation and keeps the seat for the viewer's token (P28); a promotion is granted on the live connection.</para>
 /// <para><b>What ending does.</b> Every ringing row becomes missed and every seated row left (seat cleared); the room is
 /// to be deleted (unless the media side already finished it) and the card written when the call has a conversation.</para>
 /// </remarks>
@@ -117,6 +121,7 @@ public static class CallStateMachine
             CallSetCohostEvent e => SetCohost(draft, e),
             CallMuteEvent e => Mute(draft, e),
             CallSeatSessionEndedEvent e => SeatSessionEnded(draft, e),
+            CallMembershipEndedEvent e => MembershipEnded(draft, e),
             _ => throw new ArgumentException("Unknown call event.", nameof(callEvent)),
         };
     }
@@ -430,10 +435,32 @@ public static class CallStateMachine
             return draft.Finish(CallAnswer.Unchanged);
         }
 
-        draft.Put(target with { Role = role }, seatTaken: false);
-        if (draft.Call.Webinar && target.State == CallParticipantState.Joined)
+        if (!draft.Call.Webinar)
         {
-            draft.SetCanPublish(e.TargetUserId, e.Cohost);
+            // Everyone publishes outside a webinar: only the role (and the controls it gives) changes.
+            draft.Put(target with { Role = role }, seatTaken: false);
+        }
+        else if (e.Cohost)
+        {
+            // A viewer may publish from now on: granted on the live connection (no rejoin); the next token says the same.
+            draft.Put(target with { Role = role }, seatTaken: false);
+            if (target.State == CallParticipantState.Joined)
+            {
+                draft.SetCanPublish(e.TargetUserId, canPublish: true);
+            }
+        }
+        else
+        {
+            // P28: taking the right to publish back on the live connection would leave LiveKit's tokens of the last minute
+            // valid (a reconnect would publish again). The person is dropped from the room with the revocation written and
+            // keeps the seat: the seat forgets its LiveKit session, so the dropped connection's leave matches nothing, and
+            // counts as taken now, so the reconciliation gives the client the connect grace to come back through "where is
+            // my call" with a viewer's token. A demoted person who is not seated is dropped too: the revocation also voids
+            // a co-host token they may still hold.
+            draft.Put(
+                target.State == CallParticipantState.Joined ? target with { Role = role, MediaSessionId = null } : target with { Role = role },
+                seatTaken: target.State == CallParticipantState.Joined);
+            draft.RemoveFromRoom(e.TargetUserId);
         }
 
         return draft.Finish(CallAnswer.Ok);
@@ -473,6 +500,43 @@ public static class CallStateMachine
         draft.Vacate(seat, CallParticipantState.Left);
         draft.RemoveFromRoom(e.UserId);
         draft.EndIfEmpty();
+        return draft.Finish(CallAnswer.Ok);
+    }
+
+    // P19: whoever stops being a member of the call's conversation leaves its call the way a host's removal takes a person
+    // out (removed, kept out, dropped from the room with the revocation), with no remover (the system). Only a ringing or
+    // seated row is taken out; a row that is already out (left, declined, missed, removed) stays as it is.
+    private static CallDecision MembershipEnded(Draft draft, CallMembershipEndedEvent e)
+    {
+        if (draft.Call.ConversationId is null)
+        {
+            return draft.Finish(CallAnswer.Ignored);
+        }
+
+        CallSeat? seat = draft.Seat(e.UserId);
+        if (seat is null)
+        {
+            return draft.Finish(CallAnswer.NotInCall);
+        }
+
+        if (seat.State is not (CallParticipantState.Ringing or CallParticipantState.Joined))
+        {
+            return draft.Finish(CallAnswer.Unchanged);
+        }
+
+        bool wasSeated = seat.State == CallParticipantState.Joined;
+        draft.Vacate(seat, CallParticipantState.Removed);
+        if (wasSeated)
+        {
+            draft.RemoveFromRoom(e.UserId);
+            draft.EndIfEmpty();
+        }
+        else if (draft.State == CallState.Ringing && draft.CountIn(CallParticipantState.Ringing) == 0)
+        {
+            // Nobody is left to answer a call that still rings: it ends unanswered.
+            draft.EndAll(CallOutcome.Missed);
+        }
+
         return draft.Finish(CallAnswer.Ok);
     }
 

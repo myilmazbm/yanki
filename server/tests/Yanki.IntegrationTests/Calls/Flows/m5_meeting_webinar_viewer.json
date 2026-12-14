@@ -1,0 +1,82 @@
+{
+  "format": 2,
+  "featureLevel": 5,
+  "description": "M5 (T9; \"Toplantılar (T9, K9)\": Webinar). A webinar's creator is its host; everyone else who joins is a viewer (the token of a viewer grants no publishing: m5-livekit's and m5-meetings' integration tests read it at the fake LiveKit). The host makes the viewer a co-host: the person's own read says so. Written by m5-meetings (kept next to its tests until m5-integration moves it to api/fixtures/chat).",
+  "actors": {
+    "alice": { "user": "alice" },
+    "bob": { "user": "bob" }
+  },
+  "seed": {
+    "users": ["alice", "bob"]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/meetings",
+        "json": { "requestId": "0190f0a1-0000-7000-8000-700000052101", "webinar": true }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "call": {
+            "id": "{{bind:webinar}}",
+            "kind": "CALL_KIND_MEETING",
+            "webinar": true,
+            "secret": "{{bind:secret}}",
+            "seat": { "state": "CALL_PARTICIPANT_STATE_JOINED", "role": "host", "requestId": "0190f0a1-0000-7000-8000-700000052101" }
+          },
+          "media": { "url": "…", "token": "…" },
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/calls/{{ref:webinar}}/join",
+        "json": { "requestId": "0190f0a1-0000-7000-8000-700000052102", "secret": "{{ref:secret}}" }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "call": {
+            "id": "{{ref:webinar}}",
+            "webinar": true,
+            "seat": { "state": "CALL_PARTICIPANT_STATE_JOINED", "role": "viewer", "requestId": "0190f0a1-0000-7000-8000-700000052102" }
+          },
+          "media": { "url": "…", "token": "…" },
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/calls/{{ref:webinar}}/participants/{{user:alice}}/cohost", "json": { "cohost": true } },
+      "response": { "status": 403, "json": { "title": "…", "status": 403, "code": "forbidden" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/calls/{{ref:webinar}}/participants/{{user:bob}}/cohost", "json": { "cohost": true } },
+      "response": {
+        "status": 200,
+        "json": { "call": { "id": "{{ref:webinar}}", "seat": { "state": "CALL_PARTICIPANT_STATE_JOINED", "role": "host" } }, "serverTime": "…" }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/calls/{{ref:webinar}}" },
+      "response": {
+        "status": 200,
+        "json": { "call": { "id": "{{ref:webinar}}", "seat": { "state": "CALL_PARTICIPANT_STATE_JOINED", "role": "cohost" } }, "serverTime": "…" }
+      }
+    }
+  ]
+}

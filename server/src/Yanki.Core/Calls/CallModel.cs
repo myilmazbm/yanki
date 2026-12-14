@@ -185,6 +185,14 @@ public sealed record CallMuteEvent(Guid ByUserId, Guid TargetUserId) : CallEvent
 /// <summary>A session ended (sign-out, revocation, expiry, account disabled; P1): whoever's seat it holds is taken out.</summary>
 public sealed record CallSeatSessionEndedEvent(Guid UserId, Guid SessionId) : CallEvent;
 
+/// <summary>
+/// P19 (m5-meetings): the person stopped being a member of the call's conversation (removed, or left). The server takes
+/// a ringing or seated row out the way a host removes (the row is removed, kept out, dropped from the room with the
+/// revocation written), with "the system" as the remover (no <see cref="CallSeat.RemovedBy"/>). Any call bound to a
+/// conversation; a link meeting has no conversation and ignores it.
+/// </summary>
+public sealed record CallMembershipEndedEvent(Guid UserId) : CallEvent;
+
 /// <summary>What the requester (or the event's source) is answered.</summary>
 public enum CallAnswer
 {

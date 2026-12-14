@@ -1,5 +1,6 @@
 using Yanki.Data.Calls;
 using Yanki.Realtime.Hub.Delivery;
+using Yanki.Server.Endpoints.Meetings;
 
 namespace Yanki.Server.Endpoints.Calls;
 
@@ -19,6 +20,7 @@ public static class CallsRegistration
         ArgumentNullException.ThrowIfNull(services);
         CallDataRegistration.Register(services);
         CallRealtimeRegistration.Register(services);
+        services.AddYankiMeetings();
         return services;
     }
 }
