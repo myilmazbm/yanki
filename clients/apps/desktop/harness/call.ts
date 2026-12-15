@@ -930,8 +930,12 @@ async function shellCalls(
  * passes with `knownDefect`; any other failure fails as usual. When the defect is repaired that check holds and the
  * scenario fails with "no longer shows": the pin is then removed (as the web flows' `test.fail` is), first for one run
  * with `CALL_P48_PINNED=0`, then by turning this default to '0'.
+ *
+ * Since m5-e2e-calls (P52 a) the pin is off by default: the page no longer tells the media server that it left when it
+ * is reloaded, and the reloaded page takes its seat back, so a reload keeps the seat already. The server's own rule
+ * (P48) is still m5-calls-media-gone's; `CALL_P48_PINNED=1` runs the scenario against a tree without that repair.
  */
-const P48_KNOWN_DEFECT = (process.env.CALL_P48_PINNED ?? '1') === '1';
+const P48_KNOWN_DEFECT = (process.env.CALL_P48_PINNED ?? '0') === '1';
 /** P48's grace: a seat whose media left is found left after this unless a new media session of the seat joins. */
 const P48_GRACE_MS = 45_000;
 /** How long after the reload the seat must visibly stay (well inside the grace; today's end comes in ~0.1 s). */
@@ -1033,6 +1037,8 @@ async function reloadDuringCall(
     shellRequests: sinceReload(),
   };
   if (seen.outcome === 'came back') {
+    // The reloaded page comes back with its camera off (P52 a): the person turns it on again.
+    await cameraOn(shell, edge);
     result.media = await bothWays(shell, edge, 'after the reload');
     result.end = await hangUp(rig, edge, shell, callId, conversationId);
     return result;

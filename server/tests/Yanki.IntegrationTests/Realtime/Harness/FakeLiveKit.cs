@@ -239,6 +239,15 @@ public sealed class FakeLiveKitNode
         }
     }
 
+    /// <summary>The timers <paramref name="room"/> was created with, in seconds (0: none given, the node's own).</summary>
+    public (int Empty, int Departure) RoomTimers(string room)
+    {
+        lock (_gate)
+        {
+            return _rooms.TryGetValue(room, out FakeRoom? found) ? (found.EmptyTimeout, found.DepartureTimeout) : (0, 0);
+        }
+    }
+
     /// <summary>The participants of <paramref name="room"/> now, as (identity, sid, may publish).</summary>
     public IReadOnlyList<(string Identity, string Sid, bool CanPublish)> Participants(string room)
     {
@@ -430,7 +439,7 @@ public sealed class FakeLiveKitNode
         {
             answer = method switch
             {
-                "CreateRoom" when Grant("roomCreate") => CreateRoom(room, events),
+                "CreateRoom" when Grant("roomCreate") => CreateRoom(room, input, events),
                 "DeleteRoom" when Grant("roomCreate") => DeleteRoom(room, events),
                 "ListRooms" when Grant("roomList") => ListRooms(input),
                 "ListParticipants" when admin => ListParticipants(room),
@@ -450,11 +459,14 @@ public sealed class FakeLiveKitNode
         return answer;
     }
 
-    private HttpResponseMessage CreateRoom(string name, List<FakeWebhook> events)
+    private HttpResponseMessage CreateRoom(string name, JsonObject input, List<FakeWebhook> events)
     {
         FakeRoom room = GetOrCreateRoom(name, out bool created);
         if (created)
         {
+            // LiveKit takes a new room's timers from the request (seconds; 0: the node's own settings).
+            room.EmptyTimeout = Seconds(input, "empty_timeout", "emptyTimeout");
+            room.DepartureTimeout = Seconds(input, "departure_timeout", "departureTimeout");
             events.Add(Event("room_started", room, null, null));
         }
 
@@ -717,6 +729,9 @@ public sealed class FakeLiveKitNode
     private static string? Field(JsonObject input, string protoName, string jsonName) =>
         (input[protoName] ?? input[jsonName]) is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
+    private static int Seconds(JsonObject input, string protoName, string jsonName) =>
+        (input[protoName] ?? input[jsonName]) is JsonValue value && value.TryGetValue(out int seconds) ? seconds : 0;
+
     private static JsonObject RoomJson(FakeRoom room) => new()
     {
         ["sid"] = room.Sid,
@@ -775,6 +790,10 @@ public sealed class FakeLiveKitNode
         public string Sid { get; } = sid;
 
         public string Metadata { get; set; } = string.Empty;
+
+        public int EmptyTimeout { get; set; }
+
+        public int DepartureTimeout { get; set; }
 
         public Dictionary<string, FakeParticipant> Participants { get; } = new(StringComparer.Ordinal);
     }

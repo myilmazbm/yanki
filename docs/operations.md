@@ -4086,11 +4086,14 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
   "odada yok" diye boşaltmaz. Sonra her zamanki kural geçerlidir: dönmeyen kişi ayrılmış sayılır, bire bir arama ve oturanı
   kalmayan grup araması biter. Ayrılış (kapatma ya da LiveKit'in ayrılış olayı), çıkarma ve oturumun bitişi bu sürede de koltuğu
   hemen boşaltır; süre yalnız "odada görünmüyor" içindir. Yer bu sürede yeniden değişirse süre baştan başlar; aynı yerin yeniden
-  yazılması (aynı odayı bulan ikinci istek) süreyi uzatmaz. Süre LiveKit'in oda sürelerini durdurmaz: yeni oda, son kişi
-  ayrıldıktan 15 saniye, hiç kimse katılmadıysa kuruluşundan 60 saniye sonra kapanır (`deploy/livekit/livekit.yaml`'daki
-  `departure_timeout` ve `empty_timeout`). Oda bu 45 saniye içinde kapanırsa arama `room_finished` kuralıyla biter ve korunan
-  koltuk hâlâ oturuyor sayıldığı için sonucu "başarısız" olur (örneğin dönenlerin hepsi kapattı, dönmeyen biri kaldı). Bu
-  `room_finished` webhook'u kaybolursa mutabakat odayı kaybolmuş bulur, yeniden kurar ve süre yeniden başlar.
+  yazılması (aynı odayı bulan ikinci istek) süreyi uzatmaz. Yankı kurduğu her odaya kendi sürelerini verir: kimse
+  katılmadıysa kuruluşundan, son kişi ayrıldıysa ayrılışından **120 saniye** sonra kapanır (`deploy/livekit/livekit.yaml`'daki
+  `empty_timeout` 60 ve `departure_timeout` 15 saniye yalnız başka yoldan açılan odalar içindir). 120 saniye, 45 saniyenin ve
+  bir mutabakat geçişinin (30 saniye) toplamından uzundur: dönmeyen koltuğu oda kapanmadan Yankı'nın kendisi "ayrıldı" bulur,
+  arama olağan kuralla biter (dönenlerin hepsi kapattıysa ya da kimse dönmediyse "tamamlandı") ve odayı Yankı siler. Düğümün
+  kendi süreleri bu odalarda geçerli olsaydı oda yargıdan önce kapanır, arama `room_finished` kuralıyla "başarısız" biterdi;
+  gerçek medya sunucusuyla ölçüldü (`docs/m5-measurements.md`). Biten aramanın odasını Yankı hemen sildiği için 120 saniye
+  ancak Yankı'nın silemediği bir odada (silme isteği düğüme ulaşmadı) görünür.
 
 Her zincir `jobs`'ta **tek bir satırdır** (türü `call-ring` ya da `call-reconcile`): geçiş bitince satır tamamlanmaz, bir
 sonraki geçişe ertelenir. Yöneticinin iş listesinde (yeniden eskiye, kimliğe göre) aramaları kullanan kurulumda bu iki satır

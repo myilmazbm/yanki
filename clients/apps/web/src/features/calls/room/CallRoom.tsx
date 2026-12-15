@@ -309,6 +309,23 @@ function useDuration(beganAt: number | undefined): string | undefined {
   return h > 0 ? `${h.toString()}:${two(m)}:${two(s)}` : `${m.toString()}:${two(s)}`;
 }
 
+/**
+ * `HERE_KEY` and `RESUMED_KEY` of `../root.tsx`, written out: the window's chunk imports nothing
+ * more from the calls chunk. In the tab's session storage, so a reload finds them and another tab
+ * does not; `HERE_KEY` holds `{ id, at }` (the call, and when the page went).
+ */
+const HERE_KEY = 'yanki.call.here';
+const RESUMED_KEY = 'yanki.call.resumed';
+
+/** The tab's session storage, where the browser allows it (a refusal changes nothing else). */
+function tabStore<T>(act: (store: Storage) => T): T | undefined {
+  try {
+    return act(window.sessionStorage);
+  } catch {
+    return undefined;
+  }
+}
+
 function InCall({
   calls,
   current,
@@ -322,8 +339,39 @@ function InCall({
   const [prefs, setPrefs] = useState<DevicePrefs>(readDevicePrefs);
   // A call that rang (the person started it with "call", or answered it) is joined at once with
   // the microphone on and the camera off; the check is for a meeting and a live call joined from
-  // the band, unless the person turned it off (P40 c).
-  const rang = current.via === 'ring' || current.via === 'answer';
+  // the band, unless the person turned it off (P40 c). So is a call this tab takes back after a
+  // reload (`../root.tsx`): the person was in it a moment ago.
+  const [resumed] = useState(() => tabStore((store) => store.getItem(RESUMED_KEY)) === call.id);
+  const rang = current.via === 'ring' || current.via === 'answer' || resumed;
+  // A page that goes away while this window is in the call leaves the call's id and the moment
+  // in the tab's session storage, and only then: a reload takes the seat back (`../root.tsx`),
+  // while a tab duplicated or restored later finds no key, or an old one. A page brought back
+  // from the browser's page cache is still in the call and needs no key.
+  useEffect(() => {
+    tabStore((store) => {
+      store.removeItem(RESUMED_KEY);
+    });
+    const leaving = (): void => {
+      tabStore((store) => {
+        store.setItem(HERE_KEY, JSON.stringify({ id: call.id, at: Date.now() }));
+      });
+    };
+    const back = (event: PageTransitionEvent): void => {
+      if (event.persisted)
+        tabStore((store) => {
+          store.removeItem(HERE_KEY);
+        });
+    };
+    addEventListener('pagehide', leaving);
+    addEventListener('pageshow', back);
+    return () => {
+      removeEventListener('pagehide', leaving);
+      removeEventListener('pageshow', back);
+      tabStore((store) => {
+        store.removeItem(HERE_KEY);
+      });
+    };
+  }, [call.id]);
   // A call that reaches the window without the person opening it starts minimised, unless the
   // check before joining waits for them (minimised it would sit unheard behind the strip).
   const [minimised, setMinimised] = useState(

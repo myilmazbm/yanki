@@ -200,8 +200,9 @@ v1.1'e bırakılmıştır; `Yanki.Federation` bugün yalnızca sınır arayüzle
 - **Gömülü TURN.** coturn yoktur. UDP 3478 ve TLS 5349; aktarım tahsisleri
   30000–40000/UDP aralığından port alır (bu aralık güvenlik duvarında açık olmalıdır).
 - **Yaşam döngüsü webhook'ları** `https://yanki.corp/internal/livekit/webhook/<düğüm adı>` adresine
-  gelir; backend odanın boşaldığını böyle öğrenir (`empty_timeout` 60 sn,
-  `departure_timeout` 15 sn).
+  gelir; backend odanın boşaldığını böyle öğrenir. Backend kurduğu odaya kendi sürelerini verir
+  (`empty_timeout` ve `departure_timeout` 120 sn; düğümün 60 ve 15 sn'si başka yoldan açılan odalar
+  içindir): koltuk hakkındaki yargı odanın zamanlayıcısının değil backend'indir (`docs/operations.md`).
 - **Windows sınırlaması:** LiveKit'in kendi kapasite yönetimi Windows'ta devre dışıdır
   (`hwstats: CPU monitoring unsupported`). Yerleşim kararı zaten backend'de olduğu için
   tasarım bundan etkilenmez, ama düğüm yükü LiveKit'ten değil, düğümün performans

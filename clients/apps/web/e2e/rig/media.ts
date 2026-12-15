@@ -247,6 +247,10 @@ function mediaNodeSpec(
       // protected cluster secret (IMediaNodeKeyStore), as on an installation (there: the nodes'
       // group).
       'Yanki:Identity:KeyRing:ProtectionDescriptor=LOCAL=user',
+      // Windows sign-in off: whatever opens this node's pages (the desktop harness's shell, a
+      // browser with a window) is never challenged for the machine user's identity. The flows'
+      // own browsers never reach the challenge either way (flows/fixtures.ts).
+      'Yanki:Identity:Negotiate:Enabled=false',
     ],
   };
 }

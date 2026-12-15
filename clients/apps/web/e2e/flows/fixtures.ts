@@ -16,6 +16,7 @@ import type { Locale } from '@yanki/i18n';
 import { mediaRig } from '../rig/media.ts';
 import type { MediaRigInfo } from '../rig/media.ts';
 import type { RigInfo } from '../rig/rig-info.ts';
+import { readState } from '../rig/run-state.ts';
 import { readRigInfo, SESSION_COOKIE, sessionToken } from '../rig/rig-info.ts';
 
 export { expect };
@@ -244,6 +245,10 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
           }).then((info) => {
             if ('error' in info) throw new Error(`the media part could not start: ${info.error}`);
             return info;
+          })).then((info) => ({
+            ...info,
+            // A flow may restart the run's LiveKit (flows/calls-restart.flow.ts): its process now.
+            liveKitPid: readState(readRigInfo().runDir)?.liveKitPid ?? info.liveKitPid,
           })),
         browser: () =>
           (browser ??= playwright.chromium.launch({
