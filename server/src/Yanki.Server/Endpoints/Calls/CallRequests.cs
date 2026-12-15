@@ -5,10 +5,12 @@ using Yanki.Core.Calls;
 using Yanki.Core.Chat;
 using Yanki.Core.Configuration;
 using Yanki.Core.Data;
+using Yanki.Core.Diagnostics;
 using Yanki.Core.Domain;
 using Yanki.Core.Media;
 using Yanki.Core.Sessions;
 using Yanki.Data.Calls;
+using Yanki.Media.LiveKit;
 using Yanki.Server.CallJobs;
 using Yanki.Server.Endpoints.Chat;
 
@@ -38,6 +40,7 @@ internal sealed partial class CallRequests
     private readonly LogRateGate _unavailableGate;
     private readonly TokenBucketSet<Guid> _starts;
     private readonly TokenBucketSet<Guid> _requests;
+    private readonly LiveKitMetrics? _metrics;
     private CallRoomCheck? _roomCheck;
 
     public CallRequests(
@@ -46,7 +49,8 @@ internal sealed partial class CallRequests
         CallTransitions transitions,
         IOptions<MediaOptions> media,
         TimeProvider time,
-        ILogger<CallRequests> logger)
+        ILogger<CallRequests> logger,
+        LiveKitMetrics? metrics = null)
     {
         ArgumentNullException.ThrowIfNull(media);
         _access = access;
@@ -58,6 +62,7 @@ internal sealed partial class CallRequests
         _unavailableGate = new LogRateGate(DataFailureLog.Interval, time);
         _starts = new TokenBucketSet<Guid>(time);
         _requests = new TokenBucketSet<Guid>(time);
+        _metrics = metrics;
     }
 
     private IMediaRooms? Rooms => _transitions.Rooms;
@@ -733,6 +738,18 @@ internal sealed partial class CallRequests
 
         bool wrote = string.Equals(winner.NodeName, created.NodeName, StringComparison.Ordinal) &&
             string.Equals(winner.RoomId, created.RoomId, StringComparison.Ordinal);
+        if (wrote && expectedNode is not null && !string.Equals(expectedNode, winner.NodeName, StringComparison.Ordinal))
+        {
+            // This request moved the call (T6): said and counted as the shared placement step says and counts it
+            // (MediaPlacements: 5307 and yanki.media.placements{result=moved}), so a move is visible whichever path made it.
+            // In memory only: no statement is added to the path.
+            _metrics?.Placement("moved");
+            Guid callId = call.CallId;
+            string from = expectedNode;
+            string to = winner.NodeName;
+            CallRequestsLog.RoomMoved(_logger, callId, from, to);
+        }
+
         return new Placed(winner, Ended: false, Wrote: wrote);
 
         static async Task DeleteQuietlyAsync(IMediaRooms rooms, MediaRoomRef room)
@@ -929,6 +946,17 @@ internal sealed partial class CallRequests
 
     /// <summary>A placement's outcome: the placement in force, the call found ended, and whether this request's room is the one recorded.</summary>
     private sealed record Placed(CallPlacement? Placement, bool Ended, bool Wrote = false);
+}
+
+/// <summary>The log lines of the call requests (5020–5029 of the calls' range). Call ids and node names; never a person.</summary>
+internal static partial class CallRequestsLog
+{
+    /// <summary>5020: a request ("where is my call", an accept or a join) moved a call's room to another node.</summary>
+    public const int RoomMovedId = YankiLogEventIds.CallsFirst + 20;
+
+    [LoggerMessage(EventId = RoomMovedId, Level = LogLevel.Information,
+        Message = "Call {CallId}'s room moved from media node {From} to {To} by a request.")]
+    public static partial void RoomMoved(ILogger logger, Guid callId, string from, string to);
 }
 
 /// <summary>The call writes that answer the present state (<see cref="CallRequests.ActAsync"/>).</summary>

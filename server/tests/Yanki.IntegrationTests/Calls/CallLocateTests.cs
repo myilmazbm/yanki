@@ -1,6 +1,10 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Calls;
@@ -10,6 +14,8 @@ using Yanki.Core.Media;
 using Yanki.Core.Sessions;
 using Yanki.IntegrationTests.Data;
 using Yanki.Data.Calls;
+using Yanki.Media.LiveKit;
+using Yanki.Media.Nodes;
 using Yanki.Server.CallJobs;
 using Yanki.Server.Endpoints.Calls;
 using Yanki.Testing.Media;
@@ -166,6 +172,60 @@ public sealed class CallLocateTests(YankiDatabaseFixture fixture) : IClassFixtur
         AssertOneRoom(kit, after);
     }
 
+    [RequiresSqlServerFact]
+    public async Task A_move_made_by_a_request_is_logged_and_counted_as_the_reconciliations_and_a_locate_that_moves_nothing_says_nothing()
+    {
+        // m5-admin-media (b): the request's own placement step says a move as the shared one does (5307 there, 5020 here;
+        // yanki.media.placements{result=moved} both). Nothing is said or counted for a locate that finds the call in place.
+        await using var kit = new CallJobsKit(fixture, liveKit: true);
+        await kit.ProbeAsync();
+        (CallSnapshot meeting, Guid[] people, Guid[] requests, Guid[] sessions) = await MeetingOfAsync(kit, 2);
+        var log = new EventRecorder<CallRequests>();
+        using var meters = new ServiceCollection().AddMetrics().BuildServiceProvider();
+        IMeterFactory factory = meters.GetRequiredService<IMeterFactory>();
+        using var metrics = new LiveKitMetrics(
+            factory,
+            new MediaNodeRegistry(Options.Create(new MediaOptions()), TimeProvider.System, NullLogger<MediaNodeRegistry>.Instance));
+        var moved = new List<string>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, l) =>
+            {
+                if (instrument.Meter.Scope == factory && instrument.Name == LiveKitMetrics.Placements)
+                {
+                    l.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            foreach (KeyValuePair<string, object?> tag in tags)
+            {
+                moved.Add((string)tag.Value!);
+            }
+        });
+        listener.Start();
+        CallRequests calls = Requests(kit, log, metrics);
+
+        Assert.IsType<Ok<CallJoinResponse>>((await LocateAsync(calls, meeting.CallId, people[0], sessions[0], requests[0])).Result);
+        Assert.Empty(log.Events);
+        Assert.Empty(moved);
+
+        // The call's node stops answering: the next locate moves the room; the other person's locate takes that place.
+        FakeLiveKitNode node = NodeOf(kit, meeting);
+        node.Die();
+        await kit.ProbeAsync(2);
+        Assert.IsType<Ok<CallJoinResponse>>((await LocateAsync(calls, meeting.CallId, people[1], sessions[1], requests[1])).Result);
+        Assert.IsType<Ok<CallJoinResponse>>((await LocateAsync(calls, meeting.CallId, people[0], sessions[0], requests[0])).Result);
+
+        CallSnapshot after = (await kit.Store.ReadAsync(meeting.CallId, Ct))!;
+        Assert.Equal(OtherOf(kit, node).Name, after.MediaNode);
+        (int id, string text) = Assert.Single(log.Events);
+        Assert.Equal(CallRequestsLog.RoomMovedId, id);
+        Assert.Equal($"Call {meeting.CallId}'s room moved from media node {node.Name} to {after.MediaNode} by a request.", text);
+        Assert.Equal(["moved"], moved);
+    }
+
     /// <summary>A meeting placed by the media module with <paramref name="count"/> seated people (the host first).</summary>
     private static async Task<(CallSnapshot Meeting, Guid[] People, Guid[] Requests, Guid[] Sessions)> MeetingOfAsync(CallJobsKit kit, int count)
     {
@@ -181,13 +241,13 @@ public sealed class CallLocateTests(YankiDatabaseFixture fixture) : IClassFixtur
         return ((await kit.Store.ReadAsync(meeting.CallId, Ct))!, people, requests, sessions);
     }
 
-    internal static CallRequests Requests(CallJobsKit kit)
+    internal static CallRequests Requests(CallJobsKit kit, ILogger<CallRequests>? logger = null, LiveKitMetrics? metrics = null)
     {
         MediaOptions media = kit.Get<IOptions<MediaOptions>>().Value;
         media.CallRequestsPerSecond = 1_000;
         media.CallRequestBurst = 1_000;
         return new CallRequests(
-            kit.Get<ICallAccessStore>(), kit.Store, kit.Transitions, Options.Create(media), kit.Fixture.Clock, NullLogger<CallRequests>.Instance);
+            kit.Get<ICallAccessStore>(), kit.Store, kit.Transitions, Options.Create(media), kit.Fixture.Clock, logger ?? NullLogger<CallRequests>.Instance, metrics);
     }
 
     internal static async Task<Results<Ok<CallJoinResponse>, ProblemHttpResult>> LocateAsync(CallRequests requests, Guid callId, Guid user, Guid session, Guid requestId)
@@ -216,5 +276,21 @@ public sealed class CallLocateTests(YankiDatabaseFixture fixture) : IClassFixtur
         string name = MediaNames.RoomName(call.CallId);
         var rooms = new[] { kit.A!, kit.B! }.SelectMany(n => n.Rooms.Where(r => r.Name == name).Select(r => (n.Name, r.Sid))).ToArray();
         Assert.Equal([(call.MediaNode!, call.MediaRoomId!)], rooms);
+    }
+
+    /// <summary>The event ids and texts a logger was given.</summary>
+    private sealed class EventRecorder<T> : ILogger<T>
+    {
+        private readonly ConcurrentQueue<(int Id, string Text)> _events = new();
+
+        public IReadOnlyCollection<(int Id, string Text)> Events => _events;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            _events.Enqueue((eventId.Id, formatter(state, exception)));
     }
 }
