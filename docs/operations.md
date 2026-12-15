@@ -1347,7 +1347,12 @@ olmaz; eski düğüm arama ipucu yayımlamaz. Yük dengeleyicinin eski düğüme
 `404` alır (o düğümde bu uçlar yoktur).
 
 **M5'ten M4'e dönüş.** Önceki yayına bütün düğümlerde aynı pencerede dönülür (yukarıdaki "Geri alma"). Şema M5'te kalabilir:
-M4 kodu M5'in tablolarını ve sütunlarını okumaz. Sürmekte olan aramalar dönüşle kesilir; arama kartları M4 sekmesinde
+M4 kodu M5'in tablolarını ve sütunlarını okumaz. Sürmekte olan aramalar dönüşle kesilir, ama SQL'de canlı kalır: M4'te
+onları bitirecek arama işleri yoktur. Yeniden M5'e yükseltilince bir M5 düğümünün mutabakatı onları bulur, odası kaybolmuşsa
+yeniden kurar (`docs/m5-plan.md` P29) ve ondan sonra 45 saniye bekler (P46); geri gelmeyen koltukları ancak sonra "ayrıldı"
+bulup aramayı bitirir. Yani yükseltmeden sonraki bir iki dakika konuşmada eski arama "sürüyor, katıl" diye görünür ve
+kartı o anda, yeniden yükseltmenin tarihiyle yazılır. Medya düğümü artık yapılandırmada değilse mutabakat böyle bir aramaya hiç
+dokunmaz (P45). Bunu istemeyen, dönüş penceresinden önce sürmekte olan aramaların bitmesini bekler. Arama kartları M4 sekmesinde
 "desteklenmeyen mesaj"dır. Yerel depo v3 kaldığı için tarayıcıda silinecek bir şey yoktur; tarayıcıdaki push aboneliği
 kullanılmaz kalır (M4 düğümü push göndermez). `M5Calls`'ın geri yönü yalnız M5'ten kalıcı olarak vazgeçildiğinde gerekir: M5'te
 yazılmış arama, abonelik ve sır satırlarını siler. Dönüş henüz laboratuvarda denenmedi.
