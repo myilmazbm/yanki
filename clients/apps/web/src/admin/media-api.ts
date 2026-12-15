@@ -21,13 +21,22 @@ export interface MediaNode {
   readonly participants: number;
   /** When the answering server last probed it; absent when never. */
   readonly checkedAt?: string | null;
+  /**
+   * Why that probe failed, for a node that is not healthy and was probed (`unreachable`,
+   * `key_refused`, `key_missing`, `server_error`, `not_livekit`); absent otherwise.
+   */
+  readonly failure?: string | null;
 }
 
-/** One participant row: the person, their state (`CALL_PARTICIPANT_STATE_…`) and role. */
+/**
+ * One participant row: the person, their state (`CALL_PARTICIPANT_STATE_…`) and role, and on a
+ * removed row who removed them (the administrator's answer alone carries it).
+ */
 export interface LiveCallParticipant {
   readonly userId: string;
   readonly state: string;
   readonly role: string;
+  readonly removedBy?: string | null;
 }
 
 /** One live call: never its title or secret. */

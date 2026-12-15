@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useUserName } from '../../data/index.ts';
 import { usePaged } from '../../data/paged.ts';
 import { useServices } from '../../platform/services.tsx';
 import { useT } from '../../ui/index.ts';
@@ -21,20 +22,38 @@ function useMediaApi() {
   return useMemo(() => createMediaApi(services), [services]);
 }
 
-/** A node's health in words: what the answering server's last probe found, never more. */
+const FAILURE_KEYS: Record<
+  string,
+  | 'mediaFailure_unreachable'
+  | 'mediaFailure_key_refused'
+  | 'mediaFailure_key_missing'
+  | 'mediaFailure_server_error'
+  | 'mediaFailure_not_livekit'
+> = {
+  unreachable: 'mediaFailure_unreachable',
+  key_refused: 'mediaFailure_key_refused',
+  key_missing: 'mediaFailure_key_missing',
+  server_error: 'mediaFailure_server_error',
+  not_livekit: 'mediaFailure_not_livekit',
+};
+
+/**
+ * A node's health in words: what the answering server's last probe found, never more. A node
+ * that is not healthy says why, from the closed reason of its last failed probe; a reason this
+ * panel does not know (a newer server) is said as a failed probe.
+ */
 function health(t: AdminTranslate, node: MediaNode): string {
   if (node.healthy) return t('mediaHealthy');
-  return node.checkedAt === undefined || node.checkedAt === null
-    ? t('mediaNotProbed')
-    : t('mediaUnhealthy');
+  if (node.checkedAt === undefined || node.checkedAt === null) return t('mediaNotProbed');
+  const reason = typeof node.failure === 'string' ? FAILURE_KEYS[node.failure] : undefined;
+  return reason === undefined ? t('mediaUnhealthy') : t(reason);
 }
 
 /**
  * `GET /admin/media/nodes`: every configured media node by name, healthy or not by this server's
  * last probe (behind a load balancer another server may have probed differently; the screen says
- * so), with the live calls placed on it and their seated people from the records. The answer
- * carries no failure reason: an unhealthy node is said as "the last probe failed" and the reason
- * is left to the server's log and `yanki doctor`.
+ * so), with the live calls placed on it and their seated people from the records. A node that is
+ * not healthy says why, from the reason the answer carries (P47 b).
  */
 export function MediaNodesScreen() {
   const t = useT(adminMessages);
@@ -77,7 +96,7 @@ export function MediaNodesScreen() {
             ]}
           />
           {nodes.data.some((node) => !node.healthy) ? (
-            <p className="text-sm text-fg-muted">{t('mediaUnhealthyWhy')}</p>
+            <p className="text-sm text-fg-muted">{t('mediaUnhealthyNote')}</p>
           ) : null}
         </>
       )}
@@ -108,6 +127,13 @@ const ROLE_KEYS: Record<string, 'callRole_host' | 'callRole_cohost' | 'callRole_
   cohost: 'callRole_cohost',
   viewer: 'callRole_viewer',
 };
+
+/** Who removed a person, by name as the other names are resolved (P47 b). */
+function RemovedBy({ userId }: { readonly userId: string }) {
+  const t = useT(adminMessages);
+  const name = useUserName(userId);
+  return <span className="text-fg-muted">{t('seatRemovedBy', { name })}</span>;
+}
 
 /**
  * `GET /admin/media/calls`: the live calls, newest first, paged as the endpoint pages: kind,
@@ -172,6 +198,10 @@ export function LiveCallsScreen() {
                             {seat === undefined ? person.state : t(seat)}
                             {role === undefined ? null : ` · ${t(role)}`}
                           </span>
+                          {person.state === 'CALL_PARTICIPANT_STATE_REMOVED' &&
+                          typeof person.removedBy === 'string' ? (
+                            <RemovedBy userId={person.removedBy} />
+                          ) : null}
                         </li>
                       );
                     })}

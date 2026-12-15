@@ -192,7 +192,7 @@ export default {
   attemptsOf: '{value} / {max}',
   jobStanding: 'standing',
   jobStandingHint:
-    'Rows marked “standing” are the two chains of the call jobs (call-ring, call-reconcile) and the pending or running row of the push rule (push-rule): they are not stuck work. A chain’s row stays uncompleted while the chain runs: its creation time is when the chain started, its run time is the next pass, and its count is the number of passes run, not of failed attempts. The push rule instead completes its row every half minute and opens a new one: its completed push-rule rows pile up in the list for as long as completed jobs are kept; they are not marked and are not faults.',
+    'Rows marked “standing” are the two chains of the call jobs (call-ring, call-reconcile) and the row of the push rule (push-rule): they are not stuck work. Each is one row that stays uncompleted while it runs; no completed rows pile up. Its creation time is when the job started; its run time is a chain’s next pass and the push rule row’s last write (every half minute); its count is not of failed attempts: for a chain it is the passes run, for the push rule how many times the row was claimed. Completed rows the push rule left before this version are removed by themselves when the completed jobs’ retention runs out.',
   jobPasses: '{value} passes',
   jobClaims: 'claimed {value} times',
 
@@ -427,8 +427,15 @@ export default {
   mediaHealthy: 'Healthy',
   mediaUnhealthy: 'Unhealthy: the last probe failed',
   mediaNotProbed: 'Unhealthy: not probed yet',
-  mediaUnhealthyWhy:
-    'This screen does not know why a probe failed (no key or one that cannot be read, the node does not answer, the key was refused, the address is not LiveKit): event 5301 in the server’s log and “yanki doctor” on the server (the media-nodes line) tell. No new call is placed on an unhealthy node.',
+  mediaFailure_unreachable:
+    'Unhealthy: the node does not answer (no connection, or no answer in time)',
+  mediaFailure_key_refused:
+    'Unhealthy: the node refused this server’s key (the key does not match the node’s)',
+  mediaFailure_key_missing: 'Unhealthy: the node has no key, or it cannot be read on this server',
+  mediaFailure_server_error: 'Unhealthy: the node answered with a server error',
+  mediaFailure_not_livekit:
+    'Unhealthy: the address answered, but not as LiveKit (a wrong port or path, or another server)',
+  mediaUnhealthyNote: 'No new call is placed on an unhealthy node.',
   colHealth: 'Health',
   colChecked: 'Last probe',
   colLiveCalls: 'Live calls',
@@ -450,6 +457,7 @@ export default {
   seat_declined: 'declined',
   seat_missed: 'missed',
   seat_removed: 'removed',
+  seatRemovedBy: 'removed by {name}',
   callRole_host: 'host',
   callRole_cohost: 'co-host',
   callRole_viewer: 'viewer',

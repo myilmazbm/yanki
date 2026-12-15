@@ -1,8 +1,8 @@
 // The admin panel's M5 screens say what the data says and no more: a media node's health is the
-// answering server's last probe (an unhealthy node is never shown healthy, and the reason the
-// answer does not carry is pointed to, not made up); a live call on a node this server does not
-// know is marked; push off shows a sentence, never numbers. The jobs list marks the standing rows
-// of the call jobs and the push rule and reads their count as passes.
+// answering server's last probe (an unhealthy node is never shown healthy, and says why from the
+// reason the answer carries, P47 b); a live call on a node this server does not know is marked; a
+// removed person's row names who removed them; push off shows a sentence, never numbers. The jobs
+// list marks the standing rows of the call jobs and the push rule and reads their count as passes.
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ChatClientProvider, DirectoryProvider } from '@yanki/hooks';
@@ -63,6 +63,7 @@ const NODES = {
       rooms: 0,
       participants: 0,
       checkedAt: '2026-12-15T08:00:01Z',
+      failure: 'key_missing',
     },
     { name: 'media-3', healthy: false, rooms: 0, participants: 0 },
   ],
@@ -81,7 +82,15 @@ test('media nodes, live calls and push: each says what the answer says', async (
               kind: 'CALL_KIND_MEETING',
               state: 'CALL_STATE_ACTIVE',
               startedAt: '2026-12-15T07:59:00Z',
-              participants: [{ userId: ANA, state: 'CALL_PARTICIPANT_STATE_JOINED', role: 'host' }],
+              participants: [
+                { userId: ANA, state: 'CALL_PARTICIPANT_STATE_JOINED', role: 'host' },
+                {
+                  userId: CAN,
+                  state: 'CALL_PARTICIPANT_STATE_REMOVED',
+                  role: 'participant',
+                  removedBy: ANA,
+                },
+              ],
               node: 'media-gone',
             },
             {
@@ -105,7 +114,7 @@ test('media nodes, live calls and push: each says what the answer says', async (
   });
 
   // Nodes: whose view it is; the unhealthy and the never-probed node are not healthy, and the
-  // reason is pointed to.
+  // probed one says why.
   await user.click(screen.getByRole('button', { name: t('screen_mediaNodes') }));
   expect(screen.getByText(t('mediaNodesHint'))).toBeTruthy();
   const nodes = await screen.findByRole('table', { name: t('mediaNodesTitle') });
@@ -115,9 +124,9 @@ test('media nodes, live calls and push: each says what the answer says', async (
     return within(found);
   };
   expect(row('media-1').getByText(t('mediaHealthy'))).toBeTruthy();
-  expect(row('media-2').getByText(t('mediaUnhealthy'))).toBeTruthy();
+  expect(row('media-2').getByText(t('mediaFailure_key_missing'))).toBeTruthy();
   expect(row('media-3').getByText(t('mediaNotProbed'))).toBeTruthy();
-  expect(screen.getByText(t('mediaUnhealthyWhy'))).toBeTruthy();
+  expect(screen.getByText(t('mediaUnhealthyNote'))).toBeTruthy();
 
   // Calls: newest first as answered; the call on a node this server does not know is marked, the
   // other is not; people with their state and role.
@@ -128,6 +137,9 @@ test('media nodes, live calls and push: each says what the answer says', async (
   expect(within(orphan).getByText(t('nodeNotConfigured'))).toBeTruthy();
   expect(within(orphan).getByText(t('linkMeeting'))).toBeTruthy();
   expect(within(orphan).getByText(`${t('seat_joined')} · ${t('callRole_host')}`)).toBeTruthy();
+  const removedBy = t('seatRemovedBy', { name: '' });
+  expect(within(orphan).getAllByText((text) => text.startsWith(removedBy))).toHaveLength(1);
+  expect(within(direct).queryAllByText((text) => text.startsWith(removedBy))).toHaveLength(0);
   expect(within(direct).queryByText(t('nodeNotConfigured'))).toBeNull();
   expect(within(direct).getByText(t('callState_ringing'))).toBeTruthy();
   expect(within(direct).getByText(t('seat_ringing'))).toBeTruthy();

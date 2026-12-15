@@ -116,15 +116,15 @@ test('admin screens: metrics, client errors, loss audit, identity sources, jobs,
 
   // Media and push (M5) on the test node, which carries one media node without a key
   // (rig/global-setup.ts): the node is shown as not healthy by this server's last probe (the probe
-  // stops at the missing key; nothing is contacted), with the reason pointed to; no call is live;
+  // stops at the missing key; nothing is contacted), with that reason (P47 b); no call is live;
   // push is off and no number is shown; the call jobs' rows on that node are marked as standing.
   const onTest = await person(ADMIN, { node: 'test' });
-  const nodesAnswer = await onTest.api.get<{ nodes: { name: string; healthy: boolean }[] }>(
-    '/api/v1/admin/media/nodes',
-  );
-  expect(nodesAnswer.nodes.map(({ name, healthy }) => ({ name, healthy }))).toEqual([
-    { name: 'media-1', healthy: false },
-  ]);
+  const nodesAnswer = await onTest.api.get<{
+    nodes: { name: string; healthy: boolean; failure?: string }[];
+  }>('/api/v1/admin/media/nodes');
+  expect(
+    nodesAnswer.nodes.map(({ name, healthy, failure }) => ({ name, healthy, failure })),
+  ).toEqual([{ name: 'media-1', healthy: false, failure: 'key_missing' }]);
   expect(await onTest.api.get('/api/v1/admin/media/calls')).toEqual({ calls: [] });
   expect(await onTest.api.get('/api/v1/admin/push')).toMatchObject({ enabled: false });
   const testPage = onTest.page;
@@ -134,8 +134,8 @@ test('admin screens: metrics, client errors, loss audit, identity sources, jobs,
   const mediaRow = table(testPage, t.admin('mediaNodesTitle'))
     .getByRole('row')
     .filter({ hasText: 'media-1' });
-  await expect(mediaRow).toContainText(t.admin('mediaUnhealthy'));
-  await expect(testPage.getByText(t.admin('mediaUnhealthyWhy'))).toBeVisible();
+  await expect(mediaRow).toContainText(t.admin('mediaFailure_key_missing'));
+  await expect(testPage.getByText(t.admin('mediaUnhealthyNote'))).toBeVisible();
   await screen(testPage, t, 'screen_liveCalls', 'liveCallsTitle');
   await expect(testPage.getByText(t.admin('liveCallsNone'))).toBeVisible();
   await screen(testPage, t, 'screen_push', 'pushTitle');

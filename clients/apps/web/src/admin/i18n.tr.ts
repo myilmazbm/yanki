@@ -198,7 +198,7 @@ export default defineCatalog({
   attemptsOf: '{value} / {max}',
   jobStanding: 'sürekli',
   jobStandingHint:
-    '"Sürekli" işaretli satırlar arama işlerinin iki zinciri (call-ring, call-reconcile) ile push kuralının (push-rule) bekleyen ya da koşan satırıdır: sıkışmış iş değildir. Bir zincirin satırı zincir çalıştığı sürece tamamlanmaz: oluşturulma anı zincirin başladığı an, çalışma zamanı sonraki geçiş, sayısı başarısız deneme değil koşulan geçiş sayısıdır. Push kuralı ise yarım dakikada bir satırını tamamlayıp yenisini açar: tamamlanmış push-rule satırları, tamamlanmış işlerin saklandığı sürece listede birikir; işaretsizdirler ve arıza değildirler.',
+    '"Sürekli" işaretli satırlar arama işlerinin iki zinciri (call-ring, call-reconcile) ile push kuralının (push-rule) satırıdır: sıkışmış iş değildir. Her biri tek bir satırdır ve çalıştığı sürece tamamlanmaz; tamamlanmış satır birikmez. Oluşturulma anı işin başladığı an; çalışma zamanı zincirde sonraki geçiş, push kuralında satırın son yazılışıdır (yarım dakikada bir); sayı başarısız deneme değildir: zincirde koşulan geçiş, push kuralında satırın kaç kez alındığıdır. Bu sürümden önce push kuralının bıraktığı tamamlanmış satırlar, tamamlanmış işlerin saklanma süresi dolunca kendiliğinden silinir.',
   jobPasses: '{value} geçiş',
   jobClaims: '{value} kez alındı',
 
@@ -429,8 +429,15 @@ export default defineCatalog({
   mediaHealthy: 'Sağlıklı',
   mediaUnhealthy: 'Sağlıksız: son yoklama başarısız',
   mediaNotProbed: 'Sağlıksız: henüz yoklanmadı',
-  mediaUnhealthyWhy:
-    'Bu ekran yoklamanın neden başarısız olduğunu bilmez (anahtar yok ya da okunamıyor, düğüm yanıt vermiyor, anahtar reddedildi, adres LiveKit değil): sunucunun günlüğündeki 5301 olayı ve sunucuda "yanki doctor" (media-nodes satırı) söyler. Sağlıksız düğüme yeni arama kurulmaz.',
+  mediaFailure_unreachable:
+    'Sağlıksız: düğüm yanıt vermiyor (bağlantı kurulamadı ya da yanıt zamanında gelmedi)',
+  mediaFailure_key_refused:
+    'Sağlıksız: düğüm bu sunucunun anahtarını reddetti (anahtar düğümünkiyle eşleşmiyor)',
+  mediaFailure_key_missing: 'Sağlıksız: düğümün anahtarı yok ya da bu sunucuda okunamıyor',
+  mediaFailure_server_error: 'Sağlıksız: düğüm sunucu hatasıyla yanıt verdi',
+  mediaFailure_not_livekit:
+    'Sağlıksız: adres yanıt verdi ama LiveKit olarak değil (yanlış bağlantı noktası ya da yol, ya da başka bir sunucu)',
+  mediaUnhealthyNote: 'Sağlıksız düğüme yeni arama kurulmaz.',
   colHealth: 'Sağlık',
   colChecked: 'Son yoklama',
   colLiveCalls: 'Süren arama',
@@ -452,6 +459,7 @@ export default defineCatalog({
   seat_declined: 'reddetti',
   seat_missed: 'cevapsız',
   seat_removed: 'çıkarıldı',
+  seatRemovedBy: 'çıkaran: {name}',
   callRole_host: 'toplantı sahibi',
   callRole_cohost: 'ortak sahip',
   callRole_viewer: 'izleyici',

@@ -107,12 +107,12 @@ const JOB_STATES: readonly AdminJobState[] = [
 ];
 
 /**
- * The call jobs' two chains each keep one row that never completes while they run
- * (docs/operations.md 20, P41 (3)): an old creation time (the chain's start) and a large attempt
- * count that is a count of passes, not of failures. The push rule holds one pending or running row
- * too, but completes it every half minute and enqueues a new one, so its completed rows pile up
- * for the completed jobs' retention and are not marked. A pending or running row of these types is marked as
- * standing work; its other states (completed, dead) read as any job's.
+ * The call jobs' two chains and the push rule each keep one row that never completes while they
+ * run (docs/operations.md 20, P41 (3), P47 a): an old creation time (the job's start) and a large
+ * attempt count that is a count of passes (the chains) or of claims (the push rule, one every half
+ * minute), not of failures. A pending or running row of these types is marked as standing work;
+ * its other states (completed, dead) read as any job's: a completed push-rule row is one an earlier
+ * version left, removed with the completed jobs' retention.
  */
 const STANDING_JOBS: Record<string, 'passes' | 'claims'> = {
   'call-ring': 'passes',
