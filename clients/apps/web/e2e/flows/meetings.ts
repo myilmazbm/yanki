@@ -92,31 +92,29 @@ export interface GuestOptions {
 
 interface MeetingFixtures {
   guest: (ordinal: number, options?: GuestOptions) => Promise<Guest>;
-}
-
-interface MeetingWorkerFixtures {
+  /** The screen-sharing browser (`SHARE_BROWSER_ARGS`), launched on first use by the flow. */
   shareBrowser: () => Promise<Browser>;
 }
 
 /** The production policy's script rule (server/src/Yanki.Server/Hosting/SecurityHeaders.cs). */
 const SCRIPT_RULE = "script-src 'self';";
 
-export const test = base.extend<MeetingFixtures, MeetingWorkerFixtures>({
-  shareBrowser: [
-    async ({ playwright }, provide) => {
-      let browser: Promise<Browser> | undefined;
-      await provide(
-        () =>
-          (browser ??= playwright.chromium.launch({
-            channel: 'msedge',
-            headless: true,
-            args: [...SHARE_BROWSER_ARGS],
-          })),
-      );
-      if (browser !== undefined) await (await browser).close();
-    },
-    { scope: 'worker' },
-  ],
+export const test = base.extend<MeetingFixtures>({
+  // Test-scoped, not worker-scoped: a worker fixture of its own would make Playwright start a
+  // second worker for these flows, and the run's media part does not outlive the worker that
+  // started it (rig/media.ts; reported to the lead).
+  shareBrowser: async ({ playwright }, provide) => {
+    let browser: Promise<Browser> | undefined;
+    await provide(
+      () =>
+        (browser ??= playwright.chromium.launch({
+          channel: 'msedge',
+          headless: true,
+          args: [...SHARE_BROWSER_ARGS],
+        })),
+    );
+    if (browser !== undefined) await (await browser).close();
+  },
   guest: async ({ media, shareBrowser, playwright, pageGuard }, provide) => {
     const opened: (() => Promise<void>)[] = [];
     await provide(async (ordinal, options = {}) => {

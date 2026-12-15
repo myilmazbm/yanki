@@ -80,6 +80,6 @@ aygıtlarla (`--use-fake-device-for-media-stream`, `--mute-audio`), her kişi ay
   çoğu %15–28; daha çok kişi taşınır, ama her kişi tohumlanmış bir kullanıcı daha ister (düzenek sayısı liderindir).
 - **Katılım isteğinin en uzun satırı.** Medya kitaplığı teklifini adresin sorgusunda taşır; düğümün sınırı Kestrel'in 8 kB'ıdır.
   Sekiz kişilik toplantıda (E5) en uzun satır 3.543 bayt (iki koşu); ekran paylaşımı sürerken katılan kişininki dahil paylaşımlı
-  toplantıda (E2) 3.541 bayt. `m5-e2e-rig`'in iki kişilik aramada ölçtüğü 3,5 kB'la aynıdır: satırın uzunluğu kişi sayısıyla ve
+  toplantıda (E2) 3.541–3.549 bayt. `m5-e2e-rig`'in iki kişilik aramada ölçtüğü 3,5 kB'la aynıdır: satırın uzunluğu kişi sayısıyla ve
   başkasının paylaşımıyla büyümez (teklif kişinin kendi yayınını anlatır). Paylaşımı süren kişinin kendi yeniden katılımı bu
   makinede ölçülemedi: o yol bilinen kusura takılıyor (E2b, `clients/apps/web/e2e/flows.md`).
