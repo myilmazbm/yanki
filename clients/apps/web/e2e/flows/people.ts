@@ -138,5 +138,7 @@ export const PEOPLE_MEDIA = {
   firstCall: [88, 89],
 } as const;
 
-// 89 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 90): a new flow raises
-// `RIG_USERS` for its people instead of reusing an ordinal of another flow.
+// The real call flows (D1-D9, m5-e2e-calls) have 91-110 (`PEOPLE_CALLS_REAL` in flows/calls-real.ts),
+// the meetings' flows 111-130. 110 is the last of the rig's seeded users here (`RIG_USERS` in
+// rig/rig-info.ts is 111): a new flow raises `RIG_USERS` for its people instead of reusing an
+// ordinal of another flow.

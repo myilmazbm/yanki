@@ -141,7 +141,7 @@ function freeUdpPort(): Promise<number> {
 /**
  * LiveKit's configuration (docs/spike-media.md section 1): every listener on 127.0.0.1, ICE/TCP
  * off (it takes no address and would listen on every interface), TURN off, no STUN lookup, the
- * webhook to the node. The keys are not in it (`LIVEKIT_KEYS`).
+ * webhook to the node, the installation's room rules. The keys are not in it (`LIVEKIT_KEYS`).
  */
 function liveKitConfig(spec: {
   port: number;
@@ -168,10 +168,33 @@ function liveKitConfig(spec: {
     `  api_key: ${spec.apiKey}`,
     '  urls:',
     `    - ${spec.webhook}`,
+    ...installationRules(),
     'logging:',
     '  level: info',
     '',
   ].join('\n');
+}
+
+/**
+ * The installation's own room rules, as deploy/livekit/livekit.yaml writes them (its `room` and
+ * `token_revocation` blocks, comments left out): rooms only the product creates (`auto_create:
+ * false`), the room timers, the token revocation. Without them the rig's LiveKit ran on its
+ * defaults (a client's join made a room the product had not, a room lived five minutes), and a
+ * flow about the media server's restart or a room's end would not see what an installation does
+ * (m5-e2e-calls).
+ */
+export function installationRules(): string[] {
+  const text = readFileSync(join(repoRoot, 'deploy', 'livekit', 'livekit.yaml'), 'utf8');
+  const kept: string[] = [];
+  let inside = false;
+  for (const line of text.split(/\r?\n/)) {
+    // A line at the margin (a key or a comment) starts or ends a block.
+    if (/^\S/.test(line)) inside = /^(room|token_revocation):/.test(line);
+    if (inside && line.trim() !== '' && !line.trim().startsWith('#')) kept.push(line);
+  }
+  if (!kept.some((line) => line.startsWith('room:')))
+    throw new Error('deploy/livekit/livekit.yaml has no room block');
+  return kept;
 }
 
 export { stopMedia };

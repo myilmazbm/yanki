@@ -63,3 +63,51 @@ gönderiminin yanıtı 15 sn'de gelmedi (TH'nin iki koşusunda yok; açık kalan
   getirmedi. Nedeni incelenmedi: `m5-measure`'a ya da küçük bir inceleme paketine kalır.
 - Ölçülmeyenler: medya düğümüyle ve aramalarla yük (arama kipi yok; `m5-measure`), çok sayıda çalan aramayla yeniden duyuru
   aralığı (`m5-measure`).
+
+## 2. Medya sunucusunun yeniden başlaması ve RED, gerçek LiveKit ile (2026-12-15, `m5-e2e-calls`)
+
+**Ne soruldu.** P46'nın gerçek sunucuya bıraktığı iki nokta: (a) LiveKit odayı kendi süreleriyle kapatır; 45 saniyelik koruma
+içinde iki seyrek durumda arama "başarısız" biter mi; (b) koruma 45 mi ~90 saniye mi olmalı. Ayrıca T17: RED gerçekten seçiliyor mu.
+
+**Koşullar.** Web akış düzeneği (`clients/apps/web/e2e`, akışlar D4, D6–D8): LiveKit 1.14.0 (kurulum betiğinin sabiti, özeti
+denetlenmiş), tek medya düğümü, tek `api` düğümü (roller `api,worker,search`), LocalDB; tarayıcı kurulu Edge 159 başsız, sahte
+kamera ve mikrofon; hepsi loopback'te, paylaşılan geliştirme makinesinde. LiveKit'in oda kuralları kurulumunkiler
+(`deploy/livekit/livekit.yaml`: `auto_create: false`, `empty_timeout` 60, `departure_timeout` 15; düzenek bu paketle bunları
+almaya başladı, önce LiveKit'in varsayılanlarıyla koşuyordu). "Yeniden başlama": düzenek kendi LiveKit sürecini öldürür (çökme ya
+da zorla durdurulan hizmet gibi), istenen kesinti kadar bekler, aynı ikili, yapılandırma, kapı ve anahtarla yeniden başlatır.
+Dönüş süresi: LiveKit'in HTTP'ye yeniden yanıt verdiği andan sayfanın yeniden görüntü çözdüğü (bir saniyede beşten çok kare)
+ana kadar; ölçüm penceresi 1 sn olduğundan sayılar gerçek dönüşten en çok ~1 sn geçtir.
+
+**(a) Oda süreleri.** Ürün değişmeden (tabanda):
+
+| Durum | Koşu | Sonuç |
+| --- | --- | --- |
+| Grup araması (3 kişi); biri dönmez (sayfası kesintide kapanır), dönen ikisi 45 sn dolmadan kapatır (D7) | 1 | Arama son kapatmadan **15,2 sn** sonra **başarısız** bitti (`departure_timeout`) |
+| Bire bir arama; kimse dönmez (iki sayfa da kesintide kapanır) (D8) | 3 | Mutabakat odayı 21–23 sn'de yeniden kurdu; arama her seferinde kurulumdan ~60 sn sonra (dönüşten 81–83 sn) **başarısız** bitti (`empty_timeout`) |
+
+Tek `api` düğümlü bu kurulumda (b) durumu "yaklaşık yarısında" değil **her seferinde** başarısız bitti: odayı yeniden kuran
+geçişten 60 sn sonraki geçiş, koltuğu yargılayacağı anda odayı LiveKit'in kapatmasıyla yarışıyor. **Çare (liderin tercih ettiği):**
+ürün kurduğu her odaya kendi sürelerini verir: `CreateRoom` `empty_timeout` ve `departure_timeout`'u 120 sn yazar (45 sn + bir
+30 sn'lik geçişten uzun; `LiveKitRoomService.RoomTimeoutSeconds`). LiveKit'in kendisi odanın bu süreleri taşıdığını bildirir
+(`ListRooms`, D8 denetler). Çareden sonra: D7 son kapatmadan **50,6 sn** sonra **tamamlandı**, D8 dönüşten **84,0 sn** sonra
+**tamamlandı** bitti (ürünün kendi yargısı: dönmeyen koltuk ayrıldı); iki odayı da ürün sildi.
+
+**(b) 45 sn mi, ~90 sn mi.** D6, bire bir arama, her satır bir yeniden başlama; iki koşu (ms):
+
+| Kesinti | Koşu 1: A / B (aradaki fark) | Koşu 2: A / B (aradaki fark) |
+| --- | --- | --- |
+| 0 sn | 1.062 / 2.381 (1.319) | 1.305 / 1.306 (1) |
+| 10 sn | 7.122 / 6.355 (767) | 8.255 / 8.254 (1) |
+| 30 sn | 16.901 / 15.539 (1.362) | 14.757 / 15.022 (265) |
+| 60 sn | 6.598 / 6.598 (0) | 27.875 / 27.876 (1) |
+
+Korumanın ölçtüğü şey kalanların **birbirine göre** dönüşüdür (süre ilk dönüşün yeri değiştirmesiyle başlar): en büyük fark
+1,4 sn, en uzun dönüş LiveKit'ten sonra 27,9 sn (istemcinin `locate` geri çekilmesi, en çok 30 sn ±%20). İstemci kuralı gereği iki
+kişi arasındaki fark bir geri çekilme aralığını (≤ 36 sn) geçemez; bu da 45 sn'nin içindedir. **Kanıt 45 sn'yi destekler; sabit
+değiştirilmedi.** Bu düzeneğin yapamadığı durum: henüz yeniden başlamamış ikinci bir `api` düğümünün eski odayı "hayalet" diye
+silmesi (iki `api` düğümü ve iki medya düğümü ister); P46'nın ~90 sn önerisinin gerekçesi odur ve tatbikata (M7) kalır.
+
+**RED (T17).** D4, iki yönlü arama, iki tarayıcı: tarayıcının teklifi mikrofon bölümünde `opus, red, …` (opus önde); LiveKit'in
+yanıtı aynı bölümde `red, opus, pcmu, pcma` (**RED önde**: sunucu RED'i kabul ediyor ve öne alıyor); gönderenin istatistiği
+yük türü **111 (opus)**, alanın istatistiği `audio/opus`. RED **görüşülüyor ama kullanılmıyor**: Edge 159 yanıt RED'i öne
+koysa da ses Opus olarak gönderiliyor (kitaplık 2.26.3 teklifte RED'i öne almıyor). T17'nin cümlesi için: "RED istenir".

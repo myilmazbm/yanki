@@ -33,7 +33,7 @@ yoktur, tarayıcı `msedge` kanalıyla sürülür.
 4. Kendi LocalDB örneğini (`YankiWebE2E-<koşu>`) ve dosyaları koşu klasöründe olan veritabanını kurar. Paylaşılan
    `MSSQLLocalDB` kullanılmaz: makinedeki öteki paketlerin yükünden ve adlarından ayrıdır, koşunun sonunda örnekle birlikte
    bütünüyle silinir.
-5. `yanki-seed run` ile şemayı, 90 yük kullanıcısını (`load-000000` …, uydurma) ve her birinin oturumunu yazar; oturum
+5. `yanki-seed run` ile şemayı, 111 yük kullanıcısını (`load-000000` …, uydurma) ve her birinin oturumunu yazar; oturum
    belirteçleri koşu başına üretilen sırdan türer (`YANKILOAD_RUN_SECRET`, `docs/load-tools.md`), hiçbir yere yazılmaz,
    düğümün ortamına girmez. Kullanıcı 0 kurum yöneticisidir.
 6. Düğümü başlatır: `--environment Production`, roller `api,worker,search`, yalnız `127.0.0.1` üzerinde boş bir port,
@@ -84,6 +84,8 @@ testlerinin yaptığı gibi; medya düğümünün kendisi `yanki.exe`'dir); Live
 sonra medya düğümü yapılandırılmış üçüncü düğüm. LiveKit'in bütün dinleyicileri `127.0.0.1`'dedir (sinyal ve HTTP boş bir
 TCP kapısında, medya boş bir UDP kapısında, `rtc.tcp_port: 0` ile ICE/TCP kapalı, TURN kapalı, dış adres aranmaz:
 `docs/spike-media.md` §1); başladıktan hemen sonra sürecin soketleri okunur ve loopback dışında bir soket varsa durdurulur.
+Oda kuralları kurulumunkilerdir: `deploy/livekit/livekit.yaml`'ın `room` ve `token_revocation` blokları olduğu gibi alınır
+(odayı yalnız ürün kurar, oda süreleri, belirteç iptali; `m5-e2e-calls`).
 Düğüm bir kurulumdaki gibidir: `Yanki:Media:Nodes:0` (`media-1`, LiveKit'in adresi), anahtar halkası SQL'de ve DPAPI-NG ile
 bu hesaba korumalı (`Yanki:Identity:KeyRing:ProtectionDescriptor=LOCAL=user`; kurulumda düğümlerin grubu), LiveKit'in
 webhook'u düğümün `/internal/livekit/webhook/media-1` ucuna, arama işleri çalışır, tarayıcı LiveKit'e yalnız düğümün
@@ -115,13 +117,22 @@ silinir.
 - Çalan arama mikrofon açık, kamera kapalı bağlanır (`m5-call-relocate`): görüntü isteyen akış kamerayı açar.
 - Tarayıcı konsolu başarısız bir medya WebSocket'inde belirteçli adresi yazar ve iz kaydı istekleri tutar: iz yalnız
   `YANKIE2E_TRACE=1` ile tutulur, konsol kaydedilmez.
+- Gerçek arama akışlarının yardımcıları (`flows/calls-real.ts`, `m5-e2e-calls`): sayfanın kendi WebRTC istatistiği
+  (`watchPeers` sayfanın `RTCPeerConnection`'larını kurucuda yalnız hatırlar; `mediaReading`, `keepsRising`, `standsStill`:
+  alınan ses enerjisi, çözülen kare, sesin kodeki), pencere, zil, kart ve bant bulucuları ve **medya sunucusunun yeniden
+  başlaması**: `restartLiveKit(runDir, kesinti)` koşunun kendi LiveKit'ini (durum dosyasındaki süreç kimliğiyle, başka hiçbir
+  şeye dokunmadan) çöker gibi durdurur, istenen süre bekler ve aynı ikiliyi (özeti yeniden denetlenir), yapılandırmayı,
+  kapıları ve anahtarı kullanarak yeniden başlatır; yeni süreç durum dosyasına ve `media.json`'a yazılır, böylece kapanış,
+  bekçi ve süpürme onu da durdurur; loopback dışında soket açarsa durdurulur. Fikstürün `media.node()`'u LiveKit'in o anki
+  sürecini verir.
 
 **Süre:** bu makinede (paylaşılan, sıcak derleme) medyayı başlatmak ~7 sn (veritabanı ve tohum ~3 sn, anahtar ~2 sn,
 LiveKit ve düğüm ~2 sn), C1'in kendisi ~7 sn: medyalı bir koşu ~14 sn uzar.
 
 ## Süre
 
-Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu yaklaşık 3 dk (27 akış; bugün 49 akış). Hazırlık yaklaşık
+Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu yaklaşık 3 dk (27 akış; bugün 60 akış,
+medyayla yaklaşık 12 dk: D6–D8 medya sunucusunu yeniden başlatır ve ürünün 45 sn'lik süresini ve mutabakatı bekler). Hazırlık yaklaşık
 20 sn (web derlemesi 9 sn, artımlı sunucu derlemesi 2 sn, LocalDB 2 sn, tohum 2 sn, düğüm 1 sn); akışların her biri 1–7 sn;
 bilinen kusuru `test.fail` ile sabitleyen akışlar beklenen öğe gelmediği için zaman aşımına kadar ~16 sn sürer.
 `YANKIE2E_SKIP_BUILD=1` son derlemeleri yeniden kullanır.
