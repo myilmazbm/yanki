@@ -312,7 +312,10 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
         // the call is over. Then a writes to c, and the write fails before a's reader got to the end of the stream (the
         // moment the runner hit on 2026-12-14 by chance, made certain here). Only the mesh leaves, not c's web server:
         // a host that stops closes its connections right after the leave, and a stream whose connection closed is
-        // unreadable to a's HTTP/2 client, write or no write; the runner's write failed inside that window.
+        // unreadable to a's HTTP/2 client, write or no write. The runner's write failed before that (RpcException
+        // Cancelled: the call was over, the connection still open), which is the moment made certain here. A reader
+        // that has not read c's end by the time c's web server closes the connection still ends the link as Transport,
+        // with or without this change; that window is not closed here.
         // The hold ends only once the write has failed, so the test cannot pass without the race having happened.
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var writeFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
