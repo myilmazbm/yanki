@@ -18,11 +18,17 @@ yoktur, tarayıcı `msedge` kanalıyla sürülür.
 `rig/global-setup.ts` (Playwright'ın genel hazırlığı), sırayla:
 
 1. Önceki koşulardan sahibi ve bekçisi ölmüş ne kaldıysa siler (`rig/run-state.ts`, `sweep`).
-2. Koşunun klasörünü açar (`%TEMP%\yanki-web-e2e\runs\<koşu>`; `YANKIE2E_WORK` ile başka yer) ve koşucu ölürse
-   temizleyecek bekçiyi ayrı süreç olarak başlatır (`rig/watchdog.ts`).
+2. Koşunun klasörünü açar (`%TEMP%\yanki-web-e2e-<checkout>\runs\<koşu>`; `YANKIE2E_WORK` ile başka yer) ve koşucu
+   ölürse temizleyecek bekçiyi ayrı süreç olarak başlatır (`rig/watchdog.ts`). Çalışma kökü checkout'a göredir
+   (`<checkout>`: checkout yolunun küçük harfli SHA-256'sının ilk 12 onaltılık hanesi): makinedeki iki checkout ya da
+   worktree aynı derlemeyi paylaşmaz.
 3. Web uygulamasının üretim derlemesini (`vite build`, `rig/web-build.ts`; `clients/tools/web-perf` de bunu kullanır)
    ve `yanki.exe` ile `yanki-seed`'i bu checkout'tan derler (`dotnet build`, artımlı; yapılandırma `YANKIE2E_CONFIGURATION`,
-   varsayılan Debug). Derleme yeniden kullanılır, koşu web derlemesinin bir kopyasını sunar (A6 ve A16 onu değiştirir).
+   varsayılan Debug). Koşu web derlemesinin bir kopyasını sunar (A6 ve A16 onu değiştirir). Web derlemesi çalışma kökünün
+   `build\web` klasöründedir ve yanında hangi kaynaktan yapıldığının kaydı durur (`build\web.source.json`: checkout,
+   commit, commit'ten farklı dosya sayısı ve kaynağın özeti; özet uygulamanın ve paketlerin testler ve akışlar dışındaki
+   dosyalarından ve kilit dosyasından çıkar, commit'lenmemiş değişiklikler dahil). Her koşu logda hangi kaynağın derlemesini
+   sunduğunu bir satırla söyler (`web build made from …` ya da `web build reused, built from …`).
    Aynı anda **M3'ün web derlemesini** hazırlar (`rig/old-build.ts`, A16'nın eski sekmesi): pilotun M3 derlemesinin commit'i
    (`M3_COMMIT`) `git archive` ile depodan çıkarılır (checkout ve worktree yok), kendi kilit dosyasıyla kurulur (paketler
    çalışma alanının deposundan) ve kendi Vite ayarıyla derlenir; yalnız çıktısı çalışma kökünün `old-builds\<commit>`
@@ -136,7 +142,9 @@ LiveKit ve düğüm ~2 sn), C1'in kendisi ~7 sn: medyalı bir koşu ~14 sn uzar.
 Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu M3'te yaklaşık 3 dk idi (27 akış); bugün 65 akış medyayla yaklaşık 14 dk sürer (gerçek medyalı akışlar 20 sn–1,5 dk; D6–D8 medya sunucusunu yeniden başlatır ve ürünün 45 sn'lik süresini ve mutabakatı bekler). Hazırlık yaklaşık
 20 sn (web derlemesi 9 sn, artımlı sunucu derlemesi 2 sn, LocalDB 2 sn, tohum 2 sn, düğüm 1 sn); akışların her biri 1–7 sn;
 bilinen kusuru `test.fail` ile sabitleyen akışlar beklenen öğe gelmediği için zaman aşımına kadar ~16 sn sürer.
-`YANKIE2E_SKIP_BUILD=1` son derlemeleri yeniden kullanır.
+`YANKIE2E_SKIP_BUILD=1` son derlemeleri yeniden kullanır: sunucunun ikilileri bu checkout'un kendi `bin` klasöründedir; web
+derlemesi ise yalnız aynı kaynaktan yapılmışsa yeniden kullanılır, değilse koşu nedenini söyleyip yeniden derler (kaydı
+olmayan ya da başka bir ağacın derlemesi asla sunulmaz).
 
 ## Akış yazarken
 
