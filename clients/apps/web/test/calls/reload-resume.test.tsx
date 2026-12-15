@@ -73,7 +73,10 @@ const methods = (): string[] => calls.requests.map((request) => request.method);
 
 /** The page of this tab went `ago` ms before this load, in `CALL` (what the call window writes). */
 function leftAgo(ago = 2_000): void {
-  window.sessionStorage.setItem(HERE_KEY, JSON.stringify({ id: CALL, at: Date.now() - ago }));
+  window.sessionStorage.setItem(
+    HERE_KEY,
+    JSON.stringify({ id: CALL, at: Date.now() - ago, mic: false }),
+  );
 }
 
 /** This page load's own navigation type (jsdom has no navigation entry). */
@@ -104,8 +107,12 @@ test('a tab reloaded in a call takes its seat back from the page it replaced', a
     expect(methods()).toEqual(['read', 'join']);
   });
   expect(calls.getState().current?.call.id).toBe(CALL);
-  // The window joins it at once (room/CallRoom.tsx); the key is the window's to write again.
-  expect(window.sessionStorage.getItem(RESUMED_KEY)).toBe(CALL);
+  // The window joins it at once (room/CallRoom.tsx), with the microphone as the page left it: the
+  // key the page wrote is handed to the window as it was; it is the window's to write again.
+  expect(JSON.parse(window.sessionStorage.getItem(RESUMED_KEY) ?? '{}')).toMatchObject({
+    id: CALL,
+    mic: false,
+  });
   expect(window.sessionStorage.getItem(HERE_KEY)).toBeNull();
 });
 

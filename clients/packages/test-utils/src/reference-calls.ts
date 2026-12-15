@@ -614,19 +614,16 @@ export class ReferenceCalls {
   }
 
   /** `media-event` ("M5 ekleri"): the call's media node reports an event. */
-  mediaEvent(event: FlowMediaEvent, callId: string, userId?: string): void {
+  mediaEvent(event: FlowMediaEvent, callId: string, _userId?: string): void {
     const call = this.calls.get(callId.toLowerCase());
     if (call === undefined) return;
     this.expireIfDue(call);
     if (call.state === 'ended') return;
-    if (event === 'room-finished') {
+    if (event === 'room-finished')
       this.finish(call, this.seats(call) === 0 ? 'completed' : 'failed');
-      return;
-    }
-    if (event === 'participant-left' && userId !== undefined) {
-      const row = call.rows.get(userId);
-      if (row?.state === 'joined') this.leaveRow(call, row);
-    }
+    // `participant-joined` and `participant-left` change no row: a media departure is not a leave
+    // (P48: the seat waits 45 s for a new session of the same seat, and the real server's
+    // reconciliation, which this server does not run, finds it left after that).
   }
 
   /** P1: the session behind seats ended (sign-out, revocation): the server takes them out. */

@@ -78,8 +78,8 @@ describe('the media chunk', () => {
       adaptiveStream: true,
       dynacast: true,
       stopLocalTrackOnUnpublish: false,
-      // Leaving the page is not leaving the call: a reloaded tab takes its seat back.
-      disconnectOnPageLeave: false,
+      // A page that goes tells the media server at once; the server keeps the seat 45 s (P48).
+      disconnectOnPageLeave: true,
       publishDefaults: { videoCodec: 'vp8', simulcast: true, dtx: true, red: true },
     });
     expect(

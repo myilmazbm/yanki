@@ -240,26 +240,92 @@ describe('the call window', () => {
   });
 
   test('a page that goes in a call leaves the call in the tab; a call taken back after a reload joins at once', async () => {
-    window.sessionStorage.setItem('yanki.call.resumed', CALL);
+    window.sessionStorage.setItem(
+      'yanki.call.resumed',
+      JSON.stringify({ id: CALL, at: Date.now(), mic: true }),
+    );
     // A join from the band (the check, by default) that the reloaded tab made to take its seat back.
     await openCall();
     await screen.findByRole('button', { name: 'Leave' });
     expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
     expect(window.sessionStorage.getItem('yanki.call.resumed')).toBeNull();
+    // The microphone as the page left it (on), the camera off.
+    await waitFor(() => {
+      expect(library.room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
+    });
     // Nothing is kept while the page stays (a duplicated tab copies nothing to take back) ...
     expect(window.sessionStorage.getItem('yanki.call.here')).toBeNull();
-    // ... and the call and the moment when it goes.
+    // ... and the call, the moment and the microphone when it goes.
     window.dispatchEvent(new Event('pagehide'));
     const kept = JSON.parse(window.sessionStorage.getItem('yanki.call.here') ?? '{}') as {
       id?: string;
       at?: number;
+      mic?: boolean;
     };
     expect(kept.id).toBe(CALL);
+    expect(kept.mic).toBe(true);
     expect(Math.abs(Date.now() - (kept.at ?? 0))).toBeLessThan(5_000);
     await act(async () => {
       await calls.leave(CALL);
     });
     expect(window.sessionStorage.getItem('yanki.call.here')).toBeNull();
+  });
+
+  test.each([
+    ['off', { mic: false }],
+    ['not said', {}],
+  ])(
+    'a call taken back after a reload whose microphone was %s comes back with nothing captured (never more open)',
+    async (_, mic) => {
+      window.sessionStorage.setItem(
+        'yanki.call.resumed',
+        JSON.stringify({ id: CALL, at: Date.now(), ...mic }),
+      );
+      await openCall();
+      const microphone = await screen.findByRole('button', { name: 'Microphone' });
+      expect(microphone.getAttribute('aria-pressed')).toBe('false');
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(library.tracks).toHaveLength(0);
+      expect(library.room.localParticipant.published).toEqual([]);
+      // The person turns it on: captured and published then.
+      await userEvent.click(microphone);
+      await waitFor(() => {
+        expect(library.room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
+      });
+      // Gone with the microphone muted: the key says so.
+      await userEvent.click(microphone);
+      window.dispatchEvent(new Event('beforeunload'));
+      window.dispatchEvent(new Event('pagehide'));
+      const kept = JSON.parse(window.sessionStorage.getItem('yanki.call.here') ?? '{}') as {
+        mic?: boolean;
+      };
+      expect(kept.mic).toBe(false);
+    },
+  );
+
+  test("a 1:1 call: the other person's connection drops, said in words, gone when they are back", async () => {
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
+    await openCall();
+    await screen.findByRole('button', { name: 'Leave' });
+    expect(document.querySelector('[data-call-dropped]')).toBeNull();
+    act(() => {
+      library.room.addRemote(OTHER);
+    });
+    expect(document.querySelector('[data-call-dropped]')).toBeNull();
+    act(() => {
+      library.room.remoteParticipants.delete(OTHER);
+      library.room.emit('participantDisconnected');
+    });
+    const note = document.querySelector('[data-call-dropped]');
+    expect(note?.getAttribute('role')).toBe('status');
+    expect(note?.textContent).toMatch(
+      /connection dropped; waiting for them to come back\. You can hang up\./,
+    );
+    expect(screen.queryByText('Waiting for the others…')).toBeNull();
+    act(() => {
+      library.room.addRemote(OTHER);
+    });
+    expect(document.querySelector('[data-call-dropped]')).toBeNull();
   });
 
   test('answered with no microphone at all: said, and in the call', async () => {

@@ -20,13 +20,13 @@ import type { CallsSession } from './session.ts';
 export const LINK_KEY = 'yanki.meet';
 
 /**
- * A reload in the middle of a call (m5-e2e-calls): a page that goes while its call window is in a
- * call leaves the call's id in the tab's session storage (`HERE_KEY`, `room/CallRoom.tsx` writes
- * the same names). The reloaded tab finds its seat held by the request of the page it replaced
- * (another device to the entry), takes it back with a join, and its window joins at once as after
- * an answer (`RESUMED_KEY`). Another tab, or a tab that left or was moved out of the call, has no
- * key. Open for the lead: docs/protocol.md's seat rule 5 calls taking the seat back the user's
- * action, and no decision says yet that a reload is that action.
+ * A reload in the middle of a call (docs/m5-plan.md P52 a; docs/protocol.md, client rule 5): a page
+ * that goes while its call window is in a call leaves the call's id, the moment and whether its
+ * microphone was on in the tab's session storage (`HERE_KEY`, `room/CallRoom.tsx` writes the same
+ * names). The reloaded tab finds its seat held by the request of the page it replaced (another
+ * device to the entry), takes it back with a join, and its window joins at once as after an
+ * answer, the microphone as it was and the camera off (`RESUMED_KEY` carries what `HERE_KEY` held).
+ * Another tab, or a tab that left or was moved out of the call, has no key.
  */
 export const HERE_KEY = 'yanki.call.here';
 export const RESUMED_KEY = 'yanki.call.resumed';
@@ -42,8 +42,11 @@ export const RELOAD_WINDOW_MS = 60_000;
 /** A passing failure of a read or a join is tried once more after this long. */
 const RETRY_MS = 1_000;
 
-/** The call this tab's page was in when it was reloaded a moment ago, or null (the key goes then). */
-function leftByReload(): string | null {
+/**
+ * The call this tab's page was in when it was reloaded a moment ago, with the key as written, or
+ * null (the key goes then).
+ */
+function leftByReload(): { readonly id: string; readonly raw: string } | null {
   let raw: string | null;
   try {
     raw = sessionStorage.getItem(HERE_KEY);
@@ -63,7 +66,7 @@ function leftByReload(): string | null {
     forget(HERE_KEY);
     return null;
   }
-  return entry.id;
+  return { id: entry.id, raw };
 }
 
 /** Whether this page load is a reload (the navigation's own type; not a new, restored or back one). */
@@ -126,8 +129,9 @@ function SessionCalls({
   const { available } = state;
   useEffect(() => {
     if (!available) return undefined;
-    const callId = leftByReload();
-    if (callId === null) return undefined;
+    const left = leftByReload();
+    if (left === null) return undefined;
+    const callId = left.id;
     const run = { live: true };
     void (async () => {
       const read = await settled(() => calls.read(callId));
@@ -139,7 +143,7 @@ function SessionCalls({
       if (!read.ok || read.call.state !== 'active' || !read.call.elsewhere || !read.call.canJoin)
         return;
       try {
-        sessionStorage.setItem(RESUMED_KEY, callId);
+        sessionStorage.setItem(RESUMED_KEY, left.raw);
       } catch {
         // Joined with the check, then.
       }

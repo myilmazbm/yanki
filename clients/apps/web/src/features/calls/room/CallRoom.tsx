@@ -312,10 +312,29 @@ function useDuration(beganAt: number | undefined): string | undefined {
 /**
  * `HERE_KEY` and `RESUMED_KEY` of `../root.tsx`, written out: the window's chunk imports nothing
  * more from the calls chunk. In the tab's session storage, so a reload finds them and another tab
- * does not; `HERE_KEY` holds `{ id, at }` (the call, and when the page went).
+ * does not; `HERE_KEY` holds `{ id, at, mic }` (the call, when the page went, and whether its
+ * microphone was on then), and `RESUMED_KEY` the same once the reloaded tab took its seat back.
  */
 const HERE_KEY = 'yanki.call.here';
 const RESUMED_KEY = 'yanki.call.resumed';
+
+/**
+ * Whether this window takes back the call its tab's page left by a reload (P52 a), and then the
+ * microphone as the page left it: `true` on, `false` off (also when the key says nothing: never
+ * more open than it was); `null` when this is no take-back.
+ */
+function resumedMicrophone(callId: string): boolean | null {
+  const raw = tabStore((store) => store.getItem(RESUMED_KEY));
+  if (raw === undefined || raw === null) return null;
+  try {
+    const left: unknown = JSON.parse(raw);
+    if (typeof left !== 'object' || left === null || !('id' in left) || left.id !== callId)
+      return null;
+    return 'mic' in left && left.mic === true;
+  } catch {
+    return null;
+  }
+}
 
 /** The tab's session storage, where the browser allows it (a refusal changes nothing else). */
 function tabStore<T>(act: (store: Storage) => T): T | undefined {
@@ -340,38 +359,49 @@ function InCall({
   // A call that rang (the person started it with "call", or answered it) is joined at once with
   // the microphone on and the camera off; the check is for a meeting and a live call joined from
   // the band, unless the person turned it off (P40 c). So is a call this tab takes back after a
-  // reload (`../root.tsx`): the person was in it a moment ago.
-  const [resumed] = useState(() => tabStore((store) => store.getItem(RESUMED_KEY)) === call.id);
-  const rang = current.via === 'ring' || current.via === 'answer' || resumed;
-  // A page that goes away while this window is in the call leaves the call's id and the moment
-  // in the tab's session storage, and only then: a reload takes the seat back (`../root.tsx`),
-  // while a tab duplicated or restored later finds no key, or an old one. A page brought back
-  // from the browser's page cache is still in the call and needs no key.
+  // reload (`../root.tsx`): the person was in it a moment ago, and the microphone comes back as the
+  // page left it, never more open (P52 a).
+  const [resumedMic] = useState(() => resumedMicrophone(call.id));
+  const rang = current.via === 'ring' || current.via === 'answer' || resumedMic !== null;
+  // A page that goes away while this window is in the call leaves the call's id, the moment and
+  // its microphone in the tab's session storage, and only then: a reload takes the seat back
+  // (`../root.tsx`), while a tab duplicated or restored later finds no key, or an old one. A page
+  // brought back from the browser's page cache is still in the call and needs no key. The
+  // microphone is read at the first of `beforeunload` and `pagehide`: these listeners come before
+  // the media library's (it adds its own when it connects), which lets the room go on its way out.
   useEffect(() => {
     tabStore((store) => {
       store.removeItem(RESUMED_KEY);
     });
+    let mic: boolean | undefined;
+    const going = (): void => {
+      mic ??= media.getSnapshot().self.micOn;
+    };
     const leaving = (): void => {
+      going();
       tabStore((store) => {
-        store.setItem(HERE_KEY, JSON.stringify({ id: call.id, at: Date.now() }));
+        store.setItem(HERE_KEY, JSON.stringify({ id: call.id, at: Date.now(), mic }));
       });
     };
     const back = (event: PageTransitionEvent): void => {
+      mic = undefined;
       if (event.persisted)
         tabStore((store) => {
           store.removeItem(HERE_KEY);
         });
     };
+    addEventListener('beforeunload', going);
     addEventListener('pagehide', leaving);
     addEventListener('pageshow', back);
     return () => {
+      removeEventListener('beforeunload', going);
       removeEventListener('pagehide', leaving);
       removeEventListener('pageshow', back);
       tabStore((store) => {
         store.removeItem(HERE_KEY);
       });
     };
-  }, [call.id]);
+  }, [call.id, media]);
   // A call that reaches the window without the person opening it starts minimised, unless the
   // check before joining waits for them (minimised it would sit unheard behind the strip).
   const [minimised, setMinimised] = useState(
@@ -389,14 +419,16 @@ function InCall({
     if (rang || !choice.check) media.join();
     // A webinar's viewer opens no device (m5-web-meeting).
     if (current.call.role !== 'viewer')
-      void media.prepare(rang ? { ...choice, cameraOn: false } : choice);
+      void media.prepare(
+        rang ? { ...choice, cameraOn: false, microphoneOn: resumedMic !== false } : choice,
+      );
     // The remembered speaker, when it is still there, is the call's output.
     if (choice.speaker !== undefined && speakerChoice())
       void listDevices().then((found) => {
         const speaker = presentDevice(found.speaker, choice.speaker);
         if (speaker !== undefined) void media.chooseDevice('speaker', speaker);
       });
-  }, [media, rang, current.call.role]);
+  }, [media, rang, resumedMic, current.call.role]);
 
   // The call's start comes with a read over HTTP (a hint does not carry it); once the call is
   // answered its length counts from the answer.
@@ -444,6 +476,17 @@ function InCall({
       document.removeEventListener('keydown', onKey);
     };
   }, [minimised]);
+
+  // A 1:1 call (P48): the other person's connection went (the media server says so; their seat waits
+  // 45 s for them): said in words while this device is connected, gone when they are back.
+  const other = snapshot.remotes.at(0)?.identity;
+  const [seenOther, setSeenOther] = useState<string | undefined>(undefined);
+  if (call.kind === 'direct' && other !== undefined && other !== seenOther) setSeenOther(other);
+  const otherName = useUserName(seenOther);
+  const dropped =
+    seenOther !== undefined && snapshot.phase === 'connected' && snapshot.remotes.length === 0
+      ? otherName
+      : undefined;
 
   const viewer = isViewer(current, snapshot);
   // The meeting's views once the call is a meeting or outgrew the small layout (they stay then).
@@ -556,7 +599,7 @@ function InCall({
         />
       ) : (
         <>
-          {large ? null : <CallStage media={media} snapshot={snapshot} />}
+          {large ? null : <CallStage media={media} snapshot={snapshot} dropped={dropped} />}
           {snapshot.audioBlocked ? (
             <p role="alert" className="yc:flex yc:items-center yc:gap-2 yc:text-sm">
               <span>{t('audioBlocked')}</span>
@@ -721,9 +764,12 @@ function RemoteTile({
 export function CallStage({
   media,
   snapshot,
+  dropped,
 }: {
   readonly media: CallMediaSession;
   readonly snapshot: MediaSnapshot;
+  /** A 1:1 call's other person, whose connection went and is waited for (P48). */
+  readonly dropped?: string | undefined;
 }) {
   const t = useT(roomMessages);
   return (
@@ -732,7 +778,12 @@ export function CallStage({
         <RemoteTile key={remote.identity} media={media} remote={remote} />
       ))}
       <SelfTile media={media} snapshot={snapshot} />
-      {snapshot.remotes.length === 0 && snapshot.phase === 'connected' ? (
+      {dropped === undefined ? null : (
+        <p role="status" data-call-dropped className="yc:text-sm yc:sm:col-span-2">
+          {t('otherDropped', { name: dropped })}
+        </p>
+      )}
+      {snapshot.remotes.length === 0 && snapshot.phase === 'connected' && dropped === undefined ? (
         <p className="yc:text-sm yc:text-fg-muted yc:sm:col-span-2">{t('waiting')}</p>
       ) : null}
     </div>

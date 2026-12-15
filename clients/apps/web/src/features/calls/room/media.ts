@@ -72,12 +72,11 @@ export const ROOM_OPTIONS: RoomOptions = {
   // Our tracks move with the call: a new pair is a new room, and the same tracks are published
   // there; they stop when the call ends (`callMedia.ts`).
   stopLocalTrackOnUnpublish: false,
-  // Leaving the page is not leaving the call: the library would tell the media server "left" on
-  // the way out, the server takes the media server's word for the seat ("Durum makinesi": the
-  // seat's LiveKit session left), and a reload in the middle of a 1:1 call ended it for both. A
-  // reloaded tab takes its seat back (`../root.tsx`); a closed one is found gone by the media
-  // server, and the seat with it (m5-e2e-calls).
-  disconnectOnPageLeave: false,
+  // A page that goes tells the media server at once (the library's default), so the others see it
+  // go. It is not a leave: the server keeps the seat for 45 s for the same seat's new session
+  // (docs/m5-plan.md P48, P52 b). A reloaded tab takes its seat back (`../root.tsx`); a closed
+  // tab's seat is found left after the 45 s, and a 1:1 call ends then.
+  disconnectOnPageLeave: true,
 };
 
 /**
