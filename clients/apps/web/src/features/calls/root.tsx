@@ -8,6 +8,7 @@ import type { CallsState } from '@yanki/core/calls';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { browserEnvironment, RingLayer } from './ring/RingLayer.tsx';
+import { openCallWindow } from './window.tsx';
 import type { RingEnvironment } from './ring/RingLayer.tsx';
 import { useCallsSession } from './session.ts';
 import type { CallsSession } from './session.ts';
@@ -17,6 +18,16 @@ import type { CallsSession } from './session.ts';
  * for this chunk (a test pins the copies).
  */
 export const LINK_KEY = 'yanki.meet';
+
+/**
+ * A reload in the middle of a call (m5-e2e-calls): the call window keeps the call's id in the tab's
+ * session storage while it is in it (`HERE_KEY`, `room/CallRoom.tsx` writes the same names). The
+ * reloaded tab finds its seat held by the request of the page it replaced (another device to the
+ * entry), takes it back with a join, and its window joins at once as after an answer
+ * (`RESUMED_KEY`). Another tab, or a tab that left or was moved out of the call, has no key.
+ */
+export const HERE_KEY = 'yanki.call.here';
+export const RESUMED_KEY = 'yanki.call.resumed';
 
 export function CallsRoot({ environment }: { readonly environment?: RingEnvironment }) {
   const session = useCallsSession();
@@ -39,6 +50,29 @@ function SessionCalls({
   const [link, setLink] = useState<ReactNode>(null);
   const [attempt, setAttempt] = useState(0);
   const { available } = state;
+  useEffect(() => {
+    if (!available) return;
+    let id: string | null = null;
+    try {
+      id = sessionStorage.getItem(HERE_KEY);
+      sessionStorage.removeItem(HERE_KEY);
+    } catch {
+      // No session storage: nothing to take back.
+    }
+    if (id === null) return;
+    const callId = id;
+    void calls.read(callId).then(async (read) => {
+      if (!read.ok || read.call.state !== 'active' || !read.call.elsewhere || !read.call.canJoin)
+        return;
+      try {
+        sessionStorage.setItem(RESUMED_KEY, callId);
+      } catch {
+        // Joined with the check, then.
+      }
+      const joined = await calls.join(callId);
+      if (joined.ok) openCallWindow(joined.call);
+    });
+  }, [calls, available]);
   // The links' chunk (`meeting/link/`), once calls are available: it opens a link waiting in the tab
   // and every one left later. One that cannot be loaded is tried again when the next link is left
   // (the chunk then opens that one).

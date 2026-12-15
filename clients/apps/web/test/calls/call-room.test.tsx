@@ -139,6 +139,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  window.sessionStorage.clear();
 });
 
 describe('the call window', () => {
@@ -236,6 +237,20 @@ describe('the call window', () => {
     expect(screen.getByRole('button', { name: 'Camera' }).getAttribute('aria-pressed')).toBe(
       'false',
     );
+  });
+
+  test('the tab remembers the call while in it; a call taken back after a reload joins at once', async () => {
+    window.sessionStorage.setItem('yanki.call.resumed', CALL);
+    // A join from the band (the check, by default) that the reloaded tab made to take its seat back.
+    await openCall();
+    await screen.findByRole('button', { name: 'Leave' });
+    expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+    expect(window.sessionStorage.getItem('yanki.call.here')).toBe(CALL);
+    expect(window.sessionStorage.getItem('yanki.call.resumed')).toBeNull();
+    await act(async () => {
+      await calls.leave(CALL);
+    });
+    expect(window.sessionStorage.getItem('yanki.call.here')).toBeNull();
   });
 
   test('answered with no microphone at all: said, and in the call', async () => {

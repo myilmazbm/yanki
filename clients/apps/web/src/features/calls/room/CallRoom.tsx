@@ -309,6 +309,23 @@ function useDuration(beganAt: number | undefined): string | undefined {
   return h > 0 ? `${h.toString()}:${two(m)}:${two(s)}` : `${m.toString()}:${two(s)}`;
 }
 
+/**
+ * `HERE_KEY` and `RESUMED_KEY` of `../root.tsx`, written out: the window's chunk imports nothing
+ * more from the calls chunk. In the tab's session storage, so a reload finds them and another tab
+ * does not.
+ */
+const HERE_KEY = 'yanki.call.here';
+const RESUMED_KEY = 'yanki.call.resumed';
+
+/** The tab's session storage, where the browser allows it (a refusal changes nothing else). */
+function tabStore<T>(use: (store: Storage) => T): T | undefined {
+  try {
+    return use(window.sessionStorage);
+  } catch {
+    return undefined;
+  }
+}
+
 function InCall({
   calls,
   current,
@@ -322,8 +339,22 @@ function InCall({
   const [prefs, setPrefs] = useState<DevicePrefs>(readDevicePrefs);
   // A call that rang (the person started it with "call", or answered it) is joined at once with
   // the microphone on and the camera off; the check is for a meeting and a live call joined from
-  // the band, unless the person turned it off (P40 c).
-  const rang = current.via === 'ring' || current.via === 'answer';
+  // the band, unless the person turned it off (P40 c). So is a call this tab takes back after a
+  // reload (`../root.tsx`): the person was in it a moment ago.
+  const [resumed] = useState(() => tabStore((store) => store.getItem(RESUMED_KEY)) === call.id);
+  const rang = current.via === 'ring' || current.via === 'answer' || resumed;
+  // While this window is in the call, the tab remembers it: a reload takes the seat back.
+  useEffect(() => {
+    tabStore((store) => {
+      store.setItem(HERE_KEY, call.id);
+      store.removeItem(RESUMED_KEY);
+    });
+    return () => {
+      tabStore((store) => {
+        if (store.getItem(HERE_KEY) === call.id) store.removeItem(HERE_KEY);
+      });
+    };
+  }, [call.id]);
   // A call that reaches the window without the person opening it starts minimised, unless the
   // check before joining waits for them (minimised it would sit unheard behind the strip).
   const [minimised, setMinimised] = useState(
