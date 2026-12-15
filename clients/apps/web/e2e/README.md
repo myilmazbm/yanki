@@ -69,10 +69,14 @@ pnpm --filter @yanki/web e2e
 ```
 
 Değişken yoksa medya akışları atlanır (koşunun başında tek satır söyler) ve öteki akışlar bugünkü gibi koşar. Değişken bir
-dosya göstermiyorsa ya da ikili sabitlenen sürüm değilse medya isteyen akış nedeniyle düşer.
+dosya göstermiyorsa, ikili sabitlenen sürüm değilse ya da yanındaki `livekit-server.exe.sha256` yoksa veya ikilinin
+SHA-256'sı onunla aynı değilse medya isteyen akış nedeniyle düşer. O dosyayı betik yazar: arşivi doğruladıktan ve açtıktan
+sonra ikilinin kendi özetini; klasörde önceden duran bir ikiliyi sürümü doğru diye olduğu gibi almaz (`-Force`). Düzenek
+ikiliyi her başlatmadan önce yeniden özetler.
 
 **Ne zaman ve nasıl başlar** (`rig/media.ts`): koşunun ilk medya isteyen akışında, koşu başına bir kez; medya istemeyen
-akışlar bunun bedelini ödemez. Sırayla: koşunun LocalDB örneğinde medya düğümünün kendi veritabanı ve aynı tohumlanmış
+akışlar bunun bedelini ödemez. Aynı anda çağıran işçiler ikinci bir başlatma yapmaz: ilki koşu klasöründe `media.lock`'u
+dışlayıcı olarak alır, ötekiler onun `media.json`'unu bekler (en çok 180 sn). Sırayla: koşunun LocalDB örneğinde medya düğümünün kendi veritabanı ve aynı tohumlanmış
 kişiler; koşu için üretilen LiveKit anahtarı ve sırrı; ürünün kendi `yanki media-node set-key` işleyicisiyle düğüm anahtarı
 (sır standart girdiden; ürünün komutu yükseltilmiş yerel yönetici ister, geliştiricinin kabuğu öyle değildir: sınama düğümü
 `yanki-testnode --testnode-media-set-key` aynı işleyiciyi yalnız yetki denetimi değiştirilmiş olarak koşar, ürünün kendi

@@ -14,6 +14,12 @@
     Nothing is installed: the binary is copied into -Folder, the download cache is
     -Folder\download, and the unpacked archive is removed again.
 
+    Get-LiveKit.ps1 is always called with -Force: a livekit-server.exe already in -Folder that
+    reports the pinned version is never taken as it is, because nothing would then have verified
+    it. After the verified unpack the binary's own SHA-256 is written beside it
+    (livekit-server.exe.sha256); the rig (rig/media.ts) hashes the binary before every start and
+    refuses one whose digest differs or that has no such file.
+
 .PARAMETER Folder
     Where livekit-server.exe is placed (created if missing). Outside the checkout.
 
@@ -37,7 +43,7 @@ if (-not (Test-Path -LiteralPath $getLiveKit)) { throw "deploy/livekit/Get-LiveK
 
 $Folder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Folder)
 $download = Join-Path $Folder 'download'
-$arguments = @{ InstallDir = $Folder; DownloadDir = $download }
+$arguments = @{ InstallDir = $Folder; DownloadDir = $download; Force = $true }
 if ($SourceDir) {
     $arguments.SourceDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SourceDir)
 }
@@ -51,5 +57,13 @@ Get-ChildItem -LiteralPath $download -Directory -Filter 'extract-*' -ErrorAction
 
 $exe = Join-Path $Folder 'livekit-server.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw "livekit-server.exe is not in $Folder." }
+
+# The digest of the binary that came out of the verified archive, for the rig's check before use.
+$sha = [Security.Cryptography.SHA256]::Create()
+$stream = [IO.File]::OpenRead($exe)
+try { $digest = -join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') }) }
+finally { $stream.Dispose(); $sha.Dispose() }
+[IO.File]::WriteAllText("$exe.sha256", "$digest`n", [Text.UTF8Encoding]::new($false))
+Write-Host "digest   $digest (livekit-server.exe.sha256)"
 Write-Host ''
 Write-Host "YANKIE2E_LIVEKIT=$exe"

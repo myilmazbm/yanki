@@ -13,9 +13,18 @@
 // folder (outside the checkout, removed with the run, never copied to the results) for the rig's
 // own room-service reads (`liveKitRooms`); never into a log or an output. Plain Node (type stripping), no Playwright: the desktop harness can use it too.
 import { spawn } from 'node:child_process';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createSocket } from 'node:dgram';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { repoRoot } from './paths.ts';
@@ -54,6 +63,10 @@ const MEDIA_FOLDERS = MEDIA_NODE_FOLDER.slice('node'.length);
 const MEDIA_FILE = 'media.json';
 /** The run's key pair for the rig's room-service reads, in LiveKit's folder of the run. */
 const KEYS_FILE = 'room-service.json';
+/** Held by the one caller that starts the media part (created exclusively, removed after). */
+const MEDIA_LOCK = 'media.lock';
+/** How long a second caller waits for the first one's start before it gives up. */
+const MEDIA_WAIT_MS = 180_000;
 
 /** What a flow gets: the media node's origin, or why the media part could not start. */
 export type MediaRigInfo =
@@ -75,6 +88,32 @@ export function mediaSkipReason(): string | null {
   return binary === ''
     ? `${LIVEKIT_VARIABLE} is not set: the flows with real media are skipped (e2e/README.md, "Gerçek medya")`
     : null;
+}
+
+/** The SHA-256 of a file, lower-case hex. */
+async function sha256Of(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  return hash.digest('hex');
+}
+
+/**
+ * The binary's digest against the one rig/fetch-livekit.ps1 wrote beside it after verifying the
+ * release archive (`livekit-server.exe.sha256`): a binary without that file, or whose bytes changed
+ * since, is refused. The version check alone would take any file that prints the right version.
+ */
+async function verifyDigest(binary: string): Promise<void> {
+  const recorded = `${binary}.sha256`;
+  if (!existsSync(recorded))
+    throw new Error(
+      `${LIVEKIT_VARIABLE} has no ${recorded}: put the binary there with rig/fetch-livekit.ps1 (e2e/README.md, "Gerçek medya")`,
+    );
+  const want = readFileSync(recorded, 'utf8').trim().toLowerCase();
+  const actual = await sha256Of(binary);
+  if (want !== actual)
+    throw new Error(
+      `${LIVEKIT_VARIABLE} does not match the digest rig/fetch-livekit.ps1 recorded (${want}): got ${actual}`,
+    );
 }
 
 /** The version deploy/livekit/Get-LiveKit.ps1 pins (its default `-Version`): the one pin. */
@@ -299,6 +338,7 @@ async function start(
 ): Promise<MediaRigInfo> {
   const binary = process.env[LIVEKIT_VARIABLE] ?? '';
   if (!existsSync(binary)) throw new Error(`${LIVEKIT_VARIABLE} names no file: ${binary}`);
+  await verifyDigest(binary);
   const pinned = pinnedLiveKitVersion();
   const version = await run(binary, ['--version'], { timeoutMs: 30_000 });
   if (!new RegExp(`(^|\\s)v?${pinned.replace(/\./g, '\\.')}\\s*$`).test(version.output.trim()))
@@ -344,32 +384,62 @@ async function start(
   };
 }
 
+/** What media.json says, checked against the processes it names. */
+function known(runDir: string, file: string): MediaRigInfo {
+  const info = JSON.parse(readFileSync(file, 'utf8')) as MediaRigInfo;
+  if ('error' in info) return info;
+  const state = readState(runDir);
+  if (isAlive(state?.liveKitPid) && isAlive(state?.mediaNodePid)) return info;
+  return { error: 'the media part of this run stopped' };
+}
+
 /**
  * The run's media part: started on the first call of the run, then the same for every later call
  * (also from a new test worker after a failed flow). A start that failed is not tried again: its
- * reason is every later caller's answer.
+ * reason is every later caller's answer. Callers in other workers at the same moment do not start
+ * a second one: the first takes `media.lock` exclusively, the others wait for its `media.json`
+ * (a second start would fail and its clean-up would stop the first one's processes).
  */
 export async function mediaRig(
   base: { runDir: string; instance: string; webDir: string },
   log: (line: string) => void = () => undefined,
 ): Promise<MediaRigInfo> {
   const file = join(base.runDir, MEDIA_FILE);
-  if (existsSync(file)) {
-    const known = JSON.parse(readFileSync(file, 'utf8')) as MediaRigInfo;
-    if ('error' in known) return known;
-    const state = readState(base.runDir);
-    if (isAlive(state?.liveKitPid) && isAlive(state?.mediaNodePid)) return known;
-    return { error: 'the media part of this run stopped' };
+  const lock = join(base.runDir, MEDIA_LOCK);
+  const deadline = Date.now() + MEDIA_WAIT_MS;
+  for (;;) {
+    if (existsSync(file)) return known(base.runDir, file);
+    let held: number | undefined;
+    try {
+      held = openSync(lock, 'wx');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    if (held !== undefined) {
+      closeSync(held);
+      break;
+    }
+    if (Date.now() > deadline)
+      return {
+        error: `the media part of this run was not ready in ${String(MEDIA_WAIT_MS / 1000)} s (another worker holds ${MEDIA_LOCK})`,
+      };
+    await sleep(250);
   }
-  let info: MediaRigInfo;
   try {
-    info = await start(base, log);
-  } catch (error) {
-    await stopMedia(base.runDir);
-    info = { error: error instanceof Error ? error.message : String(error) };
+    // Written by a caller that held the lock just before this one.
+    if (existsSync(file)) return known(base.runDir, file);
+    let info: MediaRigInfo;
+    try {
+      info = await start(base, log);
+    } catch (error) {
+      await stopMedia(base.runDir);
+      info = { error: error instanceof Error ? error.message : String(error) };
+    }
+    writeFileSync(file, JSON.stringify(info, null, 2));
+    return info;
+  } finally {
+    rmSync(lock, { force: true });
   }
-  writeFileSync(file, JSON.stringify(info, null, 2));
-  return info;
 }
 
 /**
