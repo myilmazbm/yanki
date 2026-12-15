@@ -988,10 +988,20 @@ okuma kuralı M4'ünkidir. Web uygulaması girişin parçasını yalnız aramala
   sonra gider ve o arada gelen ipuçları ona katılır (200 ms'de en çok bir okuma). Zaman gelince cihaz aramadan çıkmışsa,
   arama bitmişse ya da aramanın böyle son ipucunun sürümünü (ya da daha yenisini) taşıyan bir HTTP yanıtı (önceki okuma,
   bir denetimin, bir `locate`'in, toplantı görünümünün okuması) gelmişse okuma gitmez. Eski ya da aynı sürümlü ipucu, biten ya da cihazın
-  içinde olmadığı arama, bire bir ve grup araması (rolleri değişmez) okuma doğurmaz. Başkasının satırı değişince kişiye
-  ipucu gitmediğinden kalabalık toplantıda gelip gidenler okuma dalgası doğurmaz; kişinin kendi medya oturumu bağlandığında
-  da satırı değiştiği için katılım başına bir okuma olur. Toplantı görünümü rolü buradan alır ve kişiye ortak sahip
-  olduğunu ve olmaktan çıktığını birer cümleyle söyler.
+  içinde olmadığı arama, bire bir ve grup araması (rolleri değişmez) okuma doğurmaz. Geçici hatayla (ağ, 429, 5xx)
+  düşen okuma, hâlâ gerekiyorsa 1 sn'den başlayıp ikiye katlanarak 30 sn'ye kadar yinelenir.
+  **Maliyeti (açık, liderin kararını bekliyor).** Başkasının satırı değişince kişiye ipucu gitmez ama aramanın sürümü
+  yükselir: toplantıda başkası gelip gittikçe cihazın tuttuğu sürüm geride kalır, ve kişinin kendi satırına yazan ya da
+  kendi ipucunu yeniden gönderen her şey bu kurala takılır. Bugün bunlar: rol değişikliği; kişinin kendi medya oturumunun
+  bağlanması (her katılım ve tam yeniden bağlanma; P28'de webinar'da rolü değişip odadan düşen ve yeniden bağlanan kişi
+  bir değişiklik için en az iki okuma yapar); ve sunucunun bir mesh bağlantısı kurulunca ya da geri gelince yaptığı onarım
+  (`CallLinkRepair`, protokolün sunucu kuralı (ii)): o düğüm, bağlantısı kendisinde olan her `JOINED` satırın sahibine
+  ipucunu güncel sürümle yeniden gönderir, yani o düğüme bağlı, başkasının gelip gittiği her toplantıdaki her cihaz aynı
+  200 ms içinde birer okuma yapar (düğüm yeniden başlatma ya da bağlantı kesintisinden sonra eşzamanlı bir okuma
+  dalgası). Okuma tüm katılımcı listesini taşır; baytı toplantının büyüklüğüyle büyür. Karar verilene kadar, kişilerin
+  kendi satırına yazan ya da her `JOINED` satıra ipucu gönderen yeni bir sunucu yazımı ya da onarımı her cihaza bir tam
+  arama okuması yaptırır sayılır. Toplantı görünümü rolü buradan alır ve kişiye ortak sahip olduğunu ve olmaktan
+  çıktığını birer cümleyle söyler.
 - **İstekler** (`start`, `createMeeting`, `accept`, `decline`, `cancel`, `leave`, `end`, `join`, `read`, `mute`,
   `remove`, `setCohost`) hiç atmaz: `CallResult` döner; ret `CallProblem`'dır (`answered-elsewhere`, `ended`,
   `removed`, `full`, `media-unavailable`, `rate-limited`, `ring-not-allowed`, `not-found`, `forbidden`, `network`,
