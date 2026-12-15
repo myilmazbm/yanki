@@ -985,9 +985,9 @@ okuma kuralı M4'ünkidir. Web uygulaması girişin parçasını yalnız aramala
   alanlarını taşıyan, sürümü tutulandan büyük ve aramanın durumunu, kişinin kendi yerini ve koltuğunu değiştirmeyen ipucu
   "satırımda ipucunun göstermediği bir şey değişti" demektir: giriş aramayı `GET /api/v1/calls/{id}` ile bir kez okur
   ve geçerli aramanın görünümündeki `role` (ve ona bağlı `canEnd`) okumadan güncellenir. Okuma ilk ipucundan 200 ms
-  sonra gider; o arada ve okuma uçarken gelen ipuçları aynı okumaya katılır, yanıt son ipucunun sürümünden eskiyse bir
-  okuma daha gider. Aramanın o sürümünü (ya da daha yenisini) taşıyan herhangi bir HTTP yanıtı (bir denetimin, bir
-  `locate`'in, toplantı görünümünün okuması) okumayı gereksiz kılar. Eski ya da aynı sürümlü ipucu, biten ya da cihazın
+  sonra gider ve o arada gelen ipuçları ona katılır (200 ms'de en çok bir okuma). Zaman gelince cihaz aramadan çıkmışsa,
+  arama bitmişse ya da aramanın böyle son ipucunun sürümünü (ya da daha yenisini) taşıyan bir HTTP yanıtı (önceki okuma,
+  bir denetimin, bir `locate`'in, toplantı görünümünün okuması) gelmişse okuma gitmez. Eski ya da aynı sürümlü ipucu, biten ya da cihazın
   içinde olmadığı arama, bire bir ve grup araması (rolleri değişmez) okuma doğurmaz. Başkasının satırı değişince kişiye
   ipucu gitmediğinden kalabalık toplantıda gelip gidenler okuma dalgası doğurmaz; kişinin kendi medya oturumu bağlandığında
   da satırı değiştiği için katılım başına bir okuma olur. Toplantı görünümü rolü buradan alır ve kişiye ortak sahip
