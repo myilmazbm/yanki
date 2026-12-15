@@ -104,6 +104,15 @@ internal sealed class CallReconcilePass(
     /// </summary>
     public static readonly TimeSpan PlacementGrace = TimeSpan.FromSeconds(45);
 
+    /// <summary>
+    /// Whether a call whose placement last changed at <paramref name="movedAt"/> still settles at <paramref name="now"/>
+    /// (P46). The stamp is the moving api node's clock and <paramref name="now"/> this node's, so the window is bounded on
+    /// both sides: a stamp from a clock that runs ahead protects the seats for at most twice the grace, never for the
+    /// whole skew.
+    /// </summary>
+    internal static bool Settling(DateTime? movedAt, DateTime now) =>
+        movedAt is { } moved && now - moved < PlacementGrace && moved - now < PlacementGrace;
+
     private readonly Lazy<IMediaRooms?> _rooms = new(() => services.GetService<IMediaRooms>());
     private readonly Lazy<MediaPlacements?> _placements = new(() => services.GetService<MediaPlacements>());
 
@@ -173,7 +182,7 @@ internal sealed class CallReconcilePass(
                     }
 
                     list.Add(call);
-                    if (read.MediaMovedAt is { } moved && now - moved < PlacementGrace)
+                    if (Settling(read.MediaMovedAt, now))
                     {
                         (settling ??= []).Add(call.CallId);
                     }
