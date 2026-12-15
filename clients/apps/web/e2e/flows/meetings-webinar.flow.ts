@@ -1,7 +1,8 @@
 // Flow E4 (flows.md, m5-e2e-meetings): a webinar against the real media server. A viewer joins with
 // no microphone, camera or share control and no device opened; the media server itself refuses a
 // publish from a viewer's token (a second viewer's token, tried with the page's own media library
-// after making the library believe it may publish: its own check is the client's); a promotion
+// after making the library believe it may publish: its own check is the client's; LiveKit's own log
+// shows the refusal, which the library cannot tell from a transport that never came up); a promotion
 // brings the controls and the person is heard; a demotion sends them back to watching through the
 // real path (dropped from the room, "reconnecting", a viewer's pair), and the token the node gave
 // them before the demotion is refused by the media server; twice, with a promotion between.
@@ -16,9 +17,11 @@ import {
   deviceRequests,
   expect,
   hearsAudio,
+  identityOf,
   joinByLink,
   keepPairs,
   linkOf,
+  liveKitLogged,
   liveKitParticipants,
   MEDIA_WAIT,
   mediaSockets,
@@ -105,6 +108,14 @@ test('a webinar: a viewer without controls or devices, publish refused by the me
   console.info(`[e2e] E4: a viewer's publish: ${JSON.stringify(forged)}`);
   expect(forged).toMatchObject({ connect: 'connected', publish: 'publish-refused' });
   expect(forged.publishStatus, 'not the library’s own permission check').not.toBe(403);
+  // The library cannot tell a refusal from a transport that never came up: the media server's own
+  // log says it refused the publish for Mert's identity.
+  await expect
+    .poll(() => liveKitLogged(call.id, identityOf(mert), 'no permission to publish track'), {
+      timeout: MEDIA_WAIT,
+      message: 'LiveKit logs that it refused the viewer’s publish',
+    })
+    .toBe(true);
   const mertHeld = (await liveKitParticipants(call.id)).find((p) => p.identity === mert.userId);
   expect(mertHeld?.tracks ?? []).toEqual([]);
   expect((await receivedFrom(kaan.page, call.id, mert.userId)).audioBytes).toBe(0);

@@ -18,6 +18,7 @@
 // Tokens: a flow may hold a media token in memory to try it against the media server; it is never
 // printed, never in an annotation, never in an error's text.
 import { readdirSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { createHmac, randomUUID } from 'node:crypto';
 import type { Browser, BrowserContext, Locator, Page, Response } from '@playwright/test';
@@ -69,16 +70,20 @@ export interface Guest {
    * Cuts every connection the page has (`cuttable` guests only): the app's socket and the media
    * signal socket close abnormally and new ones fail, the browser reports itself offline and
    * HTTP fails, and the page's peer connections are closed (the offline switch does not reach
-   * WebRTC: without this the media would keep flowing over UDP).
+   * WebRTC: without this the media would keep flowing over UDP). With `keepPeerConnections` they
+   * stay open: only the signal is lost and the media keeps flowing, the short outage the library
+   * resumes from; closed, it can only make its full reconnect.
    */
-  cut(): Promise<void>;
+  cut(options?: { readonly keepPeerConnections?: boolean }): Promise<void>;
   /** Ends the cut: the page reconnects by itself. */
   restore(): Promise<void>;
   /**
    * Media signal connections the page tried while cut off (refused): resumes of the same session
-   * (`reconnect=1`) and fresh joins (the library's full reconnect).
+   * and fresh joins (the library's full reconnect), told apart by `isResume`.
    */
   refusedWhileCut(): { readonly resumes: number; readonly joins: number };
+  /** Media signal connections the page opened after the cut ended, in the same two kinds. */
+  openedAfterCut(): { readonly resumes: number; readonly joins: number };
 }
 
 export interface GuestOptions {
@@ -170,20 +175,21 @@ export const test = base.extend<MeetingFixtures>({
       await watchMedia(context);
       let cutOff = false;
       const refused = { resumes: 0, joins: 0 };
+      const reopened = { resumes: 0, joins: 0 };
+      let wasCut = false;
       const routed = new Set<{ close: () => Promise<void> }>();
       if (options.cuttable === true)
         await context.routeWebSocket(
           (url) => url.pathname === '/ws' || url.pathname.startsWith('/media/'),
           async (route) => {
+            const url = new URL(route.url());
+            const kind = isResume(url) ? 'resumes' : 'joins';
             if (cutOff) {
-              const url = new URL(route.url());
-              if (url.pathname.startsWith('/media/')) {
-                if (url.searchParams.get('reconnect') === '1') refused.resumes += 1;
-                else refused.joins += 1;
-              }
+              if (url.pathname.startsWith('/media/')) refused[kind] += 1;
               await route.close({ code: 1006, reason: '' });
               return;
             }
+            if (wasCut && url.pathname.startsWith('/media/')) reopened[kind] += 1;
             const server = route.connectToServer();
             route.onMessage((message) => {
               server.send(message);
@@ -228,19 +234,21 @@ export const test = base.extend<MeetingFixtures>({
           await who();
           await page.goto(returnTo);
         },
-        async cut() {
+        async cut(how = {}) {
           if (options.cuttable !== true) throw new Error('guest was not made cuttable');
           cutOff = true;
+          wasCut = true;
           await context.setOffline(true);
           for (const socket of [...routed]) await socket.close().catch(() => undefined);
           routed.clear();
-          await closePeerConnections(page);
+          if (how.keepPeerConnections !== true) await closePeerConnections(page);
         },
         async restore() {
           cutOff = false;
           await context.setOffline(false);
         },
         refusedWhileCut: () => ({ ...refused }),
+        openedAfterCut: () => ({ ...reopened }),
       };
       const who = async () => {
         const session = await api.get<{ userId: string; displayName: string }>(
@@ -259,6 +267,61 @@ export const test = base.extend<MeetingFixtures>({
     for (const close of opened) await close();
   },
 });
+
+/** Reads one varint of `bytes` at `at`: its value (small enough for a field key or a length) and the next offset. */
+function varint(bytes: Uint8Array, at: number): [number, number] {
+  let value = 0;
+  let shift = 0;
+  for (let i = at; i < bytes.length; i += 1) {
+    const byte = bytes[i] ?? 0;
+    value += (byte & 0x7f) * 2 ** shift;
+    shift += 7;
+    if ((byte & 0x80) === 0) return [value, i + 1];
+  }
+  throw new Error('a truncated protobuf varint');
+}
+
+/** The top-level fields of a protobuf message: varints by value, length-delimited by their bytes. */
+function protoFields(bytes: Uint8Array): Map<number, number | Uint8Array> {
+  const fields = new Map<number, number | Uint8Array>();
+  let at = 0;
+  while (at < bytes.length) {
+    const [key, next] = varint(bytes, at);
+    at = next;
+    const wire = key % 8;
+    const field = Math.floor(key / 8);
+    if (wire === 0) {
+      const [value, after] = varint(bytes, at);
+      fields.set(field, value);
+      at = after;
+    } else if (wire === 2) {
+      const [length, after] = varint(bytes, at);
+      fields.set(field, bytes.subarray(after, after + length));
+      at = after + length;
+    } else if (wire === 1) at += 8;
+    else if (wire === 5) at += 4;
+    else throw new Error(`protobuf wire type ${String(wire)}`);
+  }
+  return fields;
+}
+
+/**
+ * Whether a media signal connection resumes a session rather than joining afresh. The library
+ * (livekit-client 2.x) says so in `reconnect=1` on its old path (`/rtc`) and inside the
+ * `join_request` parameter on its current one (`/rtc/v1`): a `WrappedJoinRequest` (1 compression,
+ * 0 none or 1 gzip; 2 the `JoinRequest`'s bytes) whose `JoinRequest` has field 7, `reconnect`. Only
+ * that flag is read; nothing of the address is kept.
+ */
+export function isResume(url: URL): boolean {
+  if (url.searchParams.get('reconnect') === '1') return true;
+  const wrapped = url.searchParams.get('join_request');
+  if (wrapped === null) return false;
+  const outer = protoFields(Buffer.from(wrapped, 'base64url'));
+  const inner = outer.get(2);
+  if (!(inner instanceof Uint8Array)) return false;
+  const request = outer.get(1) === 1 ? gunzipSync(inner) : inner;
+  return protoFields(request).get(7) === 1;
+}
 
 // -------------------------------------------------------------------------------------------------
 // The page's media, from its own statistics
@@ -534,6 +597,23 @@ export async function liveKitParticipants(room: string): Promise<LiveKitParticip
       })),
     };
   });
+}
+
+/**
+ * Whether the run's LiveKit wrote `message` for `identity` in `room` (its own log in the run's
+ * folder, info level: one JSON object of fields after the message). The media server's own word
+ * where a client cannot tell (a refused publish has no answer the library can read).
+ */
+export function liveKitLogged(room: string, identity: string, message: string): boolean {
+  const text = readFileSync(join(readRigInfo().runDir, MEDIA_LIVEKIT_FOLDER, 'livekit.log'), 'utf8');
+  return text
+    .split(/\r?\n/)
+    .some(
+      (line) =>
+        line.includes(`\t${message}\t`) &&
+        line.includes(`"room": "${room}"`) &&
+        line.includes(`"participant": "${identity}"`),
+    );
 }
 
 /** The participant sids LiveKit holds for each identity in `room`. */
