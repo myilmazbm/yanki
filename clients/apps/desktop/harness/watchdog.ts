@@ -9,14 +9,22 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isAlive, run, sweep } from '../../web/e2e/rig/run-state.ts';
+import { outMarker, outTooGeneral } from './outfolder.ts';
 
 const [ownerText, out] = process.argv.slice(2);
 const owner = Number(ownerText);
 if (out === undefined || out === '' || !Number.isInteger(owner)) process.exit(2);
-const outLower = out.toLowerCase();
+// The run's folder followed by a separator (a profile or data folder inside it), never a bare prefix; and no process
+// is stopped for a folder too general to be the run's own (main.ts refuses to start with one as well).
+const marker = outMarker(out);
+const mayStop = outTooGeneral(out) === null;
 
-/** Pids of `images` whose command line carries the run's output folder (the folder handed over in the environment). */
+/**
+ * Pids of `images` whose command line carries the run's output folder and a separator (the marker handed over in the
+ * environment); none when the folder is too general.
+ */
 async function ours(images: readonly string[]): Promise<number[]> {
+  if (!mayStop) return [];
   const filter = images.map((i) => `Name='${i}'`).join(' OR ');
   const { output } = await run(
     'powershell.exe',
@@ -26,7 +34,7 @@ async function ours(images: readonly string[]): Promise<number[]> {
       '-Command',
       `Get-CimInstance Win32_Process -Filter "${filter}" | Where-Object { $_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains($env:YANKI_WATCH_OUT) } | ForEach-Object { $_.ProcessId }`,
     ],
-    { env: { ...process.env, YANKI_WATCH_OUT: outLower }, timeoutMs: 60_000 },
+    { env: { ...process.env, YANKI_WATCH_OUT: marker }, timeoutMs: 60_000 },
   );
   return output
     .split(/\r?\n/)
