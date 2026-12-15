@@ -107,7 +107,18 @@ kişi arasındaki fark bir geri çekilme aralığını (≤ 36 sn) geçemez; bu 
 değiştirilmedi.** Bu düzeneğin yapamadığı durum: henüz yeniden başlamamış ikinci bir `api` düğümünün eski odayı "hayalet" diye
 silmesi (iki `api` düğümü ve iki medya düğümü ister); P46'nın ~90 sn önerisinin gerekçesi odur ve tatbikata (M7) kalır.
 
-**RED (T17).** D4, iki yönlü arama, iki tarayıcı: tarayıcının teklifi mikrofon bölümünde `opus, red, …` (opus önde); LiveKit'in
-yanıtı aynı bölümde `red, opus, pcmu, pcma` (**RED önde**: sunucu RED'i kabul ediyor ve öne alıyor); gönderenin istatistiği
-yük türü **111 (opus)**, alanın istatistiği `audio/opus`. RED **görüşülüyor ama kullanılmıyor**: Edge 159 yanıt RED'i öne
-koysa da ses Opus olarak gönderiliyor (kitaplık 2.26.3 teklifte RED'i öne almıyor). T17'nin cümlesi için: "RED istenir".
+**RED (T17).** D4, iki yönlü arama, iki tarayıcı. Tarayıcının teklifi mikrofon bölümünde `opus, red, …` (opus önde);
+LiveKit'in yanıtı aynı bölümde `red, opus, pcmu, pcma` (**RED önde**). Gönderenin istatistiği yük türünü **111 (opus)**,
+alanınki `audio/opus` diye yazar; bu tek başına bir şey söylemez: RED kapalı bir koşuda da aynı 111 yazılır. İkinci işaret
+gönderilen ses yükünün paket başına boyutudur (RTP başlığı hariç `bytesSent / packetsSent`; RED her pakette bir önceki çerçeveyi
+de taşır, yükü yaklaşık iki katına çıkar). Aynı akış, A'nın 5 sn'lik penceresi (251 paket, 50 paket/sn), bir de A'nın ve B'nin
+aramanın başından o ana kadarki toplamları:
+
+| Koşu | Yanıtın sırası | Yük türü (istatistik) | Paket başına yük, 5 sn | Başından beri, A / B |
+| --- | --- | --- | --- | --- |
+| RED açık (ürünün ayarı, `red: true`) | `red, opus, …` | 111 | **187,5 bayt** | 180,1 / 184,0 bayt |
+| RED kapalı (yalnız bu ölçüm için `red: false`, commit'lenmedi) | `opus, red, …` | 111 | **91,9 bayt** | 87,1 / 89,3 bayt |
+
+RED **görüşülüyor ve kullanılıyor**: kitaplık RED isteyince LiveKit yanıtta RED'i öne alır, tarayıcı da onu gönderir (yük ~2,0
+katı). İstatistiğin yük türü RED'in sarmaladığı birincil kodeki (Opus) gösterir; yalnız ona bakan önceki okuma ("kullanılmıyor")
+yanlıştı. T17'nin cümlesi değişmez.

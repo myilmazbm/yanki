@@ -218,12 +218,17 @@ export interface MediaReading {
   /**
    * The section of the microphone being sent (its transceiver sends a live track): its codecs in
    * the order of the offer and of the answer (`opus`, `red`, ...; the first of the answer is the
-   * one the sender is told to use), and the payload type the sender's statistics report.
+   * one the sender is told to use), and the payload type the sender's statistics report (Chromium
+   * reports the primary codec's even when it wraps it in RED, so this alone does not say whether
+   * RED is sent). The payload bytes and packets sent so far: RED carries the previous frame again
+   * in every packet, so it shows as about twice the payload per packet of plain Opus.
    */
   readonly microphone: {
     readonly offer: readonly string[];
     readonly answer: readonly string[];
     readonly sentPayloadType: number | null;
+    readonly bytesSent: number;
+    readonly packetsSent: number;
   } | null;
 }
 
@@ -288,6 +293,8 @@ export function mediaReading(page: Page): Promise<MediaReading> {
               offer: sectionCodecs(offer?.sdp, sending.mid),
               answer: sectionCodecs(answer?.sdp, sending.mid),
               sentPayloadType: typeof codec?.payloadType === 'number' ? codec.payloadType : null,
+              bytesSent: Number(entry.bytesSent ?? 0),
+              packetsSent: Number(entry.packetsSent ?? 0),
             };
         }
       });

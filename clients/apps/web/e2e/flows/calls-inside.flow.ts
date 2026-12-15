@@ -157,6 +157,18 @@ test('inside a call: toggles seen and heard, devices, the length, a reload, the 
     console.info(`[e2e] D4 audio codecs: ${line}`);
     test.info().annotations.push({ type: 'audio codecs', description: line });
   }
+  // Whether RED is sent (the payload type above cannot say): Ada's audio payload per packet over
+  // five seconds, set against a run with RED off (docs/m5-measurements.md).
+  const first = (await mediaReading(ada.page)).microphone;
+  await ada.page.waitForTimeout(5_000);
+  const last = (await mediaReading(ada.page)).microphone;
+  if (first !== null && last !== null && last.packetsSent > first.packetsSent) {
+    const packets = last.packetsSent - first.packetsSent;
+    const perPacket = (last.bytesSent - first.bytesSent) / packets;
+    const line = `Ada: ${perPacket.toFixed(1)} payload bytes per packet over ${String(packets)} packets in 5 s`;
+    console.info(`[e2e] D4 audio payload: ${line}`);
+    test.info().annotations.push({ type: 'audio payload', description: line });
+  }
 
   // Can reloads: he comes back into the call; Ada's picture returns on his side, his on hers; the
   // length goes on from where it was.
