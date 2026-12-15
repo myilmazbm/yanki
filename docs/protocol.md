@@ -741,7 +741,9 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   kuyruğa konan çerçeveye verilir: bağlantı kapalıyken o peer için hiçbir şey kuyruğa konmaz ve numaralanmaz, bağlantı düşünce
   kuyruğunda kalan çerçeveler atılır (yeniden kurulmada tekrar gönderilmez). Boşluk, kontrolsüz kopma, yeniden kurulma ve
   "`cluster_nodes`'ta canlı ama erişilemeyen peer" sunucu tarafı yakalamayı (T3 i) tetikler. `NodeBye`'dan sonra temiz
-  biten bağlantı tetiklemez (`NodeBye`'dan sonra sıfırlanan bağlantı kontrolsüz kopmadır). Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** yakalamayı
+  biten bağlantı tetiklemez (`NodeBye`'dan sonra sıfırlanan bağlantı kontrolsüz kopmadır). Bağlantının nasıl bittiğine okuyan
+  taraf karar verir: ayrılan peer çağrıyı bitirdiği an yoldaki bir yazım başarısız olabilir; bu tek başına sıfırlama sayılmaz,
+  okuyan taraf kısa bir süre içinde temiz sonu okursa son kontrollüdür. Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** yakalamayı
   tetikler; `lastLinkSeq` yalnız tanı içindir (loglanır), kayıp kararı ona dayanmaz.
 - **Bir enkarnasyonla ilk bağlantı da yakalamayı tetikler** (peer'in yeni enkarnasyonu ya da alıcının kendisi yeniden
   başlamış olsun): bağlantı kapalıyken peer için hiçbir şey kuyruğa konmadığından, peer'in istemcilere hizmete başlamasıyla

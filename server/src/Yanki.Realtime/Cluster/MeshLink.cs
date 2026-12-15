@@ -49,6 +49,15 @@ internal sealed class MeshLink
     /// <summary>No in-order Publish or Heartbeat yet.</summary>
     private const long NoWatermark = long.MinValue;
 
+    /// <summary>
+    /// How long the reader has to end the link after a failed write (<see cref="AwaitReadEndAfterWriteFailureAsync"/>).
+    /// A write fails only once the call is over or the transport is gone; by then whatever the peer sent before is in
+    /// this process's buffers, so the reader waits on no network, only on draining them. One second covers a stalled
+    /// thread pool; it is half the default heartbeat interval and a sixth of the default link timeout (the time a
+    /// silent peer takes to be detected).
+    /// </summary>
+    internal const int WriteFailureReadBoundMs = 1_000;
+
     private static readonly WriteOptions BufferHint = new(WriteFlags.BufferHint);
 
     private readonly MeshNode _node;
@@ -337,6 +346,35 @@ internal sealed class MeshLink
         catch (Exception ex)
         {
             _node.LinkFailed(this, "write", ex);
+            _node.Faults?.AfterWriteFailed?.Invoke(Peer.NodeId);
+            await AwaitReadEndAfterWriteFailureAsync();
+        }
+    }
+
+    /// <summary>
+    /// After a failed write the read side decides how the link ended. A write fails once the call is over, and a peer
+    /// that leaves ends the call itself right after its <c>NodeBye</c> and the clean end of its side: a write in flight
+    /// at that moment fails before this node's reader got to the end of the stream, which it would have judged a
+    /// controlled end (no catch-up). So the link takes no more frames and the reader gets
+    /// <see cref="WriteFailureReadBoundMs"/> to end it (clean end after <c>NodeBye</c>: controlled; reset or error:
+    /// <c>Transport</c> from the reader). If it has not ended the link by then, the link ends as <c>Transport</c>,
+    /// as it did at once before. A node that leaves or dies raises nothing for its own links, so it does not wait.
+    /// </summary>
+    private async Task AwaitReadEndAfterWriteFailureAsync()
+    {
+        Volatile.Write(ref _refused, 1);
+        if (_node.IsStopping || _node.IsKilled)
+        {
+            Terminate(MeshLinkEndReason.Transport);
+            return;
+        }
+
+        try
+        {
+            await _completion.Task.WaitAsync(TimeSpan.FromMilliseconds(WriteFailureReadBoundMs), _node.Time);
+        }
+        catch (TimeoutException)
+        {
             Terminate(MeshLinkEndReason.Transport);
         }
     }

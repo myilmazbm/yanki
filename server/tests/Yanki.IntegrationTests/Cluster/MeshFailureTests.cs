@@ -299,6 +299,47 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
     }
 
     [RequiresSqlServerFact]
+    public async Task A_write_that_fails_because_the_leaving_peer_ended_the_call_leaves_its_NodeBye_controlled()
+    {
+        await using var cluster = NewCluster("a", "c");
+
+        // a dials c. a's reads of c are held below, so its link timeout is out of the way.
+        MeshTestNode a = await cluster.StartAsync("a", configure: static s => s["Yanki:Cluster:LinkTimeoutMs"] = "20000");
+        MeshTestNode c = await cluster.StartAsync("c");
+        await LinkedAsync(a, c);
+
+        // c's mesh leaves while a is not reading c: c's NodeBye and the clean end of its side wait in a's buffers, and
+        // the call is over. Then a writes to c, and the write fails before a's reader got to the end of the stream (the
+        // moment the runner hit on 2026-12-14 by chance, made certain here). Only the mesh leaves, not c's web server:
+        // a host that stops closes its connections right after the leave, and a stream whose connection closed is
+        // unreadable to a's HTTP/2 client, write or no write. The runner's write failed before that (RpcException
+        // Cancelled: the call was over, the connection still open), which is the moment made certain here. A reader
+        // that has not read c's end by the time c's web server closes the connection still ends the link as Transport,
+        // with or without this change; that window is not closed here.
+        // The hold ends only once the write has failed, so the test cannot pass without the race having happened.
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writeFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        a.Faults.BeforeReceive = (peer, ct) => peer == c.NodeId ? held.Task.WaitAsync(ct) : Task.CompletedTask;
+        a.Faults.AfterWriteFailed = peer =>
+        {
+            if (peer == c.NodeId)
+            {
+                writeFailed.TrySetResult();
+            }
+        };
+        await c.Mesh.LeaveAsync(TimeSpan.FromSeconds(5));
+        a.Send();
+        Assert.True(await MeshTestCluster.EventuallyAsync(() => writeFailed.Task.IsCompleted, Settle), "a's write to c never failed");
+        held.TrySetResult();
+
+        Assert.True(await MeshTestCluster.EventuallyAsync(() => a.Receiver.Gone.Contains(c.Incarnation), Settle), "c never went");
+        ClusterLinkEvent[] fromC = a.Receiver.EventsFrom(c.NodeId);
+        Assert.Contains(fromC, static e => e.Kind == ClusterLinkEventKind.ClosedGracefully);
+        Assert.All(fromC, static e => Assert.True(
+            e.Kind is ClusterLinkEventKind.Established or ClusterLinkEventKind.ClosedGracefully, $"after NodeBye: {e.Kind}"));
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_new_incarnation_is_caught_up_from_its_start_and_replaces_the_old_one()
     {
         await using var cluster = NewCluster("a", "b");

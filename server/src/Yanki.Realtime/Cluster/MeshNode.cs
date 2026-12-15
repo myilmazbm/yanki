@@ -109,6 +109,9 @@ internal sealed class MeshNode : IClusterBus, IDisposable
 
     public long NowMs() => _time.GetUtcNow().ToUnixTimeMilliseconds();
 
+    /// <summary>The clock of the links' own waits.</summary>
+    internal TimeProvider Time => _time;
+
     /// <inheritdoc />
     public IDisposable Subscribe(IClusterReceiver handler)
     {
