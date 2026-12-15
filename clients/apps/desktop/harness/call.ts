@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
+import type { Browser, BrowserContext, Page, Request } from 'playwright-core';
 import { send, startDirectChat, timeline } from '../../web/e2e/flows/chat.ts';
 import { MEDIA_BROWSER_ARGS } from '../../web/e2e/flows/fixtures.ts';
 import { texts } from '../../web/e2e/flows/text.ts';
@@ -34,6 +34,7 @@ import {
   invoke,
   launchShell,
   outRoot,
+  OWN_DESKTOP,
   shellVersion,
   waitUntil,
 } from './lib.ts';
@@ -59,6 +60,8 @@ type Scenario = (ctx: Ctx) => Promise<Record<string, unknown>>;
 const MEDIA_WAIT = 60_000;
 /** How long the window stays in the tray during the call (`CALL_TRAY_SECONDS`). */
 const TRAY_SECONDS = Number(process.env.CALL_TRAY_SECONDS ?? '30');
+/** How long the window stays minimised during the call (`CALL_MINIMISED_SECONDS`). */
+const MINIMISED_SECONDS = Number(process.env.CALL_MINIMISED_SECONDS ?? '15');
 /** Off every monitor (presence.ts uses the same). */
 const OFF_SCREEN = '20000,20000,1200,800';
 
@@ -69,6 +72,7 @@ const PEOPLE = {
   quit: [74, 75],
   update: [76, 77],
   second: [78, 79],
+  front: [80, 81],
 } as const;
 
 /**
@@ -124,11 +128,17 @@ interface Who {
   readonly displayName: string;
 }
 
-/** A request about calls the page made (method, path, when), kept to show what the page itself sent. */
+/**
+ * A request about calls the page made (method, path, when it went out), kept to show what the page itself sent, and
+ * its answer (status, when the harness saw it) or the browser's word that it failed.
+ */
 interface CallRequest {
   readonly at: number;
   readonly method: string;
   readonly path: string;
+  status?: number;
+  answeredAt?: number;
+  failed?: string;
 }
 
 interface Side {
@@ -231,12 +241,30 @@ async function signIn(context: BrowserContext, rig: CallRig, ordinal: number): P
   ]);
 }
 
-/** Records the page's requests about calls (the path only; no query, no header, no body). */
+/**
+ * Records the page's requests about calls (the path only; no query, no header, no body) and their answers' status. The
+ * answer's time is when the harness saw it, never earlier than the page got it.
+ */
 function watchCalls(page: Page, seen: CallRequest[] = []): CallRequest[] {
+  const mine = new WeakMap<Request, CallRequest>();
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (path.startsWith('/api/v1/calls') || /^\/api\/v1\/conversations\/[^/]+\/calls/.test(path))
-      seen.push({ at: Date.now(), method: request.method(), path });
+    if (path.startsWith('/api/v1/calls') || /^\/api\/v1\/conversations\/[^/]+\/calls/.test(path)) {
+      const q: CallRequest = { at: Date.now(), method: request.method(), path };
+      mine.set(request, q);
+      seen.push(q);
+    }
+  });
+  page.on('response', (response) => {
+    const q = mine.get(response.request());
+    if (q !== undefined) {
+      q.status = response.status();
+      q.answeredAt = Date.now();
+    }
+  });
+  page.on('requestfailed', (request) => {
+    const q = mine.get(request);
+    if (q !== undefined) q.failed = request.failure()?.errorText ?? 'failed';
   });
   return seen;
 }
@@ -654,6 +682,95 @@ async function lengthCounts(side: Side, other: Side): Promise<number> {
   return shown.first ?? 0;
 }
 
+/** The test build's word about its window (`--test-presence minimize|restore`: ShowWindow without activation). */
+async function presenceSeam(side: ShellSide, what: 'minimize' | 'restore'): Promise<void> {
+  const at = Date.now();
+  await side.shell.second(['--test-presence', what]);
+  await side.shell.waitFor('test.presence', (e) => e.t >= at && e.what === what, 10_000);
+}
+
+/**
+ * The window off the screen (minimised or in the tray) for `seconds`, Playwright detached: every five seconds Edge
+ * shows the shell's video and decodes its audio, the shell decodes the other's audio, its connections are up, the page
+ * stays hidden; the length keeps counting over the whole time.
+ */
+async function awayFromScreen(
+  shell: ShellSide,
+  edge: EdgeSide,
+  seconds: number,
+  where: string,
+): Promise<Record<string, unknown>> {
+  const startLength = await lengthOf(shell, edge);
+  const start = Date.now();
+  const samples: Record<string, unknown>[] = [];
+  while (Date.now() - start < seconds * 1000) {
+    const shownBefore = await videoFrames(edge, shell.who.userId);
+    const [edgeFlow, shellFlow] = await Promise.all([flowOver(edge, 5000), flowOver(shell, 5000)]);
+    const shownAfter = await videoFrames(edge, shell.who.userId);
+    const sample = {
+      atS: Math.round((Date.now() - start) / 1000),
+      edgeShowsShellFramesPerS:
+        Math.round((((shownAfter?.frames ?? 0) - (shownBefore?.frames ?? 0)) / 5) * 10) / 10,
+      edge: edgeFlow,
+      shell: shellFlow,
+      shellPage: await visibility(shell),
+    };
+    samples.push(sample);
+    expect(
+      sample.shellPage === 'hidden',
+      `${where}: the page came back by itself: ${JSON.stringify(sample)}`,
+    );
+    expect(
+      sample.edgeShowsShellFramesPerS >= 5 && edgeFlow.videoFramesDecoded >= 5,
+      `${where}: the shell's video stalled: ${JSON.stringify(sample)}`,
+    );
+    expect(audioFlows(edgeFlow), `${where}: the shell's audio stalled: ${JSON.stringify(sample)}`);
+    expect(
+      audioFlows(shellFlow),
+      `${where}: the shell stopped decoding the other's audio: ${JSON.stringify(sample)}`,
+    );
+    expect(
+      shellFlow.connected > 0,
+      `${where}: the shell's connections dropped: ${JSON.stringify(sample)}`,
+    );
+  }
+  const away = (Date.now() - start) / 1000;
+  const endLength = await lengthOf(shell, edge);
+  expect(
+    startLength !== null && endLength !== null && endLength - startLength >= away - 4,
+    `${where}: the length did not keep counting: ${String(startLength)} -> ${String(endLength)} in ${away.toFixed(0)} s`,
+  );
+  return { seconds: Math.round(away), samples, length: { start: startLength, end: endLength } };
+}
+
+/** The window comes back (`show`): the picture of the other is there at once (within 5 s), the page visible. */
+async function pictureBack(
+  shell: ShellSide,
+  edge: EdgeSide,
+  show: () => Promise<void>,
+): Promise<Record<string, unknown>> {
+  const before = (await videoFrames(shell, edge.who.userId))?.frames ?? 0;
+  const shownAt = Date.now();
+  await show();
+  const seen: { last: Shown | null } = { last: null };
+  await waitUntil(
+    'the picture is back',
+    async () => {
+      seen.last = await videoFrames(shell, edge.who.userId);
+      return seen.last !== null && seen.last.width > 0 && seen.last.frames >= before + 5;
+    },
+    10_000,
+  );
+  const pictureBackMs = Date.now() - shownAt;
+  expect(pictureBackMs <= 5000, `the picture came back only after ${String(pictureBackMs)} ms`);
+  await waitUntil(
+    'the page is visible again',
+    async () => (await visibility(shell)) === 'visible',
+    10_000,
+  );
+  return { pictureBackMs, shown: seen.last };
+}
+
 interface CallJson {
   readonly call: {
     readonly id: string;
@@ -767,6 +884,7 @@ async function withPair<T>(
     'call-quit': 'k3',
     'call-update': 'k4',
     'call-second': 'k5',
+    'call-front': 'k6',
   }[name];
   const edge = await inEdge(rig, pair[1], fresh(`${short ?? name}e`));
   try {
@@ -803,6 +921,136 @@ async function shellCalls(
   await cameraOn(shell, edge);
   await cameraOn(edge, shell);
   return callId;
+}
+
+/**
+ * P48 (docs/m5-plan.md, 2026-12-15): a media departure is not a leave. Until m5-calls-media-gone builds it, the server
+ * ends the seat the moment the media server reports the reloaded page's media session gone, and the 1:1 call ends for
+ * both: `reloadDuringCall` expects P48 and, while this is true, records that defect at exactly its first check and
+ * passes with `knownDefect`; any other failure fails as usual. When the defect is repaired that check holds and the
+ * scenario fails with "no longer shows": the pin is then removed (as the web flows' `test.fail` is), first for one run
+ * with `CALL_P48_PINNED=0`, then by turning this default to '0'.
+ */
+const P48_KNOWN_DEFECT = (process.env.CALL_P48_PINNED ?? '1') === '1';
+/** P48's grace: a seat whose media left is found left after this unless a new media session of the seat joins. */
+const P48_GRACE_MS = 45_000;
+/** How long after the reload the seat must visibly stay (well inside the grace; today's end comes in ~0.1 s). */
+const SEAT_KEPT_MS = 10_000;
+
+/**
+ * The page reloaded during the call (DevTools' reload, standing for the person's F5, which WebView2 allows; not
+ * something the shell does). P48: the seat is kept: for SEAT_KEPT_MS the call stays active on the server, the shell's
+ * seat is not left and Edge stays in the call (it sees the other side's media go). Then one of two things, and which
+ * one the product must do is the lead's open question (P40 says a device whose connection went comes back; P48 gives
+ * the seat 45 s): the reloaded page finds its live call and joins again (media both ways, then Edge hangs up), or no
+ * new media session comes and the seat is found left no earlier than the grace, which ends the 1:1 call for both.
+ */
+async function reloadDuringCall(
+  rig: CallRig,
+  shell: ShellSide,
+  edge: EdgeSide,
+  callId: string,
+  conversationId: string,
+): Promise<Record<string, unknown>> {
+  const reloadAt = Date.now();
+  await shell.page.reload();
+  await shell.shell.waitFor('bridge.hello', (e) => e.t >= reloadAt, 30_000);
+  const shellSeat = (call: CallJson['call']) =>
+    call.participants?.find((p) => p.userId === shell.who.userId)?.state;
+  const sinceReload = () =>
+    shell.requests.filter((q) => q.at >= reloadAt).map((q) => `${q.method} ${q.path}`);
+
+  // P48's first check: the seat is kept.
+  let gone: Record<string, unknown> | null = null;
+  while (gone === null && Date.now() - reloadAt < SEAT_KEPT_MS) {
+    const call = await callOnServer(rig, edge.who.ordinal, callId);
+    const edgeInCall = await callWindow(edge, shell).isVisible();
+    if (
+      call.state === 'CALL_STATE_ENDED' ||
+      shellSeat(call) === 'CALL_PARTICIPANT_STATE_LEFT' ||
+      !edgeInCall
+    )
+      gone = {
+        afterMs: Date.now() - reloadAt,
+        state: call.state,
+        outcome: call.outcome,
+        seats: call.participants?.map((p) => p.state),
+        edgeInCall,
+      };
+    else await sleep(500);
+  }
+  if (gone !== null) {
+    if (!P48_KNOWN_DEFECT)
+      throw new Failure(`after the reload the seat was not kept (P48): ${JSON.stringify(gone)}`);
+    // The known defect, as found before P48: the call ends for both at once; recorded, nothing else is asserted.
+    await edge.page.getByText(edge.t.calls('outEnded')).first().waitFor({ timeout: MEDIA_WAIT });
+    return {
+      knownDefect: {
+        id: 'P48',
+        step: 'reload',
+        what: 'the reload ended the seat at once (a media departure counted as a leave); m5-calls-media-gone repairs it',
+        observed: gone,
+        edgeSawEndMs: Date.now() - reloadAt,
+        shellRequests: sinceReload(),
+      },
+    };
+  }
+  if (P48_KNOWN_DEFECT)
+    throw new Failure(
+      'the known defect P48 no longer shows (the seat was kept after the reload): run with CALL_P48_PINNED=0, then turn the default of P48_KNOWN_DEFECT in call.ts to 0',
+    );
+  const edgeWhileGone = await flowOver(edge, 3000);
+
+  // Then: back in the call, or found left after the grace.
+  const seen: { outcome: 'came back' | 'lapsed' | null; lapsedAfterMs: number } = {
+    outcome: null,
+    lapsedAfterMs: 0,
+  };
+  await waitUntil(
+    'after the reload: the page joins again or the seat lapses',
+    async () => {
+      const call = await callOnServer(rig, edge.who.ordinal, callId);
+      if (shellSeat(call) === 'CALL_PARTICIPANT_STATE_LEFT' || call.state === 'CALL_STATE_ENDED') {
+        seen.outcome = 'lapsed';
+        seen.lapsedAfterMs = Date.now() - reloadAt;
+        return true;
+      }
+      if (
+        sinceReload().some((q) => q.startsWith('POST ') && q.endsWith(`/calls/${callId}/join`)) &&
+        shellSeat(call) === 'CALL_PARTICIPANT_STATE_JOINED' &&
+        (await callWindow(shell, edge).isVisible())
+      ) {
+        seen.outcome = 'came back';
+        return true;
+      }
+      return false;
+    },
+    P48_GRACE_MS + 20_000,
+  );
+  const result: Record<string, unknown> = {
+    outcome: seen.outcome,
+    edgeWhileGone,
+    shellRequests: sinceReload(),
+  };
+  if (seen.outcome === 'came back') {
+    result.media = await bothWays(shell, edge, 'after the reload');
+    result.end = await hangUp(rig, edge, shell, callId, conversationId);
+    return result;
+  }
+  expect(
+    seen.lapsedAfterMs >= P48_GRACE_MS - 2000,
+    `the seat was found left ${String(seen.lapsedAfterMs)} ms after the reload, before P48's grace of ${String(P48_GRACE_MS)} ms`,
+  );
+  await edge.page.getByText(edge.t.calls('outEnded')).first().waitFor({ timeout: MEDIA_WAIT });
+  const after = await callOnServer(rig, edge.who.ordinal, callId);
+  expect(
+    after.state === 'CALL_STATE_ENDED' &&
+      (after.participants ?? []).every((p) => p.state === 'CALL_PARTICIPANT_STATE_LEFT'),
+    `after the grace: ${JSON.stringify(after)}`,
+  );
+  result.lapsedAfterMs = seen.lapsedAfterMs;
+  result.call = { state: after.state, outcome: after.outcome };
+  return result;
 }
 
 export const callScenarios: Record<string, Scenario> = {
@@ -923,9 +1171,63 @@ export const callScenarios: Record<string, Scenario> = {
   },
 
   /**
-   * The window in the tray during the call: the other side keeps decoding the shell's video and audio, the shell keeps
-   * decoding the other's audio (its video is not drawn there and may stop: T14 f accepts it), the length keeps counting;
-   * when the window comes back the picture is there at once.
+   * The page's own ring in the shell (a runner only: the window really on screen and active, OWN_DESKTOP): Edge calls,
+   * the shell's ring is the page's (`ring.decided` `page`, reason `active`, no notification recorded), the person
+   * presses Answer in the page's ring box inside WebView2, both turn their camera on and decode the other both ways,
+   * the shell hangs up. On this machine the window never comes on screen nor in front, so the scenario is skipped with
+   * one line and starts nothing; it has not run anywhere yet (m5-ci-media runs it on the runner).
+   */
+  async 'call-front'(ctx) {
+    if (!OWN_DESKTOP)
+      return {
+        skipped:
+          'needs a window on screen and in front (the CI runner, DESKTOP_REAL_FOCUS=1); this machine is not a desktop of the harness',
+      };
+    const rig = need(ctx);
+    return withPair(rig, 'call-front', PEOPLE.front, [], async (shell, edge, conversationId) => {
+      const shownAt = Date.now();
+      await shell.shell.second(['--test-show']);
+      await shell.shell.waitFor('test.shown', (e) => e.t >= shownAt);
+      // The foreground as the test build is told it (ring-front does the same): no input is synthesised.
+      await shell.shell.second(['--test-presence', 'foreground']);
+      await shell.shell.waitFor('presence', (e) => e.t >= shownAt && e.active === true, 15_000);
+      const since = Date.now();
+      await openChat(edge, rig, conversationId);
+      const callId = await startCall(edge, conversationId);
+      const decided = await shell.shell.waitFor(
+        'ring.decided',
+        (e) => e.callId === callId,
+        MEDIA_WAIT,
+      );
+      expect(
+        decided.owner === 'page' && decided.reason === 'active',
+        `who rings with the window in front: ${JSON.stringify(decided)}`,
+      );
+      await answerInPage(shell, edge);
+      await cameraOn(shell, edge);
+      await cameraOn(edge, shell);
+      const r: Record<string, unknown> = {
+        callId,
+        ring: { owner: decided.owner, reason: decided.reason },
+        media: await bothWays(shell, edge, 'answered in the page'),
+        lengthAt: await lengthCounts(shell, edge),
+      };
+      expect(
+        lines(shell.shell, 'seam.ring', since).length === 0,
+        "a notification beside the page's ring",
+      );
+      r.end = await hangUp(rig, shell, edge, callId, conversationId);
+      r.permissions = expectGranted(shell.shell, rig.nodeUrl);
+      return r;
+    });
+  },
+
+  /**
+   * The window minimised, then in the tray, during the call (T14 f): in each the other side keeps decoding the shell's
+   * video and audio, the shell keeps decoding the other's audio (its video is not drawn there and may stop: T14 f
+   * accepts it), the connections stay up, the page stays hidden and the length keeps counting; when the window comes
+   * back the picture is there at once. Minimised through the test build's own seam (`--test-presence minimize`, then
+   * `restore`: ShowWindow without activation, the window off every monitor), the tray as the person closes it.
    */
   async 'call-tray'(ctx) {
     const rig = need(ctx);
@@ -937,78 +1239,30 @@ export const callScenarios: Record<string, Scenario> = {
         before: await bothWays(shell, edge, 'before the tray'),
       };
       r.visibleShell = await flowOver(shell, 5000);
-      const lengthBefore = await lengthCounts(shell, edge);
+      await lengthCounts(shell, edge);
+
+      // Minimised.
       await detach(shell);
-      const answer = await toTray(shell);
-      const startLength = (await lengthOf(shell, edge)) ?? lengthBefore;
-      const trayStart = Date.now();
-      const samples: Record<string, unknown>[] = [];
-      while (Date.now() - trayStart < TRAY_SECONDS * 1000) {
-        const shownBefore = await videoFrames(edge, shell.who.userId);
-        const [edgeFlow, shellFlow] = await Promise.all([
-          flowOver(edge, 5000),
-          flowOver(shell, 5000),
-        ]);
-        const shownAfter = await videoFrames(edge, shell.who.userId);
-        const sample = {
-          atS: Math.round((Date.now() - trayStart) / 1000),
-          edgeShowsShellFramesPerS:
-            Math.round((((shownAfter?.frames ?? 0) - (shownBefore?.frames ?? 0)) / 5) * 10) / 10,
-          edge: edgeFlow,
-          shell: shellFlow,
-          shellPage: await visibility(shell),
-        };
-        samples.push(sample);
-        expect(
-          sample.shellPage === 'hidden',
-          `the page came back by itself: ${JSON.stringify(sample)}`,
-        );
-        expect(
-          sample.edgeShowsShellFramesPerS >= 5 && edgeFlow.videoFramesDecoded >= 5,
-          `the shell's video stalled in the tray: ${JSON.stringify(sample)}`,
-        );
-        expect(
-          audioFlows(edgeFlow),
-          `the shell's audio stalled in the tray: ${JSON.stringify(sample)}`,
-        );
-        expect(
-          audioFlows(shellFlow),
-          `the shell stopped decoding the other's audio in the tray: ${JSON.stringify(sample)}`,
-        );
-        expect(
-          shellFlow.connected > 0,
-          `the shell's connections dropped in the tray: ${JSON.stringify(sample)}`,
-        );
-      }
-      const traySeconds = (Date.now() - trayStart) / 1000;
-      const endLength = await lengthOf(shell, edge);
-      expect(
-        endLength !== null && endLength - startLength >= traySeconds - 4,
-        `the length did not keep counting in the tray: ${String(startLength)} -> ${String(endLength)} in ${traySeconds.toFixed(0)} s`,
-      );
-      // Back from the tray: the picture is there at once.
-      const before = (await videoFrames(shell, edge.who.userId))?.frames ?? 0;
-      const shownAt = Date.now();
-      await showOffScreen(shell.shell);
-      let back: Shown | null = null;
+      await presenceSeam(shell, 'minimize');
       await waitUntil(
-        'the picture is back',
-        async () => {
-          back = await videoFrames(shell, edge.who.userId);
-          return back !== null && back.width > 0 && back.frames >= before + 5;
-        },
+        'the page is hidden while minimised',
+        async () => (await visibility(shell)) === 'hidden',
         10_000,
       );
-      const pictureBackMs = Date.now() - shownAt;
-      expect(pictureBackMs <= 5000, `the picture came back only after ${String(pictureBackMs)} ms`);
-      r.tray = {
-        closeMainWindow: answer,
-        seconds: Math.round(traySeconds),
-        samples,
-        length: { start: startLength, end: endLength },
-      };
+      const minimised = await awayFromScreen(shell, edge, MINIMISED_SECONDS, 'minimised');
+      const fromMinimised = await pictureBack(shell, edge, () => presenceSeam(shell, 'restore'));
+      r.minimised = { ...minimised, back: fromMinimised };
       await reattach(shell);
-      r.back = { pictureBackMs, shown: back, after: await bothWays(shell, edge, 'after the tray') };
+      r.afterMinimised = await bothWays(shell, edge, 'after the minimised window');
+
+      // The tray.
+      await detach(shell);
+      const answer = await toTray(shell);
+      const tray = await awayFromScreen(shell, edge, TRAY_SECONDS, 'in the tray');
+      const fromTray = await pictureBack(shell, edge, () => showOffScreen(shell.shell));
+      r.tray = { closeMainWindow: answer, ...tray };
+      await reattach(shell);
+      r.back = { ...fromTray, after: await bothWays(shell, edge, 'after the tray') };
       r.end = await hangUp(rig, edge, shell, callId, conversationId);
       expectNothingShown(shell.shell);
       return r;
@@ -1016,9 +1270,9 @@ export const callScenarios: Record<string, Scenario> = {
   },
 
   /**
-   * The tray's Quit during the real call asks once; "leave" really leaves: the page's leave reaches the node before
-   * the process ends, the other side sees the call end, the server holds the shell's seat as left and the call
-   * completed, ended before the process was gone (not found lost later by the media side).
+   * The tray's Quit during the real call asks once; "leave" really leaves: the page's leave goes out and is answered
+   * with success before the process ends, the other side sees the call end, the server holds the shell's seat as left
+   * and the call completed, ended before the process was gone (not found lost later by the media side).
    */
   async 'call-quit'(ctx) {
     const rig = need(ctx);
@@ -1048,6 +1302,17 @@ export const callScenarios: Record<string, Scenario> = {
       expect(
         leave !== undefined && leave.at <= exit.t,
         `the page's leave did not go out before the exit: ${JSON.stringify(shell.requests.slice(-5))}`,
+      );
+      // Answered, with success, before the process ended: without this the media's departure alone (the shell's
+      // exit closes the media connection) would leave the same server state behind, and a leave cut off by the exit
+      // or refused would pass. The answer's time is when the harness saw it (never earlier than the page did).
+      expect(
+        leave.status !== undefined &&
+          leave.status >= 200 &&
+          leave.status < 300 &&
+          leave.answeredAt !== undefined &&
+          leave.answeredAt <= exit.t,
+        `the page's leave was not answered with success before the exit: ${JSON.stringify({ ...leave, exit: exit.t })}`,
       );
       await edge.page.getByText(edge.t.calls('outEnded')).first().waitFor({ timeout: MEDIA_WAIT });
       const edgeSawEndMs = Date.now() - quitAt;
@@ -1080,6 +1345,8 @@ export const callScenarios: Record<string, Scenario> = {
         prompt: { question: prompt.question, answer: prompt.answer },
         leaveToldBeforeExitMs: Math.round(exit.t - told.t),
         leaveRequestBeforeExitMs: Math.round(exit.t - leave.at),
+        leaveStatus: leave.status,
+        leaveAnsweredBeforeExitMs: Math.round(exit.t - leave.answeredAt),
         quitToExitMs: Math.round(exit.t - quitAt),
         serverEndedBeforeExitMs: Math.round(exit.t - endedAt),
         edgeSawEndMs,
@@ -1197,8 +1464,8 @@ export const callScenarios: Record<string, Scenario> = {
    * What the shell does to its page during the call. A second start (the person starting the application again) and a
    * second start with a link into the conversation reach the running shell and disturb nothing: no new document, no new
    * media connection, the seat stays, media flows both ways. The shell itself never reloads the page during a call
-   * (README, "Gerçek arama"); a reload by the person (F5, which WebView2 allows) is the page's own: as found, it ends
-   * the 1:1 call cleanly for both (pinned below, `reload`).
+   * (README, "Gerçek arama"); a reload by the person (F5, which WebView2 allows) is a media departure, which P48 says is
+   * not a leave: the step `reload` expects P48 and pins today's defect until m5-calls-media-gone (`P48_KNOWN_DEFECT`).
    */
   async 'call-second'(ctx) {
     const rig = need(ctx);
@@ -1267,47 +1534,10 @@ export const callScenarios: Record<string, Scenario> = {
         (r['second start with a link'] as { opened: string }).opened === 'page',
         'the link reached the page by a navigation, not by the page',
       );
-      // A reload of the page during the call (DevTools' reload, standing for the person's F5, which WebView2 allows):
-      // not something the shell does. As found: the unloading page leaves the media room, the media side reports
-      // the seat left and the 1:1 call ends completed for both; the reloaded page is not in a call and does not join
-      // again. Pinned so that a reload that leaves a seat behind (the other side waiting on "reconnecting", the
-      // call ended only later as lost) fails here; whether a reload should end the call is the lead's question.
-      const reloadAt = Date.now();
-      await shell.page.reload();
-      await shell.shell.waitFor('bridge.hello', (e) => e.t >= reloadAt, 30_000);
-      await edge.page.getByText(edge.t.calls('outEnded')).first().waitFor({ timeout: MEDIA_WAIT });
-      const edgeSawEndMs = Date.now() - reloadAt;
-      const after = await callOnServer(rig, edge.who.ordinal, callId);
-      const ended = Date.parse(after.endedAt ?? '');
-      expect(
-        after.state === 'CALL_STATE_ENDED' &&
-          after.outcome === 'CALL_OUTCOME_COMPLETED' &&
-          (after.participants ?? []).every((p) => p.state === 'CALL_PARTICIPANT_STATE_LEFT'),
-        `after the reload: ${JSON.stringify(after)}`,
-      );
-      expect(
-        edgeSawEndMs <= 10_000,
-        `the other side saw the end of the call only after ${String(edgeSawEndMs)} ms`,
-      );
-      await sleep(3000);
-      const shellRequests = shell.requests
-        .filter((q) => q.at >= reloadAt)
-        .map((q) => `${q.method} ${q.path}`);
-      expect(
-        !(await callWindow(shell, edge).isVisible()) &&
-          !shellRequests.some((q) => q.endsWith('/join')),
-        `the reloaded page joined the call again: ${JSON.stringify(shellRequests)}`,
-      );
-      r.reload = {
-        call: {
-          state: after.state,
-          outcome: after.outcome,
-          seats: after.participants?.map((p) => p.state),
-        },
-        serverEndedAfterReloadMs: Math.round(ended - reloadAt),
-        edgeSawEndMs,
-        shellRequests,
-      };
+      const reload = await reloadDuringCall(rig, shell, edge, callId, conversationId);
+      r.reload = reload;
+      // A pinned known defect is carried to the result's top, where main.ts and summary.ts name it.
+      if ('knownDefect' in reload) r.knownDefect = reload.knownDefect;
       expectNothingShown(shell.shell);
       return r;
     });

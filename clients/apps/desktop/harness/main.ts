@@ -12,10 +12,17 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dir, outRoot, shellExe } from './lib.ts';
+import { outTooGeneral } from './outfolder.ts';
 import type { Rig } from './rig.ts';
 import type { CallRig } from './callrig.ts';
 
 const out = outRoot();
+// The watchdog stops processes by this folder in their command line (outfolder.ts): never by a general one.
+const general = outTooGeneral(out);
+if (general !== null)
+  throw new Error(
+    `DESKTOP_OUT is too general for the watchdog (${general}): give a folder of the run's own`,
+  );
 
 /** The rig of a run without a node: any use is a fault of the scenario's set (NO_NODE). */
 function noRig(): Rig {
@@ -114,8 +121,10 @@ try {
     }
     result.seconds = (Date.now() - started) / 1000;
     writeFileSync(join(out, 'results', `${name}.json`), JSON.stringify(result, null, 2));
+    // A scenario that pins a known defect (call.ts, P48) passes while the defect shows, and says so.
+    const known = (result.knownDefect as { id?: string } | undefined)?.id;
     log(
-      `[${name}] ${result.ok === true ? (result.skipped === undefined ? 'passed' : 'skipped') : 'failed'} in ${(result.seconds as number).toFixed(1)} s`,
+      `[${name}] ${result.ok === true ? (result.skipped === undefined ? (known === undefined ? 'passed' : `passed (known defect pinned: ${known})`) : 'skipped') : 'failed'} in ${(result.seconds as number).toFixed(1)} s`,
     );
   }
 } finally {

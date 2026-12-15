@@ -254,7 +254,8 @@ jobs:
       # The shell as one side of a real call (M5, m5-shell-scenarios; README, "Gerçek arama"): against the node with real
       # media, LiveKit behind it on loopback only. The runner has no media server binary until m5-ci-media brings one
       # (YANKIE2E_LIVEKIT, verified against its digest); nothing is downloaded here, so until then the step says so in
-      # one line and passes.
+      # one line and passes. call-front (the page's own ring answered in WebView2) runs only here, on the runner's own
+      # desktop.
       - name: The shell in a real call
         if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
         working-directory: clients/apps/desktop
@@ -262,7 +263,7 @@ jobs:
           DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
         run: |
           if (-not $env:YANKIE2E_LIVEKIT) { Write-Output 'Skipped: no media server binary on this runner (YANKIE2E_LIVEKIT is not set; m5-ci-media brings it).'; exit 0 }
-          node harness/main.ts call-real call-tray call-quit call-update call-second
+          node harness/main.ts call-real call-tray call-quit call-update call-second call-front
 
       # The product binary (no test feature), packaged unsigned, then checked without installing: the database read
       # only, ICE validation, the payload (the binary is the product build, the Rust standard library's notices are in

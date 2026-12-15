@@ -48,10 +48,15 @@ if (results.length === 0) {
   );
 } else {
   lines.push('| Scenario | Result | Seconds |', '| --- | --- | --- |');
-  for (const r of results)
+  for (const r of results) {
+    // A scenario that pins a known defect (call.ts, P48) passes while the defect shows, and says so.
+    const known = (r.knownDefect as { id?: unknown } | undefined)?.id;
+    const passed =
+      typeof known === 'string' ? `passed (known defect pinned: ${cell(known)})` : 'passed';
     lines.push(
-      `| ${cell(String(r.scenario))} | ${r.ok === true ? (r.skipped === undefined ? 'passed' : 'skipped') : 'FAILED'} | ${typeof r.seconds === 'number' ? r.seconds.toFixed(1) : '-'} |`,
+      `| ${cell(String(r.scenario))} | ${r.ok === true ? (r.skipped === undefined ? passed : 'skipped') : 'FAILED'} | ${typeof r.seconds === 'number' ? r.seconds.toFixed(1) : '-'} |`,
     );
+  }
 }
 
 const casesFile = join(out, 'updatereal', 'cases.json');
