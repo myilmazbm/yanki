@@ -1,6 +1,7 @@
-// The calls' loader in the first load (features/calls/loader.tsx): below feature level 5 the calls
-// chunk is never imported and nothing is drawn; at level 5 it is imported once the page is idle and
-// the entry is created for the running client.
+// The calls' loader in the first load (features/calls/loader.tsx): below feature level 5, and at
+// level 5 where the connection's Welcome does not announce calls (no media node), the calls chunk is
+// never imported and nothing is drawn; where calls are announced it is imported once the page is
+// idle and the entry is created for the running client, once, whatever reconnects follow.
 import {
   createMemoryHistory,
   createRootRoute,
@@ -65,18 +66,40 @@ test("the loader's level is the core's calls level", () => {
   expect(CALLS_LEVEL).toBe(CALLS_FEATURE_LEVEL);
 });
 
-test('below level 5 nothing loads and nothing is drawn; at level 5 the chunk loads when idle', async () => {
-  const chat = new FakeChat();
-  chat.publish({ featureLevel: 4 });
-  const view = renderGate(chat);
+/** The connection's Welcome as the loader reads it (`chat.ws.welcome`); null: not open. */
+function setWelcome(chat: FakeChat, callsEnabled: boolean | null): void {
+  (chat.client.ws as { welcome: unknown }).welcome =
+    callsEnabled === null ? null : { featureLevel: 5, limits: { callsEnabled } };
+}
+
+/** Lets the page's idle periods run, then waits a little. */
+async function idleAndWait(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 30));
   for (const run of idle.splice(0)) run();
   await new Promise((resolve) => setTimeout(resolve, 30));
+}
+
+test('nothing loads below level 5 or where calls are not announced; where they are, the chunk loads when idle, once', async () => {
+  const chat = new FakeChat();
+  chat.publish({ featureLevel: 4 });
+  const view = renderGate(chat);
+  await idleAndWait();
   expect(idle).toEqual([]);
   expect(chunk.imported).toBe(0);
   expect(view.container.textContent).toBe('');
 
-  chat.publish({ featureLevel: 5 });
+  // Level 5 on a node without a media node: `callsEnabled` absent, nothing is asked for.
+  setWelcome(chat, false);
+  chat.publish({ featureLevel: 5, connection: 'open' });
+  await idleAndWait();
+  expect(idle).toEqual([]);
+  expect(chunk.imported).toBe(0);
+  expect(view.container.textContent).toBe('');
+
+  // Announced (a new Welcome).
+  setWelcome(chat, true);
+  chat.publish({ connection: 'reconnecting' });
+  chat.publish({ connection: 'open' });
   await waitFor(() => {
     expect(idle).toHaveLength(1);
   });
@@ -86,6 +109,18 @@ test('below level 5 nothing loads and nothing is drawn; at level 5 the chunk loa
   await waitFor(() => {
     expect(view.container.textContent).toBe('calls drawn');
   });
+  expect(chunk.imported).toBe(1);
+  expect(chunk.started).toEqual([chat.client]);
+
+  // A reconnect (no Welcome for a while), then a node that does not announce calls: the chunk stays
+  // and is neither imported nor started again (its entry goes quiet by itself).
+  setWelcome(chat, null);
+  chat.publish({ connection: 'reconnecting' });
+  await idleAndWait();
+  setWelcome(chat, false);
+  chat.publish({ connection: 'open' });
+  await idleAndWait();
+  expect(view.container.textContent).toBe('calls drawn');
   expect(chunk.imported).toBe(1);
   expect(chunk.started).toEqual([chat.client]);
 });
