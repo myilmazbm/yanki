@@ -15,6 +15,9 @@ export default {
   screen_sessions: 'Sessions',
   screen_moderation: 'Team and channel moderation',
   screen_files: 'Files and scanning',
+  screen_mediaNodes: 'Media nodes',
+  screen_liveCalls: 'Live calls',
+  screen_push: 'Push notifications',
   timeZoneNote: 'Times are in this browser’s time zone ({zone}); loss audit days are UTC days.',
   loading: 'Loading…',
   working: 'Working…',
@@ -187,6 +190,11 @@ export default {
   colCompleted: 'Completed',
   colLastError: 'Last error',
   attemptsOf: '{value} / {max}',
+  jobStanding: 'standing',
+  jobStandingHint:
+    'Rows marked “standing” are the two chains of the call jobs (call-ring, call-reconcile) and the push rule (push-rule): they are not stuck work, they stay uncompleted while they run. A chain’s creation time is when the chain started, its run time is the next pass, and its count is the number of passes run, not of failed attempts; the push rule’s row is renewed every half minute.',
+  jobPasses: '{value} passes',
+  jobClaims: 'claimed {value} times',
 
   sessionsTitle: 'Sessions',
   sessionsHint:
@@ -410,4 +418,57 @@ export default {
   seriesSweep: 'Stopped sweeper passes',
   seriesSweepHint:
     'Sweeper passes that stopped before their end (share unavailable, SQL error; event 4070).',
+
+  mediaNodesTitle: 'Media nodes',
+  mediaNodesHint:
+    'Every configured media node (LiveKit). Health is this server’s last probe: another server behind a load balancer may have seen something else at the same time. The call and people counts come from the records.',
+  mediaNoNodes:
+    'No media node is configured on this server (Yanki:Media:Nodes): calls and meetings are off.',
+  mediaHealthy: 'Healthy',
+  mediaUnhealthy: 'Unhealthy: the last probe failed',
+  mediaNotProbed: 'Unhealthy: not probed yet',
+  mediaUnhealthyWhy:
+    'This screen does not know why a probe failed (no key or one that cannot be read, the node does not answer, the key was refused, the address is not LiveKit): event 5301 in the server’s log and “yanki doctor” on the server (the media-nodes line) tell. No new call is placed on an unhealthy node.',
+  colHealth: 'Health',
+  colChecked: 'Last probe',
+  colLiveCalls: 'Live calls',
+  colSeated: 'People joined',
+  liveCallsTitle: 'Live calls',
+  liveCallsHint:
+    'Ringing and live calls and meetings, newest first. Titles and link secrets are not shown. No call can be ended from this screen.',
+  liveCallsNone: 'No call is ringing or live right now.',
+  callKind_direct: 'One-to-one',
+  callKind_group: 'Group',
+  callKind_meeting: 'Meeting',
+  callState_ringing: 'Ringing',
+  callState_active: 'Live',
+  colSince: 'Started',
+  colPeople: 'People',
+  seat_ringing: 'ringing',
+  seat_joined: 'joined',
+  seat_left: 'left',
+  seat_declined: 'declined',
+  seat_missed: 'missed',
+  seat_removed: 'removed',
+  callRole_host: 'host',
+  callRole_cohost: 'co-host',
+  callRole_viewer: 'viewer',
+  colConversation: 'Conversation',
+  linkMeeting: 'Link meeting (no conversation)',
+  colMediaNode: 'Media node',
+  notPlaced: 'Not placed yet',
+  nodeNotConfigured: 'not in this server’s configuration',
+  pushTitle: 'Push notifications',
+  pushHint:
+    'This server’s push setting (Yanki:Push) and the numbers of registered devices and subscriptions.',
+  pushOff:
+    'Push is off (Yanki:Push:Enabled): the server sends nothing to any push service; people get notifications only in an open app (a browser tab or the desktop app).',
+  pushOnDirect:
+    'Push is on; the inner servers send to the push services directly (Yanki:Push:DirectSend).',
+  pushOnRelay:
+    'Push is on; the inner servers send to the push services through the relay in the DMZ.',
+  pushDevices: 'Registered devices',
+  pushSubscriptions: 'Stored web push subscriptions',
+  pushDoctor:
+    'The screen shows the setting and the records; whether push really works (the contact address, the key, reaching the relay) is told by “yanki doctor” on the server.',
 } satisfies TranslationOf<typeof tr>;

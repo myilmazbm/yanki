@@ -106,6 +106,22 @@ const JOB_STATES: readonly AdminJobState[] = [
   'cancelled',
 ];
 
+/**
+ * The call jobs' two chains and the push rule each keep one row that never completes while they
+ * run (docs/operations.md 20, P41 (3)): an old creation time (the chain's start) and a large
+ * attempt count that is a count of passes, not of failures. Such a row is marked as standing work;
+ * its other states (completed, dead) read as any job's.
+ */
+const STANDING_JOBS: Record<string, 'passes' | 'claims'> = {
+  'call-ring': 'passes',
+  'call-reconcile': 'passes',
+  'push-rule': 'claims',
+};
+
+function standing(job: AdminJob): 'passes' | 'claims' | undefined {
+  return job.state === 'pending' || job.state === 'running' ? STANDING_JOBS[job.type] : undefined;
+}
+
 /** `GET /admin/jobs`: background jobs, newest first (a directory sync among them); never the payload. */
 export function JobsScreen() {
   const t = useT(adminMessages);
@@ -121,6 +137,9 @@ export function JobsScreen() {
   return (
     <section className="flex flex-col gap-3">
       <ScreenHeader title={t('jobsTitle')} description={t('jobsHint')} onRefresh={jobs.refresh} />
+      {jobs.items.some((job) => standing(job) !== undefined) ? (
+        <p className="text-sm text-fg-muted">{t('jobStandingHint')}</p>
+      ) : null}
       <div className="flex flex-col gap-1">
         <label htmlFor={selectId} className="text-sm font-semibold">
           {t('colState')}
@@ -147,13 +166,34 @@ export function JobsScreen() {
           rows={jobs.items}
           rowKey={(job) => job.id}
           columns={[
-            { header: t('colType'), cell: (job) => <code>{job.type}</code> },
+            {
+              header: t('colType'),
+              cell: (job) => (
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <code>{job.type}</code>
+                  {standing(job) === undefined ? null : (
+                    <span className="rounded-md border border-line px-1 text-xs text-fg-muted">
+                      {t('jobStanding')}
+                    </span>
+                  )}
+                </span>
+              ),
+            },
             { header: t('colState'), cell: (job) => t(`job_${job.state}`) },
             {
               header: t('colAttempts'),
               numeric: true,
-              cell: (job) =>
-                t('attemptsOf', { value: f.number(job.attempts), max: f.number(job.maxAttempts) }),
+              cell: (job) => {
+                const kind = standing(job);
+                return kind === undefined
+                  ? t('attemptsOf', {
+                      value: f.number(job.attempts),
+                      max: f.number(job.maxAttempts),
+                    })
+                  : t(kind === 'passes' ? 'jobPasses' : 'jobClaims', {
+                      value: f.number(job.attempts),
+                    });
+              },
             },
             { header: t('colCreated'), cell: (job) => f.time(job.createdAt) },
             { header: t('colRunAt'), cell: (job) => f.time(job.runAt) },

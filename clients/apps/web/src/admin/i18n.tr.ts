@@ -14,6 +14,9 @@ export default defineCatalog({
   screen_sessions: 'Oturumlar',
   screen_moderation: 'Takım ve kanal moderasyonu',
   screen_files: 'Dosyalar ve tarama',
+  screen_mediaNodes: 'Medya düğümleri',
+  screen_liveCalls: 'Süren aramalar',
+  screen_push: 'Push bildirimleri',
   timeZoneNote:
     'Saatler bu tarayıcının saat dilimindedir ({zone}); kayıp denetiminin günleri UTC günüdür.',
   loading: 'Yükleniyor…',
@@ -193,6 +196,11 @@ export default defineCatalog({
   colCompleted: 'Bitiş',
   colLastError: 'Son hata',
   attemptsOf: '{value} / {max}',
+  jobStanding: 'sürekli',
+  jobStandingHint:
+    '"Sürekli" işaretli satırlar arama işlerinin iki zinciri (call-ring, call-reconcile) ve push kuralıdır (push-rule): sıkışmış iş değildir, çalıştıkları sürece tamamlanmadan kalırlar. Bir zincirin oluşturulma anı zincirin başladığı an, çalışma zamanı sonraki geçişi, sayısı başarısız deneme değil koşulan geçiş sayısıdır; push kuralının satırı yarım dakikada bir yenilenir.',
+  jobPasses: '{value} geçiş',
+  jobClaims: '{value} kez alındı',
 
   // Sessions.
   sessionsTitle: 'Oturumlar',
@@ -411,4 +419,56 @@ export default defineCatalog({
     'Dakikada, 30 saniye boyunca hiç veri gelmediği için düğümün kestiği yükleme parçaları (olay 4012); istemci parçayı yeniden gönderir.',
   seriesSweep: 'Duran temizlik geçişleri',
   seriesSweepHint: 'Bitmeden duran temizlik geçişleri (pay erişilemez, SQL hatası; olay 4070).',
+
+  // Media and push (M5).
+  mediaNodesTitle: 'Medya düğümleri',
+  mediaNodesHint:
+    'Yapılandırılmış her medya düğümü (LiveKit). Sağlık bu sunucunun son yoklamasıdır: yük dengeleyicinin arkasındaki başka bir sunucu aynı anda başka bir sonuç görmüş olabilir. Arama ve kişi sayıları kayıtlardandır.',
+  mediaNoNodes:
+    'Bu sunucuda medya düğümü yapılandırılmamış (Yanki:Media:Nodes): aramalar ve toplantılar kapalı.',
+  mediaHealthy: 'Sağlıklı',
+  mediaUnhealthy: 'Sağlıksız: son yoklama başarısız',
+  mediaNotProbed: 'Sağlıksız: henüz yoklanmadı',
+  mediaUnhealthyWhy:
+    'Bu ekran yoklamanın neden başarısız olduğunu bilmez (anahtar yok ya da okunamıyor, düğüm yanıt vermiyor, anahtar reddedildi, adres LiveKit değil): sunucunun günlüğündeki 5301 olayı ve sunucuda "yanki doctor" (media-nodes satırı) söyler. Sağlıksız düğüme yeni arama kurulmaz.',
+  colHealth: 'Sağlık',
+  colChecked: 'Son yoklama',
+  colLiveCalls: 'Süren arama',
+  colSeated: 'Katılmış kişi',
+  liveCallsTitle: 'Süren aramalar',
+  liveCallsHint:
+    'Çalan ve süren aramalar ile toplantılar, yeniden eskiye. Başlık ve bağlantı sırrı gösterilmez. Bu ekrandan arama bitirilemez.',
+  liveCallsNone: 'Şu an çalan ya da süren arama yok.',
+  callKind_direct: 'Bire bir',
+  callKind_group: 'Grup',
+  callKind_meeting: 'Toplantı',
+  callState_ringing: 'Çalıyor',
+  callState_active: 'Sürüyor',
+  colSince: 'Başlangıç',
+  colPeople: 'Kişiler',
+  seat_ringing: 'çalıyor',
+  seat_joined: 'katıldı',
+  seat_left: 'ayrıldı',
+  seat_declined: 'reddetti',
+  seat_missed: 'cevapsız',
+  seat_removed: 'çıkarıldı',
+  callRole_host: 'toplantı sahibi',
+  callRole_cohost: 'ortak sahip',
+  callRole_viewer: 'izleyici',
+  colConversation: 'Konuşma',
+  linkMeeting: 'Bağlantılı toplantı (konuşması yok)',
+  colMediaNode: 'Medya düğümü',
+  notPlaced: 'Henüz yerleşmedi',
+  nodeNotConfigured: 'bu sunucunun yapılandırmasında yok',
+  pushTitle: 'Push bildirimleri',
+  pushHint: 'Bu sunucunun push ayarı (Yanki:Push) ve kayıtlı cihaz ve abonelik sayıları.',
+  pushOff:
+    'Push kapalı (Yanki:Push:Enabled): sunucu hiçbir push hizmetine bildirim göndermez; kullanıcılar bildirimleri yalnız açık uygulamada (tarayıcı sekmesi ya da masaüstü uygulaması) alır.',
+  pushOnDirect:
+    'Push açık; iç sunucular push hizmetlerine doğrudan gönderir (Yanki:Push:DirectSend).',
+  pushOnRelay: "Push açık; iç sunucular push hizmetlerine DMZ'deki aktarıcı üzerinden gönderir.",
+  pushDevices: 'Kayıtlı cihaz',
+  pushSubscriptions: 'Saklanan web push aboneliği',
+  pushDoctor:
+    'Ekran ayarı ve kayıtları gösterir; push\'un gerçekten çalışıp çalışmadığını (iletişim adresi, anahtar, aktarıcıya ulaşma) sunucuda "yanki doctor" söyler.',
 });
