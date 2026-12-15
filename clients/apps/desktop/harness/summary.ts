@@ -50,7 +50,7 @@ if (results.length === 0) {
   lines.push('| Scenario | Result | Seconds |', '| --- | --- | --- |');
   for (const r of results)
     lines.push(
-      `| ${cell(String(r.scenario))} | ${r.ok === true ? 'passed' : 'FAILED'} | ${typeof r.seconds === 'number' ? r.seconds.toFixed(1) : '-'} |`,
+      `| ${cell(String(r.scenario))} | ${r.ok === true ? (r.skipped === undefined ? 'passed' : 'skipped') : 'FAILED'} | ${typeof r.seconds === 'number' ? r.seconds.toFixed(1) : '-'} |`,
     );
 }
 
