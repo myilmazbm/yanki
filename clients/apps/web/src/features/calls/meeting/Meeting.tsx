@@ -10,7 +10,9 @@
 //   what they share and stops it with one press; the browser's own "stop sharing" ends it too;
 // - the people in the call (who is host, co-host, viewer; whose microphone is off; who shares; who
 //   is still connecting) with the host's controls, offered only where the server allows them
-//   (docs/protocol.md "Arama uçları"), each answer said in a sentence;
+//   (docs/protocol.md "Arama uçları"), each answer said in a sentence; this person's own role is the
+//   current call's (the entry reads it when their own hint says their row changed, P49), and a
+//   co-host made or unmade is told so;
 // - a webinar: a viewer has no microphone, camera or share control at all (the window draws none,
 //   `CallRoom.tsx`); promoted on the live connection, the controls appear and nothing opens until
 //   the person turns it on; demoted, the window says so and comes back as a viewer by itself.

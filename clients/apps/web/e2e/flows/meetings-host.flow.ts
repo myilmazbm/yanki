@@ -1,13 +1,14 @@
 // Flow E3 (flows.md, m5-e2e-meetings): the host's controls against the real media server. The host
 // mutes a person: the media server holds that person's microphone muted, the person's own page shows
 // it off, and the host's page stops hearing them (the audio energy it receives stops rising). The
-// host makes the person co-host (the server holds the role; their page, once its people panel has
-// read the call, marks them co-host and offers the host's controls) and unmakes them. The host
+// host makes the person co-host (the server holds the role; their page, its people list closed, is
+// told within seconds and offers the host's controls by itself: their own hint starts one read, P49)
+// and unmakes them (told, the controls go). The host
 // removes a third person: that person reads that the host removed them, the last token the node gave
 // them is refused by the media server itself (tried with the page's own media library), and
 // joining again by the link is refused with its sentence.
 import { createTranslator } from '@yanki/i18n';
-import type { Locator } from '@playwright/test';
+import type { Locator, Request } from '@playwright/test';
 import { linkMessages } from '../../src/features/calls/meeting/link/messages.ts';
 import { meetingMessages } from '../../src/features/calls/meeting/messages.ts';
 import { mediaSkipReason } from '../rig/media.ts';
@@ -33,6 +34,8 @@ const skip = mediaSkipReason();
 test.skip(skip !== null, skip ?? '');
 
 const TITLE = 'Sahip denetimleri';
+/** A role change reaches the person's page within a few seconds (one read after their own hint). */
+const ROLE_WAIT = 10_000;
 
 test("the host's controls: mute heard, co-host made and unmade, removal refused by the media server", async ({
   person,
@@ -52,6 +55,14 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
   const call = await createMeeting(hande.api, { title: TITLE });
   const link = linkOf(new URL(hande.page.url()).origin, call);
   const handeWindow = await joinByLink(hande.page, t, link, TITLE);
+  // İpek's page's reads of the call (`GET /api/v1/calls/{id}`), from before she joins (P49's cost).
+  const callRead = new RegExp(`/api/v1/calls/${call.id}$`, 'i');
+  let ipekReads = 0;
+  const countRead = (request: Request): void => {
+    if (request.method() === 'GET' && callRead.test(new URL(request.url()).pathname))
+      ipekReads += 1;
+  };
+  ipek.page.on('request', countRead);
   const ipekWindow = await joinByLink(ipek.page, t, link, TITLE);
   await joinByLink(jale.page, t, link, TITLE);
 
@@ -103,7 +114,14 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
     )
     .toBe(true);
 
-  // Co-host: made, İpek's page offers the host's controls on Jale's tile; then unmade.
+  // Co-host: made, İpek's page (its people list closed) is told and offers the host's controls on
+  // Jale's tile by itself; then unmade: told, and the controls go. Her own hint starts one read of
+  // the call (P49).
+  const readsBefore = ipekReads;
+  const ipekNotice = ipekWindow.locator('[data-meeting-notice]');
+  const ipekPanel = ipekWindow.locator('[data-meeting-people]');
+  await expect(ipekPanel).toHaveCount(0);
+  const madeAt = Date.now();
   await (
     await menuOf(handeWindow, ipek.userId, ipek.displayName)
   )
@@ -112,20 +130,8 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
   await expect(notice).toHaveText(tm('cohostDone', { name: ipek.displayName }), {
     timeout: MEDIA_WAIT,
   });
-  await expect
-    .poll(
-      async () =>
-        (await seats(hande.api, call.id)).participants?.find((p) => p.userId === ipek.userId)?.role,
-      { timeout: MEDIA_WAIT },
-    )
-    .toBe('cohost');
-  // Her page learns its role only from a read of the call (a hint carries no role: a known gap,
-  // reported to the lead); the people panel reads it. Opened, it says she is co-host, and her tile
-  // menu on Jale offers the host's controls.
-  await ipekWindow.getByRole('button', { name: tm('peopleCount', { count: 3 }) }).click();
-  await expect(
-    ipekWindow.locator(`[data-meeting-people] [data-meeting-person="${ipek.userId}"]`),
-  ).toContainText(tm('roleCohost'), { timeout: MEDIA_WAIT });
+  await expect(ipekNotice).toHaveText(tm('madeCohost'), { timeout: ROLE_WAIT });
+  const toldIn = Date.now() - madeAt;
   await expect(async () => {
     const menu = await menuOf(ipekWindow, jale.userId, jale.displayName);
     try {
@@ -135,7 +141,13 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
     } finally {
       await ipek.page.keyboard.press('Escape');
     }
-  }).toPass({ timeout: MEDIA_WAIT });
+  }).toPass({ timeout: ROLE_WAIT });
+  const controlsIn = Date.now() - madeAt;
+  expect(
+    (await seats(hande.api, call.id)).participants?.find((p) => p.userId === ipek.userId)?.role,
+  ).toBe('cohost');
+
+  const unmadeAt = Date.now();
   await (
     await menuOf(handeWindow, ipek.userId, ipek.displayName)
   )
@@ -144,17 +156,7 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
   await expect(notice).toHaveText(tm('cohostUndone', { name: ipek.displayName }), {
     timeout: MEDIA_WAIT,
   });
-  await expect
-    .poll(
-      async () =>
-        (await seats(hande.api, call.id)).participants?.find((p) => p.userId === ipek.userId)?.role,
-      { timeout: MEDIA_WAIT },
-    )
-    .toBe('participant');
-  // Her open panel reads the call again (every 20 s): the mark goes, and so do the controls.
-  await expect(
-    ipekWindow.locator(`[data-meeting-people] [data-meeting-person="${ipek.userId}"]`),
-  ).not.toContainText(tm('roleCohost'), { timeout: MEDIA_WAIT });
+  await expect(ipekNotice).toHaveText(tm('unmadeCohost'), { timeout: ROLE_WAIT });
   await expect(async () => {
     const menu = await menuOf(ipekWindow, jale.userId, jale.displayName);
     try {
@@ -163,9 +165,18 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
     } finally {
       await ipek.page.keyboard.press('Escape');
     }
-  }).toPass({ timeout: MEDIA_WAIT });
+  }).toPass({ timeout: ROLE_WAIT });
+  const goneIn = Date.now() - unmadeAt;
+  expect(
+    (await seats(hande.api, call.id)).participants?.find((p) => p.userId === ipek.userId)?.role,
+  ).toBe('participant');
+  await expect(ipekPanel).toHaveCount(0);
+  console.info(
+    `[e2e] E3: co-host told in ${toldIn.toString()} ms, controls in ${controlsIn.toString()} ms, gone in ${goneIn.toString()} ms; İpek's page read the call ${(ipekReads - readsBefore).toString()} times for it, ${readsBefore.toString()} times before (joins, mute)`,
+  );
 
   // Remove: confirmed once; Jale reads that the host removed her.
+  const readsAfterRole = ipekReads;
   const lastPair = jalePairs.last();
   if (lastPair === undefined) throw new Error('the node gave Jale no media pair');
   await (
@@ -201,4 +212,8 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
     timeout: MEDIA_WAIT,
   });
   await expect(jale.page.locator('[data-call-window]')).toHaveCount(0);
+  ipek.page.off('request', countRead);
+  console.info(
+    `[e2e] E3: İpek's page read the call ${(ipekReads - readsAfterRole).toString()} times while Jale was removed and tried again; ${ipekReads.toString()} in the whole flow`,
+  );
 });

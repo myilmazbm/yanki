@@ -756,36 +756,29 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
    * the meeting view's) settles it too.
    */
   function rowRead(id: string, version: bigint): void {
-    if (rowWant === undefined || rowWant.id !== id || version > rowWant.version)
-      rowWant = { id, version };
+    if (rowWant?.id !== id || version > rowWant.version) rowWant = { id, version };
     if (!rowFlying && !rowTimer.armed) rowTimer.arm(ROW_READ_MS, () => void rowReadNow());
   }
+
+  /** Whether the call of `want` is held and no HTTP answer carried its version yet. */
+  const rowUnread = (want: { id: string; version: bigint }): boolean => {
+    const h = held.get(want.id);
+    return h !== undefined && (h.readVersion ?? 0n) < want.version;
+  };
 
   async function rowReadNow(): Promise<void> {
     const want = rowWant;
     const cur = current;
-    const h = want === undefined ? undefined : held.get(want.id);
-    if (
-      want === undefined ||
-      h === undefined ||
-      cur === null ||
-      cur.id !== want.id ||
-      gone(cur) ||
-      (h.readVersion !== undefined && h.readVersion >= want.version)
-    ) {
+    if (want === undefined || cur?.id !== want.id || gone(cur) || !rowUnread(want)) {
       rowWant = undefined;
       return;
     }
     rowFlying = true;
     await read(want.id);
     rowFlying = false;
-    const after = rowWant === undefined ? undefined : held.get(rowWant.id);
-    if (
-      after !== undefined &&
-      rowWant !== undefined &&
-      rowWant.version > want.version &&
-      (after.readVersion === undefined || after.readVersion < rowWant.version)
-    )
+    // A hint the answer is older than came meanwhile: one more read.
+    const again = rowWant;
+    if (again !== undefined && again.version > want.version && rowUnread(again))
       rowTimer.arm(ROW_READ_MS, () => void rowReadNow());
     else rowWant = undefined;
   }
