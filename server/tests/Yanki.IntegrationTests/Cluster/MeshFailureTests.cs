@@ -36,9 +36,12 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
         using var traffic = new CancellationTokenSource();
         Task sendA = a.SendLoopAsync(2, traffic.Token);
         Task sendB = b.SendLoopAsync(2, traffic.Token);
-        await Task.Delay(500);
 
-        DateTimeOffset dropAt = DateTimeOffset.UtcNow;
+        // Each side has taken at least two live messages from the other before the drop (the condition, not a time).
+        Assert.True(
+            await MeshTestCluster.EventuallyAsync(() => LiveFrom(a, b).Length >= 2 && LiveFrom(b, a).Length >= 2, Settle),
+            "no live traffic in both directions before the drop");
+        var liveBeforeDrop = new Dictionary<string, TruthMessage[]> { [a.Name] = LiveFrom(a, b), [b.Name] = LiveFrom(b, a) };
         a.Mesh.DropLink(b.NodeId);
         await Task.Delay(700);
         await traffic.CancelAsync();
@@ -51,11 +54,21 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
             ClusterLinkEvent lost = Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.LostUncontrolled);
             ClusterLinkEvent restored = Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.Restored);
 
-            // The window starts at the watermark (at most one heartbeat before the drop) minus the margin.
-            DateTime floor = (dropAt - TimeSpan.FromMilliseconds(MeshTestCluster.MarginMs + MeshTestCluster.HeartbeatMs) - Slack).UtcDateTime;
-            Assert.True(lost.CatchUp!.Value.FromUtc >= floor, $"{node.Name}: window from {lost.CatchUp.Value.FromUtc:O}, drop at {dropAt:O}");
+            // The window starts at the watermark minus the margin, and the watermark covers what the link had delivered:
+            // frames are read in order and an event moves the watermark right after its delivery, so once the latest
+            // message delivered before the drop was seen, the one before it had moved the watermark to at least its own
+            // id time. The floor is taken from what arrived, not from the clock at the drop: on a starved run the reader
+            // took nothing in the second before the drop, and the product was right to start the window earlier.
+            TruthMessage[] live = liveBeforeDrop[node.Name];
+            DateTime floor = (live[^2].IdTime - TimeSpan.FromMilliseconds(MeshTestCluster.MarginMs)).UtcDateTime;
+            Assert.True(lost.CatchUp!.Value.FromUtc >= floor, $"{node.Name}: window from {lost.CatchUp.Value.FromUtc:O}, floor {floor:O}");
             Assert.Equal(lost.CatchUp, restored.CatchUp);
         }
+
+        // The messages of peer that node took over the live link, in commit order.
+        static TruthMessage[] LiveFrom(MeshTestNode node, MeshTestNode peer) =>
+            [.. node.Receiver.Truth.Snapshot().Where(m => m.OriginNodeId == peer.NodeId &&
+                node.Receiver.Delivered.TryGetValue((m.ConversationId, m.Seq), out string? path) && path == "live")];
     }
 
     [RequiresSqlServerFact]
