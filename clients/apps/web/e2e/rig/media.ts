@@ -270,22 +270,68 @@ function withoutServeAndUrls(args: readonly string[]): string[] {
 }
 
 /**
+ * Whether this process runs as an elevated local administrator: the product's own check
+ * (`AdminCommand.IsElevatedLocalAdministrator`, `WindowsPrincipal.IsInRole(Administrator)`, which a
+ * filtered UAC token fails), asked of Windows PowerShell. A GitHub-hosted Windows runner is; a
+ * developer's ordinary shell is not. Any failure to ask counts as not elevated.
+ */
+async function isElevatedAdministrator(): Promise<boolean> {
+  try {
+    const { code, output } = await run(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)',
+      ],
+      { timeoutMs: 60_000 },
+    );
+    return code === 0 && output.trim() === 'True';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The media node's key through the product's own `yanki media-node set-key` handler, the secret on
  * standard input; nothing of the key is printed. The product's command wants an elevated local
- * administrator and this rig runs in a developer's ordinary shell, so the test node runs the same
- * handler with only that check substituted (server/tools/Yanki.TestNode, `MediaKeyCommand`).
+ * administrator: where this process is one (the CI runner), the rig runs that command itself
+ * (`yanki.exe media-node set-key`); in a developer's ordinary shell the test node runs the same
+ * handler with only that check substituted (server/tools/Yanki.TestNode, `MediaKeyCommand`). The
+ * log says which of the two ran (docs/m5-plan.md, the m5-e2e-rig entry).
  */
-async function setNodeKey(spec: NodeSpec, apiKey: string, secret: string): Promise<void> {
-  const args = [
-    '--testnode-media-set-key',
-    MEDIA_NODE_NAME,
-    '--key-name',
-    apiKey,
-    // The node's own options: the same database, folders, settings and key ring.
-    ...withoutServeAndUrls(nodeArguments(spec)),
-  ];
+async function setNodeKey(
+  spec: NodeSpec,
+  apiKey: string,
+  secret: string,
+  log: (line: string) => void,
+): Promise<void> {
+  // The node's own options: the same database, folders, settings and key ring.
+  const nodeOptions = withoutServeAndUrls(nodeArguments(spec));
+  const elevated = await isElevatedAdministrator();
+  const [program, args, path] = elevated
+    ? ([
+        serverPrograms().yanki,
+        [
+          'media-node',
+          'set-key',
+          MEDIA_NODE_NAME,
+          '--key-name',
+          apiKey,
+          '--secret-file',
+          '-',
+          ...nodeOptions,
+        ],
+        "the product's command (yanki.exe media-node set-key; this process is an elevated administrator)",
+      ] as const)
+    : ([
+        serverPrograms().testNode,
+        ['--testnode-media-set-key', MEDIA_NODE_NAME, '--key-name', apiKey, ...nodeOptions],
+        "the test node's verb (yanki-testnode --testnode-media-set-key; this process is not elevated)",
+      ] as const);
   const code = await new Promise<{ code: number; output: string }>((resolve, reject) => {
-    const child = spawn(serverPrograms().testNode, args, {
+    const child = spawn(program, args, {
       env: nodeEnvironment(spec.instance, spec.database),
       cwd: spec.runDir,
       windowsHide: true,
@@ -303,8 +349,9 @@ async function setNodeKey(spec: NodeSpec, apiKey: string, secret: string): Promi
   // The command never echoes the secret or the key's name (MediaNodeCommand): its output may be shown.
   if (code.code !== 0)
     throw new Error(
-      `yanki media-node set-key exited with ${String(code.code)}: ${code.output.trim()}`,
+      `yanki media-node set-key (${path}) exited with ${String(code.code)}: ${code.output.trim()}`,
     );
+  log(`media: the media node's key was set by ${path}`);
 }
 
 /** Starts LiveKit and waits for its HTTP answer; refuses (and stops it) beyond loopback. */
@@ -377,6 +424,10 @@ async function start(
     throw new Error(
       `${LIVEKIT_VARIABLE} is not LiveKit ${pinned} (deploy/livekit/Get-LiveKit.ps1): ${version.output.trim()}`,
     );
+  // What a failure is diagnosed from when only the log is at hand (the CI jobs, m5-ci-media).
+  log(
+    `media: ${binary}, SHA-256 ${readFileSync(`${binary}.sha256`, 'utf8').trim()} (checked), version line "${version.output.trim()}"`,
+  );
 
   // Recorded before anything is created: every exit path stops what follows.
   updateState(base.runDir, { media: true });
@@ -393,7 +444,7 @@ async function start(
   mkdirSync(join(base.runDir, MEDIA_LIVEKIT_FOLDER), { recursive: true });
   const apiKey = `APIe2e${randomBytes(6).toString('hex')}`;
   const secret = randomBytes(36).toString('base64url');
-  await setNodeKey(spec, apiKey, secret);
+  await setNodeKey(spec, apiKey, secret, log);
   writeFileSync(
     join(base.runDir, MEDIA_LIVEKIT_FOLDER, KEYS_FILE),
     JSON.stringify({ url: `http://127.0.0.1:${String(liveKitPort)}`, apiKey, secret }),
@@ -405,6 +456,9 @@ async function start(
     secret,
     webhook: `http://127.0.0.1:${String(nodePort)}/internal/livekit/webhook/${MEDIA_NODE_NAME}`,
   });
+  log(
+    `media: LiveKit (pid ${String(liveKitPid)}) listens on ${(await socketsOf(liveKitPid)).join(', ')}`,
+  );
   await startNode(spec);
   log(
     `media: LiveKit ${pinned} and the media node in ${((performance.now() - started) / 1000).toFixed(1)} s`,

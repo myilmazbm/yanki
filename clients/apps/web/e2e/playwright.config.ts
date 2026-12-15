@@ -3,13 +3,27 @@
 // downloaded (no `playwright install`; the packages carry no install script).
 import { join } from 'node:path';
 import { defineConfig } from '@playwright/test';
+import { FLOWS_VARIABLE, flowSelection, mediaFlowFiles } from './rig/flow-selection.ts';
+import { mediaSkipReason } from './rig/media.ts';
 import { workRoot } from './rig/paths.ts';
 
 const trace = process.env.YANKIE2E_TRACE === '1';
 
+// Every flow, or with YANKIE2E_FLOWS=media the media flows only (rig/flow-selection.ts; the CI media job). The
+// media files are read in both cases: a flow that uses the media node without skipping on mediaSkipReason() stops
+// the run before it starts. A media-only run without the binary would skip everything and pass: refused.
+const flowsDir = join(import.meta.dirname, 'flows');
+const mediaFlows = mediaFlowFiles(flowsDir);
+const selection = flowSelection();
+if (selection === 'media') {
+  const skip = mediaSkipReason();
+  if (skip !== null) throw new Error(`${FLOWS_VARIABLE}=media runs the media flows only: ${skip}`);
+  if (mediaFlows.length === 0) throw new Error(`${FLOWS_VARIABLE}=media: no media flow found`);
+}
+
 export default defineConfig({
   testDir: './flows',
-  testMatch: '**/*.flow.ts',
+  testMatch: selection === 'media' ? mediaFlows.map((name) => `**/${name}`) : '**/*.flow.ts',
   // The rig: builds, an own LocalDB instance, the seeded users, one node (rig/global-setup.ts).
   globalSetup: './rig/global-setup.ts',
   // Outside the checkout (the work root): screenshots and the node log of the last run.

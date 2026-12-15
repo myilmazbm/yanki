@@ -205,6 +205,96 @@ export async function stopMedia(runDir: string): Promise<void> {
     await run('taskkill', ['/PID', String(pid), '/T', '/F']);
     for (let i = 0; i < 50 && isAlive(pid); i += 1) await sleep(100);
   }
+  keepMediaTails(runDir);
+}
+
+/**
+ * Where the media part's log tails are kept when a run stops (`YANKIE2E_MEDIA_TAIL`, a folder; the CI
+ * jobs set it, m5-ci-media): the jobs print them after a failure, so that one is diagnosed from the
+ * log alone. They are printed, never uploaded.
+ */
+export const MEDIA_TAIL_VARIABLE = 'YANKIE2E_MEDIA_TAIL';
+/** Lines kept from the end of each log. */
+const TAIL_LINES = 80;
+
+/**
+ * The last lines of LiveKit's log and of the media node's log, filtered, into `YANKIE2E_MEDIA_TAIL`
+ * (`<run>-livekit.txt`, `<run>-media-node.txt`); nothing when the variable is unset or the run
+ * started no media part. LiveKit's log at info names participants, rooms and, on room-service
+ * calls, the run's API key; it does not write the secret or a token (e2e/README.md, "Gerçek
+ * medya"). Filtered anyway: the run's key name and secret, anything shaped like a JWT, and the
+ * value of an `access_token` query or a bearer header become `<redacted>`, and the first line says
+ * how many were found. The node's log follows the product's rules (no token, key or personal
+ * data) and gets the same filter. Written once per run (stopMedia runs more than once).
+ */
+function keepMediaTails(runDir: string): void {
+  const target = process.env[MEDIA_TAIL_VARIABLE] ?? '';
+  if (target === '') return;
+  const runName = runDir.split(/[\\/]/).at(-1) ?? 'run';
+  const liveKitTail = join(target, `${runName}-livekit.txt`);
+  if (existsSync(liveKitTail)) return;
+  try {
+    mkdirSync(target, { recursive: true });
+    let keys: string[] = [];
+    try {
+      const pair = JSON.parse(
+        readFileSync(join(runDir, MEDIA_LIVEKIT_FOLDER, 'room-service.json'), 'utf8'),
+      ) as { apiKey?: string; secret?: string };
+      keys = [pair.apiKey ?? '', pair.secret ?? ''].filter((k) => k.length >= 8);
+    } catch {
+      // No key was made (the media part failed before): nothing of it can be in a log.
+    }
+    const logs = join(runDir, `logs${MEDIA_NODE_FOLDER.slice('node'.length)}`);
+    const nodeLog = existsSync(logs)
+      ? readdirSync(logs)
+          .map((name) => join(logs, name))
+          .filter((path) => statSync(path).isFile())
+          .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]
+      : undefined;
+    for (const [from, to, what] of [
+      [join(runDir, MEDIA_LIVEKIT_FOLDER, 'livekit.log'), liveKitTail, "LiveKit's log"],
+      [nodeLog, join(target, `${runName}-media-node.txt`), "the media node's log"],
+    ] as const) {
+      if (from === undefined || !existsSync(from)) {
+        writeFileSync(to, `${what}: none was written\n`);
+        continue;
+      }
+      const { text, redacted } = filtered(
+        readFileSync(from, 'utf8')
+          .split(/\r?\n/)
+          .slice(-TAIL_LINES - 1)
+          .join('\n'),
+        keys,
+      );
+      writeFileSync(
+        to,
+        `${what}, its last ${String(TAIL_LINES)} lines (${String(redacted)} values redacted):\n${text}\n`,
+      );
+    }
+  } catch (error) {
+    console.warn(
+      `[e2e] could not keep the media logs' tails: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/** `text` with the run's keys, JWT-shaped strings, token queries and bearer values redacted. */
+function filtered(text: string, keys: readonly string[]): { text: string; redacted: number } {
+  let redacted = 0;
+  let out = text;
+  // Every pattern keeps its first group (a prefix, possibly empty) and replaces the rest.
+  const replace = (pattern: RegExp) => {
+    out = out.replace(pattern, (_whole: string, prefix: string) => {
+      redacted += 1;
+      return `${prefix}<redacted>`;
+    });
+  };
+  for (const key of keys)
+    replace(new RegExp(`()${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'g'));
+  replace(/()eyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]+/g);
+  replace(/((?:access_)?token=)[^&\s"']+/gi);
+  replace(/(Bearer\s+)[^\s"']+/gi);
+  return { text: out, redacted };
 }
 
 export async function localDbInstances(): Promise<string[]> {
