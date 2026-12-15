@@ -837,11 +837,12 @@ kullanmayı sürdürür. Değişken yerel koşuda yoksa düzenek gerçek arama s
 senaryo değildir: kabukta paylaşım WebView2'nin kendi seçicisinden geçer ve bu makinede seçici hiç açılmaz; dürüst bir
 senaryo için seçicinin kişisiz bir seçimi (`--auto-select-desktop-capture-source`, kabuğun kendi penceresi; yoklamanın
 `autoselect` adımı WebView2'nin bunu onurlandırıp onurlandırmadığını gösterir) ya da UI Automation ile seçici gerekir, yani
-kendi masaüstü olan bir koşucu: `m5-ci-media`'ya kaldı. **Sayfanın kendi zili** de burada sınanamaz (pencere hiç önde
-olmadığı için T14 a zili hep kabuğa verir; `call-real`'de kabuğun kişisi bildirimin dikişiyle yanıtlar, ikinci yönde kabuk
-arayandır): `call-front` bunu koşucuda yapar (adımın senaryo listesindedir; yazıldı, burada hiç koşmadı). Ekran
-paylaşımı senaryosu hâlâ yoktur: `m5-ci-media` senaryo yazmaz (akışların içeriği onun değildir), seçicinin koşucuda
-okunamadığı da yoklamada görüldü.
+kendi masaüstü olan bir koşucu. P51 e bunu `m5-ci-media`'ya vermişti; o paket senaryo yazmaz (akışların içeriği onun
+değildir) ve seçicinin koşucuda okunamadığı yoklamada görüldü: **kabukta ekran paylaşımı senaryosu bugün hiçbir yerde
+yoktur ve sahibi henüz belirlenmedi** (liderin açık kararı: küçük bir paket ya da planda adıyla bir sapma). **Sayfanın
+kendi zili** de burada sınanamaz (pencere hiç önde olmadığı için T14 a zili hep kabuğa verir; `call-real`'de kabuğun kişisi
+bildirimin dikişiyle yanıtlar, ikinci yönde kabuk arayandır): `call-front` bunu koşucuda yapar (adımın senaryo
+listesindedir; yazıldı, burada hiç koşmadı).
 
 **Bir koşu öldürülürse** `harness/watchdog.ts` (koşunun başında ayrık başlatılır, koşu kendisi bitince durdurulur): koşunun
 çıkış klasörünü komut satırında taşıyan kabuklara `--quit`, bitmeyenlere sonlandırma, aynı klasörü taşıyan Edge ve WebView2
