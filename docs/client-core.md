@@ -777,7 +777,7 @@ duyurdu) gösterilir. Çağrı türlerine göre: kuyruğa giren M3 işlemi (düz
 **açık bağlantının kendi `Welcome`'ının** düzeyiyle gönderilir (kural 6; `Outbox`'ın `level`'ı budur), yani çevrimdışı
 yazılan işlem bağlantı 3 duyurana kadar bekler; M3 HTTP okuması saklanan düzeyle çağrılır ve çevrimdışıyken her okuma gibi
 ağ hatasıyla düşer (özellik hatasıyla değil); düzey düşerse kapı yine yerelde reddeder. Desteklenen düzey
-`CLIENT_FEATURE_LEVEL`'dır (M3'te 3, `m4-level4`'ten beri 4); başka paketlerin testleri onu tek istemci
+`CLIENT_FEATURE_LEVEL`'dır (M3'te 3, `m4-level4`'ten sonra 4, `m5-level5`'ten beri 5); başka paketlerin testleri onu tek istemci
 için `ChatClientOptions.supportedFeatureLevel` ile yükseltir, ürün bu seçeneği vermez. Kapı tektir ve çekirdektedir:
 `ChatClient`'ın M3 uç modülleri (`teamsApi`, `directoryApi`, `searchApi` ve `api.thread`, `api.reactionUsers`,
 `api.auditDigest`) etkin düzey 3'ün altındayken isteği göndermeden `YankiFeatureLevelError` ile reddeder. Kullanıcı dizini de
@@ -958,7 +958,9 @@ alınırken doğrulanır, "taranamadı"ya parça uyuşmazlığından düşülmez
 `docs/m5-plan.md` T1, T2, T6, T12, P10–P13; normatif metin `docs/protocol.md` "M5: aramalar, toplantılar, push". Arama
 modülü ayrı bir giriştir (`@yanki/core/calls`, `createCallsClient(options)`), kendi boyut satırını taşır ve
 `createChatClient` girişine hiçbir şey taşımaz; tarayıcıyı da medya kitaplığını da bilmez (M6'nın telefonu aynısını
-kullanır). Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnded`'ı), `baseUrl`, `fetch`, `getToken`,
+kullanır). Düzey 5 üründe `m5-level5`'ten beri açıktır (`CLIENT_FEATURE_LEVEL` 5): düzeyi 5 olan ve `callsEnabled` duyuran
+düğümde giriş kullanılabilir; düzeyi 4 olan düğümde etkin düzey 4'tür, giriş hiçbir istek göndermez ve hiçbir şey çalmaz, kartın
+okuma kuralı M4'ünkidir. Web uygulaması girişin parçasını yalnız aramalar bağlantısına duyurulduğunda yükler. Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnded`'ı), `baseUrl`, `fetch`, `getToken`,
 `credentials`, isteğe bağlı `timers`, `clock` (monoton saat; varsayılan `performance.now()`), `random`, `logger`.
 
 - **Tek resim.** `getState()` / `subscribe()`: `available` (sohbet istemcisinin etkin düzeyi, `ChatState.featureLevel`,

@@ -2215,8 +2215,10 @@ yerde o kuralın yanında "**M5 değişikliği**" notu bu bölüme gösterir.
   böyle bir sekme yalnız yenilenene kadar yaşar.
 - **Mesh.** Düzeyi 5 olan düğüm düzeyi 5'in altındaki eşi "Mesh (M3)"teki gibi reddeder (neden `feature_level`); M4'ten M5'e kademeli
   yükseltme yoktur, yükseltme tek bir bakım penceresidir.
-- Akış koşucuları akışın kendi düzeyini duyurur ("M5 ekleri"); düzeyin iki yanda 5'e çıkması (`NodeFeatureLevel.Current`,
-  istemcinin düzeyi ve kapısı) `m5-level5`'in sabit değişikliğidir.
+- Akış koşucuları akışın kendi düzeyini duyurur ("M5 ekleri"). Düzey iki yanda `m5-level5`'ten beri 5'tir
+  (`NodeFeatureLevel.Current`, istemcinin `CLIENT_FEATURE_LEVEL`'ı): yapının düğümü 5 duyurur, istemcinin etkin düzeyi düzeyi 5
+  olan düğümde 5'tir. **Düzey 5 istemci, düzey 4 sunucu**: etkin düzey 4'tür; istemci hiçbir M5 ucunu çağırmaz, çalmaz, arama ve
+  toplantı sunmaz, abone olmaz, ve kendi arama kartı için M4'ün okuma kuralı sürer (düzeyi 4 olan düğüm bu uçları zaten sunmaz).
 
 ### Arama modeli (T3, T5, T9)
 
@@ -2949,8 +2951,9 @@ dosyaları değişmeden aynı anlamı taşır.
 
 **Akışın düzeyi.** "M4 ekleri"ndeki kural sürer: koşucular akışın kendi düzeyini duyurur (düzey 5 akışta düğüm `featureLevel: 5` ve
 M5'in `limits` alanlarını duyurur). Sunucu koşucusu düzeyi 5'e kadar olan akışı ürünün kendi birleşimiyle koşar (arama, toplantı,
-medya, arama işleri ve push modülleri `yanki.exe`'nin kayıtlarıyla; düzey yalnız duyuruyu belirlediği için M5 akışı, düğümün
-varsayılanı 4 iken de koşar). Başvuru sunucusu düzey 5'i uygular (`m5-client-core-calls`) ve M5 akışlarını koşar. İstemci koşucusu
+medya, arama işleri ve push modülleri `yanki.exe`'nin kayıtlarıyla; düzey yalnız duyuruyu belirlediği için M5 akışları düğümün
+varsayılanı 4 iken de koşuyordu; `m5-level5`'ten beri yapının kendi düzeyindedir, M4 akışlarında düğüm 4 duyurur). Başvuru
+sunucusu düzey 5'i uygular (`m5-client-core-calls`) ve M5 akışlarını koşar. İstemci koşucusu
 istemcinin düzeyine bakar.
 
 **Kilit** (**M5 değişikliği**, "M4 ekleri" Kilit). Kilitte adı geçmeyen ve kendi `featureLevel`'ı yapının düzeyinin
@@ -2958,10 +2961,10 @@ istemcinin düzeyine bakar.
 bir M5 akışı için kilidi değiştirmez. Dalga 1'in paketleri akışlarını taslak olarak kendi testlerinin yanında tuttu (sunucu
 koşucusu onları gövdeleri `501` iken koşardı); `m5-integration` modüller ürüne kaydedilince her birini tek kopya olarak
 `api/fixtures/chat`'e taşıdı ve tablonun eksik dördünü yazdı. Kilit testi M5'in akışlarını "bilerek henüz dondurulmamış" diye
-adıyla sayar (`ContractLockTests`): `m5-level5` yapının düzeyini 5'e çıkarınca bu akışlar yapının kendi düzeyindedir ve o test
-kasıtlı olarak kırmızıya döner; lider onları M4'teki iki anahtarla dondurur ya da gerekçesiyle dışarıda bırakır ve listeyi
-kaldırır. Kural geneldir; sonraki düzeyin yükselişi de yalnız sabit değişikliğidir. Yapının düzeyindeki ve altındaki kilitte adı
-geçmeyen her fixture eskisi gibi sorundur.
+adıyla sayıyordu (`ContractLockTests`). `m5-level5` yapının düzeyini 5'e çıkardı: bu akışlar yapının kendi düzeyindedir, liste
+ve test kaldırıldı ve on üç akış M4'teki iki anahtarla, kendi commit'inde donduruldu (aşağıdaki tablo; hiçbiri dışarıda
+bırakılmadı). Kural geneldir; sonraki düzeyin yükselişi de yalnız sabit değişikliğidir. Yapının düzeyindeki ve altındaki kilitte
+adı geçmeyen her fixture eskisi gibi sorundur.
 
 **Biçimin M5 ekleri.**
 
@@ -2996,7 +2999,7 @@ ipucunu, konuşmanın her üyesi konuşma ipucunu alır, arayan ikisini de ("Ara
 bir bağlantıya giden ipuçları ve kartı (`messageAppended`) aralarında sırasızdır: akış onları `unordered` bir küme olarak bekler.
 (3) Akış sırasında yeniden duyuru gelmez (yukarıda); duyuru gelseydi aynı sürümün tekrarıydı ve istemcinin kuralıyla zararsızdı.
 
-**M5'in akışları** (§1.3 madde 1; `api/fixtures/chat`'tedir, iki koşucuda geçer, düzey 5'le dondurulur; "Paket" yazan pakettir):
+**M5'in akışları** (§1.3 madde 1; `api/fixtures/chat`'tedir, iki koşucuda geçer, düzey 5'le donduruldu; "Paket" yazan pakettir):
 
 | Akış | Gösterdiği | Paket |
 |---|---|---|
