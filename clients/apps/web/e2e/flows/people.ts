@@ -138,5 +138,21 @@ export const PEOPLE_MEDIA = {
   firstCall: [88, 89],
 } as const;
 
-// 89 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 90): a new flow raises
+/**
+ * The real meeting flows (E1-E5, m5-e2e-meetings), on the node with media; 111 to 130 are this
+ * package's (91 to 110 are the call flows'). E1: the creator, the one who opens the link signed in,
+ * the one who opens it signed out. E2: the sharer, the second who tries to share, a watcher. E3: the
+ * host, the one muted and made co-host, the one removed. E4: the host, the viewer promoted and
+ * demoted, the viewer whose token tries to publish. E5: the person whose view shows few, and the
+ * others.
+ */
+export const PEOPLE_E = {
+  link: [111, 112, 113],
+  share: [114, 115, 116],
+  host: [117, 118, 119],
+  webinar: [120, 121, 122],
+  many: [123, 124, 125, 126, 127, 128, 129, 130],
+} as const;
+
+// 130 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 131): a new flow raises
 // `RIG_USERS` for its people instead of reusing an ordinal of another flow.
