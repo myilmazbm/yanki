@@ -94,16 +94,12 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
         ISearchMeshClient client = ApiClient();
         var query = new SearchIndexQuery("a", [new CoreSearchScope(conversation, 1, 9)], [], null, null, 20, ReadOnlyMemory<byte>.Empty);
 
-        // While all three are healthy, one request per start node opens the api node's channel to each (mutual TLS,
-        // HTTP/2): what follows is the failover and the deadline's shares, not a first handshake. On a starved runner a
-        // cold handshake to the healthy node did not fit in its share (a quarter of the deadline when it came second
-        // after the slow one), and the request ended unavailable.
-        for (int i = 0; i < _nodes.Count; i++)
-        {
-            Assert.Equal(SearchCallStatus.Ok, (await client.SearchAsync(query, CancellationToken.None)).Status);
-        }
-
-        Assert.All(_nodes, static node => Assert.Single(node.Index.Queries));
+        // While all three are healthy the api node opens its channel to each (OpenChannelsAsync): what follows is the
+        // failover and the deadline's shares, not a first handshake. On a starved runner a cold handshake to the healthy
+        // node did not fit in its share (a quarter of the deadline when it came second after the slow one), and the
+        // request ended unavailable.
+        await OpenChannelsAsync(client, query, _nodes);
+        int warmUp = notReady.Index.Queries.Count;
         notReady.Index.Ready = false; // its search_nodes row still says ready: the node itself answers UNAVAILABLE
         slow.Index.Delay = TimeSpan.FromSeconds(30);
 
@@ -119,7 +115,7 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
         }
 
         Assert.Equal([conversation], healthy.Index.Queries.Last().Scopes.Select(static s => s.ConversationId));
-        Assert.Single(notReady.Index.Queries); // the warm-up's only
+        Assert.Equal(warmUp, notReady.Index.Queries.Count); // none after the warm-up
     }
 
     [Fact]
@@ -127,12 +123,15 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
     {
         SearchNodeHost slow = await StartSearchNodeAsync("s1");
         SearchNodeHost gone = await StartSearchNodeAsync("s2");
-        slow.Index.Delay = TimeSpan.FromSeconds(30);
         _status.SetReady(slow.NodeId, true);
         _status.SetReady(gone.NodeId, true);
         ISearchMeshClient client = ApiClient();
         var query = new SearchIndexQuery("a", [new CoreSearchScope(Guid.CreateVersion7(), 1, 1)], [], null, null, 20, ReadOnlyMemory<byte>.Empty);
-        Assert.Equal(SearchCallStatus.Ok, (await client.SearchAsync(query, CancellationToken.None)).Status);
+
+        // Both answer while the channels open (the first request of the run's first test did not fit a cold handshake in
+        // its half of the deadline on a starved runner); then the first node turns slow.
+        await OpenChannelsAsync(client, query, [slow, gone]);
+        slow.Index.Delay = TimeSpan.FromSeconds(30);
 
         // Killed: its row stays until it ages out; the call is refused at once and the slow node takes the rest.
         await gone.DisposeAsync();
@@ -185,16 +184,24 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
     {
         SearchNodeHost remote = await StartSearchNodeAsync("s1");
         _status.SetReady(remote.NodeId, true);
-        var local = new FakeSearchIndex { Blocking = TimeSpan.FromSeconds(5) };
+        var local = new FakeSearchIndex { Ready = false };
         _api = BuildApi(NodeRole.Api | NodeRole.Search, local);
         ISearchMeshClient client = _api.GetRequiredService<ISearchMeshClient>();
         var query = new SearchIndexQuery("a", [new CoreSearchScope(Guid.CreateVersion7(), 1, 1)], [], null, null, 20, ReadOnlyMemory<byte>.Empty);
+
+        // While the local index is not ready, the requests go to the remote node and open the channel to it: what follows
+        // is the local attempt left at its share, not a first handshake in the remote's half (on a starved runner the
+        // handshake did not fit in it and the request ended unavailable).
+        await OpenChannelsAsync(client, query, [remote]);
+        int warmUp = remote.Index.Queries.Count;
+        local.Blocking = TimeSpan.FromSeconds(5);
+        local.Ready = true;
 
         var watch = Stopwatch.StartNew();
         SearchCallResult result = await client.SearchAsync(query, CancellationToken.None);
         Assert.Equal(SearchCallStatus.Ok, result.Status);
         Assert.Single(local.Queries); // the local node was asked first and did not answer in time
-        Assert.Single(remote.Index.Queries);
+        Assert.Equal(warmUp + 1, remote.Index.Queries.Count);
         Assert.True(watch.ElapsedMilliseconds < QueryTimeoutMs + 1_000, $"took {watch.ElapsedMilliseconds} ms");
     }
 
@@ -297,6 +304,21 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
             $"1 scope, same path: warm median {smallWarm[smallWarm.Count / 2]:F1} ms, warm max {smallWarm[^1]:F1} ms"));
         output.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"allocated per request at the limit, both sides: {allocated / 1024.0 / 1024.0:F1} MiB"));
+    }
+
+    /// <summary>
+    /// Sends <paramref name="query"/> until each of <paramref name="nodes"/> has received one: the api node's channel to
+    /// each is open (mutual TLS, HTTP/2), so the timed requests that follow do not carry a first handshake. Waits for that
+    /// condition, not for a number of requests (one that timed out in a stall is followed by another); a minute is the
+    /// hang guard.
+    /// </summary>
+    private static async Task OpenChannelsAsync(ISearchMeshClient client, SearchIndexQuery query, IReadOnlyCollection<SearchNodeHost> nodes)
+    {
+        using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        while (nodes.Any(static node => node.Index.Queries.Count == 0))
+        {
+            await client.SearchAsync(query, guard.Token);
+        }
     }
 
     private ISearchMeshClient ApiClient()
