@@ -69,8 +69,8 @@ function leftByReload(): string | null {
 /** Whether this page load is a reload (the navigation's own type; not a new, restored or back one). */
 function reloaded(): boolean {
   try {
-    const entries = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
-    return entries[0]?.type === 'reload';
+    const [entry] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+    return entry?.type === 'reload';
   } catch {
     return false;
   }
