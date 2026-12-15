@@ -821,15 +821,27 @@ kutunun aboneliğini durdurur, Edge de o katmanı kodlamayı bırakır; T14 f bu
 gelir. Tepsiden "Çık": sorudan çıkışa ~410 ms, sayfanın `leave` isteği çıkıştan ~310 ms önce, sunucunun bitişi çıkıştan ~330
 ms önce, Edge bitişi sorudan ~550 ms sonra görür. Güncelleme aramayı ~11 sn bekledi ve arama bitince ~0,8 sn'de devredildi.
 
-**CI.** Masaüstü iş akışının "The shell in a real call" adımı koşucuda medya sunucusu ikilisi olmadığı sürece tek satırla
-atlanır (`YANKIE2E_LIVEKIT` yok; ikiliyi `m5-ci-media` getirir); iş akışı hiçbir şey indirmez. Değişken yerel koşuda da
-yoksa düzenek gerçek arama senaryolarını tek satırla atlar ve sonuçlarına `skipped` yazar. **Ekran paylaşımı** burada
+**CI (`m5-ci-media`).** Masaüstü iş akışının "The shell in a real call" adımı ikiliyi web düzeneğinin kendi betiğiyle
+alır (`clients/apps/web/e2e/rig/fetch-livekit.ps1`: resmî sürüm sayfası, arşivin SHA-256'sı sürümün `checksums.txt`'si ve
+`deploy/livekit/Get-LiveKit.ps1`'in sabitiyle hiçbir şey açılmadan önce denetlenir; başka hiçbir şey indirilmez, önbellek
+yok), `YANKIE2E_LIVEKIT`'i ona çevirir ve altı senaryoyu koşar. Çıkış klasörü kendinindir (`desktop-call-scenarios`):
+senaryoların yüklemesine girmez, adımın hiçbir şeyi yüklenmez; özeti ayrı bir adımda iş sayfasına yazılır. Medya
+düzeneği logda ikilinin yolunu ve özetini, sürüm satırını, LiveKit'in dinlediği kapıları ve medya düğümünün anahtarını hangi
+yolun koyduğunu yazar (koşucu yükseltilmiş yöneticidir: ürünün kendi `yanki media-node set-key` komutu; bu makinede sınama
+düğümünün fiili). Bir senaryo düşerse adım, düzeneğin koşu bitince `YANKIE2E_MEDIA_TAIL` klasörüne bıraktığı LiveKit ve
+medya düğümü loglarının süzülmüş son satırlarını basar (web akışlarının README'si, "CI'da"). **Koşucuda yeşil görülene dek
+adım işi düşürmez** (`continue-on-error: true`; hatası adımda, uyarılarda, logda ve özette görünür): yeşil görülünce lider o
+satırı siler. Bildirim koşucuda gösterilemez (yoklama, 2026-12-14): zil senaryoları kabuğun kayıtlı bildirim dikişini
+kullanmayı sürdürür. Değişken yerel koşuda yoksa düzenek gerçek arama senaryolarını tek satırla atlar ve sonuçlarına
+`skipped` yazar. **Ekran paylaşımı** burada
 senaryo değildir: kabukta paylaşım WebView2'nin kendi seçicisinden geçer ve bu makinede seçici hiç açılmaz; dürüst bir
 senaryo için seçicinin kişisiz bir seçimi (`--auto-select-desktop-capture-source`, kabuğun kendi penceresi; yoklamanın
 `autoselect` adımı WebView2'nin bunu onurlandırıp onurlandırmadığını gösterir) ya da UI Automation ile seçici gerekir, yani
 kendi masaüstü olan bir koşucu: `m5-ci-media`'ya kaldı. **Sayfanın kendi zili** de burada sınanamaz (pencere hiç önde
 olmadığı için T14 a zili hep kabuğa verir; `call-real`'de kabuğun kişisi bildirimin dikişiyle yanıtlar, ikinci yönde kabuk
-arayandır): `call-front` bunu koşucuda yapar (adımın senaryo listesindedir; yazıldı, burada hiç koşmadı).
+arayandır): `call-front` bunu koşucuda yapar (adımın senaryo listesindedir; yazıldı, burada hiç koşmadı). Ekran
+paylaşımı senaryosu hâlâ yoktur: `m5-ci-media` senaryo yazmaz (akışların içeriği onun değildir), seçicinin koşucuda
+okunamadığı da yoklamada görüldü.
 
 **Bir koşu öldürülürse** `harness/watchdog.ts` (koşunun başında ayrık başlatılır, koşu kendisi bitince durdurulur): koşunun
 çıkış klasörünü komut satırında taşıyan kabuklara `--quit`, bitmeyenlere sonlandırma, aynı klasörü taşıyan Edge ve WebView2
