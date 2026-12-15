@@ -63,3 +63,23 @@ gönderiminin yanıtı 15 sn'de gelmedi (TH'nin iki koşusunda yok; açık kalan
   getirmedi. Nedeni incelenmedi: `m5-measure`'a ya da küçük bir inceleme paketine kalır.
 - Ölçülmeyenler: medya düğümüyle ve aramalarla yük (arama kipi yok; `m5-measure`), çok sayıda çalan aramayla yeniden duyuru
   aralığı (`m5-measure`).
+
+## 2. Gerçek medyayla toplantılar: ekranda az kişi ve katılım isteğinin uzunluğu (2026-12-15, `m5-e2e-meetings`)
+
+**Koşullar.** Bu makine (32 mantıksal işlemci, öteki paketlerin derlemeleri ve koşularıyla paylaşılan), web akış düzeneği
+(`clients/apps/web/e2e`), LiveKit 1.14.0 loopback'te düz alt süreç, düğümün sinyal vekili, kurulu Edge başsız ve sahte
+aygıtlarla (`--use-fake-device-for-media-stream`, `--mute-audio`), her kişi aynı tarayıcıda kendi bağlamında. Sayılar tanıdır
+(paylaşılan makine); bir çıkış satırını kapatmaz.
+
+- **Ekranda az kişi (akış E5).** Sekiz kişi, yedisinin kamerası açık (720p, üç katman); izleyen kişi 820×620'lik pencerede
+  konuşmacı görünümündedir: ekranda büyük karo ve şeritte üç kişi, yani yediden dördü. O sayfanın kendi istatistiğinde görüntü
+  yalnız ekrandaki dört kişiden gelir (ekranda olmayan üçünden, ekrandakiler 50 kB'tan fazla görüntü gönderirken, tek bayt
+  gelmez), ses yedisinden de gelir; şeridin sonraki sayfasında görüntü yeni gelen dörde geçer. İki koşuda aynı (4 ve 4/7).
+  **Neden sekiz:** bu paketin kişi aralığında (111–130) öteki dört akışın kişilerinden kalan sekiz kişidir; makinenin sınırı
+  değildir. Koşu sırasında makinenin toplam işlemci kullanımı (2 sn'de bir örnek, CIM `PercentProcessorTime`) %8–45 arasında,
+  çoğu %15–28; daha çok kişi taşınır, ama her kişi tohumlanmış bir kullanıcı daha ister (düzenek sayısı liderindir).
+- **Katılım isteğinin en uzun satırı.** Medya kitaplığı teklifini adresin sorgusunda taşır; düğümün sınırı Kestrel'in 8 kB'ıdır.
+  Sekiz kişilik toplantıda (E5) en uzun satır 3.543 bayt (iki koşu); ekran paylaşımı sürerken katılan kişininki dahil paylaşımlı
+  toplantıda (E2) 3.541–3.549 bayt. `m5-e2e-rig`'in iki kişilik aramada ölçtüğü 3,5 kB'la aynıdır: satırın uzunluğu kişi sayısıyla ve
+  başkasının paylaşımıyla büyümez (teklif kişinin kendi yayınını anlatır). Paylaşımı süren kişinin kendi yeniden katılımı bu
+  makinede ölçülemedi: o yol bilinen kusura takılıyor (E2b, `clients/apps/web/e2e/flows.md`).

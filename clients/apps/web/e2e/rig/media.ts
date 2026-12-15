@@ -141,7 +141,7 @@ function freeUdpPort(): Promise<number> {
 /**
  * LiveKit's configuration (docs/spike-media.md section 1): every listener on 127.0.0.1, ICE/TCP
  * off (it takes no address and would listen on every interface), TURN off, no STUN lookup, the
- * webhook to the node. The keys are not in it (`LIVEKIT_KEYS`).
+ * webhook to the node, the installation's room rules. The keys are not in it (`LIVEKIT_KEYS`).
  */
 function liveKitConfig(spec: {
   port: number;
@@ -168,10 +168,33 @@ function liveKitConfig(spec: {
     `  api_key: ${spec.apiKey}`,
     '  urls:',
     `    - ${spec.webhook}`,
+    ...installationRules(),
     'logging:',
     '  level: info',
     '',
   ].join('\n');
+}
+
+/**
+ * The installation's own room rules, as deploy/livekit/livekit.yaml writes them (its `room` and
+ * `token_revocation` blocks, comments left out): rooms only the product creates (`auto_create:
+ * false`), the room timers, the token revocation. Without them the rig's LiveKit ran on its
+ * defaults (a client's join made a room the product had not, a room lived five minutes), and a
+ * flow about the media server's restart or a room's end would not see what an installation does
+ * (m5-e2e-calls).
+ */
+export function installationRules(): string[] {
+  const text = readFileSync(join(repoRoot, 'deploy', 'livekit', 'livekit.yaml'), 'utf8');
+  const kept: string[] = [];
+  let inside = false;
+  for (const line of text.split(/\r?\n/)) {
+    // A line at the margin (a key or a comment) starts or ends a block.
+    if (/^\S/.test(line)) inside = /^(room|token_revocation):/.test(line);
+    if (inside && line.trim() !== '' && !line.trim().startsWith('#')) kept.push(line);
+  }
+  if (!kept.some((line) => line.startsWith('room:')))
+    throw new Error('deploy/livekit/livekit.yaml has no room block');
+  return kept;
 }
 
 export { stopMedia };
@@ -212,6 +235,8 @@ function mediaNodeSpec(
     database: MEDIA_DATABASE,
     pidKey: 'mediaNodePid',
     folderSuffix: MEDIA_FOLDERS,
+    // Started from a test worker; the run's later workers use it too (`mediaRig`).
+    detached: true,
     settings: [
       `Yanki:Files:ShareUnc=${join(base.runDir, `share${MEDIA_FOLDERS}`)}`,
       'Yanki:Files:ScanWithAmsi=false',
@@ -292,10 +317,13 @@ async function startLiveKit(
     if (!key.toUpperCase().startsWith('YANKI')) env[key] = value;
   env.LIVEKIT_KEYS = `${spec.apiKey}: ${spec.secret}`;
   const out = openSync(join(folder, 'livekit.log'), 'a');
+  // Detached: started from a test worker, it must outlive that worker (on Windows a child that is
+  // not detached dies with its starter, libuv's kill-on-close job); stopped by process id.
   const child = spawn(binary, ['--config', config], {
     env,
     cwd: folder,
     windowsHide: true,
+    detached: true,
     stdio: ['ignore', out, out],
   });
   closeSync(out);
@@ -395,7 +423,8 @@ function known(runDir: string, file: string): MediaRigInfo {
 
 /**
  * The run's media part: started on the first call of the run, then the same for every later call
- * (also from a new test worker after a failed flow). A start that failed is not tried again: its
+ * (also from a new test worker after a failed flow: LiveKit and the media node are detached from
+ * the worker that started them). A start that failed is not tried again: its
  * reason is every later caller's answer. Callers in other workers at the same moment do not start
  * a second one: the first takes `media.lock` exclusively, the others wait for its `media.json`
  * (a second start would fail and its clean-up would stop the first one's processes).
