@@ -250,6 +250,15 @@ public sealed class FakeLiveKitNode
         }
     }
 
+    /// <summary>The metadata of <paramref name="identity"/> in <paramref name="room"/> (P50), or null when not there.</summary>
+    public string? Metadata(string room, string identity)
+    {
+        lock (_gate)
+        {
+            return _rooms.TryGetValue(room, out FakeRoom? r) && r.Participants.TryGetValue(identity, out FakeParticipant? p) ? p.Metadata : null;
+        }
+    }
+
     /// <summary>Whether <paramref name="identity"/>'s microphone in <paramref name="room"/> is muted.</summary>
     public bool MicrophoneMuted(string room, string identity)
     {
@@ -578,6 +587,12 @@ public sealed class FakeLiveKitNode
             return Error(HttpStatusCode.NotFound, "not_found");
         }
 
+        if (Field(input, "metadata", "metadata") is { Length: > 0 } metadata)
+        {
+            // LiveKit leaves the metadata as it is for an empty value.
+            participant.Metadata = metadata;
+        }
+
         if (input["permission"] is JsonObject permission)
         {
             participant.CanPublish = permission["can_publish"]?.GetValue<bool>() ?? permission["canPublish"]?.GetValue<bool>() ?? false;
@@ -792,6 +807,9 @@ public sealed class FakeLiveKitNode
         public bool CanPublishData { get; set; } = canPublishData;
 
         public bool Hidden { get; } = hidden;
+
+        /// <summary>The participant's metadata (P50: the role's signal); a join starts with none (our tokens carry none).</summary>
+        public string Metadata { get; set; } = string.Empty;
 
         public List<FakeTrack> Tracks { get; } = [];
     }

@@ -132,11 +132,6 @@ const RING_SETTLE_MS = 5_000;
 const LEAVE_WAIT_MS = 3_000;
 /** Ended calls remembered so that a late, older hint cannot bring them back. */
 const TOMBSTONES = 256;
-/**
- * P49: a hint about the device's own row that shows no change is read once, this long after the
- * first of its burst (hints that arrive together make one read).
- */
-const ROW_READ_MS = 200;
 
 // Wire values (frames.proto) and their HTTP names: index = value.
 const KINDS = ['CALL_KIND_UNSPECIFIED', 'CALL_KIND_DIRECT', 'CALL_KIND_GROUP', 'CALL_KIND_MEETING'];
@@ -240,8 +235,6 @@ interface Held {
   settledAt?: bigint;
   /** When the call began on the monotonic clock, and the server's time it was worked out from. */
   began?: Began;
-  /** The newest version an HTTP answer carried (a hint does not carry the role, P49). */
-  readVersion?: bigint;
 }
 
 /** `at`: the call's start on the monotonic clock; `from`: the `answeredAt`/`startedAt` it is of. */
@@ -268,9 +261,6 @@ interface Answer {
   code?: string;
 }
 
-/** What a hint shows this device of a held call: its state, the person's place, the seat (P49). */
-const shown = (h: Held | undefined): string =>
-  h === undefined ? '' : [h.state, h.own, h.seat].join(' ');
 /** Whether this device is out of the call (read through a function: it changes across awaits). */
 const gone = (c: Current): boolean => c.out !== undefined;
 const isObject = (value: unknown): value is Json =>
@@ -337,14 +327,6 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   const readTimer = new OneShotTimer(timers);
   const locateTimer = new OneShotTimer(timers);
   const waitingTimer = new OneShotTimer(timers);
-  /** P49: the own-row read asked for: the call and its newest such hint's version. */
-  const rowTimer = new OneShotTimer(timers);
-  let rowId = '';
-  let rowWant = 0n;
-  let rowFailures = 0;
-  /** A read's wait after `n` transient failures in a row: 1 s doubling up to 30 s, jittered. */
-  const backoff = (n: number): number =>
-    Math.min(1000 * 2 ** (n - 1), READ_RETRY_MAX_MS) * (0.5 + random() / 2);
   const waits = new Set<() => void>();
   /** Seat requests of this device not settled yet, by call (or start): their ids are reused. */
   const pendingSeats = new Map<string, string>();
@@ -558,11 +540,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       if (next.own.role !== undefined) h.role = next.own.role;
       if (h.own !== P_RINGING) h.quiet = false;
     }
-    if (next.extra !== undefined) {
-      readExtras(h, next.extra);
-      // Never older than what is held (an older answer returned above).
-      h.readVersion = next.version;
-    }
+    if (next.extra !== undefined) readExtras(h, next.extra);
     if (next.began !== undefined) {
       // Each answer's estimate is late by the time the answer travelled: the earliest is the best.
       h.began =
@@ -694,23 +672,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     if (!available()) return;
     const arrived = clock();
     if (frame.body.case === 'callHint') {
-      const next = fromHint(frame.body.value, arrived);
-      const was = held.get(next.id);
-      const before = shown(was);
-      const version = was?.version ?? next.version;
-      const h = apply(next);
-      // P49: the person's own hint, newer, about the meeting this device is in, showing nothing
-      // new for this device (the call's state, its own place, its seat): something about its row
-      // changed that a hint does not say (its role). Older, repeated and ended ones read nothing.
-      if (
-        h?.kind === MEETING &&
-        next.own !== undefined &&
-        next.version > version &&
-        current?.id === h.id &&
-        !gone(current) &&
-        shown(h) === before
-      )
-        rowRead(h.id, next.version);
+      apply(fromHint(frame.body.value, arrived));
       changed();
     } else if (frame.body.case === 'callList') {
       // Reserved ("Arama ipucu" rule 7): each entry is applied as a hint.
@@ -751,42 +713,6 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   }
 
   /**
-   * P49: the call this device is in is read once for the hints about its own row that show
-   * nothing new; the read carries the role. Hints that arrive within `ROW_READ_MS` of the first
-   * make one read (one read per `ROW_READ_MS` at most). When the timer fires nothing is read if
-   * the device left, the call is over, or an HTTP answer of the call (the last read, a control's,
-   * a locate's, the meeting view's) already carried the newest such hint's version.
-   */
-  function rowRead(id: string, version: bigint): void {
-    if (rowId !== id) rowFailures = 0;
-    if (rowId !== id || version > rowWant) {
-      rowId = id;
-      rowWant = version;
-    }
-    if (!rowTimer.armed) rowTimer.arm(ROW_READ_MS, rowFire);
-  }
-
-  /** Whether the own-row read is still wanted: in the call, no answer carried its version yet. */
-  function rowWanted(): boolean {
-    const h = held.get(rowId);
-    return (
-      current?.id === rowId && !gone(current) && h !== undefined && (h.readVersion ?? 0n) < rowWant
-    );
-  }
-
-  /**
-   * The own-row read; a transient failure (network, 429, 5xx: after `send`'s own retries) is read
-   * again from 1 s doubling up to 30 s while it is still wanted, like the list read.
-   */
-  function rowFire(): void {
-    if (!rowWanted()) return;
-    void read(rowId).then((r) => {
-      if (r.ok || (r.problem !== 'network' && r.problem !== 'rate-limited')) rowFailures = 0;
-      else if (rowWanted() && !rowTimer.armed) rowTimer.arm(backoff(++rowFailures), rowFire);
-    });
-  }
-
-  /**
    * Rule 6: the list read. Every call in it is applied like a hint; a call held before the read was
    * sent and absent from the list is over for this person. The one place the reserved `callList`
    * choice would change ("Arama ipucu" rule 7).
@@ -801,7 +727,9 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     if (answer.status !== 200 || answer.body === undefined || !Array.isArray(answer.body.calls)) {
       if (answer.status === 0 || answer.status === 429 || answer.status >= 500) {
         // Transient: read again, from 1 s doubling up to 30 s, while nothing newer started.
-        readTimer.arm(backoff(++readFailures), () => void refresh());
+        readFailures += 1;
+        const wait = Math.min(1000 * 2 ** (readFailures - 1), READ_RETRY_MAX_MS);
+        readTimer.arm(wait * (0.5 + random() / 2), () => void refresh());
       }
       logger.warn('call list read failed', { status: answer.status });
       return;
@@ -1282,7 +1210,6 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     ringTimer.clear();
     locateTimer.clear();
     waitingTimer.clear();
-    rowTimer.clear();
     waiting = null;
     for (const done of [...waits]) done();
     for (const h of [...held.values()]) forget(h);

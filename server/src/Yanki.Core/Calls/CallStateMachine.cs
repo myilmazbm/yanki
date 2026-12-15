@@ -453,8 +453,13 @@ public static class CallStateMachine
 
         if (!draft.Call.Webinar)
         {
-            // Everyone publishes outside a webinar: only the role (and the controls it gives) changes.
+            // Everyone publishes outside a webinar: only the role (and the controls it gives) changes. P50: a seated person
+            // learns it through their own media connection (no permission change would tell their page).
             draft.Put(target with { Role = role }, seatTaken: false);
+            if (target.State == CallParticipantState.Joined)
+            {
+                draft.SignalRole(e.TargetUserId, role);
+            }
         }
         else if (e.Cohost)
         {
@@ -588,6 +593,7 @@ public static class CallStateMachine
         private readonly List<Guid> _removeFromRoom = [];
         private readonly List<Guid> _disconnectFromRoom = [];
         private readonly List<KeyValuePair<Guid, bool>> _setCanPublish = [];
+        private readonly List<KeyValuePair<Guid, CallParticipantRole>> _signalRole = [];
         private Guid? _mute;
         private bool _deleteRoom;
         private bool _writeCard;
@@ -636,6 +642,8 @@ public static class CallStateMachine
         }
 
         public void SetCanPublish(Guid userId, bool canPublish) => _setCanPublish.Add(new(userId, canPublish));
+
+        public void SignalRole(Guid userId, CallParticipantRole role) => _signalRole.Add(new(userId, role));
 
         public void Mute(Guid userId) => _mute = userId;
 
@@ -721,7 +729,10 @@ public static class CallStateMachine
             // The deadline is kept exactly while a row rings (D1): the write that leaves no row ringing clears it.
             DateTime? ringDeadline = State != CallState.Ended && CountIn(CallParticipantState.Ringing) > 0 ? Call.RingDeadline : null;
             bool write = changes.Count > 0 || State != Call.State || Outcome != Call.Outcome || ringDeadline != Call.RingDeadline;
-            var effects = new CallEffects([.. _removeFromRoom], [.. _disconnectFromRoom], [.. _setCanPublish], _mute, _deleteRoom, _writeCard);
+            var effects = new CallEffects([.. _removeFromRoom], [.. _disconnectFromRoom], [.. _setCanPublish], _mute, _deleteRoom, _writeCard)
+            {
+                SignalRole = [.. _signalRole],
+            };
             return new CallDecision(answer, write, State, Outcome, ringDeadline, changes, effects);
         }
     }

@@ -208,6 +208,14 @@ public sealed class LiveKitMediaRooms : IMediaRooms
     }
 
     /// <inheritdoc />
+    public Task SetRoleSignalAsync(MediaRoomRef room, Guid userId, CallParticipantRole role, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(room);
+        return _service.UpdateParticipantMetadataAsync(
+            room.NodeName, MediaNames.RoomName(room.CallId), userId.ToString("D"), MediaNames.RoleSignal(role), cancellationToken);
+    }
+
+    /// <inheritdoc />
     public Task RemoveParticipantAsync(MediaRoomRef room, Guid userId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(room);

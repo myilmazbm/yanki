@@ -45,6 +45,15 @@ public interface IMediaRooms
     Task SetCanPublishAsync(MediaRoomRef room, Guid userId, bool canPublish, CancellationToken cancellationToken);
 
     /// <summary>
+    /// P50: tells the connected participant's own page that their role changed, without touching what they may do: the
+    /// participant's metadata becomes <paramref name="role"/>'s name (<see cref="MediaNames.RoleSignal"/>), which the media
+    /// library reports to the page; the page then reads the call (the role it shows comes from that read, never from the
+    /// metadata). The metadata is visible to the room's participants, as the role is in the people list. A participant
+    /// that is not in the room is success: the page reads the call after any new media session (it may have missed it).
+    /// </summary>
+    Task SetRoleSignalAsync(MediaRoomRef room, Guid userId, CallParticipantRole role, CancellationToken cancellationToken);
+
+    /// <summary>
     /// A removal (T5, P30: only a real removal revokes): disconnects the participant from the room and writes the
     /// revocation moment, so that no token of the person for this room issued before it is accepted again.
     /// </summary>

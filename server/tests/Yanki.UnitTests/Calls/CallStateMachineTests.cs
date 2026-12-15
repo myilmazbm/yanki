@@ -312,8 +312,16 @@ public sealed class CallStateMachineTests
         Assert.Equal(CallAnswer.Removed, Decide(over, new CallAcceptEvent(Third, RequestB, SessionB)).Answer);
         Assert.Equal(CallAnswer.Ended, Decide(over, new CallJoinEvent(Callee, RequestB, SessionB)).Answer);
 
-        // A co-host has the controls, except over the host.
-        CallSnapshot cohosted = Apply(meeting, Decide(meeting, new CallSetCohostEvent(Caller, Callee, Cohost: true)));
+        // A co-host has the controls, except over the host. P50: the seated person is told through their own media
+        // connection, made and unmade (their media permissions do not change, so nothing else would tell their page).
+        CallDecision make = Decide(meeting, new CallSetCohostEvent(Caller, Callee, Cohost: true));
+        Assert.Equal([new KeyValuePair<Guid, CallParticipantRole>(Callee, CallParticipantRole.Cohost)], make.Effects.SignalRole);
+        Assert.Empty(make.Effects.SetCanPublish);
+        CallSnapshot cohosted = Apply(meeting, make);
+        Assert.Equal(
+            [new KeyValuePair<Guid, CallParticipantRole>(Callee, CallParticipantRole.Participant)],
+            Decide(cohosted, new CallSetCohostEvent(Caller, Callee, Cohost: false)).Effects.SignalRole);
+        Assert.Empty(Decide(cohosted, new CallSetCohostEvent(Caller, Callee, Cohost: true)).Effects.SignalRole);
         Assert.Equal(CallAnswer.Ok, Decide(cohosted, new CallRemoveEvent(Callee, Third)).Answer);
         Assert.Equal(CallAnswer.NotAllowed, Decide(cohosted, new CallRemoveEvent(Callee, Caller)).Answer);
         Assert.Equal(CallAnswer.NotAllowed, Decide(cohosted, new CallSetCohostEvent(Callee, Third, Cohost: true)).Answer);
@@ -332,6 +340,7 @@ public sealed class CallStateMachineTests
         CallDecision promote = Decide(seated, new CallSetCohostEvent(Caller, Callee, Cohost: true));
         Assert.Equal(CallParticipantRole.Cohost, Assert.Single(promote.Changes).Role);
         Assert.Equal([new KeyValuePair<Guid, bool>(Callee, true)], promote.Effects.SetCanPublish);
+        Assert.Empty(promote.Effects.SignalRole); // the permission change already tells the person (P50)
 
         // P28: the demotion drops the person with the revocation and keeps the seat (same request, no LiveKit session,
         // taken now for the connect grace): the dropped connection's leave closes nothing, a fresh absence is left alone.
@@ -343,6 +352,7 @@ public sealed class CallStateMachineTests
             (demoted.Role, demoted.To, demoted.SeatRequestId, demoted.MediaSessionId, demoted.SeatTaken));
         Assert.Equal([Callee], demote.Effects.RemoveFromRoom);
         Assert.Empty(demote.Effects.SetCanPublish);
+        Assert.Empty(demote.Effects.SignalRole);
         CallSnapshot viewer = Apply(promoted, demote);
         Assert.Equal(CallAnswer.Ignored, Decide(viewer, new CallMediaLeftEvent(Here, Callee, "PA_cohost")).Answer);
         Assert.Equal(CallAnswer.Ignored, Decide(viewer, new CallMediaAbsentEvent(Here, Callee, null)).Answer);

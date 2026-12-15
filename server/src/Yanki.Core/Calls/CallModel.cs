@@ -307,6 +307,14 @@ public sealed record CallEffects(
     /// <summary>No effect.</summary>
     public static CallEffects None { get; } = new([], [], [], null, false, false);
 
+    /// <summary>
+    /// P50: tell these seated people's own media connection their new role (a co-host made or unmade in a meeting that is
+    /// not a webinar: nothing about their media permissions changes, so nothing else would reach their page). The media
+    /// side writes the role's name into the participant's metadata (<c>IMediaRooms.SetRoleSignalAsync</c>); the page reads
+    /// the call once for it. A webinar's promotion is not here: its permission change already tells the person.
+    /// </summary>
+    public IReadOnlyList<KeyValuePair<Guid, CallParticipantRole>> SignalRole { get; init; } = [];
+
     /// <summary>Somebody is dropped from the room, with the revocation or without.</summary>
     public bool DropsAnyone => RemoveFromRoom.Count > 0 || DisconnectFromRoom.Count > 0;
 }

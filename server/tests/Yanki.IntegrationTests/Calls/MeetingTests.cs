@@ -272,6 +272,39 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
     }
 
     [RequiresSqlServerFact]
+    public async Task A_cohost_made_and_unmade_is_told_through_their_own_media_connection()
+    {
+        using var cts = new CancellationTokenSource(Deadline);
+        CancellationToken ct = cts.Token;
+        (HttpClient host, HttpClient one, HttpClient two) = await ClientsAsync(ct);
+        using (host)
+        using (one)
+        using (two)
+        {
+            (Guid callId, _, Guid oneId, Guid twoId, string twoToken) = await MeetingOfThreeAsync(host, one, two, webinar: false, ct);
+            Assert.True((await Node.JoinAsync(twoToken, publishMicrophone: true)).Joined);
+            string call = $"/api/v1/calls/{callId:D}";
+            string room = MediaNames.RoomName(callId);
+            string identity = twoId.ToString("D");
+            Assert.Equal(string.Empty, Node.Metadata(room, identity));
+
+            // P50: after the commit the person's own participant carries the role's name; what they may do is unchanged.
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = true }, ct)).Status);
+            Assert.Equal("cohost", Node.Metadata(room, identity));
+            Assert.True(Node.Participants(room).Single(p => p.Identity == identity).CanPublish);
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = false }, ct)).Status);
+            Assert.Equal("participant", Node.Metadata(room, identity));
+
+            // A seated person who is not connected to the media server: the role changes all the same (their page reads the
+            // call after its next media session).
+            Assert.Null(Node.Metadata(room, oneId.ToString("D")));
+            Answer made = await SendAsync(host, "PUT", $"{call}/participants/{oneId:D}/cohost", new { cohost = true }, ct);
+            Assert.True(made.Status == HttpStatusCode.OK, made.Text);
+            Assert.Equal(CallParticipantRole.Cohost, (await Store.ReadAsync(callId, ct))!.SeatOf(oneId)!.Role);
+        }
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_webinar_viewer_cannot_publish_a_promotion_takes_effect_live_and_a_demoted_cohost_comes_back_as_a_viewer()
     {
         using var cts = new CancellationTokenSource(Deadline);
@@ -300,6 +333,7 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
             // Promoted: the live connection may publish now, without a rejoin.
             Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"/api/v1/calls/{callId:D}/participants/{viewerId:D}/cohost", new { cohost = true }, ct)).Status);
             Assert.True(Node.Participants(room).Single(p => p.Identity == viewerId.ToString("D")).CanPublish);
+            Assert.Equal(string.Empty, Node.Metadata(room, viewerId.ToString("D"))); // the permission tells the page (P50)
 
             // Demoted (P28): dropped from the room with the revocation, the seat kept for the same request; the dropped
             // connection's leave closes nothing.

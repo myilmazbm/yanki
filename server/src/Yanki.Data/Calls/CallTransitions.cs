@@ -22,7 +22,7 @@ namespace Yanki.Data.Calls;
 /// the reconciliation's absences and session ends) and m5-meetings (the host controls, joins). A caller that has no
 /// snapshot yet uses <see cref="RunAsync(Guid, Func{CallSnapshot, CallEvent}, CancellationToken)"/>.</para>
 /// <para><b>Effects</b> run in the order: hints, then the media side (remove with the revocation, disconnect without it,
-/// publish permission, mute, room deletion: each as the decision says, never read from the row),
+/// publish permission, the role's signal (P50), mute, room deletion: each as the decision says, never read from the row),
 /// then the card's trigger (<see cref="ICallEndedObserver"/>, m5-calls-jobs) when the call ended in a conversation (also
 /// one never placed: the observer decides that it leaves no card, P20). A failing media call is logged and left to the reconciliation (T4); it never fails the request that committed.</para>
 /// </remarks>
@@ -215,6 +215,13 @@ public sealed class CallTransitions
                 await MediaAsync(after.CallId, "publish", () => rooms.SetCanPublishAsync(room, change.Key, change.Value, cancellationToken));
             }
 
+            // P50: the role is changed whatever happens here; a signal that fails is logged (5000, "role") and the person
+            // learns the role at their page's next read of the call (the reconciliation does not repeat it).
+            foreach (KeyValuePair<Guid, Core.Domain.CallParticipantRole> change in effects.SignalRole)
+            {
+                await MediaAsync(after.CallId, "role", () => rooms.SetRoleSignalAsync(room, change.Key, change.Value, cancellationToken));
+            }
+
             if (effects.MuteMicrophone is { } muted)
             {
                 await MediaAsync(after.CallId, "mute", () => rooms.MuteMicrophoneAsync(room, muted, cancellationToken));
@@ -295,7 +302,7 @@ public interface ICallEndedObserver
 internal static partial class CallLog
 {
     [LoggerMessage(EventId = 5000, Level = LogLevel.Warning,
-        Message = "Call {CallId}: the media side's {Effect} failed after the commit ({Error}); the reconciliation repairs it.")]
+        Message = "Call {CallId}: the media side's {Effect} failed after the commit ({Error}); the reconciliation repairs it (a role signal is not repeated: the client reads the role later).")]
     public static partial void MediaEffectFailed(ILogger logger, Guid callId, string effect, string error);
 
     [LoggerMessage(EventId = 5001, Level = LogLevel.Warning,
