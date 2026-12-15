@@ -784,6 +784,18 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   sayılır; T6) ve bölünebilir: işletim belgesi söyler, ekleme de sakin saatin işidir (aramaların ilk açılışında bu
   olmaz: medya düğümü olmayan düğümün taşıyacak yeri yoktur). Kökten çaresi P45'in izleme listesindedir (1 ve 3).
   İstemcinin "aramam nerede" taşıması günlüğe yazmıyor ve sayılmıyor (kendi kopyası): `m5-admin-media`'ya not.
+- **P47. Yöneticinin ekranlarından çıkan üç karar (2026-12-15).** `m5-admin-media`'nın incelemesinden. (a) *Push
+  kuralının işi de tek satır olur.* P41 (1) "push kuralının kalıbı iz bırakmaz" diye varsaymıştı; yanlıştı: kural her
+  otuz saniyede işini tamamlayıp yenisini ekliyor (push açıkken günde ~2.880 tamamlanmış satır, yedi gün saklanır;
+  yöneticinin iş listesini doldurur). Arama zincirlerinin yaptığı gibi aynı satırı yeniden zamanlar; el değiştirme
+  kuralı (P39 a) ve testleri aynı kalır. (b) *Yöneticinin yanıtlarına iki eklemeli alan:* canlı arama listesinde
+  çıkarılan kişinin satırında çıkaran (plan söz vermişti; yalnız yöneticinin kaydında, kullanıcıya dönen ortak kayıtta
+  değil) ve medya düğümünde sağlıksızlığın nedeni (kapalı küme; sunucu ikisini de biliyor). OpenAPI belgesi ve kilit
+  kendi commit'lerinde. (c) *Bekleyen toplantı bağlantısı (P43 h) yalnız o sekmedeki çıkışta silinir.* Oturumu başka
+  yerden biten sekmede (başka sekmedeki çıkış, iptal, süre dolması) bağlantı kalır: süresi dolmuş oturum, e-postadan
+  bağlantıya tıklayan kişinin en olağan hâlidir ve oturum açınca toplantıya girebilmelidir. Paylaşılan bilgisayarda
+  kalan durum (başkasının bekleyen sekmesinde oturum açan kişi) katılmadan önceki denetimle karşılaşır; kabul edildi.
+  (a) ve (b) `m5-admin-followups`'ındır.
 
 ## 4. İş paketleri
 
@@ -1724,6 +1736,25 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   isteyen akış `person(n, {node: 'media'})` der; kabuğun WebView2'si loopback adaylarına izin veren anahtarı ister;
   çalan arama kamera kapalı katılır; LiveKit'in kendi günlüğü oda hizmeti çağrılarında API anahtarının adını (gizini
   değil) yazar ve koşunun klasöründe kalır.
+- **`m5-e2e-calls` ve `m5-e2e-meetings` başladı (2026-12-15, `5c566d6e`).** Gerçek medyalı akışlar iki pakete
+  bölündü (çıkış ölçütlerinin 5. ve 11. satırı): aramalar (zilin bitiş biçimleri, grup araması, arama içi denetimler,
+  ikinci sekme, arama ortasında medya sunucusunun yeniden başlaması ve P46'nın iki açık noktası, RED, bant ve kart
+  gerçek tarayıcıda) ve toplantılar (bağlantı, ekran paylaşımı, sunucunun denetimleri, webinar, çok kişi, teklifin
+  uzunluğu). İkisi de akışın dürüstçe geçmesi için gereken ürün kusurunu kendi commit'inde onarır ve raporunun başına
+  yazar. Kişi numaraları ve düzenek yardımcıları paket başına ayrıdır.
+- **`m5-admin-media` birleşti (2026-12-15): yönetici M5'i görür.** Üç ekran ve arkalarındaki üç sunucu yanıtı (bu
+  yanıtlar hâlâ 501 dönen iskeletlerdi; görev dosyası "yanıtlıyor" diyordu, yanlıştı: paket yazdı). *Süren aramalar:*
+  çalan ve canlı her arama, en yeni önce, sayfalı; türü, durumu, ne zamandır, kişiler adlarıyla (durum ve rol),
+  konuşma ya da "bağlantılı toplantı", medya düğümü; bu sunucunun yapılandırmasında olmayan düğümdeki arama öyle
+  işaretlenir (P45'ten sonra böyle bir aramanın göründüğü tek yer). *Medya düğümleri:* yapılandırılmış her düğüm, bu
+  sunucunun son yoklamasına göre (ekran bunu bir cümleyle söyler); hiç yoklanmamış ya da son yoklaması başarısız düğüm
+  sağlıklı gösterilmez. *Push:* kapalıyken tek cümle; açıkken doğrudan mı aktarıcıyla mı, cihaz ve abonelik sayısı.
+  İş listesi arama işlerinin ve push kuralının sürekli satırlarını "sürekli" diye işaretler. *Artıklar:* sekmedeki
+  çıkış bekleyen toplantı bağlantısını siler (P43 h; P47 c); kişinin "aramam nerede" isteğiyle taşınan arama günlüğe
+  yazılır (yeni olay 5020) ve sayılır. Paketin ucunda bütün .NET takımları, istemci zinciri ve 48 web akışı geçti.
+  Birleşik ağaçta derleme uyarısız; yönetim, arama, sözleşme ve açılış testleri (473), kilit testleri ve bütün birim
+  testleri (985) geçti; üretim farksız; boyutlar (ilk yük 243,76 / 250 kB; yönetim parçası 46,07 kB), biçim, tür,
+  lint ve istemci testleri geçti. Okuyucunun dört bulgusundan biri düzeltildi; üçü P47'dir.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
