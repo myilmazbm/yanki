@@ -10,8 +10,12 @@ namespace Yanki.Realtime.Cluster;
 /// before any <c>StopAsync</c>; the modules are registered before the host's drain service, so this runs once the drain
 /// has finished and while the web server still serves the mesh streams. <see cref="IHostApplicationLifetime.ApplicationStopping"/> is no
 /// place for it: on a service stop or Ctrl+C it fires before the drain starts. After the leave it holds the stop for the
-/// leave grace (<see cref="MeshNode.LeaveGraceMs"/>) when the leave ended a link this node accepted, because the web
-/// server, which stops first among the <c>StopAsync</c> calls, closes the connections the dialers read that end from.
+/// leave grace (<see cref="MeshNode.LeaveGraceMs"/>) when the leave ended a link this node accepted, so that the dialers
+/// read that end before the web server closes their connections. The grace holds the web server because it runs in
+/// <c>StoppingAsync</c>, which the host finishes on every service before it calls any <c>StopAsync</c> (the web
+/// server's included), whatever the order of the <c>StopAsync</c> calls; moved into <c>StopAsync</c> it would race the
+/// web server's stop. Stopping the services concurrently (<c>HostOptions.ServicesStopConcurrently</c>) would not remove
+/// the grace; it would run the leave at the same time as the drain instead of after it.
 /// </summary>
 /// <remarks>
 /// <see cref="RoleGatedHostedService{THostedService}"/> forwards only <see cref="IHostedService"/>, so this small

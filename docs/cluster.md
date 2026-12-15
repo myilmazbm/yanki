@@ -224,7 +224,9 @@ süresini kapsar. Yerel sıralayıcı kendi teslim ettiğini ikinci kez teslim e
   okumazsa bağlantı kontrolsüz (`Transport`) biter.
 - Ayrılan düğüm, ayrılıştan sonra host'un durmasını **yarım saniye** (`MeshNode.LeaveGraceMs`) bekletir, böylece web
   sunucusu (mesh dinleyicisi) bu süre açık kalır: onu arayan peer'ler kendilerine gönderilen `NodeBye`'ı ve temiz sonu
-  okur. Web sunucusu bağlantıyı kapattığında henüz okunmamış son okunamaz; o bağlantı da kontrolsüz biter ve peer bir
+  okur. Bekleme web sunucusunu, `StoppingAsync`'te olduğu için tutar: host her servisin `StoppingAsync`'ini, web
+  sunucusununki dahil hiçbir `StopAsync`'i çağırmadan önce bitirir; `StopAsync`'lerin sırası bunu değiştirmez, bekleme
+  `StopAsync`'e taşınırsa web sunucusunun duruşuyla yarışır. Web sunucusu bağlantıyı kapattığında henüz okunmamış son okunamaz; o bağlantı da kontrolsüz biter ve peer bir
   yakalama yapar (hiçbir şey kaybolmaz). Bekleme pencereyi daraltır, kapatmaz: okuyucusu ayrılıştan yarım saniyeden çok
   geride kalan peer yine yakalar (pencereyi tümden kapatacak yarım kapatma tel davranışını değiştirir; M7'nin izleme
   listesindedir). Bekleme yalnız ayrılış kabul ettiği (karşı tarafın aradığı) bir bağlantıyı temiz kapattıysa olur:
