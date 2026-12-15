@@ -132,7 +132,7 @@ LiveKit ve düğüm ~2 sn), C1'in kendisi ~7 sn: medyalı bir koşu ~14 sn uzar.
 ## Süre
 
 Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu yaklaşık 3 dk (27 akış; bugün 58 akış,
-medyayla yaklaşık 12 dk: D6–D8 medya sunucusunu yeniden başlatır ve ürünün 45 sn'lik süresini ve mutabakatı bekler). Hazırlık yaklaşık
+medyayla yaklaşık 9 dk: D6–D8 medya sunucusunu yeniden başlatır ve ürünün 45 sn'lik süresini ve mutabakatı bekler). Hazırlık yaklaşık
 20 sn (web derlemesi 9 sn, artımlı sunucu derlemesi 2 sn, LocalDB 2 sn, tohum 2 sn, düğüm 1 sn); akışların her biri 1–7 sn;
 bilinen kusuru `test.fail` ile sabitleyen akışlar beklenen öğe gelmediği için zaman aşımına kadar ~16 sn sürer.
 `YANKIE2E_SKIP_BUILD=1` son derlemeleri yeniden kullanır.
