@@ -817,6 +817,23 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   şey değişti" der: çekirdek aramayı bir kez okur ve rol geçerli aramanın görünümünde güncellenir; toplantı görünümü
   rolü oradan alır. Başkalarının satır değişiklikleri kişiye ipucu göndermediği için kalabalık toplantıda okuma
   dalgası doğmaz (paket bunu gösterir). `m5-call-role-read` kurar.
+- **P50. P49'un yolu tutmadı; rol değişikliği kişiye medya sunucusundan ulaşır (2026-12-15).** P49 "sürümü yeni,
+  gösterdiği hiçbir şey değişmemiş kendi ipucu = satırım değişti" diyordu. Liderin varsayımı yanlıştı: ipucundaki
+  sürüm bütün aramanındır; başkalarının her katılışı, ayrılışı ve medya yazımı onu yükseltir ve bu değişiklikler
+  cihaza ipucu göndermez. Toplantıdaki cihaz bu yüzden hemen her zaman eski bir sürüm tutar. Düğümler arası bağlantı
+  yeniden kurulunca sunucunun onarımı her katılımcıya kendi ipucunu güncel sürümle yeniden gönderir: o düğümdeki
+  bütün toplantıların bütün cihazları kuralı geçer ve aramayı (bütün katılımcı listesiyle) aynı anda okur; her düğüm
+  yeniden başlatmasında bir okuma dalgası. Aynı kural kişinin kendi medyası her bağlandığında da bir okuma doğurur.
+  `m5-call-role-read` bunu kurdu, okuyucusu buldu; **paket birleştirilmedi.** Karar: rol değişikliği, webinardaki
+  yükseltmenin zaten izlediği yoldan gider. Koltuğu olan bir kişinin rolü değişip medya izinleri değişmiyorsa
+  (olağan toplantıda yardımcı sunucu yapma ve geri alma) sunucu, değişiklik işlendikten sonra medya sunucusuna o
+  katılımcının üst verisini (yalnız rolün adı) yazar; kitaplık bunu kişinin kendi sayfasına bildirir ve sayfa aramayı
+  **bir kez** okur. Gösterilen rol hep okumadan gelir, üst veriden değil. Medya sunucusuna yazılamazsa rol yine
+  değişmiştir, kişi sonraki okumasında öğrenir; sunucunun isteği bu yüzden düşmez. Çekirdeğin P49 kuralı kaldırılır:
+  ipucu yeniden hiçbir okuma başlatmaz. Sözleşme değişmez. Medyası o anda yeniden bağlanan kişinin rolü de birkaç
+  saniyede doğru olmalıdır (paket nasıl olduğunu gösterir). `m5-call-role-signal` kurar; `m5-call-role-read`'in
+  ucundan başlar ve onun kuralın çevresinde kurduklarını (toplantı görünümünün cümlesi, kimin ipucu aldığını
+  sabitleyen sunucu testi, panel adımı olmayan akış) korur.
 
 ## 4. İş paketleri
 
@@ -1825,6 +1842,9 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   ağaçta biçim (bir akış yardımcısını lider biçimlendirdi), tür ve lint geçer; lider toplantı akışlarını ve ilk aramayı
   gerçek medyayla koşturdu: yedisi geçti, sabitlenen akış beklenen adımda düştü, medya süreci kalmadı. Okuyucunun
   dokuz bulgusundan altısı düzeltildi; üçü liderindir (P48, P49, sekiz kişi).
+- **`m5-call-role-read` bitti ve birleştirilmedi (2026-12-15).** Kurduğu şey çalışıyordu (yeni yardımcı sunucu
+  denetimlerini 0,3–0,5 sn'de görüyordu; gerçek medyayla akış üç kez geçti), ama okuyucu kuralın dayandığı varsayımın
+  yanlış olduğunu gösterdi: P50. Dalı yereldedir ve `m5-call-role-signal`'in tabanıdır.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
