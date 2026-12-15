@@ -299,8 +299,8 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
             Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = false }, ct)).Status);
             Assert.Equal("participant", Node.Metadata(room, identity));
 
-            // A seated person who is not connected to the media server: the role changes all the same (their page reads the
-            // call after its next media session).
+            // A seated person who is not connected to the media server: the role changes all the same. The signal is lost; a
+            // page whose first media session has not joined yet does not learn the role from it (open, P50).
             Assert.Null(Node.Metadata(room, oneId.ToString("D")));
             Answer made = await SendAsync(host, "PUT", $"{call}/participants/{oneId:D}/cohost", new { cohost = true }, ct);
             Assert.True(made.Status == HttpStatusCode.OK, made.Text);

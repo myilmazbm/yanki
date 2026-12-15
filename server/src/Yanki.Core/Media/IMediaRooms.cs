@@ -49,7 +49,8 @@ public interface IMediaRooms
     /// participant's metadata becomes <paramref name="role"/>'s name (<see cref="MediaNames.RoleSignal"/>), which the media
     /// library reports to the page; the page then reads the call (the role it shows comes from that read, never from the
     /// metadata). The metadata is visible to the room's participants, as the role is in the people list. A participant
-    /// that is not in the room is success: the page reads the call after any new media session (it may have missed it).
+    /// that is not in the room is success and the signal is lost: a page whose media session had to join again reads the
+    /// call once for that; a page whose first media session has not joined yet reads nothing (open, P50).
     /// </summary>
     Task SetRoleSignalAsync(MediaRoomRef room, Guid userId, CallParticipantRole role, CancellationToken cancellationToken);
 
