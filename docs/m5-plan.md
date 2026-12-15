@@ -737,6 +737,36 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   web'e dokunan sıradaki pakete yazılır. (i) Bağlantı parçasının (4,06 kB) aramaların olduğu yerde oturum başına bir
   kez, bildirim parçasının (0,81 kB) öteki yerlerde sayfa başına bir kez boşta alınması kabul edildi: iki bütçenin
   içinde kalmanın bedeliydi.
+- **P44. Bildirim metni belirteçleri K12'ye göre çizer (2026-12-14).** `m5-push-names`'in incelemesinden. Hizmet
+  işçisi metindeki her kişi belirtecini ve her "herkes" belirtecini mention sayıyordu, çünkü içerik yanıtı hangilerinin
+  saklanan listede olduğunu söylemiyordu; K12 ise belirtecin yalnız saklanan liste öyle diyorsa mention, değilse kaynak
+  metni olduğunu söyler (yetkisi olmayan üye herkese seslenmeyi taklit edemesin diye). Bildirimde o taklit çalışıyordu
+  (davranış `m5-web-push`'tan beri vardı). Karar: düzey yükselmeden düzeltilir. Yanıtta `mentionNames` saklanan
+  listenin, belirteci dönen metinde geçen her kişisidir (dizinde satırı yoksa `displayName` yazılmaz) ve
+  `mentionsEveryone` saklanan bayraktır; işçi yalnız bunları mention çizer. `m5-push-k12` kurdu.
+- **P45. Mutabakat, yapılandırmada olmayan medya düğümündeki canlı aramaya dokunmaz (2026-12-15; P41'in ek kararı
+  geri alındı).** Ek karar "bir dakika sonra başarısız bitirilir" diyordu; `m5-calls-orphan-node` onu kurdu ve
+  incelemesi yanlış olduğunu gösterdi: geçiş, onu koşan tek `api` düğümünün listesine göre yargılar; `api` düğümleri
+  bir medya düğümü EKLEMEK için sırayla yeniden başlatılırken (aramaların ilk açıldığı gün de böyledir) henüz
+  başlamamış düğümler yeni medya düğümünü bilmez ve oradaki sağlıklı aramayı bitirir. İkinci deneme
+  (`m5-calls-orphan-move`: bitirmek yerine taşı; düğüm yalnız kendisinden önce başlamış aramaya dokunsun) daha derin
+  bir şeyi ortaya çıkardı: **bir taşıma ötekilere haber vermez** ve eski düğüm yapılandırmada yoksa eski oda da
+  silinemez; hâlâ eski odada olan kişiler bir sonraki geçişte "yok" bulunur ve bire bir arama biter. Bu, istemcinin
+  kendi "aramam nerede" taşımasında da (T6) böyledir ve paketten eskidir. Geçişin taşıması, kişileri hâlâ orada olan
+  aramayı bölerdi; yalnız terk edilmiş aramayı ayırt etmenin güvenilir yolu bugün yoktur. Karar: **iki dal da
+  birleştirilmez**; mutabakat böyle bir aramayı ne bitirir ne taşır. Arama, koltukları ayrılınca ya da oturumları
+  bitince biter, ya da biri ona dokununca (katılma) taşınır ve her zamanki mutabakata girer; o zamana dek zincirler
+  uyanık kalır (boş geçişin bedeli küçüktür). Medya düğümünü çıkarmak bugün "sakin saatte yapılır" işidir: işletim
+  belgesi doğrusunu söyler (`m5-calls-move-grace` yazar). **M7'nin izleme listesine:** (1) yerleşim değişince her
+  koltuğa haber (ipucuna eklemeli bir alan; koltuklu cihaz çiftinin geldiği yerleşim değiştiyse "aramam nerede" der):
+  medya düğümünü aramaları bölmeden çıkarmanın ön koşulu; (2) medya düğümü için "yeni arama yerleştirme" anahtarı
+  (boşaltma); (3) `api` düğümlerinin medya düğümü listelerinin karşılaştırılması (doctor ya da küme bağlantısı);
+  (4) terk edilmiş aramanın koltuklarının, oturumun küme genelinde bağlantısı kalmadığında bitirilmesi.
+- **P46. Yerleşim değişince koltuklara zaman tanınır (2026-12-15).** Aynı incelemeden, P29 için de geçerli: oda yeniden
+  kurulduktan ya da taşındıktan sonra koşan ilk geçiş, yeni odaya henüz dönmemiş koltuğu beklemeden "yok" bulur; bire
+  bir aramada bu aramayı bitirir (medya düğümü yeniden başlayınca istemciler birkaç saniye arayla döner; otuz saniyede
+  bir koşan geçiş o aralığa düşerse). Karar: bir aramanın yerleşimi değiştikten sonra 45 saniye boyunca hiçbir koltuğu
+  "yok" diye bitirilmez (sözleşme değişmez; yalnız sunucu). `m5-calls-move-grace` kurar; düzey 5'i bekletmez.
 
 ## 4. İş paketleri
 
@@ -1562,6 +1592,24 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   testler geçti. Web README'sinin ilk yük sayısı güncellendi (liderin satırı). Okuyucunun altı bulgusundan dördü
   düzeltildi; ikisi P43'ün ek kararlarıdır. *Gerçek tarayıcıda denenmedi (yalnız birim testleri):* birinci sekme
   aramadayken ikinci sekmede açılan bağlantı; `m5-e2e-media`'nın listesine.
+- **`4e141956`'nın yeniden koşulan CI işi yeşil bitti (2026-12-14 23:54Z).** Aynı commit bir kez düştü, bir kez
+  geçti: küme testindeki düşüş zamanlamaya bağlı bir yarıştır (`m5-mesh-bye-race`). Gönderim o birleşene dek bekler.
+- **`m5-push-names` ve `m5-push-k12` birleşti (2026-12-15; tek birleştirme): P38 b ve P44 kuruldu.** İçerik
+  yanıtı metnin andığı kişilerin adlarını ve "herkese sesleniyor" bayrağını taşır (yalnız metinle birlikte; silinmiş
+  ileti, arama ve başlıksız dosyada hiçbiri yoktur); adlar metni okuyan ifadeden gelir (listelenen kişi başına bir
+  arama; mention'sız iletinin okuması ve planı öncekiyle aynı: 2 + 2 + 2 + 2 okuma; bir mention'da kullanıcılar 4,
+  yirmide 42). Hizmet işçisi yalnız yanıtın adlandırdığını mention çizer; listede olmayan kişi belirteci ve bayraksız
+  "herkes" belirteci uygulamadaki gibi kaynak metni kalır. Üye olmayan 404, oturumu bitmiş olan 401 alır (hiçbir şey
+  okunmadan); düzenlemeden sonra adlar iletinin bugünkü hâlini izler. OpenAPI belgesi, üretilen tipler, başvuru
+  sunucusu ve protokolün içerik paragrafı güncellendi; kilit iki ayrı commit'te (paket başına bir) yenilendi, hiçbir
+  akış dondurulmadı. Dalında bütün .NET takımları (sözleşme 174, bütünleştirme 1.045, arama 103, birim 978, yük
+  araçları 84) ve istemci zinciri geçti; 45 web akışından biri (yeniden bağlanma) tam koşuda bir kez düştü, tek başına
+  geçti (işçiyle ilgisiz; izlenir). Birleşik ağaçta derleme uyarısız; push testleri (35 ve 86), kilit testleri ve
+  OpenAPI testi geçti; üretim farksız; boyutlar (hizmet işçisi 7,72 / 9 kB, ilk yük 243,67 / 250 kB), biçim, tür,
+  lint ve istemci testleri geçti. **Düzey 5'in üç ön koşulu tamam;** `m5-level5` bu commit'ten başladı.
+- **`m5-calls-orphan-node` ve `m5-calls-orphan-move` birleştirilmedi (2026-12-15).** Nedeni ve yerine verilen
+  kararlar P45 ve P46'dadır. İki dal yerelde kalır (gönderilmez); `m5-calls-move-grace` onlardan işletim belgesinin
+  doğru cümlelerini ve sınama düzeneğinin işe yarayanını alabilir. 5119 numaralı günlük olayı kullanılmadı ve boştur.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
