@@ -8,6 +8,7 @@ mod autostart;
 mod bridge;
 mod cdp;
 mod config;
+mod crash;
 mod downloads;
 mod i18n;
 mod instance;
@@ -258,6 +259,9 @@ fn test_presence(app: &AppHandle, what: &str) {
     }
 }
 
+/// The proxy resolver switch the last web view was built with (`build_window`).
+static LAST_SWITCH: AtomicBool = AtomicBool::new(false);
+
 fn build_window(app: &AppHandle) -> tauri::Result<()> {
     let shell = app.state::<Shell>();
     let state = shell.resolve_address();
@@ -282,7 +286,13 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
     }
     // The system proxy resolver: decided at the start (resolver.rs); a web view built again by a fall-back has it only
     // as the last resort, when the one without it cannot be built.
-    let system_resolver = shell.resolver.switch_for_build();
+    // A web view built again after its browser process failed keeps the switch the one before it had.
+    let system_resolver = if webview::recreating() {
+        LAST_SWITCH.load(std::sync::atomic::Ordering::Relaxed)
+    } else {
+        shell.resolver.switch_for_build()
+    };
+    LAST_SWITCH.store(system_resolver, std::sync::atomic::Ordering::Relaxed);
     let args = policy::browser_args(allowlist.as_deref(), system_resolver, &shell.config.test_args);
     #[cfg(feature = "test-run")]
     for reason in &shell.config.refused_browser_args {
@@ -301,7 +311,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
     // too: wry starts the builder's url only after the handlers are registered, and the policy refuses a local page
     // the shell did not navigate to itself (a blank window that was never shown).
     let initial = WebviewUrl::External("about:blank".parse().expect("about:blank"));
-    let first = Some(webview::start_url(&shell));
+    let first = Some(webview::first_url(&shell));
     let title = shell.strings.app_name;
     // The CI probe picks the shell's own window in WebView2's picker by a title of its own (test build only).
     #[cfg(feature = "test-run")]
@@ -517,6 +527,7 @@ fn main() {
         page_pending: AtomicBool::new(false),
         resolver: resolver::Run::new(start.switch),
         resolver_runtime: runtime,
+        crash: Mutex::new(crash::Budget::default()),
         paths,
         config,
     };
@@ -607,8 +618,11 @@ fn main() {
             }
             _ => {}
         },
-        // The fall-back closes the only window before it builds the next one: the process stays.
-        RunEvent::ExitRequested { code: None, api, .. } if app.state::<Shell>().resolver.falling_back() => {
+        // The fall-back, and the recreation after a failed browser process (webview.rs), close the only window before
+        // they build the next one: the process stays.
+        RunEvent::ExitRequested { code: None, api, .. }
+            if app.state::<Shell>().resolver.falling_back() || webview::recreating() =>
+        {
             api.prevent_exit();
         }
         RunEvent::Exit => {

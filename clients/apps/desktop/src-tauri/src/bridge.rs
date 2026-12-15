@@ -333,6 +333,8 @@ pub fn local_state(webview: Webview, shell: tauri::State<'_, Shell>) -> Result<V
         "canChange": matches!(source, None | Some(Source::User)),
         "attempt": retry.attempt,
         "nextRetrySeconds": next_in,
+        // The shell stopped loading a page whose process kept failing (crash.rs): the page offers only its retry.
+        "crashed": shell.crash.lock().map(|b| b.gave_up()).unwrap_or(false),
     }))
 }
 
@@ -378,8 +380,12 @@ pub fn local_set_address(
 }
 
 #[tauri::command]
-pub fn local_retry_now(app: AppHandle, webview: Webview) -> Result<(), String> {
+pub fn local_retry_now(app: AppHandle, webview: Webview, shell: tauri::State<'_, Shell>) -> Result<(), String> {
     require_local(&webview)?;
+    if shell.crash.lock().map(|b| b.gave_up()).unwrap_or(false) {
+        webview::retry_after_crash(&app);
+        return Ok(());
+    }
     webview::show_unreachable(&app, true);
     Ok(())
 }

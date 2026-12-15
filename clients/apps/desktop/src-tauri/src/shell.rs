@@ -170,6 +170,8 @@ pub struct Shell {
     pub resolver: crate::resolver::Run,
     /// The WebView2 runtime version read at the start (resolver.rs; `None`: not read or not known).
     pub resolver_runtime: Option<String>,
+    /// The loop guard of the page's failed processes (crash.rs).
+    pub crash: Mutex<crate::crash::Budget>,
 }
 
 impl Shell {
