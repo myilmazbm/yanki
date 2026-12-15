@@ -6,7 +6,10 @@
 // `features/people/NewChatPage.tsx`) leave a link; the other-tab screen says that one waits. The calls chunk
 // takes it (`features/calls/root.tsx` -> `meeting/link/`), or the chunk of `meeting/unavailable/`
 // removes it where meetings do not exist; the event of the same name tells them that a link was
-// left while they run. Every copy of the key is pinned by a test.
+// left while they run. A sign-out in this tab removes it too (`session.ts`, P43 (h)): it does not
+// wait for whoever signs in next in this tab. A session the server ends (`endSession`: revoked,
+// which includes a sign-out in another tab, or expired) does not remove it yet. Every copy of the
+// key is pinned by a test.
 
 /** Where a waiting link is kept (this tab's session storage), and the event that says one came. */
 export const MEETING_LINK_KEY = 'yanki.meet';

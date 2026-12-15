@@ -3,7 +3,8 @@
 // sessions. Each opens without a problem banner and shows the node's real rows where the rig has
 // them (a minute of metrics, a client error this flow causes, the seeded session it then ends
 // from the panel) and its plain words where there is nothing (no job). The loss audit is on in the
-// rig (its rows: B12).
+// rig (its rows: B12). The M5 media and push screens are opened on the test node, the one with a
+// media node.
 import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
@@ -112,6 +113,38 @@ test('admin screens: metrics, client errors, loss audit, identity sources, jobs,
   expect((await server.get<{ jobs: unknown[] }>('/api/v1/admin/jobs')).jobs).toEqual([]);
   await screen(page, t, 'screen_jobs', 'jobsTitle');
   await expect(page.getByText(t.admin('emptyList'))).toBeVisible();
+
+  // Media and push (M5) on the test node, which carries one media node without a key
+  // (rig/global-setup.ts): the node is shown as not healthy by this server's last probe (the probe
+  // stops at the missing key; nothing is contacted), with the reason pointed to; no call is live;
+  // push is off and no number is shown; the call jobs' rows on that node are marked as standing.
+  const onTest = await person(ADMIN, { node: 'test' });
+  const nodesAnswer = await onTest.api.get<{ nodes: { name: string; healthy: boolean }[] }>(
+    '/api/v1/admin/media/nodes',
+  );
+  expect(nodesAnswer.nodes.map(({ name, healthy }) => ({ name, healthy }))).toEqual([
+    { name: 'media-1', healthy: false },
+  ]);
+  expect(await onTest.api.get('/api/v1/admin/media/calls')).toEqual({ calls: [] });
+  expect(await onTest.api.get('/api/v1/admin/push')).toMatchObject({ enabled: false });
+  const testPage = onTest.page;
+  await testPage.getByRole('link', { name: t.shell('navAdmin') }).click();
+  await screen(testPage, t, 'screen_mediaNodes', 'mediaNodesTitle');
+  await expect(testPage.getByText(t.admin('mediaNodesHint'))).toBeVisible();
+  const mediaRow = table(testPage, t.admin('mediaNodesTitle'))
+    .getByRole('row')
+    .filter({ hasText: 'media-1' });
+  await expect(mediaRow).toContainText(t.admin('mediaUnhealthy'));
+  await expect(testPage.getByText(t.admin('mediaUnhealthyWhy'))).toBeVisible();
+  await screen(testPage, t, 'screen_liveCalls', 'liveCallsTitle');
+  await expect(testPage.getByText(t.admin('liveCallsNone'))).toBeVisible();
+  await screen(testPage, t, 'screen_push', 'pushTitle');
+  await expect(testPage.getByText(t.admin('pushOff'))).toBeVisible();
+  await expect(testPage.getByText(t.admin('pushDevices'), { exact: true })).toHaveCount(0);
+  await screen(testPage, t, 'screen_jobs', 'jobsTitle');
+  await expect(
+    table(testPage, t.admin('jobsTitle')).getByRole('row').filter({ hasText: 'call-reconcile' }),
+  ).toContainText(t.admin('jobStanding'));
 
   // Identity sources: the seed's local source (nothing to sync: no directory behind it), then a
   // disabled directory source (no sync runs, nothing leaves the machine): its row, its sync
