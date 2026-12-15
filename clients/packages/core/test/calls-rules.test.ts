@@ -452,6 +452,73 @@ describe('calls: where is my call (T6)', () => {
   });
 });
 
+describe('calls: a role change in a meeting reaches the device through the media, not a hint (P50)', () => {
+  const MEETING = 3;
+  const meetingDto = (version: number, role: string, requestId: unknown) => ({
+    id: CALL,
+    kind: 'CALL_KIND_MEETING',
+    state: 'CALL_STATE_ACTIVE',
+    version: version.toString(),
+    startedBy: '0190f0a1-0000-7000-8000-0000000000a1',
+    startedAt: '2026-12-14T10:00:00.000Z',
+    conversationId: DM,
+    seat: { state: 'CALL_PARTICIPANT_STATE_JOINED', role, requestId },
+  });
+  const reads = (stub: Stub): number =>
+    stub.requests.filter((r) => r.method === 'GET' && r.path === `/api/v1/calls/${CALL}`).length;
+
+  /** The device joined the meeting at version 2: its seat, its media connected. */
+  async function inMeeting(): Promise<{ stub: Stub; seat: string }> {
+    const stub = createStub();
+    stub.welcome();
+    await stub.settle();
+    stub.answer(`POST /api/v1/calls/${CALL}/join`, (request) => ({
+      status: 200,
+      json: {
+        call: meetingDto(2, 'participant', request.body?.requestId),
+        media: { url: 'wss://n1.corp.example/media/a/rtc', token: 'media-token' },
+        serverTime: stub.serverTime,
+      },
+    }));
+    expect((await stub.calls.join(CALL)).ok).toBe(true);
+    const seat = String(stub.requests.find((r) => r.path.endsWith('/join'))?.body?.requestId);
+    return { stub, seat };
+  }
+
+  it('a hint at a newer version that shows nothing new reads nothing: own media joins, role changes, the link repair', async () => {
+    const { stub, seat } = await inMeeting();
+    // Others came and went (no hint to this device); then its own hints at newer versions, each
+    // showing the same state, place and seat: its own media connecting (v5), a role change (v8),
+    // and the mesh's repair re-sending it at the current version (v12) twice.
+    for (const version of [5n, 8n, 12n, 12n])
+      stub.hint({ version, kind: MEETING, state: ACTIVE, ownState: P_JOINED, seatRequestId: seat });
+    await stub.advance(60_000);
+    expect(reads(stub)).toBe(0);
+    expect(stub.calls.getState().current?.call).toMatchObject({ role: 'participant' });
+  });
+
+  it("the media reconnecting: the locate's answer carries the seat's role (T6)", async () => {
+    const { stub } = await inMeeting();
+    stub.answer(`POST /api/v1/calls/${CALL}/locate`, (request) => ({
+      status: 200,
+      json: {
+        call: meetingDto(4, 'cohost', request.body?.requestId),
+        media: { url: 'wss://n1.corp.example/media/a/rtc', token: 'media-token' },
+        serverTime: stub.serverTime,
+      },
+    }));
+    // Made co-host while the media rejoins: the locate asked at once is answered after the change.
+    stub.calls.mediaSignal('reconnecting');
+    await stub.settle();
+    expect(stub.calls.getState().current?.call).toMatchObject({ role: 'cohost', canEnd: true });
+    // A change committed after the last locate's answer and before the new session joined reaches
+    // no session: the page reads the call once after a media session had to join again (P50).
+    stub.calls.mediaSignal('back');
+    await stub.advance(60_000);
+    expect(reads(stub)).toBe(0);
+  });
+});
+
 describe('calls: the session ends, the call ends (T12)', () => {
   it('a revoked or expired session stops every ring and the media, and sends nothing', async () => {
     const stub = createStub();
