@@ -318,9 +318,9 @@ const HERE_KEY = 'yanki.call.here';
 const RESUMED_KEY = 'yanki.call.resumed';
 
 /** The tab's session storage, where the browser allows it (a refusal changes nothing else). */
-function tabStore<T>(use: (store: Storage) => T): T | undefined {
+function tabStore<T>(act: (store: Storage) => T): T | undefined {
   try {
-    return use(window.sessionStorage);
+    return act(window.sessionStorage);
   } catch {
     return undefined;
   }
