@@ -713,7 +713,8 @@ export function mediaChunkPath(): string {
  * chunk: the module instance the app itself uses), not through the product's interface:
  * connects, and with `publish` also publishes the fake microphone after making the library
  * believe it may (its own permission check is the client's; the media server's is the one under
- * test). Returns what happened: `refused` (the connection was refused), `connected` (and, with
+ * test). Returns what happened: `refused` (the connection was refused, with the media server's
+ * HTTP status when the library had one), `no-answer` (neither within 20 s), `connected` (and, with
  * `publish`, `published` or `publish-refused`). Always disconnects. The error's text is not
  * returned (it may carry the address).
  */
@@ -721,7 +722,16 @@ export async function tryPairInPage(
   page: Page,
   pair: MediaPair,
   options: { readonly publish?: boolean } = {},
-): Promise<{ connect: 'connected' | 'refused'; publish?: 'published' | 'publish-refused' }> {
+): Promise<{
+  connect: 'connected' | 'refused' | 'no-answer';
+  /** The library's reason for the refusal (`NotAllowed`: the media server refused the token). */
+  reason?: string;
+  /** The refusal's HTTP status, when the library had one (the media server's answer). */
+  status?: number;
+  publish?: 'published' | 'publish-refused';
+  /** The refused publish's status (403: the library's own check refused it, not the server). */
+  publishStatus?: number;
+}> {
   return page.evaluate(
     async ({ chunk, url, token, publish }) => {
       interface Library {
@@ -749,16 +759,30 @@ export async function tryPairInPage(
         // The library retries a refused signal connection for a while; a refusal is quick.
         const connected = await Promise.race([
           room.connect(url, token).then(
-            () => true,
-            () => false,
+            () => ({ ok: true as const }),
+            (error: unknown) => {
+              const { status, reasonName } = (error ?? {}) as {
+                status?: unknown;
+                reasonName?: unknown;
+              };
+              return {
+                ok: false as const,
+                ...(typeof status === 'number' ? { status } : {}),
+                ...(typeof reasonName === 'string' ? { reason: reasonName } : {}),
+              };
+            },
           ),
-          new Promise<boolean>((resolve) => {
+          new Promise<null>((resolve) => {
             setTimeout(() => {
-              resolve(false);
+              resolve(null);
             }, 20_000);
           }),
         ]);
-        if (!connected) return { connect: 'refused' as const };
+        if (connected === null) return { connect: 'no-answer' as const };
+        if (!connected.ok) {
+          const { ok: _ok, ...why } = connected;
+          return { connect: 'refused' as const, ...why };
+        }
         if (!publish) return { connect: 'connected' as const };
         const microphone = await library.createMicrophone();
         const permissions = room.localParticipant.permissions;
@@ -769,8 +793,15 @@ export async function tryPairInPage(
         try {
           await room.localParticipant.publishTrack(microphone, { source: 'microphone' });
           return { connect: 'connected' as const, publish: 'published' as const };
-        } catch {
-          return { connect: 'connected' as const, publish: 'publish-refused' as const };
+        } catch (error: unknown) {
+          // The library's own permission check answers 403 at once; anything else is the media
+          // server not taking the track (it answers nothing, or refuses).
+          const status = (error ?? {}) as { status?: unknown };
+          return {
+            connect: 'connected' as const,
+            publish: 'publish-refused' as const,
+            ...(typeof status.status === 'number' ? { publishStatus: status.status } : {}),
+          };
         } finally {
           microphone.stop();
         }
