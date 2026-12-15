@@ -37,10 +37,17 @@ const HEARD = 0.001;
 /** Received while the other side's microphone is off: at most this much energy in 2 s. */
 const SILENT = 0.0001;
 
+/**
+ * A closed tab ends a 1:1 call within this: the media server's own finding that the person is gone
+ * (about 20 s measured), P48's 45 s for a seat whose media left, one 30 s reconciliation pass, and
+ * room to spare. Today's server ends it at the first of these.
+ */
+const CLOSED_TAB_ENDS_MS = 150_000;
+
 test('inside a call: toggles seen and heard, devices, the length, a reload, the codec', async ({
   person,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(330_000);
   const [adaOrdinal, canOrdinal] = PEOPLE_CALLS_REAL.inCall;
   const ada = await person(adaOrdinal, { node: 'media' });
   const can = await person(canOrdinal, { node: 'media' });
@@ -163,10 +170,13 @@ test('inside a call: toggles seen and heard, devices, the length, a reload, the 
   expect((await serverCall(ada, callId)).call.state).toBe('CALL_STATE_ACTIVE');
 
   // Can closes the tab (no "leave" is sent from a page on its way out): the media server finds him
-  // gone and the call ends for Ada.
+  // gone and the call ends for Ada. The limit is the decided rule's (P48), not today's time; the
+  // annotation keeps the time measured.
   const closed = Date.now();
   await can.page.close();
-  await expect(callNote(ada.page, t, t.calls('outEnded'))).toBeVisible({ timeout: 90_000 });
+  await expect(callNote(ada.page, t, t.calls('outEnded'))).toBeVisible({
+    timeout: CLOSED_TAB_ENDS_MS,
+  });
   const ended = Date.now() - closed;
   console.info(`[e2e] D4: the call ended ${String(ended)} ms after the other tab closed`);
   test

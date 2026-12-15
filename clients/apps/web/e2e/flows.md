@@ -135,19 +135,25 @@ D4 ve D9 ürün kusuru buldu ve düzeltildi (yenileme aramayı bitiriyordu; aram
 ~10 piksel oynatıyordu); D3 grup başlığında "ara" düğmesinin hiç gelmediğini, D7 ve D8 yeniden kurulan odanın ürünün yargısından
 önce kapandığını buldu (ayrıntı: `m5-e2e-calls`'ın raporu ve commit'leri, ölçüler `docs/m5-measurements.md`).
 
+D4'ün iki adımı liderin kararını bekler: yenilenen sekmenin koltuğu kendiliğinden geri alması (`docs/protocol.md`'nin koltuk
+kuralı 5 aramayı geri almayı kullanıcının eylemi sayar; yenilemenin o eylem sayıldığına dair bir karar yoktur) ve kapanan
+sekmenin bire bir aramayı medya sunucusu kişiyi gitmiş bulunca bitirmesi (bugün ~20 sn; P48 kurulunca 45 sn'lik süre de eklenir,
+akışın sınırı buna göre 150 sn'dir).
+
 ## Bilerek yazılmayanlar
 
-| Konu                                                  | Neden                                                                                                                                                                                                             |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Negotiate, OIDC ve LDAP ile gerçek giriş              | Bu makinede dizin yok; laboratuvar penceresinde elle denenir: `lab-signin.md`                                                                                                                                     |
-| Süresi dolan oturumda verinin kalması (K11 (d))       | İptalden (A8, A9) tek farkı nedenin değeridir; kural `data/controller.ts`'in birim testlerinde, sunucunun nedeni kimlik testlerinde sabittir. Tohumlanmış oturumu süresi dolmuş yapmak SQL'e elle dokunmak olurdu |
-| Grup oluşturma                                        | Canlı yol A2 ile aynıdır; form bileşen testlerinde (`test/`)                                                                                                                                                      |
-| "Yazıyor…" satırı                                     | Çerçeve sözleşme akışlarında, çizim bileşen testlerinde                                                                                                                                                           |
-| İki sekmenin aynı anda "burada kullan"ı, donmuş sekme | Kilit sırası `data/activeTab.ts`'in birim testlerinde; donmuş sekme gerçek tarayıcıda ucuz üretilemez                                                                                                             |
-| Uzun geçmiş, kaydırma, uzaktaki ilk okunmamış         | `clients/tools/web-perf` ve zaman çizelgesi bileşen testleri; `seq`'e atlama B7'de                                                                                                                                |
-| Süre ve kare hızı                                     | Bu akışlar davranışı yargılar; hız `web-perf`'in ve `m3-measure`'ındır (P20 (cl))                                                                                                                                 |
-| Yönetici moderasyonunun her eylemi                    | Admin API testleri; arayüzden birer temsilci B5, B8 ve B11'de                                                                                                                                                     |
-| Dizin eşitlemesinin kendisi                           | Bu makinede dizin yok; eşitlemeyi açmak ağa çıkmak olurdu. B10 kapalı kaynağı ve kapalı düğmeyi sabitler; gerçek eşitleme `lab-signin.md`'deki laboratuvar penceresinde                                           |
+| Konu                                                         | Neden                                                                                                                                                                                                             |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Negotiate, OIDC ve LDAP ile gerçek giriş                     | Bu makinede dizin yok; laboratuvar penceresinde elle denenir: `lab-signin.md`                                                                                                                                     |
+| Süresi dolan oturumda verinin kalması (K11 (d))              | İptalden (A8, A9) tek farkı nedenin değeridir; kural `data/controller.ts`'in birim testlerinde, sunucunun nedeni kimlik testlerinde sabittir. Tohumlanmış oturumu süresi dolmuş yapmak SQL'e elle dokunmak olurdu |
+| Grup oluşturma                                               | Canlı yol A2 ile aynıdır; form bileşen testlerinde (`test/`)                                                                                                                                                      |
+| "Yazıyor…" satırı                                            | Çerçeve sözleşme akışlarında, çizim bileşen testlerinde                                                                                                                                                           |
+| Grup aramasında bandın kimin içeride olduğunu söylemesi (D3) | Aramanın görünümü (`CallView`) katılımcı taşımaz ve çekirdeğin tipleri donmuştur; D3 bandın aramanın sürdüğünü ve "bu cihazda"yı sınar. Katılımcıların (ya da sayılarının) görünüme eklenmesi liderin kararıdır   |
+| İki sekmenin aynı anda "burada kullan"ı, donmuş sekme        | Kilit sırası `data/activeTab.ts`'in birim testlerinde; donmuş sekme gerçek tarayıcıda ucuz üretilemez                                                                                                             |
+| Uzun geçmiş, kaydırma, uzaktaki ilk okunmamış                | `clients/tools/web-perf` ve zaman çizelgesi bileşen testleri; `seq`'e atlama B7'de                                                                                                                                |
+| Süre ve kare hızı                                            | Bu akışlar davranışı yargılar; hız `web-perf`'in ve `m3-measure`'ındır (P20 (cl))                                                                                                                                 |
+| Yönetici moderasyonunun her eylemi                           | Admin API testleri; arayüzden birer temsilci B5, B8 ve B11'de                                                                                                                                                     |
+| Dizin eşitlemesinin kendisi                                  | Bu makinede dizin yok; eşitlemeyi açmak ağa çıkmak olurdu. B10 kapalı kaynağı ve kapalı düğmeyi sabitler; gerçek eşitleme `lab-signin.md`'deki laboratuvar penceresinde                                           |
 
 ## A5, A16 ve A17–A18
 
