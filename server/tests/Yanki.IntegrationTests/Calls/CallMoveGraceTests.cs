@@ -1,9 +1,10 @@
+using Microsoft.AspNetCore.Http.HttpResults;
 using Yanki.Core.Calls;
 using Yanki.Core.Domain;
 using Yanki.Core.Media;
 using Yanki.IntegrationTests.Data;
 using Yanki.Media.Nodes;
-using Yanki.Media.Rooms;
+using Yanki.Server.Endpoints.Calls;
 using Yanki.Testing.Media;
 
 namespace Yanki.IntegrationTests.Calls;
@@ -71,10 +72,13 @@ public sealed class CallMoveGraceTests(YankiDatabaseFixture fixture) : IClassFix
         FakeLiveKitNode first = NodeOf(kit, call);
         FakeLiveKitNode other = first == kit.A ? kit.B! : kit.A!;
 
-        // The call's node dies; the first "where is my call" moves the room to the other node (T6, the guarded path).
+        // The call's node dies; the caller's "where is my call" (the endpoint's own move off an unhealthy node, T6) moves
+        // the room to the other node and stamps the change.
         first.Die();
         await kit.ProbeAsync(MediaNodeRegistry.FailuresToUnhealthy);
-        Assert.Equal(MediaPlacementOutcome.Placed, (await kit.Placements.PlaceAsync(call.CallId, new CallPlacement(call.MediaNode!, call.MediaRoomId!), Ct)).Outcome);
+        Results<Ok<CallJoinResponse>, ProblemHttpResult> located = await CallLocateTests.LocateAsync(
+            CallLocateTests.Requests(kit), call.CallId, people[0], sessions[0], call.SeatOf(people[0])!.SeatRequestId!.Value);
+        Assert.EndsWith("/" + other.Name, Assert.IsType<Ok<CallJoinResponse>>(located.Result).Value!.Media.Url, StringComparison.Ordinal);
         CallSnapshot moved = await ReadAsync(kit, call);
         Assert.Equal(other.Name, moved.MediaNode);
 
