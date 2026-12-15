@@ -120,6 +120,9 @@ token_revocation:
   enabled: true
 
 room:
+  # These two timers cover only rooms made some other way: every room Yanki creates carries
+  # its own 120 s timers (LiveKitRoomService.RoomTimeoutSeconds), so changing them here does
+  # not change how a call or a meeting behaves.
   # Close a room 60 s after it was created if nobody ever joined.
   empty_timeout: 60
   # Close a room 15 s after the last participant leaves, so a quick reconnect keeps it.
