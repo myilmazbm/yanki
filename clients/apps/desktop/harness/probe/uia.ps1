@@ -273,31 +273,37 @@ try {
                 Say 'picker-window' "$owner | $($c.ClassName) | $($c.Name) | offscreen=$($c.IsOffscreen) | $($c.BoundingRectangle)"
             }
             # Chromium builds the tree when it is first asked: a thin first read is read again after a pause.
-            # The dialog's tree only (the shell's own window holds the page: its tree is the page's, not the picker's); the
-            # shell's window is read instead only when no dialog came, bounded.
+            # The dialog's tree only (the shell's own window holds the page: its tree is the page's, not the picker's). When
+            # no dialog came, the shell's window is read for printing only, bounded: nothing of it is chosen or invoked.
             $nodes = @()
+            $fromDialog = $false
             foreach ($attempt in 1, 2, 3) {
                 $nodes = @()
                 $read = & $dialogs $windows
+                $fromDialog = $read.Count -gt 0
                 $limit = 400
-                if ($read.Count -eq 0) { $read = @($windows | Where-Object { $_.Current.ProcessId -eq $ShellPid }); $limit = 150 }
+                if (-not $fromDialog) { $read = @($windows | Where-Object { $_.Current.ProcessId -eq $ShellPid }); $limit = 150 }
                 foreach ($w in $read) { foreach ($pair in (Get-RawTree $w $limit)) { $nodes += , $pair } }
-                if ($nodes.Count -ge 10) { break }
+                if ($fromDialog -and $nodes.Count -ge 10) { break }
                 Start-Sleep -Milliseconds 1500
                 $windows = @(Get-TreeWindows $ShellPid)
             }
+            Say 'picker-dialog-found' $fromDialog
             Say 'picker-node-count' $nodes.Count
-            foreach ($pair in $nodes) { Say 'picker-node' ("$($pair[1]) " + (Describe $pair[0])) }
-            $elements = @($nodes | ForEach-Object { $_[0] })
+            foreach ($pair in $nodes) { Say $(if ($fromDialog) { 'picker-node' } else { 'picker-shell-node' }) ("$($pair[1]) " + (Describe $pair[0])) }
+            $elements = @()
+            if ($fromDialog) { $elements = @($nodes | ForEach-Object { $_[0] }) }
             $tabs = @($elements | Where-Object { Is-Type $_ @('TabItem') })
             Say 'picker-tabs' (($tabs | ForEach-Object { $_.Current.Name }) -join ' | ')
             $entryOf = { param($e) (Is-Type $e @('ListItem', 'DataItem', 'TreeItem')) -or ((Is-Type $e @('Button', 'Custom', 'Image')) -and (Has-Pattern $e ([System.Windows.Automation.SelectionItemPattern]::Pattern))) }
             $toggleOf = { param($e) Has-Pattern $e ([System.Windows.Automation.TogglePattern]::Pattern) }
+            # The dialog's elements now (read afresh: Chromium may rebuild nodes after a selection); never the shell's own
+            # window, whose tree is the page's: with no dialog the read is empty and says so.
             $read = {
                 param([string] $label)
                 $now = @()
                 $in = & $dialogs (Get-TreeWindows $ShellPid)
-                if ($in.Count -eq 0) { $in = @(Get-TreeWindows $ShellPid) }
+                if ($in.Count -eq 0) { Say "picker-no-dialog[$label]" 'true' }
                 foreach ($w in $in) { foreach ($pair in (Get-RawTree $w)) { $now += $pair[0] } }
                 Say "picker-entries[$label]" ((@($now | Where-Object { & $entryOf $_ }) | ForEach-Object { $_.Current.Name }) -join ' | ')
                 Say "picker-switches[$label]" ((@($now | Where-Object { & $toggleOf $_ }) | ForEach-Object {
@@ -324,6 +330,8 @@ try {
                     Say 'picker-own-window-element' (Describe $entry)
                     Say 'picker-own-window-chosen' (Invoke-Element $entry)
                     Start-Sleep -Milliseconds 500
+                    # Read again: the Share button may be a new or newly enabled node after the choice.
+                    $now = & $read 'after-pick'
                     $share = @($now | Where-Object { (Is-Type $_ @('Button')) -and $_.Current.Name -match '^(Share|Paylaş)$' }) | Select-Object -First 1
                     Say 'picker-share-button' ($null -ne $share)
                     if ($null -ne $share) { Say 'picker-shared' (Invoke-Element $share) }
