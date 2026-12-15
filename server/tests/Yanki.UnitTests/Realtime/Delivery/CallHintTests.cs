@@ -103,6 +103,66 @@ public sealed class CallHintTests
     }
 
     [Fact]
+    public async Task In_a_meeting_a_role_change_tells_only_its_person_and_people_coming_and_going_tell_nobody_else()
+    {
+        // P49: the person whose role changed learns it from a read that their own hint starts. The protocol's rule (a write
+        // that changes one person's row tells that person, with the new version) holds for the co-host change made and
+        // unmade, and a meeting in which people come and go sends nobody else a hint (no read wave).
+        await using var kit = new DeliveryTestKit();
+        (Guid host, Guid bob, Guid carol, Guid dave) = (UuidV7.Shared.Next(), UuidV7.Shared.Next(), UuidV7.Shared.Next(), UuidV7.Shared.Next());
+        kit.Conversations.Set(DeliveryTestKit.Members(Conversation, 1, host, bob, carol, dave));
+        var sockets = new Dictionary<Guid, RecordingSocket> { [host] = new(), [bob] = new(), [carol] = new(), [dave] = new() };
+        foreach ((Guid user, RecordingSocket socket) in sockets)
+        {
+            kit.ConnectLive(user, socket);
+        }
+
+        DateTime now = DateTime.UtcNow;
+        CallSeat Seated(Guid user, DomainRole role) => new(user, DomainSeatState.Joined, role, Guid.NewGuid(), Guid.NewGuid(), "PA_" + user.ToString("N"), now, null);
+        var meeting = new CallSnapshot(
+            Guid.NewGuid(), Conversation, DomainKind.Meeting, DomainState.Active, DomainOutcome.None, 1, host, now, now, null,
+            null, false, null, null, "media-1", "RM_test", null,
+            [Seated(host, DomainRole.Host), Seated(bob, DomainRole.Participant), Seated(carol, DomainRole.Participant)]);
+        CallHintPublisher publisher = Publisher(kit);
+        DateTime later = now.AddSeconds(5); // the steps come after the meeting began (not the instant it became active)
+        async Task<CallSnapshot> StepAsync(CallSnapshot call, CallEvent callEvent, Guid told)
+        {
+            CallDecision decision = CallStateMachine.Decide(call, callEvent, later, CallRules.Default);
+            Assert.Equal(CallAnswer.Ok, decision.Answer);
+            CallSnapshot after = ApplyDecision(call, decision, later);
+            int had = sockets[told].Count("callHint");
+            await publisher.PublishAsync(after, decision.Changes, CancellationToken.None);
+            await DeliveryTestKit.WaitUntilAsync(() => sockets[told].Count("callHint") == had + 1, "the person's own hint");
+            CallHint hint = Hints(sockets[told]).Last();
+            Assert.Equal((after.Version, CallState.Active, CallParticipantState.Joined), ((long)hint.Version, hint.State, hint.OwnState));
+            return after;
+        }
+
+        // Dave joins and leaves twice: each time only his own devices are told.
+        CallSnapshot call = meeting;
+        for (int round = 0; round < 2; round++)
+        {
+            call = await StepAsync(call, new CallJoinEvent(dave, Guid.NewGuid(), Guid.NewGuid()), dave);
+            CallDecision left = CallStateMachine.Decide(call, new CallLeaveEvent(dave), later, CallRules.Default);
+            call = ApplyDecision(call, left, later);
+            await publisher.PublishAsync(call, left.Changes, CancellationToken.None);
+        }
+
+        await DeliveryTestKit.WaitUntilAsync(() => sockets[dave].Count("callHint") == 4, "dave's four hints");
+        await Task.Delay(50);
+        Assert.Equal(0, sockets[host].Count("callHint") + sockets[bob].Count("callHint") + sockets[carol].Count("callHint"));
+
+        // Bob is made co-host, then not: bob's own hint each time (nothing it shows changed, its version is newer); nobody else.
+        call = await StepAsync(call, new CallSetCohostEvent(host, bob, Cohost: true), bob);
+        Assert.Equal(DomainRole.Cohost, call.SeatOf(bob)!.Role);
+        call = await StepAsync(call, new CallSetCohostEvent(host, bob, Cohost: false), bob);
+        Assert.Equal(DomainRole.Participant, call.SeatOf(bob)!.Role);
+        await Task.Delay(50);
+        Assert.Equal(2, sockets[bob].Count("callHint"));
+        Assert.Equal(0, sockets[host].Count("callHint") + sockets[carol].Count("callHint"));
+    }
+
+    [Fact]
     public async Task A_call_hint_on_a_full_queue_becomes_a_resync_of_its_conversation()
     {
         await using var kit = new DeliveryTestKit(o => o.OutboundQueueCapacity = 8);
@@ -252,6 +312,21 @@ public sealed class CallHintTests
         return new CallSnapshot(
             Guid.NewGuid(), Conversation, DomainKind.Group, state, DomainOutcome.None, 1, caller, now, null, null,
             now.AddSeconds(30), false, null, null, "media-1", "RM_test", null, seats);
+    }
+
+    /// <summary>The call as the store would leave it after <paramref name="decision"/> (the version one up).</summary>
+    private static CallSnapshot ApplyDecision(CallSnapshot call, CallDecision decision, DateTime now)
+    {
+        Assert.True(decision.Write);
+        var seats = call.Participants.ToDictionary(static p => p.UserId);
+        foreach (CallSeatChange change in decision.Changes)
+        {
+            seats[change.UserId] = new CallSeat(
+                change.UserId, change.To, change.Role, change.SeatRequestId, change.SeatSessionId, change.MediaSessionId,
+                change.SeatTaken ? now : seats.GetValueOrDefault(change.UserId)?.JoinedAt, change.RemovedBy);
+        }
+
+        return call with { State = decision.State, Outcome = decision.Outcome, Version = call.Version + 1, Participants = [.. seats.Values] };
     }
 
     private static List<CallSeatChange> Created(CallSnapshot call) =>

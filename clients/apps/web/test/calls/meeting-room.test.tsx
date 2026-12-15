@@ -288,6 +288,48 @@ describe('the host’s controls', () => {
     expect(await tileMenu('Ayşe Yılmaz')).toEqual(['Pin']);
     expect(screen.queryByRole('button', { name: 'End for everyone' })).toBeNull();
   });
+
+  test('made co-host with the people list closed: told, and the controls come by themselves; unmade, told, and they go (P49)', async () => {
+    calls.setParticipants(CALL, [
+      { userId: OTHER, state: 'joined', role: 'host' },
+      { userId: THIRD, state: 'joined', role: 'participant' },
+    ]);
+    await openMeeting({ startedBy: OTHER, role: 'participant', canEnd: false });
+    act(() => {
+      library.room.addRemote(OTHER);
+      library.room.addRemote(THIRD);
+    });
+    expect(await tileMenu('Can Demir')).toEqual(['Pin']);
+    await userEvent.keyboard('{Escape}');
+    const reads = (): number => calls.requests.filter((r) => r.method === 'read').length;
+    const before = reads();
+
+    // The entry read the call for the person's own hint: the role is in the current call's view.
+    act(() => {
+      calls.enter(CALL, { role: 'cohost', canEnd: true }, { via: 'meeting' });
+    });
+    expect(
+      await screen.findByText(
+        'You are now a co-host: you can mute people and remove them from the meeting.',
+      ),
+    ).toBeTruthy();
+    // The people are read for the controls (the targets' roles).
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(before);
+    });
+    expect(await tileMenu('Can Demir')).toEqual([
+      'Pin',
+      'Mute (they can turn their microphone back on)',
+      'Remove from the meeting',
+    ]);
+    await userEvent.keyboard('{Escape}');
+
+    act(() => {
+      calls.enter(CALL, { role: 'participant', canEnd: false }, { via: 'meeting' });
+    });
+    expect(await screen.findByText('You are no longer a co-host.')).toBeTruthy();
+    expect(await tileMenu('Can Demir')).toEqual(['Pin']);
+  });
 });
 
 describe('a webinar', () => {

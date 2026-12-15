@@ -165,6 +165,54 @@ describe('calls against the reference server', () => {
     expect(caller.calls.getState().calls[0]).toMatchObject({ state: 'active', canCancel: false });
   });
 
+  it('a meeting with people coming and going and one co-host made and unmade: a read only for the person whose role changed (P49)', async () => {
+    const w = createWorld();
+    const others = ['carol', 'dave', 'erin'].map((name) => w.server.addUser(name));
+    const group = w.server.createGroup(w.alice, [w.bob, ...others]);
+    const host = await w.device(w.alice);
+    const bob = await w.device(w.bob);
+    const carol = await w.device(others[0] ?? '');
+    const started = await host.calls.start(group, 'meeting');
+    const id = started.ok ? started.call.id : '';
+    expect(await bob.calls.join(id)).toMatchObject({ ok: true, call: { role: 'participant' } });
+    expect((await carol.calls.join(id)).ok).toBe(true);
+    await w.advance(1_000);
+    const readsOf = (d: Device): number =>
+      d.paths.filter((p) => p === `/api/v1/calls/${id}`).length;
+    const joinAs = (user: string): void => {
+      w.server.httpOk(user, 'POST', `/api/v1/calls/${id}/join`, {
+        requestId: w.server.reference.newId(),
+      });
+    };
+    // People come and go (dave and erin twice each): nobody else's device reads.
+    for (let round = 0; round < 2; round += 1)
+      for (const user of others.slice(1)) {
+        joinAs(user);
+        await w.settle();
+        await w.advance(500);
+        w.server.httpOk(user, 'POST', `/api/v1/calls/${id}/leave`);
+        await w.settle();
+        await w.advance(500);
+      }
+    expect([readsOf(host), readsOf(bob), readsOf(carol)]).toEqual([0, 0, 0]);
+
+    // Bob is made co-host, then not: his device reads once each time and shows the role.
+    const cohost = (on: boolean): void => {
+      w.server.httpOk(w.alice, 'PUT', `/api/v1/calls/${id}/participants/${w.bob}/cohost`, {
+        cohost: on,
+      });
+    };
+    cohost(true);
+    await w.settle();
+    await w.advance(1_000);
+    expect(bob.calls.getState().current?.call).toMatchObject({ role: 'cohost', canEnd: true });
+    cohost(false);
+    await w.settle();
+    await w.advance(1_000);
+    expect(bob.calls.getState().current?.call).toMatchObject({ role: 'participant' });
+    expect([readsOf(host), readsOf(bob), readsOf(carol)]).toEqual([0, 2, 0]);
+  });
+
   it('two devices answering in the same instant get one seat', async () => {
     const w = createWorld();
     await w.device(w.alice);

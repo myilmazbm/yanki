@@ -50,13 +50,16 @@ export interface SeenRequest {
 }
 
 /**
- * A scripted answer: status and JSON, made from the request when a function (to echo its request
- * id), or `'drop'`: the request fails without an answer.
+ * A scripted answer: status and JSON (arriving `afterMs` later on the virtual clock), made from the
+ * request when a function (to echo its request id), or `'drop'`: the request fails without an
+ * answer.
  */
-export type Scripted =
-  | { status: number; json?: unknown }
-  | ((request: SeenRequest) => { status: number; json?: unknown })
-  | 'drop';
+export interface ScriptedAnswer {
+  status: number;
+  json?: unknown;
+  afterMs?: number;
+}
+export type Scripted = ScriptedAnswer | ((request: SeenRequest) => ScriptedAnswer) | 'drop';
 
 /** A media port that records what it was told (the address only; tokens are not kept). */
 export class RecordingPort implements CallMediaPort {
@@ -227,10 +230,16 @@ export function createStub(options: StubOptions = {}): Stub {
           ? { status: 200, json: { calls: stub.list, serverTime: stub.serverTime } }
           : { status: 404, json: { status: 404, code: 'not_found' } });
       if (next === 'drop') return Promise.reject(new Error('no answer'));
-      return Promise.resolve({
+      const response = {
         status: next.status,
         headers: { get: () => null },
         text: () => Promise.resolve(next.json === undefined ? '' : JSON.stringify(next.json)),
+      };
+      if (next.afterMs === undefined) return Promise.resolve(response);
+      return new Promise((resolve) => {
+        clock.setTimeout(() => {
+          resolve(response);
+        }, next.afterMs ?? 0);
       });
     },
   });

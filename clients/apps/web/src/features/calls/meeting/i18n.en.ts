@@ -48,6 +48,8 @@ export default {
   hostGone: '{name} is no longer in the meeting.',
   hostBusy: 'Too many attempts. Wait a moment and try again.',
   hostFailed: 'That did not work. Try again.',
+  madeCohost: 'You are now a co-host: you can mute people and remove them from the meeting.',
+  unmadeCohost: 'You are no longer a co-host.',
 
   promoted: 'You can speak now: turn on your microphone or camera when you are ready.',
   demoted: 'You are now watching. A host can let you speak again.',

@@ -981,6 +981,17 @@ okuma kuralı M4'ünkidir. Web uygulaması girişin parçasını yalnız aramala
   Çalma bitişini geçip onu kapatan ipucu beş saniye içinde gelmeyen arama (arayanınki dahil) bir kez okunur; bitmiş
   arama listeden düşer. Tanınmayan tür ya da durum
   çalmaz, arama bir kez okunur.
+- **Kendi satırının ipucu ve rol (P49).** İpucu rol taşımaz. Cihazın içinde olduğu toplantı için gelen, kişinin kendi
+  alanlarını taşıyan, sürümü tutulandan büyük ve aramanın durumunu, kişinin kendi yerini ve koltuğunu değiştirmeyen ipucu
+  "satırımda ipucunun göstermediği bir şey değişti" demektir: giriş aramayı `GET /api/v1/calls/{id}` ile bir kez okur
+  ve geçerli aramanın görünümündeki `role` (ve ona bağlı `canEnd`) okumadan güncellenir. Okuma ilk ipucundan 200 ms
+  sonra gider; o arada ve okuma uçarken gelen ipuçları aynı okumaya katılır, yanıt son ipucunun sürümünden eskiyse bir
+  okuma daha gider. Aramanın o sürümünü (ya da daha yenisini) taşıyan herhangi bir HTTP yanıtı (bir denetimin, bir
+  `locate`'in, toplantı görünümünün okuması) okumayı gereksiz kılar. Eski ya da aynı sürümlü ipucu, biten ya da cihazın
+  içinde olmadığı arama, bire bir ve grup araması (rolleri değişmez) okuma doğurmaz. Başkasının satırı değişince kişiye
+  ipucu gitmediğinden kalabalık toplantıda gelip gidenler okuma dalgası doğurmaz; kişinin kendi medya oturumu bağlandığında
+  da satırı değiştiği için katılım başına bir okuma olur. Toplantı görünümü rolü buradan alır ve kişiye ortak sahip
+  olduğunu ve olmaktan çıktığını birer cümleyle söyler.
 - **İstekler** (`start`, `createMeeting`, `accept`, `decline`, `cancel`, `leave`, `end`, `join`, `read`, `mute`,
   `remove`, `setCohost`) hiç atmaz: `CallResult` döner; ret `CallProblem`'dır (`answered-elsewhere`, `ended`,
   `removed`, `full`, `media-unavailable`, `rate-limited`, `ring-not-allowed`, `not-found`, `forbidden`, `network`,

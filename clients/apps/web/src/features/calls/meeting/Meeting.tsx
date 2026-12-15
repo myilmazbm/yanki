@@ -244,13 +244,18 @@ export function MeetingRoom({
     if (call.webinar && live && canPublish !== previousPublish.current) void calls.read(call.id);
     if (live) previousPublish.current = canPublish;
   }, [calls, call.id, call.webinar, live, canPublish]);
+  // The person's own role comes from the current call's view: the entry reads it when the
+  // person's own hint says their row changed (P49). Each change is said in one sentence.
   const previousRole = useRef(call.role);
   useEffect(() => {
     const before = previousRole.current;
     previousRole.current = call.role;
-    if (!call.webinar || before === call.role) return;
-    if (call.role === 'viewer' && (before === 'cohost' || before === 'host')) say(t('demoted'));
-    else if (before === 'viewer' && call.role === 'cohost') say(t('promoted'));
+    if (before === undefined || before === call.role) return;
+    if (call.webinar) {
+      if (call.role === 'viewer' && (before === 'cohost' || before === 'host')) say(t('demoted'));
+      else if (before === 'viewer' && call.role === 'cohost') say(t('promoted'));
+    } else if (call.role === 'cohost') say(t('madeCohost'));
+    else if (before === 'cohost' && call.role === 'participant') say(t('unmadeCohost'));
   }, [call.role, call.webinar, t]);
 
   // Screen sharing: one at a time. Two who started at once: the lowest identity keeps it.

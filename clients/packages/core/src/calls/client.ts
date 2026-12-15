@@ -132,6 +132,11 @@ const RING_SETTLE_MS = 5_000;
 const LEAVE_WAIT_MS = 3_000;
 /** Ended calls remembered so that a late, older hint cannot bring them back. */
 const TOMBSTONES = 256;
+/**
+ * P49: a hint about the device's own row that shows no change is read once, this long after the
+ * first of its burst (hints that arrive together make one read).
+ */
+const ROW_READ_MS = 200;
 
 // Wire values (frames.proto) and their HTTP names: index = value.
 const KINDS = ['CALL_KIND_UNSPECIFIED', 'CALL_KIND_DIRECT', 'CALL_KIND_GROUP', 'CALL_KIND_MEETING'];
@@ -235,6 +240,8 @@ interface Held {
   settledAt?: bigint;
   /** When the call began on the monotonic clock, and the server's time it was worked out from. */
   began?: Began;
+  /** The newest version an HTTP answer carried (a hint does not carry the role, P49). */
+  readVersion?: bigint;
 }
 
 /** `at`: the call's start on the monotonic clock; `from`: the `answeredAt`/`startedAt` it is of. */
@@ -327,6 +334,10 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   const readTimer = new OneShotTimer(timers);
   const locateTimer = new OneShotTimer(timers);
   const waitingTimer = new OneShotTimer(timers);
+  /** P49: the own-row read asked for (the call and the newest hint's version), and its flight. */
+  const rowTimer = new OneShotTimer(timers);
+  let rowWant: { id: string; version: bigint } | undefined;
+  let rowFlying = false;
   const waits = new Set<() => void>();
   /** Seat requests of this device not settled yet, by call (or start): their ids are reused. */
   const pendingSeats = new Map<string, string>();
@@ -540,7 +551,10 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       if (next.own.role !== undefined) h.role = next.own.role;
       if (h.own !== P_RINGING) h.quiet = false;
     }
-    if (next.extra !== undefined) readExtras(h, next.extra);
+    if (next.extra !== undefined) {
+      readExtras(h, next.extra);
+      if (h.readVersion === undefined || next.version > h.readVersion) h.readVersion = next.version;
+    }
     if (next.began !== undefined) {
       // Each answer's estimate is late by the time the answer travelled: the earliest is the best.
       h.began =
@@ -672,7 +686,29 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     if (!available()) return;
     const arrived = clock();
     if (frame.body.case === 'callHint') {
-      apply(fromHint(frame.body.value, arrived));
+      const next = fromHint(frame.body.value, arrived);
+      const was = held.get(next.id);
+      const before =
+        was === undefined
+          ? undefined
+          : { version: was.version, state: was.state, own: was.own, seat: was.seat };
+      const h = apply(next);
+      // P49: the person's own hint, newer, about the meeting this device is in, showing nothing
+      // new for this device (the call's state, its own place, its seat): something about its row
+      // changed that a hint does not say (its role). Older, repeated and ended ones read nothing.
+      if (
+        h !== undefined &&
+        before !== undefined &&
+        next.own !== undefined &&
+        next.version > before.version &&
+        h.kind === MEETING &&
+        current?.id === h.id &&
+        current.out === undefined &&
+        h.state === before.state &&
+        h.own === before.own &&
+        h.seat === before.seat
+      )
+        rowRead(h.id, next.version);
       changed();
     } else if (frame.body.case === 'callList') {
       // Reserved ("Arama ipucu" rule 7): each entry is applied as a hint.
@@ -710,6 +746,48 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   function onResync(): void {
     if (!available() || readTimer.armed) return;
     readTimer.arm(random() * RESYNC_JITTER_MS, () => void refresh());
+  }
+
+  /**
+   * P49: the call this device is in is read once for the hints about its own row that show
+   * nothing new; the read carries the role. Hints that arrive within `ROW_READ_MS` of the first,
+   * or while the read flies, make one read (one more after it, only if a hint came that the
+   * answer is older than). Any HTTP answer of the call at that version (a control's, a locate's,
+   * the meeting view's) settles it too.
+   */
+  function rowRead(id: string, version: bigint): void {
+    if (rowWant === undefined || rowWant.id !== id || version > rowWant.version)
+      rowWant = { id, version };
+    if (!rowFlying && !rowTimer.armed) rowTimer.arm(ROW_READ_MS, () => void rowReadNow());
+  }
+
+  async function rowReadNow(): Promise<void> {
+    const want = rowWant;
+    const cur = current;
+    const h = want === undefined ? undefined : held.get(want.id);
+    if (
+      want === undefined ||
+      h === undefined ||
+      cur === null ||
+      cur.id !== want.id ||
+      gone(cur) ||
+      (h.readVersion !== undefined && h.readVersion >= want.version)
+    ) {
+      rowWant = undefined;
+      return;
+    }
+    rowFlying = true;
+    await read(want.id);
+    rowFlying = false;
+    const after = rowWant === undefined ? undefined : held.get(rowWant.id);
+    if (
+      after !== undefined &&
+      rowWant !== undefined &&
+      rowWant.version > want.version &&
+      (after.readVersion === undefined || after.readVersion < rowWant.version)
+    )
+      rowTimer.arm(ROW_READ_MS, () => void rowReadNow());
+    else rowWant = undefined;
   }
 
   /**
@@ -1210,6 +1288,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     ringTimer.clear();
     locateTimer.clear();
     waitingTimer.clear();
+    rowTimer.clear();
+    rowWant = undefined;
     waiting = null;
     for (const done of [...waits]) done();
     for (const h of [...held.values()]) forget(h);
