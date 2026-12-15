@@ -31,6 +31,11 @@
 // - The join itself: the library never gives up on a wrong address (§2: 43–45 requests in 20 s),
 //   so a join that has not connected in `JOIN_TIMEOUT_MS` is abandoned and reported `gone`, as a
 //   join the library refused is (a token refused in the two seconds after a demotion, P28).
+// - `participantMetadataChanged` of this device's own participant: the server's signal that the
+//   person's role changed (P50). It is only counted (`self.recheck`), never read: the page reads the
+//   call for it, and the role it shows is the read's. A media session that had to join again (the
+//   library's full reconnect, or a new pair after a connection that worked) is counted once too: a
+//   signal sent while no session was there is lost (a new session starts without it).
 import type { CallMedia as MediaPair, CallMediaPort, CallMediaSignal } from '@yanki/core/calls';
 import type { DeviceKind, DeviceProblem } from './devices.ts';
 import type {
@@ -107,6 +112,13 @@ export interface SelfView {
   readonly speaking: boolean;
   /** The server lets this device publish (a webinar's viewer cannot, P28). */
   readonly canPublish: boolean;
+  /**
+   * P50: how many times the call should be read for this person since the window opened: the
+   * server signalled a change of their role (their participant's metadata changed on a live
+   * session), or their media session had to join again (a signal may have been lost meanwhile).
+   * Things that arrive together count once. It says nothing about the role itself.
+   */
+  readonly recheck: number;
   /** Why the microphone or camera is not available, when it failed. */
   readonly micProblem?: DeviceProblem;
   readonly cameraProblem?: DeviceProblem;
@@ -227,6 +239,12 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   let phase: MediaPhase = 'idle';
   let joined = false;
   let audioBlocked = false;
+  /** P50: `SelfView.recheck`. */
+  let recheck = 0;
+  /** A connect of this window succeeded: the next one is a new media session, and is counted. */
+  let connectedOnce = false;
+  /** The connect in progress replaces a session that worked (its success is counted). */
+  let rejoining = false;
   let speaker: string | undefined;
   let microphone: LibLocalTrack | null = null;
   let camera: LibLocalTrack | null = null;
@@ -257,6 +275,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       cameraOn: camera !== null && !camera.isMuted,
       speaking: joined && local?.isSpeaking === true,
       canPublish: publishAllowed(),
+      recheck,
       ...(micProblem === undefined ? {} : { micProblem }),
       ...(cameraProblem === undefined ? {} : { cameraProblem }),
       ...busy,
@@ -297,6 +316,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     const next = library.createRoom(speaker);
     room = next;
     phase = 'connecting';
+    rejoining = connectedOnce;
     unbind = bind(next, mine);
     joinTimer = setTimeout(() => {
       if (mine !== generation || phase !== 'connecting') return;
@@ -313,6 +333,9 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
         if (mine !== generation) return;
         clearTimeout(joinTimer);
         phase = 'connected';
+        if (rejoining) recheck += 1;
+        rejoining = false;
+        connectedOnce = true;
         audioBlocked = !next.canPlaybackAudio;
         enforcePermission();
         if (joined) {
@@ -377,6 +400,8 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     leaveRoom();
     phase = 'idle';
     joined = false;
+    connectedOnce = false;
+    rejoining = false;
     analyser?.cleanup();
     analyser = null;
     for (const entry of videos.values()) unbindVideo(entry);
@@ -413,6 +438,8 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     });
     on('reconnected', () => {
       if (!current()) return;
+      // P50: after a full reconnect the session is new (a resume keeps the old one).
+      if (phase === 'reconnecting') recheck += 1;
       report('connected', 'back');
       // The library republishes after a full reconnect; the server is checked anyway (§6 f).
       if (joined) scheduleCheck(target, mine, 0);
@@ -462,6 +489,19 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       enforcePermission();
       changed();
     });
+    // P50: the server changed this person's metadata: their role changed. Counted only; the value
+    // is not looked at. A session's first value (`previous` undefined) is no change; while a new
+    // session is being joined the join's own count covers it.
+    on(
+      'participantMetadataChanged',
+      (previous: string | undefined, participant?: { readonly identity: string }) => {
+        if (!current() || previous === undefined) return;
+        if (participant?.identity !== target.localParticipant.identity) return;
+        if (phase === 'reconnecting' || (phase === 'connecting' && rejoining)) return;
+        recheck += 1;
+        changed();
+      },
+    );
     return () => {
       for (const off of offs) off();
     };

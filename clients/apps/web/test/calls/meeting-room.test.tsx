@@ -289,7 +289,7 @@ describe('the host’s controls', () => {
     expect(screen.queryByRole('button', { name: 'End for everyone' })).toBeNull();
   });
 
-  test('made co-host with the people list closed: told, and the controls come by themselves; unmade, told, and they go (P49)', async () => {
+  test('made co-host with the people list closed: the media server signals it, one read, told, and the controls come by themselves; unmade, told, and they go (P50)', async () => {
     calls.setParticipants(CALL, [
       { userId: OTHER, state: 'joined', role: 'host' },
       { userId: THIRD, state: 'joined', role: 'participant' },
@@ -304,7 +304,15 @@ describe('the host’s controls', () => {
     const reads = (): number => calls.requests.filter((r) => r.method === 'read').length;
     const before = reads();
 
-    // The entry read the call for the person's own hint: the role is in the current call's view.
+    // The media server changes this person's metadata: the view reads the call once (the role
+    // shown is the read's, never the metadata's: a signal alone changes nothing on screen).
+    act(() => {
+      library.room.emit('participantMetadataChanged', '', { identity: 'me' });
+    });
+    expect(reads()).toBe(before + 1);
+    expect(await tileMenu('Can Demir')).toEqual(['Pin']);
+    await userEvent.keyboard('{Escape}');
+    // The read's answer: the current call's view carries the role.
     act(() => {
       calls.enter(CALL, { role: 'cohost', canEnd: true }, { via: 'meeting' });
     });
@@ -324,11 +332,31 @@ describe('the host’s controls', () => {
     ]);
     await userEvent.keyboard('{Escape}');
 
+    const beforeUnmade = reads();
+    act(() => {
+      library.room.emit('participantMetadataChanged', 'cohost', { identity: 'me' });
+    });
+    expect(reads()).toBe(beforeUnmade + 1);
     act(() => {
       calls.enter(CALL, { role: 'participant', canEnd: false }, { via: 'meeting' });
     });
     expect(await screen.findByText('You are no longer a co-host.')).toBeTruthy();
     expect(await tileMenu('Can Demir')).toEqual(['Pin']);
+
+    // Others' arrivals and a resumed signal read nothing for a participant; a media session
+    // that had to join again reads once (a signal sent meanwhile would be lost).
+    const quiet = reads();
+    act(() => {
+      library.room.addRemote('0190f0a1-0000-7000-8000-0000000000d4');
+      library.room.emit('signalReconnecting');
+      library.room.emit('reconnected');
+    });
+    expect(reads()).toBe(quiet);
+    act(() => {
+      library.room.emit('reconnecting');
+      library.room.emit('reconnected');
+    });
+    expect(reads()).toBe(quiet + 1);
   });
 });
 

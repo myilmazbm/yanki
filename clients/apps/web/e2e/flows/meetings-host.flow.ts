@@ -2,7 +2,8 @@
 // mutes a person: the media server holds that person's microphone muted, the person's own page shows
 // it off, and the host's page stops hearing them (the audio energy it receives stops rising). The
 // host makes the person co-host (the server holds the role; their page, its people list closed, is
-// told within seconds and offers the host's controls by itself: their own hint starts one read, P49)
+// told within seconds and offers the host's controls by itself: the media server carries the change
+// to their page as their participant's metadata and the page reads the call once, P50)
 // and unmakes them (told, the controls go). The host
 // removes a third person: that person reads that the host removed them, the last token the node gave
 // them is refused by the media server itself (tried with the page's own media library), and
@@ -34,7 +35,7 @@ const skip = mediaSkipReason();
 test.skip(skip !== null, skip ?? '');
 
 const TITLE = 'Sahip denetimleri';
-/** A role change reaches the person's page within a few seconds (one read after their own hint). */
+/** A role change reaches the person's page within a few seconds (the media server's signal, one read). */
 const ROLE_WAIT = 10_000;
 
 test("the host's controls: mute heard, co-host made and unmade, removal refused by the media server", async ({
@@ -55,7 +56,8 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
   const call = await createMeeting(hande.api, { title: TITLE });
   const link = linkOf(new URL(hande.page.url()).origin, call);
   const handeWindow = await joinByLink(hande.page, t, link, TITLE);
-  // İpek's page's reads of the call (`GET /api/v1/calls/{id}`), from before she joins (P49's cost).
+  // İpek's page's reads of the call (`GET /api/v1/calls/{id}`), from before she joins (P50: none for
+  // what does not concern her).
   const callRead = new RegExp(`/api/v1/calls/${call.id}$`, 'i');
   let ipekReads = 0;
   const countRead = (request: Request): void => {
@@ -115,8 +117,8 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
     .toBe(true);
 
   // Co-host: made, İpek's page (its people list closed) is told and offers the host's controls on
-  // Jale's tile by itself; then unmade: told, and the controls go. Her own hint starts one read of
-  // the call (P49).
+  // Jale's tile by itself; then unmade: told, and the controls go. The media server's signal (her
+  // participant's metadata) makes her page read the call once (P50).
   const readsBefore = ipekReads;
   const ipekNotice = ipekWindow.locator('[data-meeting-notice]');
   const ipekPanel = ipekWindow.locator('[data-meeting-people]');

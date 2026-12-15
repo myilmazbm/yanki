@@ -11,8 +11,8 @@
 // - the people in the call (who is host, co-host, viewer; whose microphone is off; who shares; who
 //   is still connecting) with the host's controls, offered only where the server allows them
 //   (docs/protocol.md "Arama uçları"), each answer said in a sentence; this person's own role is the
-//   current call's (the entry reads it when their own hint says their row changed, P49), and a
-//   co-host made or unmade is told so;
+//   current call's: the call is read once when the media server signals that it changed, and once
+//   after the media session had to join again (P50); a co-host made or unmade is told so;
 // - a webinar: a viewer has no microphone, camera or share control at all (the window draws none,
 //   `CallRoom.tsx`); promoted on the live connection, the controls appear and nothing opens until
 //   the person turns it on; demoted, the window says so and comes back as a viewer by itself.
@@ -237,17 +237,24 @@ export function MeetingRoom({
   const people = usePeople(calls, call.id, meeting && (panel || hosting), roomKey, refresh);
   const roles = new Map(people?.map((p) => [p.userId, p.role]));
 
-  // A webinar: the right to speak given on the live connection (the role follows with a read), or
-  // taken back (the server drops the connection; the entry places a viewer's pair, P28).
+  // The person's own role is the current call's, and the call is read once (through the entry, so
+  // the current call's view carries the role) when the media says it may have changed: the server's
+  // signal of a role change or a media session that had to join again (`self.recheck`, P50), or a
+  // webinar's right to speak given on the live connection or taken back (the server drops the
+  // connection; the entry places a viewer's pair, P28). What arrives together is one read. A hint
+  // starts no read; the signal's value is never looked at.
   const live = snapshot.phase === 'connected' || snapshot.phase === 'signal-lost';
   const canPublish = live && self.canPublish;
   const previousPublish = useRef(canPublish);
+  const previousRecheck = useRef(self.recheck);
   useEffect(() => {
-    if (call.webinar && live && canPublish !== previousPublish.current) void calls.read(call.id);
+    const signalled = self.recheck !== previousRecheck.current;
+    previousRecheck.current = self.recheck;
+    const publish = call.webinar && live && canPublish !== previousPublish.current;
     if (live) previousPublish.current = canPublish;
-  }, [calls, call.id, call.webinar, live, canPublish]);
-  // The person's own role comes from the current call's view: the entry reads it when the
-  // person's own hint says their row changed (P49). Each change is said in one sentence.
+    if (meeting && (signalled || publish)) void calls.read(call.id);
+  }, [calls, call.id, call.webinar, meeting, live, canPublish, self.recheck]);
+  // Each change of the person's own role is said in one sentence.
   const previousRole = useRef(call.role);
   useEffect(() => {
     const before = previousRole.current;
