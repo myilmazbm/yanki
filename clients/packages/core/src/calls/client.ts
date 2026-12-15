@@ -341,6 +341,10 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   const rowTimer = new OneShotTimer(timers);
   let rowId = '';
   let rowWant = 0n;
+  let rowFailures = 0;
+  /** A read's wait after `n` transient failures in a row: 1 s doubling up to 30 s, jittered. */
+  const backoff = (n: number): number =>
+    Math.min(1000 * 2 ** (n - 1), READ_RETRY_MAX_MS) * (0.5 + random() / 2);
   const waits = new Set<() => void>();
   /** Seat requests of this device not settled yet, by call (or start): their ids are reused. */
   const pendingSeats = new Map<string, string>();
@@ -754,21 +758,30 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
    * a locate's, the meeting view's) already carried the newest such hint's version.
    */
   function rowRead(id: string, version: bigint): void {
+    if (rowId !== id) rowFailures = 0;
     if (rowId !== id || version > rowWant) {
       rowId = id;
       rowWant = version;
     }
-    if (!rowTimer.armed)
-      rowTimer.arm(ROW_READ_MS, () => {
-        const h = held.get(rowId);
-        if (
-          current?.id === rowId &&
-          !gone(current) &&
-          h !== undefined &&
-          (h.readVersion ?? 0n) < rowWant
-        )
-          void read(rowId);
-      });
+    if (!rowTimer.armed) rowTimer.arm(ROW_READ_MS, rowFire);
+  }
+
+  /** Whether the own-row read is still wanted: in the call, no answer carried its version yet. */
+  function rowWanted(): boolean {
+    const h = held.get(rowId);
+    return current?.id === rowId && !gone(current) && h !== undefined && (h.readVersion ?? 0n) < rowWant;
+  }
+
+  /**
+   * The own-row read; a transient failure (network, 429, 5xx: after `send`'s own retries) is read
+   * again from 1 s doubling up to 30 s while it is still wanted, like the list read.
+   */
+  function rowFire(): void {
+    if (!rowWanted()) return;
+    void read(rowId).then((r) => {
+      if (r.ok || (r.problem !== 'network' && r.problem !== 'rate-limited')) rowFailures = 0;
+      else if (rowWanted() && !rowTimer.armed) rowTimer.arm(backoff(++rowFailures), rowFire);
+    });
   }
 
   /**
@@ -786,9 +799,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     if (answer.status !== 200 || answer.body === undefined || !Array.isArray(answer.body.calls)) {
       if (answer.status === 0 || answer.status === 429 || answer.status >= 500) {
         // Transient: read again, from 1 s doubling up to 30 s, while nothing newer started.
-        readFailures += 1;
-        const wait = Math.min(1000 * 2 ** (readFailures - 1), READ_RETRY_MAX_MS);
-        readTimer.arm(wait * (0.5 + random() / 2), () => void refresh());
+        readTimer.arm(backoff(++readFailures), () => void refresh());
       }
       logger.warn('call list read failed', { status: answer.status });
       return;

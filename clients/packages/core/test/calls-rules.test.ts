@@ -633,6 +633,27 @@ describe('calls: a hint about my own row that shows nothing new (P49)', () => {
     expect(reads(stub)).toBe(2);
   });
 
+  it('a read lost to the network is read again with backoff, and the role follows', async () => {
+    const { stub, seat } = await inMeeting();
+    // The first read and its two retries get no answer; the read after the backoff does.
+    stub.answer(
+      read,
+      'drop',
+      'drop',
+      'drop',
+      answerAt(3, 'cohost', () => seat),
+    );
+    stub.hint(own(seat, 3n));
+    await stub.advance(200 + 1_500);
+    expect(reads(stub)).toBe(3);
+    expect(stub.calls.getState().current?.call.role).toBe('participant');
+    await stub.advance(1_000); // 1 s, jittered to 0.75 s here
+    expect(reads(stub)).toBe(4);
+    expect(stub.calls.getState().current?.call.role).toBe('cohost');
+    await stub.advance(60_000);
+    expect(reads(stub)).toBe(4);
+  });
+
   it('a timer that fires after the device left, or a 1:1 call: no read', async () => {
     const { stub, seat } = await inMeeting();
     stub.hint(own(seat, 3n));
