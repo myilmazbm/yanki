@@ -140,7 +140,7 @@ test('admin screens: metrics, client errors, loss audit, identity sources, jobs,
   await expect(testPage.getByText(t.admin('liveCallsNone'))).toBeVisible();
   await screen(testPage, t, 'screen_push', 'pushTitle');
   await expect(testPage.getByText(t.admin('pushOff'))).toBeVisible();
-  await expect(testPage.getByText(t.admin('pushDevices'))).toHaveCount(0);
+  await expect(testPage.getByText(t.admin('pushDevices'), { exact: true })).toHaveCount(0);
   await screen(testPage, t, 'screen_jobs', 'jobsTitle');
   await expect(
     table(testPage, t.admin('jobsTitle')).getByRole('row').filter({ hasText: 'call-reconcile' }),
