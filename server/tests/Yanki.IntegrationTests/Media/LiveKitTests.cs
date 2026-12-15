@@ -7,6 +7,7 @@ using Yanki.Core.Domain;
 using Yanki.Core.Media;
 using Yanki.IntegrationTests.Host;
 using Yanki.Media;
+using Yanki.Media.LiveKit;
 using Yanki.Media.Nodes;
 using Yanki.Media.Rooms;
 using Yanki.Testing.Media;
@@ -101,6 +102,17 @@ public sealed class LiveKitTests : IAsyncLifetime, IDisposable
         await ProbeAsync(times: MediaNodeRegistry.FailuresToUnhealthy);
         Assert.All(Rooms.Health, h => Assert.False(h.Healthy));
         Assert.Null(await Rooms.CreateRoomAsync(Guid.NewGuid(), avoidNode: null, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_room_is_created_with_the_products_own_timers()
+    {
+        // Longer than the product's own judgement of an absent seat after a move (P46's 45 s and a 30 s pass): the media
+        // server's 60 and 15 s closed rebuilt rooms first and those calls ended failed (m5-e2e-calls).
+        MediaRoomRef room = (await Rooms.CreateRoomAsync(Guid.NewGuid(), null, CancellationToken.None))!;
+        Assert.Equal(
+            (LiveKitRoomService.RoomTimeoutSeconds, LiveKitRoomService.RoomTimeoutSeconds),
+            Node(room).RoomTimers(MediaNames.RoomName(room.CallId)));
     }
 
     [Fact]

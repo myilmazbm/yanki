@@ -71,12 +71,26 @@ public sealed class LiveKitRoomService
         _logger = logger;
     }
 
+    /// <summary>
+    /// The room timers of every room the product creates (LiveKit's <c>empty_timeout</c> and <c>departure_timeout</c>, in
+    /// seconds; the node's own <c>room</c> settings stay for rooms made otherwise). The product deletes its rooms itself
+    /// (T5) and judges a seat that is not in its room itself: after a placement change only once P46's 45 seconds have
+    /// passed, at the next reconciliation pass (every 30 seconds), so by at most 75 seconds. With the node's 60 and 15
+    /// seconds a rebuilt room nobody returned to, or one the returners all left within those 45 seconds, closed first, and
+    /// the call ended as failed (the protocol's "room finished" row) where it ended completed; measured with a real media
+    /// server (docs/m5-measurements.md, m5-e2e-calls). Two minutes leaves the product's own judgement a full pass to spare;
+    /// a room the product failed to delete still closes after it.
+    /// </summary>
+    public const int RoomTimeoutSeconds = 120;
+
     /// <summary><c>CreateRoom</c>: creates the room, or returns it when it exists. Returns its LiveKit id.</summary>
     public async Task<LiveKitRoom> CreateRoomAsync(string node, string roomName, CancellationToken cancellationToken)
     {
         LiveKitAnswer answer = await CallAsync(node, "CreateRoom", LiveKitServiceGrant.RoomCreate, roomName, writer =>
         {
             writer.WriteString("name", roomName);
+            writer.WriteNumber("empty_timeout", RoomTimeoutSeconds);
+            writer.WriteNumber("departure_timeout", RoomTimeoutSeconds);
         }, cancellationToken).ConfigureAwait(false);
         using JsonDocument document = RequireBody(answer, node, "CreateRoom");
         return ReadRoom(document.RootElement) ?? throw Unavailable(node, "CreateRoom answered without a room id");
