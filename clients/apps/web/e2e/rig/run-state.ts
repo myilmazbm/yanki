@@ -29,6 +29,15 @@ export interface RunState {
   readonly nodePid?: number;
   /** The file flows' test node (`yanki-testnode.exe`), while it runs. */
   readonly testNodePid?: number;
+  /**
+   * The media part was started (rig/media.ts): written before any of it is created, so every exit
+   * path stops LiveKit and the media node (`stopMedia`).
+   */
+  readonly media?: boolean;
+  /** LiveKit (`livekit-server.exe`), while it runs. */
+  readonly liveKitPid?: number;
+  /** The node with real media (`yanki.exe`), while it runs. */
+  readonly mediaNodePid?: number;
   /** The teardown finished; nothing is left to do. */
   readonly done?: boolean;
 }
@@ -146,6 +155,58 @@ export async function killNode(pid: number | undefined, image = 'yanki.exe'): Pr
   for (let i = 0; i < 50 && isAlive(pid); i += 1) await sleep(100);
 }
 
+/** LiveKit's folder in the run folder (its configuration and log; rig/media.ts). */
+export const MEDIA_LIVEKIT_FOLDER = 'livekit';
+/** The media node's data folder in the run folder (`node` + its folder suffix; rig/media.ts). */
+export const MEDIA_NODE_FOLDER = 'node-media';
+
+/**
+ * Stops whatever of the media part runs: by the process ids in the state, then every
+ * `livekit-server.exe` and `yanki.exe` whose command line carries the run's folder (a process
+ * started just before its id was recorded). Safe to call more than once, from any process.
+ */
+export async function stopMedia(runDir: string): Promise<void> {
+  const state = readState(runDir);
+  if (state?.media !== true) return;
+  // The recorded ones first (a reused id of another program is left alone), the media node
+  // before LiveKit so the node's log ends cleanly.
+  await killNode(state.mediaNodePid);
+  await killNode(state.liveKitPid, 'livekit-server.exe');
+  const pids = new Set<number>();
+  // Win32_Process gives the command line; the folder is handed over in the environment, not
+  // spliced into the script.
+  const { output } = await run(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      "Get-CimInstance Win32_Process -Filter \"Name='livekit-server.exe' OR Name='yanki.exe'\" | " +
+        'Where-Object { $_.CommandLine -and ($_.CommandLine.Contains($env:YANKIE2E_STOP_LIVEKIT) -or ' +
+        '$_.CommandLine.Contains($env:YANKIE2E_STOP_NODE)) } | ForEach-Object { $_.ProcessId }',
+    ],
+    {
+      env: {
+        ...process.env,
+        // LiveKit's configuration and the media node's data folder are in these (rig/media.ts);
+        // the run's other nodes carry neither.
+        YANKIE2E_STOP_LIVEKIT: join(runDir, MEDIA_LIVEKIT_FOLDER),
+        YANKIE2E_STOP_NODE: join(runDir, MEDIA_NODE_FOLDER),
+      },
+      timeoutMs: 60_000,
+    },
+  );
+  for (const line of output.split(/\r?\n/)) {
+    const pid = Number(line.trim());
+    if (Number.isInteger(pid) && pid > 0) pids.add(pid);
+  }
+  for (const pid of pids) {
+    if (pid === process.pid || !isAlive(pid)) continue;
+    await run('taskkill', ['/PID', String(pid), '/T', '/F']);
+    for (let i = 0; i < 50 && isAlive(pid); i += 1) await sleep(100);
+  }
+}
+
 export async function localDbInstances(): Promise<string[]> {
   const { output } = await run('sqllocaldb', ['info']);
   return output
@@ -186,7 +247,7 @@ async function removeFolder(dir: string): Promise<boolean> {
 }
 
 /**
- * Removes everything the run created: the node process, the LocalDB instance (its database files
+ * Removes everything the run created: the node processes (and the media part's), the LocalDB instance (its database files
  * live in the run folder) and the run folder. Safe to call more than once and from any process.
  * Returns what could not be removed.
  */
@@ -196,7 +257,8 @@ export async function cleanUp(runDir: string): Promise<string[]> {
   if (state !== null) {
     await killNode(state.nodePid);
     await killNode(state.testNodePid, 'yanki-testnode.exe');
-    for (const pid of [state.nodePid, state.testNodePid])
+    await stopMedia(runDir);
+    for (const pid of [state.nodePid, state.testNodePid, state.liveKitPid, state.mediaNodePid])
       if (pid !== undefined && isAlive(pid)) left.push(`process ${String(pid)}`);
     if (state.instance !== undefined) {
       try {

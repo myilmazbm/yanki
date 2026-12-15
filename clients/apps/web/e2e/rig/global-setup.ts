@@ -6,7 +6,16 @@ import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { workRoot } from './paths.ts';
-import { cleanUp, createRun, killNode, readState, sweep, updateState } from './run-state.ts';
+import { mediaSkipReason } from './media.ts';
+import {
+  cleanUp,
+  createRun,
+  killNode,
+  readState,
+  stopMedia,
+  sweep,
+  updateState,
+} from './run-state.ts';
 import type { RigInfo } from './rig-info.ts';
 import { RIG_USERS, RUN_DIR_VARIABLE, writeRigInfo } from './rig-info.ts';
 import {
@@ -51,11 +60,13 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     const state = readState(runDir);
     await killNode(state?.nodePid);
     await killNode(state?.testNodePid, 'yanki-testnode.exe');
+    await stopMedia(runDir);
     // The node's log is kept with the test results (in the work root, outside the checkout) for a look
     // after a failure; it holds no token, no message body and no personal data (logging rules).
     for (const [from, to] of [
       ['logs', 'node-logs'],
       [`logs${TEST_NODE_FOLDERS}`, `node-logs${TEST_NODE_FOLDERS}`],
+      ['logs-media', 'node-logs-media'],
     ] as const) {
       const logs = join(runDir, from);
       const kept = join(workRoot(), 'results', to);
@@ -171,6 +182,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     writeRigInfo(info);
     process.env[RUN_DIR_VARIABLE] = runDir;
     log(`node ready at ${info.baseUrl}`);
+    // The media part (rig/media.ts) starts only when a flow asks for it.
+    const skip = mediaSkipReason();
+    if (skip !== null) log(skip);
   } catch (error) {
     await teardown();
     throw error;
