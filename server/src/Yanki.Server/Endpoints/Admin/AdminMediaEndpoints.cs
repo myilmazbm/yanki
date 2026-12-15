@@ -1,8 +1,15 @@
+using System.Buffers.Text;
+using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
+using Yanki.Core.Data;
 using Yanki.Core.Identity;
+using Yanki.Core.Media;
+using Yanki.Data;
 using Yanki.Identity.Authorization;
 using Yanki.Server.Endpoints.Calls;
 using Yanki.Server.Endpoints.Chat;
@@ -14,9 +21,9 @@ namespace Yanki.Server.Endpoints.Admin;
 /// media nodes with their health, the live calls with their participants and the state of push, under
 /// <c>/api/v1/admin</c>, mapped on the admin group of <see cref="AdminM3Endpoints"/> (session, an
 /// <see cref="AuthzAction"/>, the admin API's problem body). Ownership: routes, signatures and metadata frozen by
-/// m5-contracts with the OpenAPI document; the bodies and <see cref="AdminMediaEndpointServices"/> are m5-admin-media's
-/// (wave 2). Every body answers <c>501</c> until then. No answer carries a key, a token, a subscription's address, a
-/// meeting's title or secret.
+/// m5-contracts with the OpenAPI document; the bodies and <see cref="AdminMediaEndpointServices"/> are m5-admin-media's.
+/// No answer carries a key, a token, a subscription's address, a meeting's title or secret. Read-only: nothing here ends
+/// a call or changes push.
 /// </summary>
 public static class AdminMediaEndpoints
 {
@@ -55,27 +62,113 @@ public static class AdminMediaEndpoints
     }
 
     /// <summary>The media nodes.</summary>
-    // M5: the body is m5-admin-media's.
-    internal static Task<Results<Ok<AdminMediaNodesResponse>, ProblemHttpResult>> ListMediaNodesAsync(
+    // Every configured node by name (the media module's registry, this node's last probe: never the cluster's opinion),
+    // with the live calls placed on it and their seated participants from SQL (IX_calls_live_node).
+    internal static async Task<Results<Ok<AdminMediaNodesResponse>, ProblemHttpResult>> ListMediaNodesAsync(
         [FromServices] AdminMediaEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<AdminMediaNodesResponse>, ProblemHttpResult>>(AdminM3Http.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (services.Store is not { } store)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        IReadOnlyList<MediaNodeHealth> health = services.Rooms?.Health ?? [];
+        if (health.Count == 0)
+        {
+            return TypedResults.Ok(new AdminMediaNodesResponse([]));
+        }
+
+        try
+        {
+            IReadOnlyDictionary<string, (int Rooms, int Participants)> counts = await store.ReadNodeCountsAsync(cancellationToken);
+            return TypedResults.Ok(new AdminMediaNodesResponse(
+                [.. health.Select(node =>
+                {
+                    (int rooms, int participants) = counts.TryGetValue(node.NodeName, out (int, int) found) ? found : (0, 0);
+                    return new AdminMediaNodeDto(
+                        node.NodeName,
+                        node.Healthy,
+                        rooms,
+                        participants,
+                        node.CheckedAt?.ToUniversalTime());
+                })]));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/media/nodes", ex);
+        }
+    }
 
     /// <summary>The live calls.</summary>
-    // M5: `limit` 1–200 (default 50), `cursor` opaque; the body is m5-admin-media's.
-    internal static Task<Results<Ok<AdminLiveCallsResponse>, ProblemHttpResult>> ListLiveCallsAsync(
+    // `limit` 1–200 (default 50), `cursor` opaque: newest first by id (the creation order), IX_calls_state.
+    internal static async Task<Results<Ok<AdminLiveCallsResponse>, ProblemHttpResult>> ListLiveCallsAsync(
         [FromQuery] string? limit,
         [FromQuery] string? cursor,
         [FromServices] AdminMediaEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<AdminLiveCallsResponse>, ProblemHttpResult>>(AdminM3Http.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (!AdminM3Http.TryParseLimit(limit, AdminMediaEndpointServices.DefaultCallPage, AdminMediaEndpointServices.MaxCallPage, out int pageSize))
+        {
+            return AdminM3Http.BadRequest("limit: 1 to 200.");
+        }
+
+        if (!AdminMediaEndpointServices.TryDecodeCallCursor(cursor, out Guid? before))
+        {
+            return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+        }
+
+        if (services.Store is not { } store)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            AdminLiveCallPage page = await store.ReadLiveCallsAsync(before, pageSize, cancellationToken);
+            return TypedResults.Ok(new AdminLiveCallsResponse(
+                [.. page.Calls.Select(static call => new AdminLiveCallDto(
+                    call.Id,
+                    CallHttp.Kind(call.Kind),
+                    CallHttp.State(call.State),
+                    CallHttp.Utc(call.StartedAt),
+                    [.. call.Participants.Select(static p => new CallParticipantDto(p.UserId, CallHttp.SeatState(p.State), CallHttp.Role(p.Role)))],
+                    call.ConversationId,
+                    call.Node))],
+                page.NextBefore is { } next ? AdminMediaEndpointServices.EncodeCallCursor(next) : null));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/media/calls", ex);
+        }
+    }
 
     /// <summary>The state of push.</summary>
-    // M5: the body is m5-admin-media's.
-    internal static Task<Results<Ok<AdminPushStateDto>, ProblemHttpResult>> GetPushStateAsync(
+    // This node's settings (every inner node carries the same Yanki:Push) and two counts from SQL.
+    internal static async Task<Results<Ok<AdminPushStateDto>, ProblemHttpResult>> GetPushStateAsync(
         [FromServices] AdminMediaEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<AdminPushStateDto>, ProblemHttpResult>>(AdminM3Http.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (services.Store is not { } store)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            (long devices, long subscriptions) = await store.ReadPushCountsAsync(cancellationToken);
+            PushOptions push = services.Push;
+            return TypedResults.Ok(new AdminPushStateDto(
+                push.Enabled,
+                push.Enabled && push.DirectSend,
+                (int)Math.Min(devices, int.MaxValue),
+                (int)Math.Min(subscriptions, int.MaxValue)));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/push", ex);
+        }
+    }
 
     private static RouteHandlerBuilder Problems(this RouteHandlerBuilder builder, params int[] statusCodes)
     {
@@ -91,9 +184,86 @@ public static class AdminMediaEndpoints
 
 /// <summary>
 /// Everything the admin media handler bodies depend on, one parameter so that a dependency never changes a frozen
-/// signature. m5-admin-media owns this file; empty in wave 0.
+/// signature (m5-admin-media). Singleton. Optional dependencies: a host without SQL answers <c>501</c>; a host without the
+/// media module has no configured media node.
 /// </summary>
-public sealed class AdminMediaEndpointServices;
+public sealed class AdminMediaEndpointServices
+{
+    /// <summary>The live calls' default page.</summary>
+    internal const int DefaultCallPage = 50;
+
+    /// <summary>The live calls' largest page.</summary>
+    internal const int MaxCallPage = 200;
+
+    private const string CallCursorPrefix = "v|";
+
+    /// <summary>Builds the services from what the host registered.</summary>
+    public AdminMediaEndpointServices(
+        TimeProvider time,
+        ILogger<AdminMediaEndpointServices> logger,
+        IOptions<PushOptions>? push = null,
+        SqlConnectionSource? connections = null,
+        IMediaRooms? rooms = null)
+    {
+        ArgumentNullException.ThrowIfNull(time);
+        Logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        Push = push?.Value ?? new PushOptions();
+        Store = connections is null ? null : new AdminMediaStore(connections);
+        Rooms = rooms;
+        UnavailableGate = new LogRateGate(DataFailureLog.Interval, time);
+    }
+
+    /// <summary>The log of these endpoints.</summary>
+    public ILogger Logger { get; }
+
+    /// <summary>This node's <c>Yanki:Push</c>.</summary>
+    public PushOptions Push { get; }
+
+    /// <summary>The media module (the configured nodes and this node's last probe of each); null without it.</summary>
+    public IMediaRooms? Rooms { get; }
+
+    /// <summary>The SQL of the reads; null without a database.</summary>
+    internal AdminMediaStore? Store { get; }
+
+    /// <summary>One line per second for the 503s of these endpoints together.</summary>
+    public LogRateGate UnavailableGate { get; }
+
+    /// <summary>Answers a transient backend failure: logs why (rate-limited; ids never) and returns <c>503</c>.</summary>
+    internal ProblemHttpResult Unavailable(string site, DataUnavailableException exception)
+    {
+        DataFailureLog.Unavailable(Logger, UnavailableGate, site, exception, "answered 503");
+        return AdminM3Http.Unavailable();
+    }
+
+    /// <summary>The live calls' cursor after <paramref name="lastId"/> (unpadded base64url, opaque to the panel).</summary>
+    internal static string EncodeCallCursor(Guid lastId) =>
+        Base64Url.EncodeToString(Encoding.ASCII.GetBytes(CallCursorPrefix + lastId.ToString("N")));
+
+    /// <summary>Reads a cursor of <see cref="EncodeCallCursor"/>; null text is the first page.</summary>
+    internal static bool TryDecodeCallCursor(string? text, out Guid? lastId)
+    {
+        lastId = null;
+        if (text is null)
+        {
+            return true;
+        }
+
+        if (text.Length is 0 or > 64 || !Base64Url.IsValid(text))
+        {
+            return false;
+        }
+
+        string decoded = Encoding.ASCII.GetString(Base64Url.DecodeFromChars(text));
+        if (!decoded.StartsWith(CallCursorPrefix, StringComparison.Ordinal)
+            || !Guid.TryParseExact(decoded.AsSpan(CallCursorPrefix.Length), "N", out Guid id))
+        {
+            return false;
+        }
+
+        lastId = id;
+        return true;
+    }
+}
 
 /// <summary>M5: the answer of <c>GET /api/v1/admin/media/nodes</c>.</summary>
 /// <param name="Nodes">Every configured media node, by name.</param>

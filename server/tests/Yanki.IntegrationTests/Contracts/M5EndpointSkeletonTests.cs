@@ -40,7 +40,7 @@ public sealed class M5EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "PUT", $"/api/v1/calls/{Id}/participants/{Id}/cohost" },
     };
 
-    /// <summary>The admin panel's media and push reads (m5-admin-media, wave 2).</summary>
+    /// <summary>The admin panel's media and push reads (filled by m5-admin-media): still behind a session and org_admin.</summary>
     public static TheoryData<string, string> AdminRoutes => new()
     {
         { "GET", "/api/v1/admin/media/nodes" },
@@ -76,7 +76,7 @@ public sealed class M5EndpointSkeletonTests(YankiApplicationFactory factory) : I
     public async Task Every_m5_admin_route_needs_a_session_and_org_admin(string method, string path)
     {
         // org_admin and the action are checked in the session and in the database (AdminAuthorizationTests covers both,
-        // these routes included); the 501 behind them: M5AdminSkeletonTests.
+        // these routes included); their answers behind them: M5AdminSkeletonTests.
         using HttpClient anonymous = factory.CreateClient();
         using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
         using HttpClient member = CreateSessionClient(withSession, orgAdmin: false);
@@ -128,22 +128,35 @@ public sealed class M5EndpointSkeletonTests(YankiApplicationFactory factory) : I
 }
 
 /// <summary>
-/// The M5 admin routes behind a real org admin (session and database agree): every body answers <c>501</c> until
-/// m5-admin-media fills it, and then moves its row out of here.
+/// The M5 admin routes behind a real org admin (session and database agree), filled by m5-admin-media: each answers 200
+/// with its SQL run against the real schema. The admin host configures no media node and leaves push off, so the answers
+/// are the empty ones the panel shows as "no media node", "no live call" and "push is off"; the rows with real calls are
+/// <c>Yanki.IntegrationTests.Calls.AdminMediaReadTests</c>.
 /// </summary>
 public sealed class M5AdminSkeletonTests(AdminHostFixture host) : IClassFixture<AdminHostFixture>
 {
-    [RequiresSqlServerTheory]
-    [MemberData(nameof(M5EndpointSkeletonTests.AdminRoutes), MemberType = typeof(M5EndpointSkeletonTests))]
-    public async Task Every_m5_admin_route_answers_501_to_an_org_admin(string method, string path)
+    [RequiresSqlServerFact]
+    public async Task Every_m5_admin_route_answers_an_org_admin_from_the_real_schema()
     {
         (HttpClient admin, Guid _) = await host.AdminAsync(CancellationToken.None);
         using (admin)
         {
-            using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(path, UriKind.Relative));
-            using HttpResponseMessage pending = await admin.SendAsync(request, CancellationToken.None);
+            Assert.Equal("""{"nodes":[]}""", await ReadAsync(admin, "/api/v1/admin/media/nodes"));
+            Assert.Equal("""{"calls":[]}""", await ReadAsync(admin, "/api/v1/admin/media/calls?limit=200"));
+            string push = await ReadAsync(admin, "/api/v1/admin/push");
+            Assert.StartsWith("""{"enabled":false,"direct":false,"devices":""", push, StringComparison.Ordinal);
 
-            Assert.Equal(HttpStatusCode.NotImplemented, pending.StatusCode);
+            using HttpResponseMessage badLimit = await admin.GetAsync(new Uri("/api/v1/admin/media/calls?limit=201", UriKind.Relative), CancellationToken.None);
+            using HttpResponseMessage badCursor = await admin.GetAsync(new Uri("/api/v1/admin/media/calls?cursor=x", UriKind.Relative), CancellationToken.None);
+            Assert.Equal(HttpStatusCode.BadRequest, badLimit.StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, badCursor.StatusCode);
         }
+    }
+
+    private static async Task<string> ReadAsync(HttpClient client, string path)
+    {
+        using HttpResponseMessage answer = await client.GetAsync(new Uri(path, UriKind.Relative), CancellationToken.None);
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        return await answer.Content.ReadAsStringAsync(CancellationToken.None);
     }
 }
