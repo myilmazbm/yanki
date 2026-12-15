@@ -767,6 +767,23 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   bir aramada bu aramayı bitirir (medya düğümü yeniden başlayınca istemciler birkaç saniye arayla döner; otuz saniyede
   bir koşan geçiş o aralığa düşerse). Karar: bir aramanın yerleşimi değiştikten sonra 45 saniye boyunca hiçbir koltuğu
   "yok" diye bitirilmez (sözleşme değişmez; yalnız sunucu). `m5-calls-move-grace` kurar; düzey 5'i bekletmez.
+  *Kuruldu (aynı gün):* açık tabanda testle gösterildi (üç test: arama bitiyor, koltuk "ayrıldı" oluyor). Yerleşim
+  yazımı, var olan bir yerleşim değişince aramayı damgalar (`calls.media_moved_at`, eklemeli ve boş bırakılabilir sütun,
+  hiçbir indekste yok; göç `M5CallsMovedAt`); mutabakat damgadan sonraki 45 saniyede "yok" bildirmez (geçişin saatinin
+  iki yanında sınırlı). Ayrılma, çıkarma, medya sunucusunun bildirdiği ayrılış ve biten oturum eskisi gibi hemen
+  işler. *Açık kalan iki nokta, gerçek medya sunucusuyla karar verilir (`m5-e2e-media`):* (a) LiveKit odayı kendi
+  süreleriyle kapatır (son kişi ayrıldıktan 15 sn, kimse katılmadıysa 60 sn sonra); o an hâlâ "katıldı" görünen
+  korunmuş bir koltuk varsa arama protokolün satırı gereği "başarısız" biter. İki seyrek durumda kart "tamamlandı"
+  yerine "başarısız" yazar: dönenlerin hepsi 45 saniye içinde kapatırsa (grup araması) ve hiç kimse dönmezse
+  (yaklaşık yarısında). Çare adayı: ürünün kurduğu odaya kendi sürelerini vermek (ürün odayı zaten kendisi siler).
+  (b) Süre 45 mi, ~90 saniye mi: henüz yeniden başlamamış bir `api` düğümü eski odayı iki geçişte (30–60 sn)
+  "hayalet" diye siler ve orada kalanlar o zaman yerini sorar; 45 saniyede bu, yokluk yargısından ancak yarı yarıya
+  önce gelir. Uzun süre (a)'yı ağırlaştırır; ikisi birlikte ölçülüp karar verilir. *Kabul edilen:* ikinci bir medya
+  düğümü, aramalar sürerken `api` düğümleri sırayla yeniden başlatılarak eklenirse yeni düğüme yerleşen yeni bir
+  arama, henüz başlamamış bir `api` düğümüne düşen bir istekle oradan taşınabilir (bilinmeyen düğüm sağlıksız
+  sayılır; T6) ve bölünebilir: işletim belgesi söyler, ekleme de sakin saatin işidir (aramaların ilk açılışında bu
+  olmaz: medya düğümü olmayan düğümün taşıyacak yeri yoktur). Kökten çaresi P45'in izleme listesindedir (1 ve 3).
+  İstemcinin "aramam nerede" taşıması günlüğe yazmıyor ve sayılmıyor (kendi kopyası): `m5-admin-media`'ya not.
 
 ## 4. İş paketleri
 
@@ -1610,6 +1627,18 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
 - **`m5-calls-orphan-node` ve `m5-calls-orphan-move` birleştirilmedi (2026-12-15).** Nedeni ve yerine verilen
   kararlar P45 ve P46'dadır. İki dal yerelde kalır (gönderilmez); `m5-calls-move-grace` onlardan işletim belgesinin
   doğru cümlelerini ve sınama düzeneğinin işe yarayanını alabilir. 5119 numaralı günlük olayı kullanılmadı ve boştur.
+- **`m5-calls-move-grace` birleşti (2026-12-15): P46 kuruldu.** Medya düğümü yeniden başlayınca (P29) ya da arama
+  taşınınca (T6) bire bir arama artık ilk geçişte bitmez: herkesin dönmesi için 45 saniye vardır; dönmeyen kişi
+  süreden sonra "ayrıldı" bulunur ve arama olağan biçimde, tek kartla biter. Oturmuş geçişin bedeli aynıdır (yirmi
+  canlı aramada 284 okuma, 3 ifade), yerleşim yazımınınki de (10,1 okuma, 2 ifade; p50 0,29 → 0,28 ms; paylaşılan
+  makine, tanılama). İşletim belgesinin "medya düğümünü çıkarma ve ekleme" bölümü ürünün yaptığını söyler (çıkarmada
+  sinyali kopan kişi aramayı taşır, ötekiler eski oda hayalet diye silinince ya da kendi `api` düğümleri yeniden
+  başlayınca izler; bire bir arama bitebilir; kimsenin sormadığı arama koltuklarının oturumları bitene dek canlı
+  görünür; medya hizmetinin durması ~30 saniye sürer). Paketin ucunda bütün .NET takımları geçti (sözleşme 174,
+  bütünleştirme 1.049, arama 103, birim 978, yük araçları 84); düzeltme turundan sonraki tam koşu liderin `main`
+  doğrulamasıdır. Birleşik ağaçta derleme uyarısız; arama, medya, toplantı ve göç testleri (96) ile bütün birim
+  testleri (985) geçti. Okuyucunun altı bulgusundan dördü düzeltildi; ikisi P46'nın açık noktalarıdır. *Veri
+  modeli:* yeni bir göç vardır; var olan veritabanı yükseltmede bir sütun kazanır (yalnız üst veri).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
