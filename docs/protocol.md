@@ -2352,10 +2352,13 @@ satırı yoksa yok; `requestId` yalnız koltuğu bir istek tutuyorsa), `particip
 
 **Medya nesnesi** (`{"url", "token"}`, T5–T7): `url` düğümün kendi kökeninde bir `wss://` sinyal adresidir; istemci için opaktır
 (biçimi vekilindir). `token` koltuğun kısa ömürlü medya belirtecidir ve hemen kullanılır; yenisi aynı `requestId` ile `locate`'ten
-alınır. Odadan düşürülen ama ipucu ya da okuması koltuğunu hâlâ bu `requestId` ile `JOINED` gösteren istemci (webinar'da yayın
-hakkı geri alınan kişi, P28) bunu bitiş saymaz: aynı `requestId` ile `locate` eder ve iptalin sürdüğü iki saniye boyunca reddedilen
-belirteç için saniyede bir kez yeniden dener. `locate`'ten gelen yeni bir `url` ve `token` çifti (başka düğüm ya da yeniden
-kurulmuş oda, P29) aramanın sonu değildir: istemci yeni çiftle yeniden bağlanır. İkisi de günlüğe yazılmaz; istemci kitaplığı belirteci sinyal adresinin sorgusunda taşıdığından vekilin ve istek günlüğünün
+alınır. Koltuğu ipucuna ya da okumasına göre hâlâ kendi `requestId`'siyle `JOINED` olan istemci, medya düğümünün reddettiği
+belirteci bitiş saymaz; istemci odadan düşürülmüş olsun (webinar'da yayın hakkı geri alınan kişi, P28) ya da belirteç yeni bir
+kabulden, katılımdan veya `locate`'ten gelmiş olsun (konuşmaya geri eklenen kişinin katılımı bir iptalin iki saniyelik penceresine
+denk gelebilir, P36) aynıdır: aynı `requestId` ile `locate` eder ve iptalin sürdüğü iki saniye boyunca saniyede bir kez yeniden
+dener, sonra T6'nın olağan aralığıyla sormayı sürdürür. `locate`'ten gelen yeni bir `url` ve `token` çifti (başka düğüm ya da
+yeniden kurulmuş oda, P29) aramanın sonu değildir: istemci yeni çiftle yeniden bağlanır; medya bağlantısı gittikten sonra gelen
+çifti `url`'si öncekiyle aynı olsa da kullanır (P40 a). İkisi de günlüğe yazılmaz; istemci kitaplığı belirteci sinyal adresinin sorgusunda taşıdığından vekilin ve istek günlüğünün
 hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 
 **Yanıtlar**: `{"call", "serverTime"}`; koltuğa medya veren isteklerde `{"call", "media", "serverTime"}`; listede `{"calls",
@@ -2405,7 +2408,11 @@ hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 | çıkarma | `host`, `cohost` | `JOINED` satır kalmadıysa biter | hedef `REMOVED` | biterse `COMPLETED` |
 | konuşmadan çıkma (P19: kişi konuşmadan çıkarıldı ya da ayrıldı; satırı `RINGING` ya da `JOINED`) | sunucu | `JOINED` satırda ayrılıştaki gibi; `RINGING` satırda retteki gibi (aynı kural: `RINGING` `DIRECT` biter, `RINGING` `GROUP` çalan satır kalmadıysa biter, `ACTIVE` değişmez) | `JOINED` → `LEFT` (LiveKit'ten iptal anı yazılarak düşürülür; bu düşürme medya düğümüne ulaşmazsa kişinin koltuksuz bağlantısı her bulunuşunda (katılım webhook'u ya da mutabakat), kişi aramanın konuşmasının üyesi olmadığı sürece, yine iptal anı yazılarak düşürülür: elindeki belirteç odayı bir daha açmaz; konuşmanın üyesi olan birinin koltuksuz bağlantısı ise yalnız düşürülür), `RINGING` → `DECLINED` (kişiye cevapsız arama düşmez); satır `REMOVED` olmaz: kişiyi dışarıda yalnız üyelik tutar, arama sürerken yeniden üye olan katılabilir | `JOINED` satırda ayrılıştaki gibi; `RINGING` satırda retteki gibi (biterse `DECLINED`) |
 | oda bitti (webhook ya da mutabakat; bu düğüm ve oda kimliği) | sunucu | canlıysa biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `JOINED` satır kalmamışsa `COMPLETED`, kalmışsa `FAILED` |
-| medya düğümü kalmadı, medya tarafı olağandışı | sunucu | biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `FAILED` |
+| oda yerleştirilemedi (yerleşmemiş arama, P20: hiçbir medya düğümü odayı almadı ya da yerleşimsiz toplantı bir dakikayı geçti) | sunucu | biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `FAILED` |
+
+Odası yerleşmiş bir aramayı ne odanın medya düğümünde kaybolması (oda yeniden kurulur, P29) ne medya düğümünün yapılandırmadan
+çıkarılması (mutabakat o aramayı ne bitirir ne taşır, P45) bitirir; medya tarafının aramayı olağandışı bitirmesi "oda bitti"
+satırıdır.
 
 Her geçiş tek bir durum korumalı güncellemedir: ya kazanır ya da bulduğu durumu söyler; aynı isteğin tekrarı zararsızdır. Biten
 aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
@@ -2459,7 +2466,8 @@ aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
 ### Arama kartı ve konuşmada süren arama (T10, T11)
 
 - Konuşmaya bağlı bir arama bittiğinde (hangi sonuçla olursa olsun; yalnız hiç duyurulmamış, odası yerleşmemiş arama hariç: "Arama
-  uçları", yerleşmemiş arama) sunucu o konuşmaya türü `MESSAGE_KIND_CALL` olan **tek** bir mesaj yazar. Göndereni aramayı başlatandır (arayan ya da toplantıyı başlatan); kart üyelik kanıtı istemeyen ayrı bir yazma
+  uçları", yerleşmemiş arama) sunucu o konuşmaya, konuşma o arada arşivlenmiş olsa da (kart olanın kaydıdır, P31 a), türü
+  `MESSAGE_KIND_CALL` olan **tek** bir mesaj yazar. Göndereni aramayı başlatandır (arayan ya da toplantıyı başlatan); kart üyelik kanıtı istemeyen ayrı bir yazma
   girişiyle yazılır (başlatan o arada konuşmadan ayrılmış olabilir). Kartı tek yapan, kartın mesajının aramanın kaydına aynı
   işlemde yazılmasıdır; mesajın anahtarı (`clientMsgId`) başlatan ile arama kimliğinden türetilen anahtardır, başlatanın istemcisi o
   anahtarı önce kendi bir mesajı için kullandıysa yeni bir anahtardır. Telde mesajın gövdesi, `metadata`'sı ve eki yoktur; `call` (`CallCard`) taşır: `callId`, `kind`,
