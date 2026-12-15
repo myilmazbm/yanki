@@ -313,11 +313,20 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
         // moment the runner hit on 2026-12-14 by chance, made certain here). Only the mesh leaves, not c's web server:
         // a host that stops closes its connections right after the leave, and a stream whose connection closed is
         // unreadable to a's HTTP/2 client, write or no write; the runner's write failed inside that window.
+        // The hold ends only once the write has failed, so the test cannot pass without the race having happened.
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writeFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         a.Faults.BeforeReceive = (peer, ct) => peer == c.NodeId ? held.Task.WaitAsync(ct) : Task.CompletedTask;
+        a.Faults.AfterWriteFailed = peer =>
+        {
+            if (peer == c.NodeId)
+            {
+                writeFailed.TrySetResult();
+            }
+        };
         await c.Mesh.LeaveAsync(TimeSpan.FromSeconds(5));
         a.Send();
-        await Task.Delay(300);
+        Assert.True(await MeshTestCluster.EventuallyAsync(() => writeFailed.Task.IsCompleted, Settle), "a's write to c never failed");
         held.TrySetResult();
 
         Assert.True(await MeshTestCluster.EventuallyAsync(() => a.Receiver.Gone.Contains(c.Incarnation), Settle), "c never went");

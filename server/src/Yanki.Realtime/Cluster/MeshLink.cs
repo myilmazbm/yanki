@@ -346,6 +346,7 @@ internal sealed class MeshLink
         catch (Exception ex)
         {
             _node.LinkFailed(this, "write", ex);
+            _node.Faults?.AfterWriteFailed?.Invoke(Peer.NodeId);
             await AwaitReadEndAfterWriteFailureAsync();
         }
     }
