@@ -9,6 +9,15 @@
 // - `call-back`: "call back" on a call card's row.
 // Nothing is drawn while the entry says calls are not available (below feature level 5, or the
 // node announced no media): the slots stay empty, as they are until this chunk loaded.
+//
+// Not compiled by the React Compiler: these components read the surfaces' own state (a request in
+// flight, a group's member count, a refused start's note) through plain functions of the calls
+// entry (`./actions.ts`), and re-render when it changes through `useSyncExternalStore`. The
+// compiler takes such a call for a pure function of its arguments and keeps its first answer: the
+// header offered no "call" in a group whose member count arrived after the first render (found by
+// the real call flows, m5-e2e-calls).
+'use no memo';
+
 import type { ConversationView } from '@yanki/core';
 import type { Translate } from '@yanki/i18n';
 import type { CallProblem, CallsClient, CallsState, CallView } from '@yanki/core/calls';
