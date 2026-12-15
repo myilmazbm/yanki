@@ -850,6 +850,29 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   öndeyken sayfada yanıtlanan zil ve ekran paylaşımı yalnız CI koşucusunda sınanabilir: `m5-ci-media`'nındır.
   (f) Sessiz Windows oturum açmasının, bölgenin otomatik oturuma izin vermediği yerde Windows'un kimlik penceresini
   göstermesi bilinen bir sorudur (M1; sahibin pilot yeri konuşmasındaki kararı); burada değişmedi.
+- **P52. Gerçek arama akışlarından çıkan kararlar (2026-12-15).** (a) *Yenilenen sekme koltuğunu kendiliğinden geri
+  alır.* Koltuğu kendi yenilenmesine dek tutan sekme (gerçek bir yenileme; sayfa gittikten sonraki 60 sn içinde)
+  aramayı okur ve sormadan bir kez yeniden katılır: yenileme kişinin o sekmedeki kendi eylemidir ve aramada kalma
+  isteği varsayılır. Protokolün koltuk kuralı 5 bir cümle alır. Geri dönüşte **mikrofon sayfa giderkenki hâlindedir
+  ve hiçbir zaman ondan açık değildir; kamera kapalıdır** (paketin kodu mikrofonu açık döndürüyor: `m5-calls-media-gone`
+  düzeltir; sessizdeki kişi yenileyince sesi açılmamalı). Kopyalanan sekme ve tarayıcının geri getirdiği oturum koltuk
+  almaz (kurulu). (b) *Kapanan sekme:* sayfa giderken medya sunucusuna "ayrıldım" demesi bugün kapalıdır (yenilemenin
+  aramayı bitirmemesi için) ve bire bir arama, medya sunucusu kişiyi gitmiş bulunca biter (~21 sn). P48 kurulunca bu
+  bildirim yeniden açılır: öteki taraf gidişi hemen görür ve koltuk 45 sn sonra ayrılmış sayılır. Kabul edildi: sekmesini
+  kapatan kişinin karşısındaki, kendisi kapatmazsa o süre boyunca "bağlantı koptu" görür. (c) *P46'nın iki açık noktası
+  kapandı:* ürünün kurduğu odalar kendi sürelerini taşır (120 sn; medya sunucusunun 15/60 sn'lik süreleri ürünün
+  yargısından önce odayı kapatıp aramayı "başarısız" bitiriyordu: üç koşuda üç); 45 sn kalır (kalanlar medya sunucusu
+  döndükten en çok 27,9 sn sonra ve birbirinden en çok 1,4 sn arayla döndü; istemcinin geri çekilmesi aralığı 36 sn ile
+  sınırlar). ~90 sn'nin gerekçesi olan iki `api` düğümlü "hayalet silme" durumu bu düzenekte üretilemez: M7 tatbikatı.
+  (d) *RED (T17):* pazarlık edilir ve gönderilir (paket başına ses yükü RED kapalı koşunun yaklaşık iki katı: 187,5 B
+  ve 91,9 B); T17'nin denetimi kapandı. (e) *Grup aramasında bandın kimin içeride olduğunu söylemesi M5'te yapılmaz:*
+  aramanın görünümü katılımcı taşımaz ve aramaların boşta parçası dolmak üzeredir (24,29 / 25 kB); bant aramanın
+  sürdüğünü ve "bu cihazda"yı söyler. Sonraki kullanım listesine. (f) *Testler derlemenin koştuğunu koşmalıdır:* grup
+  başlığındaki "ara" düğmesi derlenmiş uygulamada hiç gelmiyordu ve birim testleri yeşildi, çünkü testler React
+  derleyicisini koşmaz. `m5-web-test-compiler` testleri derleyiciyle koşturur ve düşenleri onarır; aynı paket bir
+  akıştaki yarışı (A18'in yuva sayımı; üç tam koşuda bir düştü) ve düzeneklerin eski derlemeyi yeniden kullanma
+  tuzaklarını da kapatır (web düzeneğinin paylaşılan varsayılan klasörü; masaüstü düzeneği klasöründe derleme varsa
+  yenisini yapmıyor: lider birleşik ağaçta eski derlemeyle koşup yanlış sonuç okudu, sonra silip yeniden koştu).
 
 ## 4. İş paketleri
 
@@ -1878,6 +1901,24 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   geçer; lider sınama derlemesini yapıp senaryoları bir kez koşturdu: beşi geçti (yenileme, bilinen kusur
   sabitlenmiş olarak), biri tasarlandığı gibi atlandı, süreç kalmadı. Okuyucunun sekiz bulgusundan yedisi düzeltildi;
   biri liderindir (P51 a).
+- **`m5-e2e-calls` birleşti (2026-12-15): aramaların gerçek medyalı akışları ve üründe onardığı dört kusur.** Dokuz
+  akış: zilin bitiş yolları, başka cihazda yanıtlanan zil, grup araması (banttan katılma dahil), arama içinde
+  (mikrofon, kamera, aygıt değiştirme, yenileme, kapanan sekme), arama sürerken ikinci sekme, medya sunucusunun bire
+  bir aramada, biri dönmeyen grup aramasında ve kimsenin dönmediği aramada yeniden başlaması, bant ve liste. **Üründe
+  bulunan ve onarılan** (her biri kendi commit'inde, testiyle): grup başlığı derlenmiş uygulamada "ara"yı hiç
+  sunmuyordu (React derleyicisi yüzeylerin okumalarını ezberliyordu; yüzeyler artık derlenmez); sayfa yenilemesi bire
+  bir aramayı iki taraf için bitiriyordu (sayfa giderken medya sunucusuna "ayrıldım" demez; yenilenen sekme koltuğunu
+  geri alır); arama başlayınca listenin son satırları ~10 piksel oynuyordu; medya sunucusu yeniden başlayınca kurulan
+  oda ürünün yargısından önce kapanıp aramayı "başarısız" bitiriyordu (P46 a). Kararlar P52'dedir. Düzeneğin medya
+  sunucusu kurulumun oda kurallarını taşır; toplantı akışlarıyla birlikte düzenek 131 kişi eker ve takımda 65 akış
+  vardır. *Birleştirmede lider:* toplantı paketiyle beş metin çakışmasını çözdü; düzeneğin medya düğümünde Windows
+  oturum açmasını kapattı (P51 a); masaüstü düzeneğinin yenileme adımını yeni davranışa uydurdu (kusur artık
+  varsayılan olarak sabitlenmez; dönen sayfada kişi kamerayı yeniden açar). Dalında bütün .NET takımları geçti ve web
+  akışları son ağaçta gerçek medyayla art arda iki kez geçti (58 / 58); birleşik ağaçta sunucu uyarısız derlenir,
+  medya ve arama testleri (81) ile bütün birim testleri (985) geçer, üretim farksızdır, istemci zincirinin tamamı
+  geçer (ilk yük 243,76 / 250 kB; aramaların boşta parçası 24,29 / 25; arama penceresi 18,39 / 20) ve kabuğun gerçek
+  arama senaryoları, yenilenen sayfa aramaya dönerek geçer. Okuyucunun yedi bulgusundan beşi düzeltildi; ikisi
+  liderindir (P52 a, e).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
