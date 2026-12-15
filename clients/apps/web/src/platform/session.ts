@@ -280,6 +280,7 @@ export async function signOut(
   }
   afterServer?.();
   // P43 (h): a meeting link waiting in this tab was this session's: whoever signs in next here does not get it.
+  // Only this tab's sign-out removes it; endSession (revoked, also by another tab's sign-out; expired) does not.
   try {
     sessionStorage.removeItem(MEETING_LINK_KEY);
   } catch {
