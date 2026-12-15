@@ -1695,6 +1695,35 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   Birleşik ağaçta derleme uyarısız; küme testleri art arda üç kez, açılış, push ve gerçek zamanlı testler (167) ile
   bütün birim testleri (985) geçti. Okuyucunun tek bulgusu düzeltildi (bekleme, konağın her hizmet için durma öncesi
   aşamasını bitirmeden hiçbirini durdurmamasına dayanır; ayrılış ve bekleme oradan taşınmamalıdır).
+- **Düzey 5 gönderildi (2026-12-15 02:07Z, `c2d6bd5c`); CI ve masaüstü iş akışı yeşil.** Sunucu, istemciler, web
+  akışları, kurulum betikleri; masaüstü kabuğu ve kurucusu, kurulum–imzalama–güncelleme turu. Bir kez düşen küme testi
+  bu koşuda düşmedi. Gönderim öncesi tarama temizdi (65 commit).
+- **`m5-e2e-rig` birleşti (2026-12-15): akış düzeneğinde gerçek LiveKit ve sahte aygıtlar; ürün üzerinden ilk gerçek
+  arama çalışıyor.** Medya isteyen akış, koşu başına bir kez, kurulum betiğinin sabitlediği sürümde resmî
+  `livekit-server`'ı koşunun düz bir alt süreci olarak alır: bütün dinleyiciler 127.0.0.1'de (başlangıç, loopback
+  dışında bir yuva görürse reddeder), anahtar ve giz koşu için üretilir ve yalnız koşunun klasöründe durur; üçüncü bir
+  düğüm kurulumdaki gibi yapılandırılır (adıyla medya düğümü, ürünün kendi işleyicisiyle düğüm anahtarı, medya
+  sunucusunun webhook'u, arama işleri; tarayıcı medya sunucusuna yalnız düğümün sinyal vekilinden ulaşır). İkilinin yolu
+  bir ortam değişkeninden gelir ve özeti her başlangıçtan önce doğrulanır; değişken yoksa medya akışları tek satırla
+  atlanır, öteki akışlar eskisi gibi koşar. Medya tarayıcısı sahte aygıtlı, sessiz, kamera ve mikrofon izni bağlam
+  başına verilen ikinci bir tarayıcıdır (ekran yakalamaya kendiliğinden "evet" diyen anahtar yok). Koşu bitince, koşu
+  öldürülünce (bekçi) ve bir sonraki koşunun süpürmesinde her şey durdurulur. **Akış C1:** biri arar, ötekinin zili
+  görünür ve yanıtlanır, iki yanın sayfası ötekinin görüntüsünde gerçek genişlikte ve artmayı sürdüren çözülmüş kare
+  bildirir, süre sayar, biri kapatır, ikisi de bitişi ve kartı görür, sunucu aramayı "tamamlandı" tutar, medya sunucusu
+  odayı arama sırasında taşır ve sonrasında taşımaz. **İlk gerçek arama üründe kusur bulmadı.** Vekilden geçen gerçek
+  katılımın en uzun istek satırı ~3,5 kB'tır (sınır 8 kB): sınır yükseltilmez. Dalında web akışları medyayla iki kez
+  (49/49) ve medyasız bir kez (48 ve bir atlanan) geçti, hiçbir medya süreci kalmadı; istemci zinciri ve bütün .NET
+  takımları geçti. Birleşik ağaçta sunucu uyarısız derlenir; biçim, tür ve lint geçer; lider ilk gerçek aramayı
+  birleşik ağaçta kendisi koşturdu (12,7 sn; süreç kalmadı). Okuyucunun beş bulgusundan dördü düzeltildi. *Liderin
+  kararları:* (1) ürünün `media-node set-key` komutu yükseltilmiş yönetici ister ve bu makinenin oturumu yükseltilmiş
+  **değildir** (ortak talimatın cümlesi yanlıştı; düzeltildi); sınama düğümünün, aynı işleyiciyi yetki denetimi
+  olmadan çalıştıran fiili kabul edildi; yükseltilmiş koşucuda düzenek ürünün kendi komutunu kullanır ve hangisinin
+  koştuğunu yazar (`m5-ci-media`). (2) Liderin `main` doğrulaması bundan sonra web akışlarını gerçek medyayla
+  koşturur. *İzlenen:* yazarın ilk tam koşusu, oturumu kapatılırken süreçlerin başlayamamasıyla öldü
+  (`0xC0000142`); düzeltme turunun üç tam koşusunda ve tek akış koşularında görülmedi. *Sonraki paketlere:* medya
+  isteyen akış `person(n, {node: 'media'})` der; kabuğun WebView2'si loopback adaylarına izin veren anahtarı ister;
+  çalan arama kamera kapalı katılır; LiveKit'in kendi günlüğü oda hizmeti çağrılarında API anahtarının adını (gizini
+  değil) yazar ve koşunun klasöründe kalır.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
