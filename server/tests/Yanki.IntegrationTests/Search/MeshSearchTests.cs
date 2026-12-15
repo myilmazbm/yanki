@@ -75,8 +75,6 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
         SearchNodeHost notReady = await StartSearchNodeAsync("s1");
         SearchNodeHost slow = await StartSearchNodeAsync("s2");
         SearchNodeHost healthy = await StartSearchNodeAsync("s3");
-        notReady.Index.Ready = false; // its search_nodes row still says ready: the node itself answers UNAVAILABLE
-        slow.Index.Delay = TimeSpan.FromSeconds(30);
         Guid conversation = Guid.CreateVersion7();
         Guid hitId = Guid.CreateVersion7();
         healthy.Index.Answer = q => new SearchIndexPage(
@@ -96,6 +94,19 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
         ISearchMeshClient client = ApiClient();
         var query = new SearchIndexQuery("a", [new CoreSearchScope(conversation, 1, 9)], [], null, null, 20, ReadOnlyMemory<byte>.Empty);
 
+        // While all three are healthy, one request per start node opens the api node's channel to each (mutual TLS,
+        // HTTP/2): what follows is the failover and the deadline's shares, not a first handshake. On a starved runner a
+        // cold handshake to the healthy node did not fit in its share (a quarter of the deadline when it came second
+        // after the slow one), and the request ended unavailable.
+        for (int i = 0; i < _nodes.Count; i++)
+        {
+            Assert.Equal(SearchCallStatus.Ok, (await client.SearchAsync(query, CancellationToken.None)).Status);
+        }
+
+        Assert.All(_nodes, static node => Assert.Single(node.Index.Queries));
+        notReady.Index.Ready = false; // its search_nodes row still says ready: the node itself answers UNAVAILABLE
+        slow.Index.Delay = TimeSpan.FromSeconds(30);
+
         // Every rotation of the start node: the answer comes from the healthy one, within the deadline.
         for (int i = 0; i < 4; i++)
         {
@@ -108,7 +119,7 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
         }
 
         Assert.Equal([conversation], healthy.Index.Queries.Last().Scopes.Select(static s => s.ConversationId));
-        Assert.Empty(notReady.Index.Queries);
+        Assert.Single(notReady.Index.Queries); // the warm-up's only
     }
 
     [Fact]
@@ -298,7 +309,10 @@ public sealed class MeshSearchTests(ITestOutputHelper output) : IAsyncLifetime
     {
         var services = new ServiceCollection();
         IConfiguration configuration = Configuration(port: MeshTestCluster.FreePort(), queryTimeoutMs);
-        services.AddLogging();
+
+        // The api side's lines (each attempt that failed and why) go to the test's output: a failed run says which
+        // target failed how.
+        services.AddLogging(logging => logging.AddProvider(new TestOutputLoggerProvider(output, "api")));
         services.AddMetrics();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<INodeInfo>(new TestNodeInfo("api", roles));
