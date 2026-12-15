@@ -14,7 +14,7 @@ namespace Yanki.Server.Endpoints.Admin;
 /// <param name="State">Ringing or active.</param>
 /// <param name="StartedAt">When it started (UTC).</param>
 /// <param name="Node">The media node it is placed on; null before placement.</param>
-/// <param name="Participants">Its participant rows.</param>
+/// <param name="Participants">Its participant rows; <c>RemovedBy</c> as the row holds it (written for a removed row).</param>
 internal sealed record AdminLiveCall(
     Guid Id,
     Guid? ConversationId,
@@ -22,7 +22,7 @@ internal sealed record AdminLiveCall(
     CallState State,
     DateTime StartedAt,
     string? Node,
-    IReadOnlyList<(Guid UserId, CallParticipantState State, CallParticipantRole Role)> Participants);
+    IReadOnlyList<(Guid UserId, CallParticipantState State, CallParticipantRole Role, Guid? RemovedBy)> Participants);
 
 /// <summary>One page of <see cref="AdminMediaStore.ReadLiveCallsAsync"/>.</summary>
 /// <param name="Calls">At most the page's size, newest first.</param>
@@ -55,7 +55,7 @@ internal sealed class AdminMediaStore(SqlConnectionSource connections)
     // is read to know whether a next page exists. The outer state test drops a call that ended between the two reads.
     private const string LivePageColumns =
         """
-        SELECT c.id, c.conversation_id, c.kind, c.state, c.started_at, c.media_node, p.user_id, p.state, p.role
+        SELECT c.id, c.conversation_id, c.kind, c.state, c.started_at, c.media_node, p.user_id, p.state, p.role, p.removed_by
         FROM (SELECT TOP (@take) id FROM dbo.calls WHERE state < 2
         """;
 
@@ -130,7 +130,7 @@ internal sealed class AdminMediaStore(SqlConnectionSource connections)
                 var calls = new List<AdminLiveCall>();
                 await using SqlDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
                 AdminLiveCall? current = null;
-                List<(Guid, CallParticipantState, CallParticipantRole)>? rows = null;
+                List<(Guid, CallParticipantState, CallParticipantRole, Guid?)>? rows = null;
                 while (await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
                     Guid callId = reader.GetGuid(0);
@@ -153,7 +153,8 @@ internal sealed class AdminMediaStore(SqlConnectionSource connections)
                         rows!.Add((
                             reader.GetGuid(6),
                             (CallParticipantState)reader.GetByte(7),
-                            IsNull(reader, 8) ? CallParticipantRole.Participant : (CallParticipantRole)reader.GetByte(8)));
+                            IsNull(reader, 8) ? CallParticipantRole.Participant : (CallParticipantRole)reader.GetByte(8),
+                            IsNull(reader, 9) ? null : reader.GetGuid(9)));
                     }
                 }
 

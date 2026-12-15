@@ -1608,6 +1608,27 @@ export interface components {
       rows: components['schemas']['AdminAuditLogDto'][];
       nextCursor?: null | string;
     };
+    /**
+     * @description M5 (T5, T9, P47 b): one participant row as the admin panel sees it: the row the people's own call answers carry
+     *     (CallParticipantDto) and, on a removed row only, who removed the person. That field is the
+     *     administrator's alone: the shared participant record does not carry it.
+     */
+    AdminCallParticipantDto: {
+      /**
+       * Format: uuid
+       * @description The person.
+       */
+      userId: string;
+      /** @description Their participant state. */
+      state: components['schemas']['CallParticipantStateDto'];
+      /** @description Their role. */
+      role: components['schemas']['CallRoleDto'];
+      /**
+       * Format: uuid
+       * @description Who removed them (a host or cohost); present only when the state is `…_REMOVED`.
+       */
+      removedBy?: null | string;
+    };
     /** @description Response of `GET /api/v1/admin/teams/{teamId}/channels`: every channel, private ones included (never content). */
     AdminChannelsResponse: {
       channels: components['schemas']['ChannelDto'][];
@@ -1771,7 +1792,7 @@ export interface components {
        */
       startedAt: string;
       /** @description Its participant rows. */
-      participants: components['schemas']['CallParticipantDto'][];
+      participants: components['schemas']['AdminCallParticipantDto'][];
       /**
        * Format: uuid
        * @description Its conversation; omitted for a link meeting.
@@ -1878,7 +1899,11 @@ export interface components {
        * @description When the answering node last probed it; omitted when never.
        */
       checkedAt?: null | string;
+      failure?: null | components['schemas']['AdminMediaNodeFailureDto'];
     };
+    /** @enum {unknown} */
+    AdminMediaNodeFailureDto:
+      'unreachable' | 'key_refused' | 'key_missing' | 'server_error' | 'not_livekit' | null;
     /** @description M5: the answer of `GET /api/v1/admin/media/nodes`. */
     AdminMediaNodesResponse: {
       /** @description Every configured media node, by name. */

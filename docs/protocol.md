@@ -2695,8 +2695,8 @@ yanıt anahtar, belirteç, abonelik adresi, toplantı başlığı ya da sırrı 
 
 | Uç | Gövde → yanıt |
 |---|---|
-| `GET /api/v1/admin/media/nodes` | → `200 {"nodes": [{"name", "healthy", "rooms", "participants", "checkedAt"?}]}`: yapılandırılmış her medya düğümü, adına göre; sağlık yanıtlayan düğümün son yoklamasıdır, oda ve katılımcı sayıları bizim kayıtlarımızdandır |
-| `GET /api/v1/admin/media/calls?limit=&cursor=` | `limit` 1–200 (varsayılan 50) → `200 {"calls": [{"id", "kind", "state", "startedAt", "participants": [{"userId", "state", "role"}], "conversationId"?, "node"?}], "nextCursor"?}`: canlı aramalar, yeniden eskiye |
+| `GET /api/v1/admin/media/nodes` | → `200 {"nodes": [{"name", "healthy", "rooms", "participants", "checkedAt"?, "failure"?}]}`: yapılandırılmış her medya düğümü, adına göre; sağlık yanıtlayan düğümün son yoklamasıdır, oda ve katılımcı sayıları bizim kayıtlarımızdandır. `failure` (P47 b) yalnız sağlıksız ve yoklanmış düğümde, son başarısız yoklamanın kapalı kümeden nedenidir: `unreachable`, `key_refused`, `key_missing`, `server_error`, `not_livekit` (günlüğün ve `yanki doctor`'un adları); serbest metin ya da adres taşımaz; sağlıklı ve hiç yoklanmamış düğümde yoktur. İstemci bilmediği değeri "son yoklama başarısız" diye okur |
+| `GET /api/v1/admin/media/calls?limit=&cursor=` | `limit` 1–200 (varsayılan 50) → `200 {"calls": [{"id", "kind", "state", "startedAt", "participants": [{"userId", "state", "role", "removedBy"?}], "conversationId"?, "node"?}], "nextCursor"?}`: canlı aramalar, yeniden eskiye. `removedBy` (P47 b) yalnız `CALL_PARTICIPANT_STATE_REMOVED` satırında, kişiyi çıkaranın kimliğidir; yöneticinin kendi katılımcı kaydındadır (`AdminCallParticipantDto`), kişilerin arama yanıtlarının paylaştığı `CallParticipantDto`'da yoktur |
 | `GET /api/v1/admin/push` | → `200 {"enabled", "direct", "devices", "subscriptions"}`: push açık mı, iç düğümler doğrudan mı gönderiyor, kayıtlı cihaz ve abonelik sayısı |
 
 ## Altın fixture biçimi (v1)

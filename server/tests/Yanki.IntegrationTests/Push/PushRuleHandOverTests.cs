@@ -12,7 +12,10 @@ namespace Yanki.IntegrationTests.Push;
 /// M5 (P33 b, P39 a): how long the push rule's job was without an owner is read in SQL Server's time from the previous
 /// owner's last renewal, in the statement that claims the job, and corrected by the clock offset the previous owner wrote
 /// into it. Each node here is the real job queue with a clock of its own; the time that passes while a node is dead is
-/// the row's stamps moved back (SQL Server's clock does not wait for a test).
+/// the row's stamps moved back (SQL Server's clock does not wait for a test). Since P47 a the roll and the hand-over put
+/// the same row back instead of completing it and writing a successor (<see cref="PushRuleWorker.RollJobAsync"/>): the
+/// owner here rolls the way the worker does, so its death at each point of a roll is read from the stamps the worker
+/// leaves, and the jobs table holds one row of the rule's type however many rolls and hand-overs pass.
 /// </summary>
 public sealed class PushRuleHandOverTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
 {
@@ -32,6 +35,48 @@ public sealed class PushRuleHandOverTests(YankiDatabaseFixture fixture) : IClass
         Assert.Equal(rule.Cursor, start.After);
         Assert.Equal(new[] { (rule.Call, rule.User) }, start.Ringing);
         AssertAbout(TimeSpan.FromSeconds(25), start.Unowned);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task An_owner_that_dies_between_putting_the_row_back_and_claiming_it_again_is_followed_from_its_cursor()
+    {
+        // The roll's first statement ran (the row is pending with this owner's new cursor and offset, written 25 s ago),
+        // the claim after it never did: nothing is stale to release, and the next claim measures from that write.
+        Rule rule = await RuleAsync(TimeSpan.FromMinutes(-1));
+        await rule.PutBackAsync(ago: TimeSpan.FromSeconds(25));
+
+        PushRuleWorker.RuleStart start = await TakeAsync(rule.Type, TimeSpan.FromMinutes(1), released: false);
+
+        Assert.False(start.StartedFromNow);
+        Assert.Equal(rule.Cursor, start.After);
+        Assert.Equal(new[] { (rule.Call, rule.User) }, start.Ringing);
+        AssertAbout(TimeSpan.FromSeconds(25), start.Unowned);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_thousand_rolls_and_a_hand_over_leave_one_row()
+    {
+        // Before P47 a every roll completed its row and inserted a successor: a thousand rolls left a thousand and one rows
+        // (about 2,880 a day while push is on).
+        Rule rule = await RuleAsync(TimeSpan.Zero);
+        (SqlJobQueue queue, FakeTimeProvider clock) = Node(TimeSpan.Zero);
+        ClaimedJob claim = rule.Claim!;
+        for (int i = 0; i < 1_000; i++)
+        {
+            string payload = PushRuleWorker.WriteState(rule.Cursor, [(rule.Call, rule.User)], clock.GetUtcNow(), TimeSpan.Zero);
+            claim = Assert.IsType<ClaimedJob>(await PushRuleWorker.RollJobAsync(queue, claim, payload, clock.GetUtcNow(), "node-a", Ct));
+        }
+
+        // The owner stops and hands the job over; the next node takes it the way an offer does and rolls once more.
+        Assert.True(await PushRuleWorker.PutBackAsync(queue, claim, "{}", clock.GetUtcNow(), Ct));
+        Assert.Equal(0, await queue.RequeueStaleAsync(rule.Type, PushRuleWorker.StaleClaim, Ct));
+        Assert.Equal(rule.Claim!.Id, await queue.EnqueueAsync(rule.Type, "{}", dedupeKey: rule.Type, maxAttempts: 1_000, cancellationToken: Ct));
+        claim = Assert.Single(await queue.ClaimAsync("node-b", [rule.Type], 1, Ct));
+        claim = Assert.IsType<ClaimedJob>(await PushRuleWorker.RollJobAsync(queue, claim, "{}", clock.GetUtcNow(), "node-b", Ct));
+
+        Assert.Equal(rule.Claim!.Id, claim.Id);
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM dbo.jobs WHERE type = @type;", Ct, new SqlParameter("@type", rule.Type)));
     }
 
     [RequiresSqlServerFact]
@@ -82,14 +127,17 @@ public sealed class PushRuleHandOverTests(YankiDatabaseFixture fixture) : IClass
         (SqlJobQueue queue, FakeTimeProvider clock) = Node(offset);
         var source = new SqlPushRuleSource(fixture.Resolve<SqlConnectionSource>());
         string type = "push-rule-test-" + Guid.NewGuid().ToString("N")[..8];
-        var rule = new Rule(fixture, queue, type, Guid.CreateVersion7(), Guid.NewGuid(), Guid.NewGuid());
+        var rule = new Rule(fixture, queue, clock, type, Guid.CreateVersion7(), Guid.NewGuid(), Guid.NewGuid());
 
-        // The offset as the owner reads it before it writes the job (the roll), then the roll's claim and a renewal.
+        // The owner took the job as an offer does (PushRuleWorker.TryTakeAsync), then read its offset and rolled the way
+        // the worker rolls (the row put back with the cursor, then claimed again), then renewed its claim.
+        await queue.EnqueueAsync(type, "{}", dedupeKey: type, maxAttempts: 1_000, cancellationToken: Ct);
+        ClaimedJob taken = Assert.Single(await queue.ClaimAsync("node-a", [type], 1, Ct));
         TimeSpan measured = await PushRuleEngine.ReadClockOffsetAsync(source, clock, Ct);
         AssertAbout(offset, measured);
         string payload = PushRuleWorker.WriteState(rule.Cursor, [(rule.Call, rule.User)], clock.GetUtcNow(), measured);
-        await queue.EnqueueAsync(type, payload, dedupeKey: type, maxAttempts: 1_000, cancellationToken: Ct);
-        rule.Claim = Assert.Single(await queue.ClaimAsync("node-a", [type], 1, Ct));
+        rule.Claim = Assert.IsType<ClaimedJob>(await PushRuleWorker.RollJobAsync(queue, taken, payload, clock.GetUtcNow(), "node-a", Ct));
+        Assert.Equal(taken.Id, rule.Claim.Id);
         Assert.True(await queue.RenewAsync(rule.Claim, "node-a", Ct));
         return rule;
     }
@@ -110,7 +158,7 @@ public sealed class PushRuleHandOverTests(YankiDatabaseFixture fixture) : IClass
         Assert.InRange(actual.Value, expected - TimeSpan.FromSeconds(1), expected + TimeSpan.FromSeconds(3));
     }
 
-    private sealed class Rule(YankiDatabaseFixture fixture, SqlJobQueue queue, string type, Guid cursor, Guid call, Guid user)
+    private sealed class Rule(YankiDatabaseFixture fixture, SqlJobQueue queue, FakeTimeProvider clock, string type, Guid cursor, Guid call, Guid user)
     {
         public string Type => type;
 
@@ -128,13 +176,20 @@ public sealed class PushRuleHandOverTests(YankiDatabaseFixture fixture) : IClass
                 "UPDATE dbo.jobs SET locked_at = DATEADD(millisecond, -@renewed, locked_at), updated_at = DATEADD(millisecond, -@renewed, updated_at), created_at = DATEADD(millisecond, -@written, created_at), run_at = DATEADD(millisecond, -@written, run_at) WHERE id = @id;",
                 lastRenewalAgo);
 
-        /// <summary>The owner handed the job over <paramref name="ago"/> ago (completed its claim, wrote a new job).</summary>
-        public async Task HandOverAsync(TimeSpan ago)
+        /// <summary>The owner handed the job over <paramref name="ago"/> ago (put the row back with its cursor, as it stopped).</summary>
+        public Task HandOverAsync(TimeSpan ago) => PutBackAsync(ago);
+
+        /// <summary>
+        /// The owner put the row back <paramref name="ago"/> ago with its cursor and the offset it read before (the roll's
+        /// or the hand-over's first statement) and did nothing after it: died, or stopped.
+        /// </summary>
+        public async Task PutBackAsync(TimeSpan ago)
         {
-            Assert.True(await queue.CompleteAsync(Claim!, Ct));
-            await queue.EnqueueAsync(type, PushRuleWorker.WriteState(cursor, [(call, user)], DateTimeOffset.UtcNow, TimeSpan.Zero), dedupeKey: type, maxAttempts: 1_000, cancellationToken: Ct);
+            TimeSpan offset = PushRuleWorker.ReadState(Claim!.Payload).Offset ?? TimeSpan.Zero;
+            string payload = PushRuleWorker.WriteState(cursor, [(call, user)], clock.GetUtcNow(), offset);
+            Assert.True(await PushRuleWorker.PutBackAsync(queue, Claim!, payload, clock.GetUtcNow(), Ct));
             await ShiftAsync(
-                "UPDATE dbo.jobs SET updated_at = DATEADD(millisecond, -@renewed, updated_at), created_at = DATEADD(millisecond, -@written, created_at), run_at = DATEADD(millisecond, -@written, run_at) WHERE type = @type AND state = 0;",
+                "UPDATE dbo.jobs SET updated_at = DATEADD(millisecond, -@renewed, updated_at), created_at = DATEADD(millisecond, -@written, created_at), run_at = DATEADD(millisecond, -@renewed, run_at) WHERE type = @type AND state = 0 AND locked_at IS NULL;",
                 ago);
         }
 

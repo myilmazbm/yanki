@@ -8301,6 +8301,38 @@
         },
         "description": "Response of `GET /api/v1/admin/audit-log`."
       },
+      "AdminCallParticipantDto": {
+        "required": [
+          "userId",
+          "state",
+          "role"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "The person.",
+            "format": "uuid"
+          },
+          "state": {
+            "description": "Their participant state.",
+            "$ref": "#/components/schemas/CallParticipantStateDto"
+          },
+          "role": {
+            "description": "Their role.",
+            "$ref": "#/components/schemas/CallRoleDto"
+          },
+          "removedBy": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Who removed them (a host or cohost); present only when the state is `…_REMOVED`.",
+            "format": "uuid"
+          }
+        },
+        "description": "M5 (T5, T9, P47 b): one participant row as the admin panel sees it: the row the people's own call answers carry\n(CallParticipantDto) and, on a removed row only, who removed the person. That field is the\nadministrator's alone: the shared participant record does not carry it."
+      },
       "AdminChannelsResponse": {
         "required": [
           "channels"
@@ -8688,7 +8720,7 @@
           "participants": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/CallParticipantDto"
+              "$ref": "#/components/schemas/AdminCallParticipantDto"
             },
             "description": "Its participant rows."
           },
@@ -8907,9 +8939,30 @@
             ],
             "description": "When the answering node last probed it; omitted when never.",
             "format": "date-time"
+          },
+          "failure": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Why the answering node's last probe failed, for a node that is not healthy and was probed; omitted otherwise (a closed set, the names of the server's log and `yanki doctor`).",
+                "$ref": "#/components/schemas/AdminMediaNodeFailureDto"
+              }
+            ]
           }
         },
         "description": "M5 (T6): one configured media node as the cluster sees it."
+      },
+      "AdminMediaNodeFailureDto": {
+        "enum": [
+          "unreachable",
+          "key_refused",
+          "key_missing",
+          "server_error",
+          "not_livekit",
+          null
+        ]
       },
       "AdminMediaNodesResponse": {
         "required": [

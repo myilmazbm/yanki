@@ -6,6 +6,7 @@ using Yanki.Core.Configuration;
 using Yanki.Core.Domain;
 using Yanki.Data;
 using Yanki.IntegrationTests.Data;
+using Yanki.Media.Nodes;
 using Yanki.Server.Endpoints.Admin;
 using Yanki.Server.Endpoints.Calls;
 using Yanki.Testing.Media;
@@ -21,6 +22,8 @@ namespace Yanki.IntegrationTests.Calls;
 /// </summary>
 public sealed class AdminMediaReadTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
 {
+    private static readonly System.Text.Json.JsonSerializerOptions Web = new(System.Text.Json.JsonSerializerDefaults.Web);
+
     private static CancellationToken Ct => CancellationToken.None;
 
     [RequiresSqlServerFact]
@@ -83,10 +86,54 @@ public sealed class AdminMediaReadTests(YankiDatabaseFixture fixture) : IClassFi
         Assert.Equal(CallRoleDto.Host, group0.Participants.Single(p => p.UserId == group[0]).Role);
         Assert.Equal(meeting.StartedAt, group0.StartedAt.UtcDateTime);
 
+        // P47 b: a removed row says who removed the person (the meeting's host); no other row carries it.
+        Assert.All(first.Calls.Concat(second.Calls).SelectMany(c => c.Participants), p => Assert.Null(p.RemovedBy));
+        await kit.ActAsync(meeting, group[0], new CallRemoveEvent(group[0], group[1]), Ct);
+        AdminLiveCallDto removedIn = Ok(await AdminMediaEndpoints.ListLiveCallsAsync(null, null, services, Ct)).Calls.Single(c => c.Id == meeting.CallId);
+        Assert.Equal((CallParticipantStateDto.Removed, (Guid?)group[0]), removedIn.Participants.Where(p => p.UserId == group[1]).Select(p => (p.State, p.RemovedBy)).Single());
+        Assert.Null(removedIn.Participants.Single(p => p.UserId == group[0]).RemovedBy);
+
         // A call that ends leaves the list.
         await kit.ActAsync(ringing, pair[0], new CallCancelEvent(pair[0]), Ct);
         AdminLiveCallsResponse after = Ok(await AdminMediaEndpoints.ListLiveCallsAsync(null, null, services, Ct));
         Assert.Equal([orphan.CallId, meeting.CallId], after.Calls.Select(c => c.Id));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_node_that_is_not_healthy_says_why_from_its_last_probe_and_no_other_node_does()
+    {
+        // P47 b: the reason is the registry's for the node's last failed probe, given only for a node that is not healthy.
+        // media-a: its key is missing (not healthy); media-b: healthy, though its last single probe failed (healthy until a
+        // second failure); media-c: not healthy by the rooms' word but never probed by the registry (no reason to give).
+        var rooms = new StandInMediaRooms("media-a", "media-b", "media-c");
+        rooms.SetHealthy("media-a", false);
+        rooms.SetHealthy("media-c", false);
+        var registry = new MediaNodeRegistry(
+            Options.Create(new MediaOptions
+            {
+                Nodes = [.. new[] { "media-a", "media-b", "media-c" }.Select(n => new MediaNodeOptions { Name = n, Url = "http://127.0.0.1:1/" })],
+            }),
+            fixture.Clock,
+            NullLogger<MediaNodeRegistry>.Instance);
+        registry.RecordProbe("media-a", MediaNodeFailure.KeyMissing);
+        registry.RecordProbe("media-b", null);
+        registry.RecordProbe("media-b", MediaNodeFailure.Unreachable);
+        AdminMediaEndpointServices services = new(
+            fixture.Clock,
+            NullLogger<AdminMediaEndpointServices>.Instance,
+            Options.Create(new PushOptions()),
+            fixture.Resolve<SqlConnectionSource>(),
+            rooms,
+            registry);
+
+        AdminMediaNodesResponse nodes = Ok(await AdminMediaEndpoints.ListMediaNodesAsync(services, Ct));
+        Assert.Equal(
+            new (string, bool, AdminMediaNodeFailureDto?)[] { ("media-a", false, AdminMediaNodeFailureDto.KeyMissing), ("media-b", true, null), ("media-c", false, null) },
+            nodes.Nodes.Select(n => (n.Name, n.Healthy, n.Failure)));
+        Assert.Contains(
+            "\"failure\":\"key_missing\"",
+            System.Text.Json.JsonSerializer.Serialize(nodes.Nodes[0], Web),
+            StringComparison.Ordinal);
     }
 
     private static T Ok<T>(Results<Ok<T>, ProblemHttpResult> answer) =>

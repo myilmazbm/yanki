@@ -3876,7 +3876,11 @@ bırakılır. Gelen arama push'u her denemeden (ilki ve her yeniden deneme) heme
 sahipsiz kalan işi yirmi saniye sonra serbest bırakır ve yeni sahip en çok son otuz saniyeyi yeniden okur (bir mesajın push'u
 iki kez gidebilir), on saniye bekleyen push'lar ise kaybolur. İşin ne kadar süre sahipsiz kaldığını yeni sahip, işi aldığı
 SQL deyiminin içinde, SQL Server'ın saatiyle okur: önceki sahibin son yenilemesinden (ölen düğümün talebi serbest
-bırakılırken bu an silinmez) ya da düzenli devirde işin yazılışından bu yana geçen süre (`docs/m5-plan.md` P39). Bu
+bırakılırken bu an silinmez) ya da düzenli devirde işin yazılışından bu yana geçen süre (`docs/m5-plan.md` P39). İş
+`jobs`'ta tek satırdır (P47 a): sahip yarım dakikada bir ve durunca satırı tamamlamaz, imleciyle yeniden bekleyen yapar
+(yarım dakikalık yazımda onu hemen yeniden alır); yeniden yazılan satırın damgası yeni bir yazılışınkidir. Push hiç
+açılmamış kurulumda satır yoktur; push kapatılınca son sahibin devrettiği bekleyen satır imleciyle kalır (bugüne dek de
+böyleydi), push yeniden açılınca alınır ve bir dakikadan eski olduğu için kural şimdiden başlar. Bu
 damgaları düğümler kendi saatleriyle yazdığı için her sahip, saatinin SQL Server'ınkinden farkını da işe yazar ve yeni sahip
 süreyi onunla düzeltir: hiçbir düğümün saati ya da onun SQL Server'ınkinden farkı sonucu değiştirmez. Süre bir dakikayı
 aşarsa (push kapalıydı, ya da iş o kadar süre sahipsiz kaldı; P33) yeni sahip imleci kullanmaz, şimdiden başlar ve hiçbir
@@ -3996,14 +4000,16 @@ sağlıklıdır ve aramalar kapalıdır.
 **Yönetim panelinde** (kurum yöneticisi, `MediaRead`; salt okunur, panelden arama bitirilemez) üç ekran vardır. *Medya
 düğümleri*: yapılandırılmış her düğüm adıyla, sağlıklı mı ve son yoklamanın zamanı, üzerinde süren arama ve katılmış kişi
 sayısı. Sağlık **yanıt veren `api` düğümünün son yoklamasıdır**, kümenin ortak görüşü değil: yük dengeleyicinin arkasında iki
-yenileme iki ayrı sunucudan iki ayrı yanıt alabilir. Hiç yoklanmamış düğüm "henüz yoklanmadı", yoklaması başarısız düğüm
-"son yoklama başarısız" diye sağlıksız görünür; yanıt nedeni taşımaz, neden 5301'in satırında ve `yanki doctor`'dadır. Sayılar
+yenileme iki ayrı sunucudan iki ayrı yanıt alabilir. Hiç yoklanmamış düğüm "henüz yoklanmadı" diye sağlıksız görünür; yoklaması
+başarısız düğüm nedeniyle görünür: yanıt, son başarısız yoklamanın nedenini kapalı bir kümeden taşır (`failure`: `unreachable`,
+`key_refused`, `key_missing`, `server_error`, `not_livekit`; 5301'in ve `yanki doctor`'un adları) ve ekran her birini bir
+cümleyle söyler. Sağlıklı düğümde (tek başarısız yoklama onu sağlıksız yapmaz) ve hiç yoklanmamış düğümde neden yoktur. Sayılar
 kayıtlardandır (LiveKit'e sorulmaz). *Süren aramalar*: çalan ve süren aramalar ile toplantılar yeniden eskiye, sayfa sayfa:
 tür, durum, başlangıç, kişiler (adları, durumları, rolleri), konuşma ve medya düğümü; başlık ve bağlantı sırrı gösterilmez.
 Yanıt veren düğümün yapılandırmasında olmayan bir medya düğümündeki arama "bu sunucunun yapılandırmasında yok" diye
 işaretlidir: mutabakat böyle bir aramaya dokunmaz (aşağıda "Medya düğümünü hizmetten çıkarmak"), onu bulmanın yeri bu
-listedir. Hiç yerleşmemiş arama "henüz yerleşmedi" der. "Çıkarıldı" satırı çıkaranı göstermez: yanıtta yoktur (kayıtta
-`call_participants.removed_by` olarak durur). *Push bildirimleri*: push'un bu sunucunun ayarında açık olup olmadığı, iç sunucuların
+listedir. Hiç yerleşmemiş arama "henüz yerleşmedi" der. "Çıkarıldı" satırı çıkaranı adıyla gösterir (`removedBy`,
+`call_participants.removed_by`; yalnız yöneticinin yanıtında, kişilerin kendi arama yanıtlarında yoktur). *Push bildirimleri*: push'un bu sunucunun ayarında açık olup olmadığı, iç sunucuların
 doğrudan mı aktarıcı üzerinden mi gönderdiği, kayıtlı cihaz ve saklanan web push aboneliği sayısı; push kapalıysa yalnız bunu
 söyler. Push'un gerçekten çalışıp çalışmadığını (iletişim adresi, anahtar, aktarıcı) ekran bilmez: `yanki doctor` söyler.
 
@@ -4089,11 +4095,12 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
 Her zincir `jobs`'ta **tek bir satırdır** (türü `call-ring` ya da `call-reconcile`): geçiş bitince satır tamamlanmaz, bir
 sonraki geçişe ertelenir. Yöneticinin iş listesinde (yeniden eskiye, kimliğe göre) aramaları kullanan kurulumda bu iki satır
 görünür: durumu bekleyen ya da koşan, `attempts` satırın o güne dek koştuğu geçiş sayısı, `run_at` sonraki geçiş, oluşturulma
-zamanı zincirin başladığı an; tamamlanmış geçiş satırı birikmez. Panel bu satırları (ve push açıkken push kuralının bekleyen
+zamanı zincirin başladığı an; tamamlanmış geçiş satırı birikmez. Panel bu satırları (ve push kuralının bekleyen
 ya da koşan satırını, `push-rule`) "sürekli" diye işaretler ve zincirlerin sayısını geçiş olarak okur; bu türlerin "başarısız"
-(dead) satırı ise her işinki gibi bir arızadır. Push kuralı zincirlerden farklıdır: yarım dakikada bir satırını tamamlayıp yeni
-satır açar, bu yüzden push açık kurulumda tamamlanmış `push-rule` satırları `CompletedJobRetentionDays` boyunca listede birikir
-(günde yaklaşık 2.880) ve işaretsiz görünür. **Medya düğümü yapılandırılmamış `api` düğümünde zincirler
+(dead) satırı ise her işinki gibi bir arızadır. Push kuralı da tek satırdır (P47 a): yarım dakikada bir satırını imleciyle
+yeniden yazıp yeniden alır, tamamlanmış `push-rule` satırı birikmez; sayısı satırın kaç kez alındığıdır. Bu sürümden önceki
+push kuralı her yarım dakikada tamamlanmış bir satır bırakıyordu; yükseltmeden önce kalmış bu satırlar
+`CompletedJobRetentionDays` dolunca öteki tamamlanmış işlerle birlikte silinir. **Medya düğümü yapılandırılmamış `api` düğümünde zincirler
 dinlenir**: geçiş koşmaz, satır tutulmaz (dizin eşitleme gibi öteki işler listede yalnız kalır); düğüm dakikada bir çalan ya da
 canlı arama arar. Yapılandırma değişmeden önceden kalmış çalan ya da canlı bir arama varsa zincirler o arama bitene kadar koşar
 (5118): çalan arama süresi dolunca cevapsız biter; hiç yerleşmemiş, çalma süresi olmayan arama bir dakikada başarısız biter; artık yapılandırılmamış bir
