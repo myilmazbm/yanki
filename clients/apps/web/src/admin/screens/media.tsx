@@ -228,11 +228,15 @@ export function PushScreen() {
       ) : (
         <div className="flex flex-col gap-2">
           <p className="text-md">{t(state.direct ? 'pushOnDirect' : 'pushOnRelay')}</p>
-          <dl className="grid w-fit grid-cols-[auto_auto] gap-x-4 gap-y-1 text-sm">
-            <dt className="text-fg-muted">{t('pushDevices')}</dt>
-            <dd className="text-end tabular-nums">{f.number(state.devices)}</dd>
-            <dt className="text-fg-muted">{t('pushSubscriptions')}</dt>
-            <dd className="text-end tabular-nums">{f.number(state.subscriptions)}</dd>
+          <dl className="flex flex-col gap-1 text-sm">
+            <div className="flex gap-2">
+              <dt className="text-fg-muted">{t('pushDevices')}</dt>
+              <dd className="tabular-nums">{f.number(state.devices)}</dd>
+            </div>
+            <div className="flex gap-2">
+              <dt className="text-fg-muted">{t('pushSubscriptions')}</dt>
+              <dd className="tabular-nums">{f.number(state.subscriptions)}</dd>
+            </div>
           </dl>
           <p className="text-sm text-fg-muted">{t('pushDoctor')}</p>
         </div>
