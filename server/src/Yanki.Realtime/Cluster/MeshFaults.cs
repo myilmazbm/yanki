@@ -20,6 +20,9 @@ internal sealed class MeshFaults
     /// <summary>Called by the writer when a write to that peer failed, before the link waits for its reader (failure path only).</summary>
     public Action<string>? AfterWriteFailed { get; set; }
 
+    /// <summary>Called when this node's leave has ended its links, before the leave grace (the leave's path only).</summary>
+    public Action? AfterLeave { get; set; }
+
     /// <summary>Awaited by the dialler after it read the peer's NodeHello and before it attaches its link.</summary>
     public Func<string, CancellationToken, Task>? BeforeAttach { get; set; }
 

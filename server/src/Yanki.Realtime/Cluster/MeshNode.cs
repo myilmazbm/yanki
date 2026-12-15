@@ -39,6 +39,9 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     /// <summary>How long a snapshot no read of which stayed clear of a delta waits before it is read again.</summary>
     internal const long SnapshotRetryMs = 1_000;
 
+    /// <summary>The leave grace (docs/cluster.md "Kontrollü ayrılma"): the web server stays up this long after the leave.</summary>
+    internal const int LeaveGraceMs = 500;
+
     private readonly ClusterOptions _options;
     private readonly INodeInfo _node;
 
@@ -60,6 +63,8 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     private volatile bool _killed;
     private int _disposed;
     private int _byeSaid;
+    private int _acceptedEndsSent;
+    private int _graceHeld;
 
     public MeshNode(
         IOptions<ClusterOptions> options,
@@ -560,12 +565,40 @@ internal sealed class MeshNode : IClusterBus, IDisposable
             }
         }
 
+        // Links this node accepted whose clean end went out: their dialers read that end over this node's web server.
+        Volatile.Write(ref _acceptedEndsSent, links.Count(static l => !l.Dialer && l.WriteCompletion.IsCompletedSuccessfully));
         foreach (MeshLink link in links)
         {
             link.Terminate(MeshLinkEndReason.Leave);
         }
 
         MeshLog.Left(_logger, links.Count);
+        Faults?.AfterLeave?.Invoke();
+    }
+
+    /// <summary>
+    /// After <see cref="LeaveAsync"/>: keeps the host's stop (and so this node's web server) waiting for
+    /// <see cref="LeaveGraceMs"/>, so that a peer that dialed this node reads the <c>NodeBye</c> and the clean end it was
+    /// sent before the web server closes the connection (a stream whose connection closed is unreadable to the dialer,
+    /// and its end then counts as uncontrolled: docs/protocol.md "Mesh (M2)"). Nothing to wait for, and no wait, when
+    /// the leave ended no accepted link cleanly, when the leave did not run or the node was killed; once per process;
+    /// ends at once when <paramref name="cancellationToken"/> (the host's forced stop) fires.
+    /// </summary>
+    public async Task HoldListenerAfterLeaveAsync(CancellationToken cancellationToken)
+    {
+        if (!_stopping || _killed || Volatile.Read(ref _acceptedEndsSent) == 0 || Interlocked.Exchange(ref _graceHeld, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(LeaveGraceMs), _time, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // The stop is forced: the web server closes now, and a peer that has not read the end catches up.
+        }
     }
 
     /// <summary>Simulates the death of this node's process (tests): links reset, nothing said, nothing removed.</summary>

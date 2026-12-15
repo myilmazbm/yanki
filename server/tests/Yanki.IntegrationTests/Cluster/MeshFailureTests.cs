@@ -340,6 +340,34 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
     }
 
     [RequiresSqlServerFact]
+    public async Task A_reader_late_by_less_than_the_leave_grace_sees_a_stopping_node_leave_gracefully()
+    {
+        // a dials c; c stops like a service. a's reads of c are held until 100 ms after c's mesh left: c's NodeBye and
+        // the clean end of its side wait in a's buffers while c's host goes on stopping. c keeps its web server up for
+        // the leave grace (500 ms), so a reads the end and the leave is controlled. Without the grace c's web server
+        // closed the connection about 15 ms after the leave and the buffered end was unreadable (a transport loss).
+        ClusterLinkEvent[] fromC = await StopWithReaderHeldAsync(releaseAfterLeave: TimeSpan.FromMilliseconds(100));
+
+        Assert.Contains(fromC, static e => e.Kind == ClusterLinkEventKind.ClosedGracefully);
+        Assert.All(fromC, static e => Assert.True(
+            e.Kind is ClusterLinkEventKind.Established or ClusterLinkEventKind.ClosedGracefully, $"after NodeBye: {e.Kind}"));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_reader_late_past_the_stopped_web_server_loses_a_leaving_node_uncontrolled_and_catches_up()
+    {
+        // The other half: the grace narrows the window, it does not close it. a's reads of c are held until c's host
+        // has stopped completely (its web server closed the connection): c's end is unreadable, and a ends the link as
+        // a transport loss with a catch-up. Nothing is lost; a costs one catch-up it did not owe. Closing this needs
+        // the dialler to half-close its side (a wire change, M7's watch list).
+        ClusterLinkEvent[] fromC = await StopWithReaderHeldAsync(releaseAfterLeave: null);
+
+        ClusterLinkEvent lost = Assert.Single(fromC, static e => e.Kind == ClusterLinkEventKind.LostUncontrolled);
+        Assert.NotNull(lost.CatchUp);
+        Assert.DoesNotContain(fromC, static e => e.Kind == ClusterLinkEventKind.ClosedGracefully);
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_new_incarnation_is_caught_up_from_its_start_and_replaces_the_old_one()
     {
         await using var cluster = NewCluster("a", "b");
@@ -439,6 +467,44 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
 
     private MeshTestCluster NewCluster(params string[] names) =>
         new(fixture.Resolve<IClusterNodeRegistry>(), output, names);
+
+    /// <summary>
+    /// a dials c, c stops like a service (drain, leave, the rest of the host's stop) while a's reads of c are held:
+    /// released <paramref name="releaseAfterLeave"/> after c's leave ended, or, when null, once c's host has stopped.
+    /// Returns a's link events for c once c has gone.
+    /// </summary>
+    private async Task<ClusterLinkEvent[]> StopWithReaderHeldAsync(TimeSpan? releaseAfterLeave)
+    {
+        await using var cluster = NewCluster("a", "c");
+
+        // a's reads of c are held below, so its link timeout is out of the way.
+        MeshTestNode a = await cluster.StartAsync("a", configure: static s => s["Yanki:Cluster:LinkTimeoutMs"] = "20000");
+        MeshTestNode c = await cluster.StartAsync("c", drain: TimeSpan.FromMilliseconds(200));
+        await LinkedAsync(a, c);
+
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var left = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        a.Faults.BeforeReceive = (peer, ct) => peer == c.NodeId ? held.Task.WaitAsync(ct) : Task.CompletedTask;
+        c.Faults.AfterLeave = () => left.TrySetResult();
+
+        Task stopping = c.StopAsServiceAsync();
+        if (releaseAfterLeave is { } delay)
+        {
+            await left.Task.WaitAsync(Settle);
+            await Task.Delay(delay);
+            held.TrySetResult();
+            await stopping;
+        }
+        else
+        {
+            await stopping;
+            Assert.True(left.Task.IsCompleted, "c's mesh never left");
+            held.TrySetResult();
+        }
+
+        Assert.True(await MeshTestCluster.EventuallyAsync(() => a.Receiver.Gone.Contains(c.Incarnation), Settle), "c never went");
+        return a.Receiver.EventsFrom(c.NodeId);
+    }
 
     private static async Task LinkedAsync(MeshTestNode first, MeshTestNode second)
     {
