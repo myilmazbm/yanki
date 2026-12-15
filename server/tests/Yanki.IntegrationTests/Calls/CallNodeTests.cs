@@ -40,8 +40,8 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
         Guid[] users = await fixture.CreateUsersAsync(3, "callnode-" + Guid.NewGuid().ToString("N")[..6] + "-", ct);
         (Guid alice, Guid bob, Guid carol) = (users[0], users[1], users[2]);
 
-        // Both nodes run the call module with media configured; node 0 announces level 5, node 1 stays at today's level 4
-        // (no peer pinning: they do not link, the second is here for its Welcome only).
+        // Both nodes run the call module with media configured; node 0 announces the build's level 5, node 1 is a node of
+        // the older build at level 4 (no peer pinning: they do not link, the second is here for its Welcome only).
         await using SeamCluster cluster = await SeamCluster.StartAsync(
             fixture.ConnectionString,
             2,
@@ -49,9 +49,9 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
             services: (index, services) =>
             {
                 AddCalls(services, new StandInMediaRooms());
-                if (index == 0)
+                if (index == 1)
                 {
-                    FeatureLevelTestHost.UseFeatureLevel(services, NodeFeatureLevel.M5);
+                    FeatureLevelTestHost.UseFeatureLevel(services, NodeFeatureLevel.M4);
                 }
             },
             settings: MediaSettings);
