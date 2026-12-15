@@ -834,6 +834,22 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   saniyede doğru olmalıdır (paket nasıl olduğunu gösterir). `m5-call-role-signal` kurar; `m5-call-role-read`'in
   ucundan başlar ve onun kuralın çevresinde kurduklarını (toplantı görünümünün cümlesi, kimin ipucu aldığını
   sabitleyen sunucu testi, panel adımı olmayan akış) korur.
+- **P51. Kabuğun gerçek aramadaki senaryolarından çıkanlar (2026-12-15).** (a) *Düzeneğin medya düğümünde Windows
+  oturum açması kapatılır.* Web düzeneğinin medya düğümü onu açık bırakıyordu; kabuğun ilk sayfası oturum açma
+  sayfasıdır ve sessiz Windows denemesi WebView2'ye bir kimlik sorusu getirdi: yazarın ilk altı koşusunda Windows'un
+  kimlik penceresi kabuğun penceresinin üstünde, sahibin ekranında açıldı (dokunulmadı; kabukla birlikte kapandı;
+  sahibe söylendi). Kabuk düzeneği kendi düğümünde kapattı ve düğüm hâlâ soru soruyorsa kabuk başlatmayı reddediyor;
+  web düzeneğinin dosyasındaki ayarı lider, o dosyaya dokunan arama akışları birleşirken ekler. (b) *Arama sırasında
+  sayfa yenilenirse:* P48'den sonra koltuk kalır; yenilenen sayfanın kendi koltuğunu bulup kendiliğinden geri
+  dönmesi P48'in paketinde (`m5-calls-media-gone`) karara bağlanır; senaryo ikisini de kabul edecek biçimde yazıldı
+  ve bugünkü kusuru adıyla sabitler. (c) *Tarayıcı kısayolları (F5 ve ötekiler) şimdi kapatılmaz:* P48'den sonra
+  yenileme aramayı götürmez; kısayolların masaüstünde tümden kapatılması (bul, yazdır, yenile) pilotun geri
+  bildirimiyle karar verilecek bir kullanım sorusudur. (d) *Sayfa süreci çökerse kabuk bugün yalnız günlüğe yazar,
+  sayfayı yeniden yüklemez:* pencere boş kalır. Küçük bir paket (`m5-shell-crash-reload`) kabuğa, döngü korumasıyla
+  bir kez yeniden yüklemeyi öğretir; P48'in paketinden sonra başlar ki arama da geri gelsin. (e) Pencere gerçekten
+  öndeyken sayfada yanıtlanan zil ve ekran paylaşımı yalnız CI koşucusunda sınanabilir: `m5-ci-media`'nındır.
+  (f) Sessiz Windows oturum açmasının, bölgenin otomatik oturuma izin vermediği yerde Windows'un kimlik penceresini
+  göstermesi bilinen bir sorudur (M1; sahibin pilot yeri konuşmasındaki kararı); burada değişmedi.
 
 ## 4. İş paketleri
 
@@ -1845,6 +1861,23 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
 - **`m5-call-role-read` bitti ve birleştirilmedi (2026-12-15).** Kurduğu şey çalışıyordu (yeni yardımcı sunucu
   denetimlerini 0,3–0,5 sn'de görüyordu; gerçek medyayla akış üç kez geçti), ama okuyucu kuralın dayandığı varsayımın
   yanlış olduğunu gösterdi: P50. Dalı yereldedir ve `m5-call-role-signal`'in tabanıdır.
+- **`m5-shell-scenarios` birleşti (2026-12-15): kabuk gerçek bir aramanın tarafı.** Masaüstü düzeneğinde, web
+  düzeneğinin gerçek medya sunucusuna karşı altı senaryo (sınama derlemesi; pencere gizli, ses kapalı, sahte
+  aygıtlar): kabuk ile tarayıcı arasında iki yönde arama (pencere tepsideyken zil kabuğun kayıtlı bildirim dikişinden
+  çalar, yanıt ikinci başlatmadır; iki taraf ötekinin görüntüsünü ve sesini çözer; süre sayar; ikisi de bitişi ve
+  kartı görür); pencere simge durumunda ve tepsideyken arama (öteki taraf kabuğu tam hızda çözmeyi sürdürür, ses iki
+  yönde kesintisiz; pencere dönünce görüntü ~1,4 sn'de gelir); gerçek arama sürerken tepsiden çıkış (bir kez sorar;
+  ayrılma isteğini sunucu süreç çıkmadan yanıtlar: koltuk "ayrıldı"dır, "kayıp" değil; öteki taraf bitişi ~0,5 sn'de
+  görür); güncellemenin gerçek aramayı beklemesi; arama sırasında ikinci başlatma ve bağlantı (hiçbir şey bozulmaz);
+  pencere gerçekten öndeyken sayfada yanıtlanan zil (yalnız koşucuda; henüz hiç koşmadı). **Kabukta gerçek aramada
+  kusur bulunmadı.** Kabuk arama sırasında sayfasını kendiliğinden hiç yenilemez (kod okuması). Bulunanlar ve
+  kararlar P51'dedir. Öldürülen koşunun ardından bir bekçi temizler ve yalnız koşunun kendi klasörünü taşıyan
+  süreçleri durdurur. Ön çalışmanın ekran seçicisi araması genişletildi (yalnız kod ve sözdizimi: seçici bu makinede
+  açılmaz). Masaüstü iş akışına, koşucuda medya sunucusu yokken tek satırla atlanan bir adım eklendi. Dalında
+  senaryolar art arda üç kez geçti ve öldürme sınaması geride bir şey bırakmadı; birleşik ağaçta biçim, tür ve lint
+  geçer; lider sınama derlemesini yapıp senaryoları bir kez koşturdu: beşi geçti (yenileme, bilinen kusur
+  sabitlenmiş olarak), biri tasarlandığı gibi atlandı, süreç kalmadı. Okuyucunun sekiz bulgusundan yedisi düzeltildi;
+  biri liderindir (P51 a).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
