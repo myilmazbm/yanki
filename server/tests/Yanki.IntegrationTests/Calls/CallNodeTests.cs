@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Yanki.Core.Hosting;
 using Yanki.Core.Media;
 using Yanki.IntegrationTests.Data;
@@ -11,6 +12,8 @@ using Yanki.IntegrationTests.Integration;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Cluster;
 using Yanki.Realtime.Contracts;
+using Yanki.Realtime.Hub.Delivery;
+using Yanki.Server.CallJobs;
 using Yanki.Server.Endpoints.Calls;
 using Yanki.Testing.Realtime;
 
@@ -126,12 +129,19 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
         CancellationToken ct = cts.Token;
         Guid[] users = await fixture.CreateUsersAsync(2, "callrepair-" + Guid.NewGuid().ToString("N")[..6] + "-", ct);
         (Guid alice, Guid bob) = (users[0], users[1]);
+
+        // Three paths can ring bob on node B: the hint over the mesh, B's repair after a link event, and the ring pass of
+        // the call jobs, which announces every ringing call to the connections of whichever node claims it (rule (i);
+        // correctness does not rest on the mesh). This test pins the repair, so the call jobs' worker does not run here:
+        // with it, B's chain could claim a pass during the partition and ring bob without the mesh (it did on the CI
+        // runner, 0.87 s after the call began). The re-announce across nodes is the call jobs' tests' to pin.
         await using SeamCluster cluster = await SeamCluster.StartAsync(
             fixture.ConnectionString,
             2,
             services: (_, services) =>
             {
                 AddCalls(services, new StandInMediaRooms());
+                RemoveCallJobsWorker(services);
                 FeatureLevelTestHost.UseFeatureLevel(services, NodeFeatureLevel.M5);
             },
             settings: MediaSettings);
@@ -153,6 +163,11 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
         a.DropLink(bId);
         b.DropLink(aId);
         await Task.Delay(TimeSpan.FromSeconds(1), ct);
+
+        // A repair pass of an earlier link event (the cluster's start) that still ran would read the call too: wait for
+        // both nodes' passes to end. No new one can start: a pass needs an established link, and the partition refuses one.
+        await Repair(cluster, 0).Current.WaitAsync(ct);
+        await Repair(cluster, 1).Current.WaitAsync(ct);
 
         using HttpClient aliceHttp = cluster.Http(0, aliceToken);
         using HttpResponseMessage started = await aliceHttp.PostAsJsonAsync(new Uri($"/api/v1/conversations/{conversation:D}/calls", UriKind.Relative), new { requestId = Guid.NewGuid(), mode = "ring" }, ct);
@@ -248,6 +263,29 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
         services.AddSingleton(rooms);
         services.AddYankiCalls();
     }
+
+    /// <summary>
+    /// Removes the call jobs' worker (the ring and reconciliation chains) as the flows' host does: AddHostedServiceForRole
+    /// registers a factory of <c>RoleGatedHostedService&lt;CallJobsWorker&gt;</c>, and its return type names it.
+    /// </summary>
+    private static void RemoveCallJobsWorker(IServiceCollection services)
+    {
+        int removed = 0;
+        for (int i = services.Count - 1; i >= 0; i--)
+        {
+            ServiceDescriptor d = services[i];
+            if (d.ServiceType == typeof(IHostedService)
+                && d.ImplementationFactory?.Method.ReturnType == typeof(RoleGatedHostedService<CallJobsWorker>))
+            {
+                services.RemoveAt(i);
+                removed++;
+            }
+        }
+
+        Assert.Equal(1, removed);
+    }
+
+    private static CallLinkRepair Repair(SeamCluster cluster, int node) => cluster[node].Services.GetRequiredService<CallLinkRepair>();
 
     private static MeshNode Mesh(SeamCluster cluster, int node) => (MeshNode)cluster[node].Services.GetRequiredService<IClusterBus>();
 
