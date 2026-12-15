@@ -11,7 +11,9 @@ kanal görünürlüğü, herkese seslenme ve üye sayısı, takımın genel kana
 `teams.description` ve `conversations.topic`'i protokolün sınırına genişletir (`docs/m3-plan.md` P20 (at): yalnız uzunluk artışı,
 hiçbir satır yazılmaz, hiçbir indekse dokunulmaz); `Migrations/20261205190737_M4Files` M4'ün dosya tablolarını getirir
 (aşağıda "M4Files göçü"); `Migrations/20261214074722_M5Calls` M5'in arama, cihaz ve push şemasını ekler (aşağıda "Aramalar
-(M5)" ve "M5Calls göçü"; yalnız ekleme, değişen tablolar o güne dek hiç yazılmamış iki arama tablosudur).
+(M5)" ve "M5Calls göçü"; yalnız ekleme, değişen tablolar o güne dek hiç yazılmamış iki arama tablosudur);
+`Migrations/20261215001617_M5CallsMovedAt` `calls`'a yerleşimin son değiştiği anı ekler (aşağıda "M5CallsMovedAt göçü"; P46,
+tek boş bırakılabilir sütun).
 
 Hedef: **SQL Server 2025** (üretimde Always On AG, geliştirmede `(localdb)\MSSQLLocalDB` 17.0).
 10.000–50.000 kullanıcı, tek `yanki.exe`, ayrı bir kuyruk/önbellek ürünü yok: iş kuyruğu da küme
@@ -568,7 +570,8 @@ satırlardır (T1): her geçiş aramanın `version`'ına ve yerine bağlı tek b
 = @id AND version = @version AND media_node IS NOT DISTINCT FROM @node AND media_room_id IS NOT DISTINCT FROM @room`), ya kazanır
 ve sürümü bir artırır ya da hiçbir şey değiştirmeden bulduğu durumu döner. Yerleştirme (`SetPlacementAsync`) sürümü artırmaz;
 taşımadan (T6) önce verilmiş bir karar korumadaki yer yüzünden kaybeder ve taşınmış arama üzerinde yeniden verilince eski düğümün
-olayı yok sayılır. Hangi olayın
+olayı yok sayılır. Var olan bir yeri değiştiren yerleştirme (oda yeniden kuruldu, P29, ya da taşındı, T6) aynı ifadede
+`media_moved_at`'i yazar (`CASE`; ilk yerleşim ve aynı yerin yeniden yazılması damgayı değiştirmez). Hangi olayın
 hangi durumda neye yol açtığı ve yarışların kararı saf `CallStateMachine`'dedir (`Yanki.Core/Calls`). Depo yalnız arama
 tablolarına dokunur (önce `calls`, sonra `call_participants`): kilit sırasında aramalar sondadır ve arama işlemi hiçbir zaman
 LiveKit'e ya da aktarıcıya yapılan bir çağrıyı kapsamaz. FK yoktur (geçmiş tablolarının kuralı). "Canlı" her yerde
@@ -585,7 +588,9 @@ LiveKit'e ya da aktarıcıya yapılan bir çağrıyı kapsamaz. FK yoktur (geçm
   (başlatmanın istek kimliği), `media_node varchar(32)` ve `media_room_id varchar(64)` (odanın yeri ve LiveKit'in oda kimliği;
   yerleşene kadar NULL; ikili harmanlama), `webinar bit` (toplantı dışında 0), `link_secret binary(32)` (bağlantılı toplantının
   sırrı; olduğu gibi saklanır, sabit zamanlı karşılaştırılır, günlüğe yazılmaz, yalnız toplantının içindekilere döner; bağlantı
-  aramanın kimliğini ve sırrı taşır, sırra indeks yoktur), `title nvarchar(2000)` (grup adı gibi sınırlı), `card_message_id
+  aramanın kimliğini ve sırrı taşır, sırra indeks yoktur), `media_moved_at datetime2(3)` (göç `M5CallsMovedAt`, P46: yerleşimin
+ilkinden sonra son değiştiği an; hiç değişmediyse NULL; yalnız korumalı yerleştirme yazar, yalnız mutabakatın canlı aramalar
+sayfası okur: o an 45 saniyeden yeniyse geçiş aramanın hiçbir koltuğunu "yok" bulmaz; hiçbir indekste değildir), `title nvarchar(2000)` (grup adı gibi sınırlı), `card_message_id
   binary(16)` (arama kartının mesaj kimliği, mesaj kimliği gösteriminde; yazılana dek NULL; kart bırakmayan konuşma araması,
   yani odası hiç yerleşmeden biten arama (P20) ya da konuşması artık olmayan arama, burada sıfırlardan oluşan kimliği taşır:
   hiçbir mesajın kimliği değildir ve aramayı `IX_calls_uncarded`'dan çıkarır, kurtarma onu yeniden okumaz). Sütunlar boş bırakılabilir çünkü
@@ -1519,7 +1524,7 @@ M4'ün tek göçü (`m4-files-store`; dalga 1 paketleri göç eklemez). Yeni tab
 
 ### `M5Calls` göçü
 
-M5'in tek göçü (`m5-schema`; dalga 1 paketleri göç eklemez). Yalnız ekleme:
+M5'in şema göçü (`m5-schema`; dalga 1 paketleri göç eklemedi; P46'nın tek sütunu sonradan kendi göçüyle geldi, aşağıda "M5CallsMovedAt göçü"). Yalnız ekleme:
 
 - Yeni tablolar `web_push_subscriptions` ve `cluster_secrets` (yukarıda "Kimlik").
 - `calls` ve `call_participants`'a boş bırakılabilir, varsayılansız sütunlar ve yukarıdaki indeksler ("Aramalar (M5)").
@@ -1540,6 +1545,15 @@ M5'in tek göçü (`m5-schema`; dalga 1 paketleri göç eklemez). Yalnız ekleme
   yeniden canlandırma) reddeder, ilk bitince yenisine izin verir, bağlantılı toplantılar çakışmaz, yinelenen başlatma ayrı
   tanınır; el değiştiren cihaz; oturumun abonelikleri silme çağrısından sonra yok ve bitmiş oturumunki hiç okunmaz; sırların
   yuvası.
+
+### `M5CallsMovedAt` göçü
+
+`m5-calls-move-grace` (P46). Yalnız `calls.media_moved_at datetime2(3) NULL` eklenir: varsayılansız, indekssiz; yalnız meta veri,
+hiçbir satır yazılmaz, başka tablo adlandırılmaz. Göç `LargeTableMigrations`'ta değildir. Yerleştirme ifadesi aynı satırın aynı
+`UPDATE`'inde bir sütun daha yazar (ölçüde yazma başına mantıksal okuma ve ifade sayısı değişmedi: 10,1 okuma, 2 ifade); "çalan ve
+süren aramalarım", aramanın okuması ve geçişin yazması sütunu okumaz; mutabakatın sayfa okuması aynı satırdan bir sütun fazla okur.
+`Down()` sütunu düşürür (önceki kod onu okumaz). `M5CallsMigrationTests` sütunun boş bırakılabilir ve varsayılansız olduğunu ve iki
+yöndeki SQL'in yalnız `calls`'u adlandırdığını da denetler.
 
 ### Göçlerin uygulanması (çalışma zamanı)
 
