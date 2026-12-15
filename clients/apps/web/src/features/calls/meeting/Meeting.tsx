@@ -253,11 +253,18 @@ export function MeetingRoom({
     const before = previousRole.current;
     previousRole.current = call.role;
     if (before === undefined || before === call.role) return;
-    if (call.webinar) {
-      if (call.role === 'viewer' && (before === 'cohost' || before === 'host')) say(t('demoted'));
-      else if (before === 'viewer' && call.role === 'cohost') say(t('promoted'));
-    } else if (call.role === 'cohost') say(t('madeCohost'));
-    else if (before === 'cohost' && call.role === 'participant') say(t('unmadeCohost'));
+    const key = call.webinar
+      ? call.role === 'viewer' && (before === 'cohost' || before === 'host')
+        ? 'demoted'
+        : before === 'viewer' && call.role === 'cohost'
+          ? 'promoted'
+          : null
+      : call.role === 'cohost'
+        ? 'madeCohost'
+        : before === 'cohost'
+          ? 'unmadeCohost'
+          : null;
+    if (key !== null) say(t(key));
   }, [call.role, call.webinar, t]);
 
   // Screen sharing: one at a time. Two who started at once: the lowest identity keeps it.
