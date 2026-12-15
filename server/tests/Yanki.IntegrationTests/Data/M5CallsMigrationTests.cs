@@ -91,6 +91,18 @@ public sealed partial class M5CallsMigrationTests(YankiDatabaseFixture fixture) 
             Assert.DoesNotMatch(HotTable(), script);
             Assert.DoesNotContain("[call_participants]", script, StringComparison.Ordinal);
         }
+
+        // M5CallsMediaGone (P48): one nullable, default-free column on call_participants, and its scripts name it only.
+        Assert.Contains("call_participants.media_gone_at|1|0", await ListAsync(ColumnsSql, ct));
+        foreach (string script in new[]
+                 {
+                     migrator.GenerateScript(fromMigration: M5CallsMovedAt.Id, toMigration: M5CallsMediaGone.Id),
+                     migrator.GenerateScript(fromMigration: M5CallsMediaGone.Id, toMigration: M5CallsMovedAt.Id),
+                 })
+        {
+            Assert.DoesNotMatch(HotTable(), script);
+            Assert.DoesNotContain("[calls]", script, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>Every column of every table: name, nullable flag, whether it has a default constraint.</summary>

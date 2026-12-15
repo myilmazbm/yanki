@@ -177,8 +177,21 @@ public sealed class CallRaceTests(YankiDatabaseFixture fixture) : IClassFixture<
         Assert.Equal(MediaEventOutcome.UnknownCall, await kit.Events.RoomFinishedAsync(new MediaEventSource("media-1", "RM_x", Guid.NewGuid()), Ct));
         Assert.Equal(CallState.Active, (await kit.Store.ReadAsync(call.CallId, Ct))!.State);
 
-        // The seat's own session leaving ends the 1:1 call, and the room is deleted on its node after the commit.
+        // The seat's own session leaving is not a leave (P48): the seat stays joined, marked "media gone since" now (the
+        // store writes and reads the mark to the millisecond), the 1:1 call goes on and nothing is deleted.
+        DateTime before = kit.Transitions.Now();
         Assert.Equal(MediaEventOutcome.Applied, await kit.Events.ParticipantLeftAsync(here, people[1], "PA_one", Ct));
+        CallSeat marked = (await kit.Store.ReadAsync(call.CallId, Ct))!.SeatOf(people[1])!;
+        Assert.Equal((CallParticipantState.Joined, "PA_one"), (marked.State, marked.MediaSessionId));
+        Assert.InRange(marked.MediaGoneAt!.Value, before, kit.Transitions.Now());
+        Assert.Equal(CallState.Active, (await kit.Store.ReadAsync(call.CallId, Ct))!.State);
+        Assert.DoesNotContain("delete media-1", kit.Rooms.Calls);
+
+        // The same seat's new session clears the mark; the person's own leave ends the 1:1 call at once, and the room is
+        // deleted on its node after the commit.
+        Assert.Equal(MediaEventOutcome.Applied, await kit.Events.ParticipantJoinedAsync(here, people[1], "PA_two", Ct));
+        Assert.Null((await kit.Store.ReadAsync(call.CallId, Ct))!.SeatOf(people[1])!.MediaGoneAt);
+        await kit.Transitions.RunAsync(call.CallId, _ => new CallLeaveEvent(people[1]), Ct);
         CallSnapshot ended = (await kit.Store.ReadAsync(call.CallId, Ct))!;
         Assert.Equal((CallState.Ended, CallOutcome.Completed), (ended.State, ended.Outcome));
         Assert.Contains("delete media-1", kit.Rooms.Calls);

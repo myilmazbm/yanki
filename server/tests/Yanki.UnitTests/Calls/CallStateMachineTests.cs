@@ -462,13 +462,16 @@ public sealed class CallStateMachineTests
     }
 
     [Fact]
-    public void The_reconciliation_leaves_a_fresh_seat_alone_and_takes_out_a_ghost()
+    public void The_reconciliation_leaves_a_fresh_seat_alone_and_marks_a_ghost_since_it_was_taken()
     {
         CallSnapshot meeting = Meeting(webinar: false, (Caller, CallParticipantRole.Host), (Callee, CallParticipantRole.Participant));
         Assert.Equal(CallAnswer.Ignored, CallStateMachine.Decide(meeting, new CallMediaAbsentEvent(Here, Callee, null), Start.AddSeconds(10), CallRules.Default).Answer);
 
+        // P48: a seat that never reported a media session is marked, not left, and its media has been gone since it was
+        // taken (the grace runs from there, not from the pass that saw it).
         CallDecision ghost = CallStateMachine.Decide(meeting, new CallMediaAbsentEvent(Here, Callee, null), Start.AddMinutes(1), CallRules.Default);
-        Assert.Equal(CallParticipantState.Left, Assert.Single(ghost.Changes).To);
+        CallSeatChange marked = Assert.Single(ghost.Changes);
+        Assert.Equal((CallParticipantState.Joined, (DateTime?)Start, CallState.Active), (marked.To, marked.MediaGoneAt, ghost.State));
 
         // The listing was compared with a row without a media session; a join reported since then wins the version, and
         // the absence decided again on the fresh row does not take the person who just connected out.
@@ -477,6 +480,74 @@ public sealed class CallStateMachineTests
         Assert.Equal(CallAnswer.Ignored, stale.Answer);
         Assert.False(stale.Write);
         Assert.Equal(CallAnswer.Ok, CallStateMachine.Decide(connected, new CallMediaAbsentEvent(Here, Callee, "PA_new"), Start.AddMinutes(1), CallRules.Default).Answer);
+    }
+
+    /// <summary>
+    /// P48: a media departure is not a leave. The seat stays joined and is marked "media gone since"; a new media session
+    /// of the seat clears the mark; a seat still marked after the grace is found left by the same transition a leave makes;
+    /// a leave on purpose ends the seat at once, marked or not.
+    /// </summary>
+    [Fact]
+    public void A_seat_whose_media_left_waits_the_grace_and_is_found_left_only_after_it()
+    {
+        DateTime later = During.AddSeconds(5);
+        CallSnapshot direct = Apply(DirectRinging(), Decide(DirectRinging(), new CallAcceptEvent(Callee, RequestA, SessionA)));
+        direct = Apply(direct, Decide(direct, new CallMediaJoinedEvent(Here, Callee, "PA_one")));
+
+        // The media server reports the session left (the library's full reconnect, a reload, a closed tab): marked, the
+        // call goes on; a second report or an absence keeps the first moment.
+        CallDecision left = Decide(direct, new CallMediaLeftEvent(Here, Callee, "PA_one"));
+        Assert.Equal((CallAnswer.Ok, CallState.Active), (left.Answer, left.State));
+        Assert.Equal((CallParticipantState.Joined, "PA_one", (DateTime?)During), (Assert.Single(left.Changes).To, Assert.Single(left.Changes).MediaSessionId, Assert.Single(left.Changes).MediaGoneAt));
+        Assert.False(left.Effects.DropsAnyone);
+        CallSnapshot gone = Apply(direct, left);
+        Assert.False(CallStateMachine.Decide(gone, new CallMediaAbsentEvent(Here, Callee, "PA_one"), later, CallRules.Default).Write);
+
+        // The same seat's new session (the reconnect, the reloaded page) clears the mark; the old session's late leave
+        // marks nothing.
+        CallSnapshot back = Apply(gone, Decide(gone, new CallMediaJoinedEvent(Here, Callee, "PA_two")));
+        Assert.Equal(("PA_two", (DateTime?)null), (back.SeatOf(Callee)!.MediaSessionId, back.SeatOf(Callee)!.MediaGoneAt));
+        Assert.Equal(CallAnswer.Ignored, Decide(back, new CallMediaLeftEvent(Here, Callee, "PA_one")).Answer);
+
+        // Gone and never back: not before the grace, nor on another mark than the seat's; at the grace the seat is left and
+        // the 1:1 call ends as an ordinary call, with nobody dropped.
+        DateTime grace = During + CallRules.MediaGoneGrace;
+        Assert.Equal(CallAnswer.Ignored, CallStateMachine.Decide(gone, new CallMediaGoneTimeoutEvent(Callee, During), grace.AddMilliseconds(-1), CallRules.Default).Answer);
+        Assert.Equal(CallAnswer.Ignored, CallStateMachine.Decide(gone, new CallMediaGoneTimeoutEvent(Callee, later), grace.AddMinutes(1), CallRules.Default).Answer);
+        Assert.Equal(CallAnswer.Ignored, CallStateMachine.Decide(back, new CallMediaGoneTimeoutEvent(Callee, During), grace, CallRules.Default).Answer);
+        CallDecision timedOut = CallStateMachine.Decide(gone, new CallMediaGoneTimeoutEvent(Callee, During), grace, CallRules.Default);
+        Assert.Equal((CallState.Ended, CallOutcome.Completed, true), (timedOut.State, timedOut.Outcome, timedOut.Effects.WriteCard));
+        Assert.Equal(CallParticipantState.Left, timedOut.Changes.Single(c => c.UserId == Callee).To);
+        Assert.False(timedOut.Effects.DropsAnyone);
+
+        // A person who leaves on purpose is out at once, marked or not.
+        Assert.Equal(CallState.Ended, Decide(gone, new CallLeaveEvent(Callee)).State);
+
+        // A group call goes on without the person found left.
+        CallSnapshot group = Meeting(webinar: false, (Caller, CallParticipantRole.Host), (Callee, CallParticipantRole.Participant), (Third, CallParticipantRole.Participant));
+        group = Apply(group, Decide(group, new CallMediaJoinedEvent(Here, Third, "PA_3")));
+        group = Apply(group, Decide(group, new CallMediaLeftEvent(Here, Third, "PA_3")));
+        CallDecision one = CallStateMachine.Decide(group, new CallMediaGoneTimeoutEvent(Third, During), grace, CallRules.Default);
+        Assert.Equal((CallState.Active, CallParticipantState.Left), (one.State, Assert.Single(one.Changes).To));
+
+        // Another device taking the seat starts a fresh seat without a mark.
+        CallSnapshot moved = Apply(gone, Decide(gone, new CallJoinEvent(Callee, RequestB, SessionB)));
+        Assert.Null(moved.SeatOf(Callee)!.MediaGoneAt);
+    }
+
+    /// <summary>
+    /// P48 with P52 (c): the room the media server closes after everyone's media went, while the seats still wait, ends the
+    /// call as completed (nobody was lost), and only a seat whose media is there makes it failed.
+    /// </summary>
+    [Fact]
+    public void The_room_finished_while_every_seated_persons_media_is_gone_is_a_completed_call()
+    {
+        DateTime later = Start.AddMinutes(1);
+        CallSnapshot meeting = Meeting(webinar: false, (Caller, CallParticipantRole.Host), (Callee, CallParticipantRole.Participant));
+        meeting = Apply(meeting, CallStateMachine.Decide(meeting, new CallMediaAbsentEvent(Here, Caller, null), later, CallRules.Default));
+        Assert.Equal(CallOutcome.Failed, Decide(meeting, new CallRoomFinishedEvent(Here)).Outcome);
+        meeting = Apply(meeting, CallStateMachine.Decide(meeting, new CallMediaAbsentEvent(Here, Callee, null), later, CallRules.Default));
+        Assert.Equal(CallOutcome.Completed, Decide(meeting, new CallRoomFinishedEvent(Here)).Outcome);
     }
 
     [Fact]
@@ -542,6 +613,7 @@ public sealed class CallStateMachineTests
             (new CallRoomFinishedEvent(Here), CallAnswer.Ignored),
             (new CallPlacementFailedEvent("media-01"), CallAnswer.Ignored),
             (new CallSeatSessionEndedEvent(Caller, SessionA), CallAnswer.Ignored),
+            (new CallMediaGoneTimeoutEvent(Callee, Start), CallAnswer.Ignored),
         };
 
         foreach ((CallEvent callEvent, CallAnswer answer) in expected)
@@ -573,7 +645,8 @@ public sealed class CallStateMachineTests
                 change.SeatSessionId,
                 change.MediaSessionId,
                 change.SeatTaken ? During : seats.GetValueOrDefault(change.UserId)?.JoinedAt,
-                change.RemovedBy ?? seats.GetValueOrDefault(change.UserId)?.RemovedBy);
+                change.RemovedBy ?? seats.GetValueOrDefault(change.UserId)?.RemovedBy,
+                change.MediaGoneAt);
         }
 
         return call with

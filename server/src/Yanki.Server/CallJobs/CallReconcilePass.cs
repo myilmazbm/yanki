@@ -29,18 +29,21 @@ namespace Yanki.Server.CallJobs;
 /// <para><b>For a live call of ours placed on the node:</b>
 /// its room is missing, or has another LiveKit id than ours (the node restarted between two probes and lost it): the room
 /// is made again with the call's current placement (<see cref="MediaPlacements.PlaceAsync"/>, P29; the same node unless
-/// another healthy one exists), never a reason to end the call; people who do not come back are found absent by the
-/// following passes, once <see cref="PlacementGrace"/> (45 s) has passed since the change (P46: the people of a call whose
-/// placement changed come back one by one; the store stamps every change, whoever made it, so a client's move counts
-/// alike). "Where is my call" does the same when a client asks first (<see cref="CallRoomCheck"/>, P29's other
-/// half); both take the same guarded path, so whichever comes first places the room and the other finds it. Otherwise, per participant listed: a seat that has not reported this LiveKit session gets it
-/// (<see cref="IMediaEvents.ParticipantJoinedAsync"/>: a lost <c>participant_joined</c>); a person on the call's removed list
+/// another healthy one exists), never a reason to end the call; the store's guarded placement marks every seat "media gone
+/// since" the change (P46 as P48's special case: the people of a call whose placement changed come back one by one; every
+/// change counts, whoever made it, a client's move alike), and a seat nobody brings back is found left by step 4 once
+/// <see cref="CallRules.MediaGoneGrace"/> (45 s) has passed. "Where is my call" does the same when a client asks first
+/// (<see cref="CallRoomCheck"/>, P29's other half); both take the same guarded path, so whichever comes first places the
+/// room and the other finds it. Otherwise, per participant listed: a seat that has not reported this LiveKit session, or
+/// whose media is marked gone, gets it (<see cref="IMediaEvents.ParticipantJoinedAsync"/>: a lost <c>participant_joined</c>;
+/// the mark goes); a person on the call's removed list
 /// is removed again with the revocation moment written (the same event: the state machine drops whoever is connected
 /// without a seat); so is a person no longer a member of the call's conversation (the event reads the membership for a
 /// connection without a seat: a revocation lost at the end of membership is written again, P36); anyone else connected
 /// without a seat (a member who left the call) is only dropped and may come back at once (P30). Per seat not
-/// listed: <see cref="IMediaEvents.ParticipantAbsentAsync"/> (a lost <c>participant_left</c>), matched by the session id our
-/// row holds so an old connection's absence never closes a new seat. A seat taken less than
+/// listed and not marked yet: <see cref="IMediaEvents.ParticipantAbsentAsync"/> (a lost <c>participant_left</c>), matched by
+/// the session id our row holds so an old connection's absence never marks a new seat; it marks the seat and ends nothing
+/// (P48). A seat taken less than
 /// <see cref="CallRules.SeatConnectGrace"/> ago (30 s) that has reported no session yet is neither reported absent (the
 /// state machine's rule) nor bound to a listed session (here): LiveKit lists a participant before its media is active and
 /// posts <c>participant_joined</c> only once it is, and a seat just moved to another device is still listed with the old
@@ -61,6 +64,14 @@ namespace Yanki.Server.CallJobs;
 /// in with an old publisher's token.</para>
 /// <para><b>P20.</b> A live call never placed and with no ring deadline (a meeting whose start died before its placement)
 /// is ended as failed once older than <see cref="UnplacedLimit"/>; a ringing one is the ring pass's (its deadline).</para>
+/// <para><b>(4) P48: the seats whose media stayed gone.</b> Last, after every node's comparison bound whoever is back: each
+/// seat that step 1 read marked "media gone since" at least <see cref="CallRules.MediaGoneGrace"/> before the pass is found
+/// left (<see cref="CallMediaGoneTimeoutEvent"/>, guarded by the mark it was read with: a mark cleared or renewed since
+/// changes nothing). It is judged from SQL for every live call, whatever its media node is doing (unhealthy, not answering,
+/// no longer configured), so no mark is left without a judge; the chain runs while any call lives (P41) and is taken over
+/// when its node dies. A seat is found left no earlier than the grace after its mark and no later than the grace plus one
+/// pass interval (and the poll and the pass's own time) after it: the judge is this pass, every
+/// <see cref="IntervalSeconds"/> s, so no timer of its own and no index is needed.</para>
 /// </remarks>
 internal sealed class CallReconcilePass(
     ICallStore store,
@@ -95,23 +106,6 @@ internal sealed class CallReconcilePass(
     /// died between its row and its placement is ended here.
     /// </summary>
     public static readonly TimeSpan UnplacedLimit = TimeSpan.FromMinutes(1);
-
-    /// <summary>
-    /// P46: how long after a call's placement changed (<see cref="LiveCallRead.MediaMovedAt"/>: its room made again, P29, or
-    /// moved, T6) none of its seats is reported absent. Its people come back one by one, each when its own connection
-    /// notices (seconds apart); without it the first pass after the change would end a 1:1 call whose second person is
-    /// not back yet. Longer than a pass's interval, so the pass right after a change never judges absence.
-    /// </summary>
-    public static readonly TimeSpan PlacementGrace = TimeSpan.FromSeconds(45);
-
-    /// <summary>
-    /// Whether a call whose placement last changed at <paramref name="movedAt"/> still settles at <paramref name="now"/>
-    /// (P46). The stamp is the moving api node's clock and <paramref name="now"/> this node's, so the window is bounded on
-    /// both sides: a stamp from a clock that runs ahead protects the seats for at most twice the grace, never for the
-    /// whole skew.
-    /// </summary>
-    internal static bool Settling(DateTime? movedAt, DateTime now) =>
-        movedAt is { } moved && now - moved < PlacementGrace && moved - now < PlacementGrace;
 
     private readonly Lazy<IMediaRooms?> _rooms = new(() => services.GetService<IMediaRooms>());
     private readonly Lazy<MediaPlacements?> _placements = new(() => services.GetService<MediaPlacements>());
@@ -162,7 +156,7 @@ internal sealed class CallReconcilePass(
 
         // (1) Every live call, and the seats whose session ended (P1).
         var byNode = new Dictionary<string, List<CallSnapshot>>(StringComparer.Ordinal);
-        HashSet<Guid>? settling = null;
+        List<(CallSnapshot Call, CallSeat Seat)>? gone = null;
         LiveCallCursor? cursor = null;
         while (true)
         {
@@ -182,9 +176,16 @@ internal sealed class CallReconcilePass(
                     }
 
                     list.Add(call);
-                    if (Settling(read.MediaMovedAt, now))
+                }
+
+                if (call.IsLive)
+                {
+                    foreach (CallSeat seat in call.Participants)
                     {
-                        (settling ??= []).Add(call.CallId);
+                        if (seat is { State: CallParticipantState.Joined, MediaGoneAt: { } since } && CallRules.MediaGoneLongEnough(since, now))
+                        {
+                            (gone ??= []).Add((call, seat));
+                        }
                     }
                 }
             }
@@ -229,11 +230,58 @@ internal sealed class CallReconcilePass(
 
                 result.NodesListed++;
                 IReadOnlyList<CallSnapshot> ours = byNode.TryGetValue(health.NodeName, out List<CallSnapshot>? found) ? found : [];
-                await CompareNodeAsync(rooms, health.NodeName, listing, ours, settling, ghosts, now, result, cancellationToken);
+                await CompareNodeAsync(rooms, health.NodeName, listing, ours, ghosts, now, result, cancellationToken);
             }
         }
 
+        // (4) P48: the seats whose media stayed gone for the whole grace, after step 3 bound whoever is back.
+        if (gone is not null)
+        {
+            await EndGoneAsync(gone, result, cancellationToken);
+        }
+
         return result;
+    }
+
+    /// <summary>
+    /// P48: each seat read marked for the whole grace is found left. The event carries the mark it was read with: a seat
+    /// whose media came back in step 3 (or by a webhook meanwhile) has no mark or another one, and the guarded write of a
+    /// changed call decides again on what it finds.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "One call failing must not stop the pass; the next pass reads the mark again.")]
+    private async Task EndGoneAsync(List<(CallSnapshot Call, CallSeat Seat)> gone, ReconcileResult result, CancellationToken cancellationToken)
+    {
+        var latest = new Dictionary<Guid, CallSnapshot>();
+        foreach ((CallSnapshot read, CallSeat seat) in gone)
+        {
+            CallSnapshot call = latest.GetValueOrDefault(read.CallId, read);
+            Guid callId = call.CallId;
+            Guid user = seat.UserId;
+            DateTime since = seat.MediaGoneAt!.Value;
+            try
+            {
+                CallTransitionResult applied = await transitions.RunAsync(
+                    call, _ => new CallMediaGoneTimeoutEvent(user, since), actor: null, veto: null, cancellationToken);
+                if (applied.Call is { } after)
+                {
+                    latest[callId] = after;
+                }
+
+                if (applied.Applied)
+                {
+                    result.Differences++;
+                    metrics.Action("media_gone");
+                    long goneSeconds = (long)CallRules.MediaGoneGrace.TotalSeconds;
+                    CallJobsLog.MediaGoneEnded(logger, callId, goneSeconds);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                string error = ex.GetType().Name;
+                CallJobsLog.MediaGoneFailed(logger, callId, error);
+            }
+        }
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
@@ -306,7 +354,6 @@ internal sealed class CallReconcilePass(
         string node,
         IReadOnlyList<MediaRoomListing> listing,
         IReadOnlyList<CallSnapshot> ours,
-        HashSet<Guid>? settling,
         IReadOnlySet<string> ghosts,
         DateTime now,
         ReconcileResult result,
@@ -331,7 +378,7 @@ internal sealed class CallReconcilePass(
             }
 
             matched.Add(name);
-            await CompareParticipantsAsync(rooms, call, node, room, settling?.Contains(call.CallId) == true, now, result, cancellationToken);
+            await CompareParticipantsAsync(rooms, call, node, room, now, result, cancellationToken);
         }
 
         int foreign = 0;
@@ -379,7 +426,7 @@ internal sealed class CallReconcilePass(
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "One call's difference failing must not stop the pass; the next pass finds it again.")]
     private async Task CompareParticipantsAsync(
-        IMediaRooms rooms, CallSnapshot call, string node, MediaRoomListing room, bool settling, DateTime now, ReconcileResult result,
+        IMediaRooms rooms, CallSnapshot call, string node, MediaRoomListing room, DateTime now, ReconcileResult result,
         CancellationToken cancellationToken)
     {
         var source = new MediaEventSource(node, room.RoomId, call.CallId);
@@ -397,7 +444,8 @@ internal sealed class CallReconcilePass(
                 present.Add(user);
                 CallSeat? seat = call.SeatOf(user);
                 if (seat is { State: CallParticipantState.Joined } &&
-                    (string.Equals(seat.MediaSessionId, participant.MediaSessionId, StringComparison.Ordinal) || IsConnecting(seat, now)))
+                    ((seat.MediaGoneAt is null && string.Equals(seat.MediaSessionId, participant.MediaSessionId, StringComparison.Ordinal)) ||
+                     IsConnecting(seat, now)))
                 {
                     // In agreement; or a seat so fresh that its own connection may not be listed yet (see the remarks). P28's
                     // second guard: a viewer's seat whose connection may publish has publishing switched off again.
@@ -409,8 +457,9 @@ internal sealed class CallReconcilePass(
                     continue;
                 }
 
-                // A lost join (the seat gets this session), a removed person or a former member of the conversation back
-                // in the room (dropped, revoked), or another connection without a seat (dropped).
+                // A lost join (the seat gets this session; a seat marked "media gone" loses its mark, P48), a removed person
+                // or a former member of the conversation back in the room (dropped, revoked), or another connection without
+                // a seat (dropped).
                 if (await events.ParticipantJoinedAsync(source, user, participant.MediaSessionId, cancellationToken) == MediaEventOutcome.Applied ||
                     seat is null || seat.State != CallParticipantState.Joined)
                 {
@@ -419,11 +468,11 @@ internal sealed class CallReconcilePass(
                 }
             }
 
-            // P46: while the placement settles nobody is absent yet (a leave, a removal and an ended session are not absence
-            // and end their seats at once as always).
+            // P48: an absent seat is marked "media gone since" and ends nothing here (step 4 judges it after the grace); a seat
+            // already marked (its session's leave was reported, or the placement changed: P46) keeps its mark.
             foreach (CallSeat seat in call.Participants)
             {
-                if (!settling && seat.State == CallParticipantState.Joined && !present.Contains(seat.UserId) &&
+                if (seat.State == CallParticipantState.Joined && seat.MediaGoneAt is null && !present.Contains(seat.UserId) &&
                     await events.ParticipantAbsentAsync(source, seat.UserId, seat.MediaSessionId, cancellationToken) == MediaEventOutcome.Applied)
                 {
                     result.Differences++;

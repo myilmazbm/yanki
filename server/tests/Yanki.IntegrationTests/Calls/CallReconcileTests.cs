@@ -62,9 +62,18 @@ public sealed class CallReconcileTests(YankiDatabaseFixture fixture) : IClassFix
         seen = (await kit.Store.ReadAsync(call.CallId, Ct))!;
         Assert.Equal((CallState.Active, CallParticipantState.Joined, phone.Sid), (seen.State, seen.SeatOf(people[1])!.State, seen.SeatOf(people[1])!.MediaSessionId));
 
-        // The phone leaves and that webhook is lost too: the next pass finds the seat absent and the 1:1 call ends, its
-        // room is deleted and its card written.
+        // The phone leaves and that webhook is lost too: the next pass finds the seat absent and marks it (P48), the call
+        // goes on; the first pass at least the grace later finds it left, the 1:1 call ends, its room is deleted and its
+        // card written.
         await node.LeaveAsync(MediaNames.RoomName(call.CallId), people[1].ToString("D"));
+        await kit.Reconcile.PassAsync(NoGhosts, Ct);
+        seen = (await kit.Store.ReadAsync(call.CallId, Ct))!;
+        Assert.Equal((CallState.Active, CallParticipantState.Joined), (seen.State, seen.SeatOf(people[1])!.State));
+        Assert.NotNull(seen.SeatOf(people[1])!.MediaGoneAt);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(30));
+        await kit.Reconcile.PassAsync(NoGhosts, Ct);
+        Assert.Equal(CallState.Active, (await kit.Store.ReadAsync(call.CallId, Ct))!.State);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(15));
         await kit.Reconcile.PassAsync(NoGhosts, Ct);
         CallSnapshot ended = (await kit.Store.ReadAsync(call.CallId, Ct))!;
         Assert.Equal((CallState.Ended, CallOutcome.Completed, CallParticipantState.Left), (ended.State, ended.Outcome, ended.SeatOf(people[1])!.State));
