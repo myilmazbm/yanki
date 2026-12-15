@@ -146,16 +146,27 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
         await AssertConvergedAsync([a, b, c]);
         foreach ((MeshTestNode node, MeshTestNode peer) in new[] { (a, b), (b, a) })
         {
-            (DateTimeOffset At, ClusterLinkEvent Event)[] ticks = node.Receiver.LinkEvents
-                .Where(e => e.Event.PeerNodeId == peer.NodeId && e.Event.Kind == ClusterLinkEventKind.Unreachable)
+            (DateTimeOffset At, ClusterLinkEvent Event)[] events = node.Receiver.LinkEvents
+                .Where(e => e.Event.PeerNodeId == peer.NodeId)
                 .ToArray();
-            Assert.True(ticks.Length >= 3, $"{node.Name}: {ticks.Length} periodic runs");
-            foreach ((DateTimeOffset at, ClusterLinkEvent tick) in ticks)
+            Assert.True(events.Count(static e => e.Event.Kind == ClusterLinkEventKind.Unreachable) >= 3, $"{node.Name}: too few periodic runs");
+
+            // Each periodic window reaches back to the previous run (the loss for the first) and the margin, never to the
+            // partition's start. Measured from the previous event, not from the interval: a tick that a stalled process
+            // raised late rightly covers the longer gap (on a starved run one came 1.3 s after the one before it, and a
+            // bound of interval + margin + slack failed on a window the product was right to widen).
+            for (int i = 1; i < events.Length; i++)
             {
-                TimeSpan width = at.UtcDateTime - tick.CatchUp!.Value.FromUtc;
+                if (events[i].Event.Kind != ClusterLinkEventKind.Unreachable)
+                {
+                    continue;
+                }
+
+                TimeSpan width = events[i].At.UtcDateTime - events[i].Event.CatchUp!.Value.FromUtc;
+                TimeSpan sincePrevious = events[i].At - events[i - 1].At;
                 Assert.True(
-                    width <= TimeSpan.FromMilliseconds(MeshTestCluster.UnreachableIntervalMs + MeshTestCluster.MarginMs) + Slack,
-                    $"{node.Name}: periodic window of {width.TotalMilliseconds} ms");
+                    width <= sincePrevious + TimeSpan.FromMilliseconds(MeshTestCluster.MarginMs) + Slack,
+                    $"{node.Name}: periodic window of {width.TotalMilliseconds} ms, {sincePrevious.TotalMilliseconds} ms after the previous event");
             }
         }
 
