@@ -72,10 +72,36 @@ const group = {
   senderName: 'Ayşe',
   text: `**Hi** <@${MENTIONED}>, see <@everyone>`,
 };
+const UNNAMED = '0193a6f0-0000-7000-8000-000000000005';
+const OTHER = '0193a6f0-0000-7000-8000-000000000006';
+/**
+ * A message whose stored list holds MENTIONED (with a name) and UNNAMED (no directory row), not
+ * OTHER, and not everyone (P38 b, P44).
+ */
+const named = {
+  ...group,
+  text: `**Hi** <@${MENTIONED}> and <@${UNNAMED}> and <@${OTHER}>, see <@everyone>`,
+  mentionNames: [{ id: MENTIONED, displayName: 'Mehmet‮' }, { id: UNNAMED }],
+};
+
+test('drawn by K12: only what the answer lists is a mention, every other token is source text', async () => {
+  for (const [body, text] of [
+    [named, `Ayşe: Hi @Mehmet_ and @User and <@${OTHER}>, see <@everyone>`],
+    [
+      { ...named, mentionsEveryone: true },
+      `Ayşe: Hi @Mehmet_ and @User and <@${OTHER}>, see @channel`,
+    ],
+  ] as const) {
+    const { deps, shown } = setUp(full, { status: 200, body });
+    await handlePush(message, deps);
+    expect(shown.map((entry) => [entry.title, entry.options.body])).toEqual([['Design', text]]);
+  }
+});
 
 test('each kind with its content, worded by the choice "full"', async () => {
   const cases = [
-    [message, group, 'Design', 'Ayşe: Hi @User, see @channel'],
+    // An answer without the mention fields: no token is a mention.
+    [message, group, 'Design', `Ayşe: Hi <@${MENTIONED}>, see <@everyone>`],
     [missed, { conversationType: 'dm', senderName: 'Ayşe' }, 'Ayşe', 'Missed call'],
     [incoming, { conversationType: 'group', senderName: 'Ayşe' }, 'Group', 'Ayşe is calling'],
     [
@@ -110,7 +136,7 @@ test('the content failing, too slow or not visible: the general sentence, once',
 test('never more than the choice allows', async () => {
   // "hidden", or no record at all (signed out): nothing is asked of the server.
   for (const prefs of [{ ...full, content: 'hidden' } as const, null]) {
-    const { deps, shown, posted } = setUp(prefs, { status: 200, body: group });
+    const { deps, shown, posted } = setUp(prefs, { status: 200, body: named });
     await handlePush(message, deps);
     expect(posted).toEqual([]);
     expect(shown.map((entry) => [entry.title, entry.options.body])).toEqual([
@@ -122,7 +148,7 @@ test('never more than the choice allows', async () => {
     { ...full, content: 'sender', locale: 'tr' },
     {
       status: 200,
-      body: group,
+      body: named,
     },
   );
   await handlePush(message, deps);

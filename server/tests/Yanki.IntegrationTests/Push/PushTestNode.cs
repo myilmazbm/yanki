@@ -114,10 +114,10 @@ internal sealed class PushTestNode : IAsyncDisposable
     }
 
     /// <summary>Sends a text message and returns its id once acknowledged.</summary>
-    public static async Task<Guid> SendAsync(RealtimeTestClient client, Guid conversation, CancellationToken ct, Mentions? mentions = null)
+    public static async Task<Guid> SendAsync(RealtimeTestClient client, Guid conversation, CancellationToken ct, Mentions? mentions = null, string body = "push test")
     {
         string rid = Guid.NewGuid().ToString("D");
-        var send = new SendMessage { ConversationId = conversation.ToString("D"), ClientMsgId = Guid.NewGuid().ToString("D"), Body = "push test" };
+        var send = new SendMessage { ConversationId = conversation.ToString("D"), ClientMsgId = Guid.NewGuid().ToString("D"), Body = body };
         if (mentions is not null)
         {
             send.Mentions = mentions;

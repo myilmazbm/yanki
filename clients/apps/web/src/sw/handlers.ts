@@ -34,6 +34,13 @@ export interface PushContent {
   readonly senderName?: string;
   readonly text?: string;
   readonly attachmentCount?: number;
+  /**
+   * The stored mentions the text shows, id to display name (P38 b, P44; no name when the directory
+   * has none); absent when the answer lists none.
+   */
+  readonly mentionNames?: ReadonlyMap<string, string | undefined>;
+  /** The stored list calls everyone (P44); absent otherwise. */
+  readonly mentionsEveryone?: true;
 }
 
 /** What a notification of ours carries for its click (never content). */
@@ -89,7 +96,6 @@ const CONTENT_TIMEOUT_MS = 4_000;
 /** Code points of message text a notification carries at most (as the page's, `notifications.tsx`). */
 const MAX_BODY = 120;
 const KINDS: readonly string[] = ['message', 'missed_call', 'incoming_call'] satisfies PushKind[];
-const PERSON_TOKEN = /<@([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})>/g;
 
 type T = Translate<typeof workerCatalog>;
 
@@ -126,6 +132,7 @@ function parseContent(value: unknown): PushContent | null {
   const conversationTitle = text('conversationTitle');
   const senderName = text('senderName');
   const body = text('text');
+  const mentionNames = namesOf(record.mentionNames);
   return {
     conversationType: type,
     ...(conversationTitle === undefined ? {} : { conversationTitle }),
@@ -134,7 +141,25 @@ function parseContent(value: unknown): PushContent | null {
     ...(typeof count === 'number' && Number.isInteger(count) && count > 0
       ? { attachmentCount: count }
       : {}),
+    ...(mentionNames.size === 0 ? {} : { mentionNames }),
+    ...(record.mentionsEveryone === true ? { mentionsEveryone: true } : {}),
   };
+}
+
+/**
+ * The answer's `mentionNames` as id to name: an entry without a valid id is skipped (its token
+ * stays source text); one without a usable name keeps the generic word.
+ */
+function namesOf(value: unknown): ReadonlyMap<string, string | undefined> {
+  const names = new Map<string, string | undefined>();
+  if (!Array.isArray(value)) return names;
+  for (const entry of value as unknown[]) {
+    const item = entry as { id?: unknown; displayName?: unknown } | null;
+    const id = idOf(item?.id);
+    const name = item?.displayName;
+    if (id !== undefined) names.set(id, typeof name === 'string' && name !== '' ? name : undefined);
+  }
+  return names;
 }
 
 /** The language of the general sentence when the page left no record: the browser's. */
@@ -154,15 +179,24 @@ function general(kind: PushKind, t: T, hidden: boolean): string {
 }
 
 /** One line of a message's text: the format's markers dropped by the one parser of the format. */
-function line(text: string, t: T, locale: WorkerLocale): string {
-  // The answer names no one: a person's mention reads "@" and the general word for a person. A
-  // mention of everyone reads as the shared word when the token is the canonical one.
-  const userIds = [...text.matchAll(PERSON_TOKEN)].flatMap((match) => match.slice(1, 2));
+function line(text: string, content: PushContent, t: T, locale: WorkerLocale): string {
+  // Drawn by K12 as the application draws it: the answer gives the message's typed list as far as
+  // the text shows it (P44). A listed person reads "@" and the name (direction marks made
+  // visible), or "@" and the general word for a person when the directory has no name; the
+  // everyone token reads as the shared word only when the stored list calls everyone; every other
+  // token stays its source text.
+  const names = content.mentionNames;
   const words = createTranslator(textMessages, locale);
   return plainText(
     text,
-    { userIds, everyone: true },
-    { user: () => t('user'), everyone: words('everyone') },
+    { userIds: [...(names?.keys() ?? [])], everyone: content.mentionsEveryone === true },
+    {
+      user: (userId) => {
+        const name = names?.get(userId);
+        return name === undefined ? t('user') : shownName(name);
+      },
+      everyone: words('everyone'),
+    },
     MAX_BODY,
   );
 }
@@ -197,7 +231,7 @@ export function compose(
     return { title: conversation, body: dm ? t('incomingCall') : t('calling', { name }) };
   if (kind === 'missed_call')
     return { title: conversation, body: dm ? t('missedCall') : t('missedFrom', { name }) };
-  const caption = content.text === undefined ? '' : line(content.text, t, locale);
+  const caption = content.text === undefined ? '' : line(content.text, content, t, locale);
   const count = content.attachmentCount ?? 0;
   const files = count > 0 ? t('files', { count }) : '';
   const text =

@@ -76,15 +76,30 @@ public sealed record PushNotificationRequest(
 /// <param name="SenderName">The display name of the message's sender, or of the caller.</param>
 /// <param name="Text">The message's text, at most 200 UTF-16 units (cut, never inside a pair); omitted for a call, a deleted message and a file without caption.</param>
 /// <param name="AttachmentCount">How many files the message carries (a JSON number); omitted when none.</param>
+/// <param name="MentionNames">M5 (P38 b, P44): the people the returned text mentions: every id of the message's stored mention list whose canonical token is in the returned text, in the list's order, at most 20, each with the display name the directory resolves; omitted when none, and whenever the text is omitted. The notification draws exactly these person tokens as mentions (K12).</param>
+/// <param name="MentionsEveryone">M5 (P44): <c>true</c> when the message's stored mention list calls everyone; omitted otherwise, and whenever the text is omitted. Only then does the notification draw the everyone token as a mention (K12).</param>
 public sealed record PushNotificationDto(
     [property: JsonConverter(typeof(ChatEnumConverter<ConversationType>))] ConversationType ConversationType,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConversationTitle = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SenderName = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Text = null,
-    [property: JsonNumberHandling(JsonNumberHandling.Strict), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int AttachmentCount = 0)
+    [property: JsonNumberHandling(JsonNumberHandling.Strict), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int AttachmentCount = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PushMentionNameDto>? MentionNames = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool MentionsEveryone = false)
 {
     /// <summary>Never the title, the name or the text.</summary>
     public override string ToString() => $"PushNotificationDto {{ ConversationType = {ConversationType} }}";
+}
+
+/// <summary>M5 (P38 b, P44): a person the notification's text mentions.</summary>
+/// <param name="Id">The person's id, as the mention token in the text carries it.</param>
+/// <param name="DisplayName">Their display name, as the directory resolves it; omitted when the directory has no row for the id (the notification writes the generic word for a person).</param>
+public sealed record PushMentionNameDto(
+    Guid Id,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DisplayName = null)
+{
+    /// <summary>Never the name.</summary>
+    public override string ToString() => $"PushMentionNameDto {{ Id = {Id} }}";
 }
 
 /// <summary>

@@ -105,4 +105,46 @@ describe('the reference server (M5)', () => {
       }).status,
     ).toBe(404);
   });
+
+  it('lists the stored mentions whose token is in the text, and the stored everyone flag (P38 b, P44)', () => {
+    const { server, alice, bob, dm, token } = setup();
+    const carol = server.addUser('carol');
+    const unknown = '0190f0a1-0000-7000-8000-700000006099';
+    const connection = server.connect();
+    server.receive(
+      connection,
+      JSON.stringify({ rid: 'h', hello: { protoVersion: 1, token: token(alice) } }),
+    );
+    const read = (clientMsgId: string, body: string, mentions: object) => {
+      server.receive(
+        connection,
+        JSON.stringify({
+          rid: clientMsgId,
+          sendMessage: { conversationId: dm, clientMsgId, body, mentions },
+        }),
+      );
+      let messageId = '';
+      for (let item = server.take(connection); item !== undefined; item = server.take(connection))
+        if ('frame' in item && item.frame.ack?.id !== undefined) messageId = item.frame.ack.id;
+      return server.http(token(bob), 'POST', '/api/v1/push/notification', {
+        kind: 'message',
+        conversationId: dm,
+        messageId,
+      }).json as { mentionNames?: unknown; mentionsEveryone?: unknown };
+    };
+    // An unknown listed id has no name; an unlisted token and an everyone token without the flag
+    // are not named.
+    const unflagged = read(
+      '0190f0a1-0000-7000-8000-700000006012',
+      `<@${carol}> <@${unknown}> <@everyone> <@${alice}>`,
+      { userIds: [unknown, carol, bob] },
+    );
+    expect(unflagged.mentionNames).toEqual([{ id: unknown }, { id: carol, displayName: 'carol' }]);
+    expect(unflagged.mentionsEveryone).toBeUndefined();
+    const flagged = read('0190f0a1-0000-7000-8000-700000006013', 'see <@everyone>', {
+      everyone: true,
+    });
+    expect(flagged.mentionNames).toBeUndefined();
+    expect(flagged.mentionsEveryone).toBe(true);
+  });
 });

@@ -11238,6 +11238,27 @@
         ],
         "description": "M5 (T15 a): the kind a push payload names."
       },
+      "PushMentionNameDto": {
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The person's id, as the mention token in the text carries it.",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Their display name, as the directory resolves it; omitted when the directory has no row for the id (the notification writes the generic word for a person)."
+          }
+        },
+        "description": "M5 (P38 b, P44): a person the notification's text mentions."
+      },
       "PushNotificationDto": {
         "required": [
           "conversationType"
@@ -11274,6 +11295,21 @@
             "description": "How many files the message carries (a JSON number); omitted when none.",
             "format": "int32",
             "default": 0
+          },
+          "mentionNames": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PushMentionNameDto"
+            },
+            "description": "M5 (P38 b, P44): the people the returned text mentions: every id of the message's stored mention list whose canonical token is in the returned text, in the list's order, at most 20, each with the display name the directory resolves; omitted when none, and whenever the text is omitted. The notification draws exactly these person tokens as mentions (K12)."
+          },
+          "mentionsEveryone": {
+            "type": "boolean",
+            "description": "M5 (P44): `true` when the message's stored mention list calls everyone; omitted otherwise, and whenever the text is omitted. Only then does the notification draw the everyone token as a mention (K12).",
+            "default": false
           }
         },
         "description": "M5 (T15 d): what a notification of a push shows, read with the session of the browser that got it; the worker\nwords it in the person's language and applies the person's content preference. Empty fields are omitted."

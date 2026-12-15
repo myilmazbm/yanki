@@ -7,6 +7,7 @@ using Yanki.Core.Data;
 using Yanki.Core.Push;
 using Yanki.Core.Sessions;
 using Yanki.IntegrationTests.Data;
+using Yanki.Protocol.V1;
 using Yanki.Push.Sender;
 using Yanki.Testing.Realtime;
 
@@ -113,6 +114,111 @@ public sealed class PushEndpointTests(YankiDatabaseFixture fixture) : IClassFixt
 
         using HttpClient carol = node.Http((await node.IssueAsync(users[2], ct)).Token);
         await ExpectAsync(carol.PostAsJsonAsync("/api/v1/push/notification", request, ct), 404, "not_found");
+    }
+
+    [RequiresSqlServerFact]
+    public async Task The_answer_names_the_stored_mentions_its_text_shows_and_no_one_else()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        CancellationToken ct = cts.Token;
+        await using PushTestNode node = await PushTestNode.StartAsync(fixture, "api", pushOn: true, new FakePushService(), new FakeWebPushKeyStore());
+        Guid[] users = await fixture.CreateUsersAsync(5, "push-names-", ct);
+        (Guid alice, Guid bob, Guid carol, Guid dave, Guid erin) = (users[0], users[1], users[2], users[3], users[4]);
+        Guid unknown = Guid.NewGuid(); // no user row: the directory resolves nobody for it
+        Guid dm = (await fixture.Resolve<IConversationWriter>().CreateDmAsync(alice, bob, ct)).Conversation!.Id;
+        await using RealtimeTestClient sender = await node.ConnectAsync((await node.IssueAsync(alice, ct)).Token, ct);
+        IssuedSession reader = await node.IssueAsync(bob, ct);
+        using HttpClient http = node.Http(reader.Token);
+
+        async Task<JsonElement> ReadAsync(Guid message)
+        {
+            using HttpResponseMessage answer = await http.PostAsJsonAsync(
+                "/api/v1/push/notification", new { kind = "message", conversationId = dm.ToString("D"), messageId = message.ToString("D") }, ct);
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+            using JsonDocument body = JsonDocument.Parse(await answer.Content.ReadAsStringAsync(ct));
+            return body.RootElement.Clone();
+        }
+
+        static string[] Names(JsonElement answer) => answer.TryGetProperty("mentionNames", out JsonElement names)
+            ? names.EnumerateArray()
+                .Select(n => $"{n.GetProperty("id").GetString()}={(n.TryGetProperty("displayName", out JsonElement name) ? name.GetString() : "-")}")
+                .ToArray()
+            : [];
+
+        static bool Everyone(JsonElement answer) => answer.TryGetProperty("mentionsEveryone", out JsonElement flag) && flag.GetBoolean();
+
+        string Named(Guid user, int index) => $"{user:D}=push-names- {index}";
+
+        // None: neither field.
+        JsonElement none = await ReadAsync(await PushTestNode.SendAsync(sender, dm, ct));
+        Assert.Empty(Names(none));
+        Assert.False(none.TryGetProperty("mentionsEveryone", out _));
+
+        // One.
+        Guid one = await PushTestNode.SendAsync(sender, dm, ct, new Mentions { UserIds = { carol.ToString("D") } }, $"hi <@{carol:D}>");
+        Assert.Equal([Named(carol, 2)], Names(await ReadAsync(one)));
+
+        // Several, in the list's order (P44): a listed id the directory does not know is listed without a name; a listed id
+        // without a token in the text and a token of an id that is not listed are not; the everyone token without the
+        // stored flag gives no flag (K12: the worker draws both unlisted tokens as source text).
+        Guid several = await PushTestNode.SendAsync(
+            sender,
+            dm,
+            ct,
+            new Mentions { UserIds = { dave.ToString("D"), unknown.ToString("D"), carol.ToString("D"), erin.ToString("D") } },
+            $"<@{carol:D}> <@{unknown:D}> <@{dave:D}> <@everyone> <@{alice:D}>");
+        JsonElement read = await ReadAsync(several);
+        Assert.Equal([Named(dave, 3), $"{unknown:D}=-", Named(carol, 2)], Names(read));
+        Assert.False(read.TryGetProperty("mentionsEveryone", out _));
+
+        // The stored flag: true, also without a person.
+        Guid everyone = await PushTestNode.SendAsync(sender, dm, ct, new Mentions { Everyone = true }, "see <@everyone>");
+        JsonElement called = await ReadAsync(everyone);
+        Assert.True(Everyone(called));
+        Assert.Empty(Names(called));
+
+        // A file without a caption whose stored list calls everyone: no text, so no flag either (the statement passes the
+        // bit for kind 2; the empty caption is what withholds it).
+        byte[] everyoneKey = Yanki.Data.Modeling.MessageIdStorage.ToBytes(everyone);
+        await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET kind = 2, body = N'' WHERE id = @id;", ct, new SqlParameter("@id", everyoneKey));
+        JsonElement file = await ReadAsync(everyone);
+        Assert.False(file.TryGetProperty("text", out _));
+        Assert.False(file.TryGetProperty("mentionsEveryone", out _));
+
+        // Edited after the push: the names follow the text as it is now, and the names and the flag follow the stored list
+        // as it is now; deleted: neither text nor names nor flag.
+        byte[] key = Yanki.Data.Modeling.MessageIdStorage.ToBytes(several);
+        await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET body = @b WHERE id = @id;", ct, new SqlParameter("@b", $"only <@{dave:D}>"), new SqlParameter("@id", key));
+        Assert.Equal([Named(dave, 3)], Names(await ReadAsync(several)));
+        byte[] carolAndEveryone = [0x01, .. carol.ToByteArray()];
+        await PushTestNode.ExecuteAsync(
+            fixture,
+            "UPDATE messages SET body = @b, mentions = @m WHERE id = @id;",
+            ct,
+            new SqlParameter("@b", $"<@{dave:D}> <@{carol:D}> <@everyone>"),
+            new SqlParameter("@m", carolAndEveryone),
+            new SqlParameter("@id", key));
+        JsonElement relisted = await ReadAsync(several);
+        Assert.Equal([Named(carol, 2)], Names(relisted));
+        Assert.True(Everyone(relisted));
+        await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET mentions = NULL WHERE id = @id;", ct, new SqlParameter("@id", key));
+        JsonElement unlisted = await ReadAsync(several);
+        Assert.Empty(Names(unlisted));
+        Assert.False(unlisted.TryGetProperty("mentionsEveryone", out _));
+        await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET deleted_at = SYSUTCDATETIME() WHERE id = @id;", ct, new SqlParameter("@id", key));
+        JsonElement deleted = await ReadAsync(several);
+        Assert.False(deleted.TryGetProperty("text", out _));
+        Assert.Empty(Names(deleted));
+        await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET deleted_at = SYSUTCDATETIME() WHERE id = @id;", ct, new SqlParameter("@id", everyoneKey));
+        Assert.False((await ReadAsync(everyone)).TryGetProperty("mentionsEveryone", out _));
+
+        // An ended session is refused before anything is read.
+        Guid live = await PushTestNode.SendAsync(sender, dm, ct, new Mentions { UserIds = { carol.ToString("D") }, Everyone = true }, $"<@{carol:D}> <@everyone>");
+        Assert.True(await node.App.Services.GetRequiredService<ISessionRevoker>().RevokeSessionAsync(reader.SessionId, SessionRevocationReason.SignOut, ct));
+        await ExpectAsync(
+            http.PostAsJsonAsync("/api/v1/push/notification", new { kind = "message", conversationId = dm.ToString("D"), messageId = live.ToString("D") }, ct),
+            401,
+            null);
     }
 
     private static object WithEndpoint(TestBrowser browser, string endpoint) => new

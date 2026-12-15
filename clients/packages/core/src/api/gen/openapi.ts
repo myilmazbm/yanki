@@ -3012,6 +3012,16 @@ export interface components {
      * @enum {unknown}
      */
     PushKindDto: 'message' | 'missed_call' | 'incoming_call';
+    /** @description M5 (P38 b, P44): a person the notification's text mentions. */
+    PushMentionNameDto: {
+      /**
+       * Format: uuid
+       * @description The person's id, as the mention token in the text carries it.
+       */
+      id: string;
+      /** @description Their display name, as the directory resolves it; omitted when the directory has no row for the id (the notification writes the generic word for a person). */
+      displayName?: null | string;
+    };
     /**
      * @description M5 (T15 d): what a notification of a push shows, read with the session of the browser that got it; the worker
      *     words it in the person's language and applies the person's content preference. Empty fields are omitted.
@@ -3031,6 +3041,13 @@ export interface components {
        * @default 0
        */
       attachmentCount?: number;
+      /** @description M5 (P38 b, P44): the people the returned text mentions: every id of the message's stored mention list whose canonical token is in the returned text, in the list's order, at most 20, each with the display name the directory resolves; omitted when none, and whenever the text is omitted. The notification draws exactly these person tokens as mentions (K12). */
+      mentionNames?: null | components['schemas']['PushMentionNameDto'][];
+      /**
+       * @description M5 (P44): `true` when the message's stored mention list calls everyone; omitted otherwise, and whenever the text is omitted. Only then does the notification draw the everyone token as a mention (K12).
+       * @default false
+       */
+      mentionsEveryone?: boolean;
     };
     /**
      * @description M5 (T15 d): body of `POST /api/v1/push/notification`, what the service worker learned from a push (the payload's
