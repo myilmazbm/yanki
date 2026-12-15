@@ -334,9 +334,11 @@ describe('calls against the reference server', () => {
     }
   });
 
-  it('a level-5 client against a level-4 node: effective level 4, no M5 request, nothing rings', async () => {
+  it('a level-5 client against a level-4 node: effective level 4, no call or meeting request, nothing rings', async () => {
     // "Düzey 5 (T16)": the client calls an M5 endpoint only after a Welcome with featureLevel >= 5.
-    // A node of the older build (the reference server at 4) does not serve them at all.
+    // The reference server at 4 announces no `callsEnabled` either, so `available: false` and the
+    // refused start would hold without the level gate: the effective level is what pins it here.
+    // Push and device requests are the web's (`webPush`), pinned at level 4 by web-push.test.ts.
     expect(CLIENT_FEATURE_LEVEL).toBe(5);
     const w = createWorld();
     w.server.setFeatureLevel(4);
@@ -352,7 +354,7 @@ describe('calls against the reference server', () => {
       expect(await device.calls.start(w.dm, 'ring')).toEqual({ ok: false, problem: 'unavailable' });
     }
     await w.advance(5_000);
-    const m5 = /^\/api\/v1\/(calls|meetings|devices|push)(\/|$)|\/calls$/;
+    const m5 = /^\/api\/v1\/(calls|meetings)(\/|$)|\/calls$/;
     expect([...caller.paths, ...callee.paths].filter((path) => m5.test(path))).toEqual([]);
   });
 
