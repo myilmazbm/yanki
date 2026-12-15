@@ -419,10 +419,14 @@ describe('"call back" on a call card', () => {
     expect(calls.requests.map((r) => [r.method, r.args[0], r.args[1]])).toEqual([
       ['start', CONVERSATION, 'ring'],
     ]);
-    // A call is live in the conversation now: no "call back".
+    // A call is live in the conversation now: no "call back", but its place is kept (the card's row
+    // keeps its height).
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Call back' })).toBeNull();
     });
+    const kept = document.querySelector('[data-call-card] button');
+    expect(kept?.className).toContain('invisible');
+    expect(kept?.getAttribute('tabindex')).toBe('-1');
   });
 
   test('not in a channel, nor in a group above the ring limit', async () => {

@@ -182,16 +182,20 @@ export function CallBack({ conversationId, tabIndex }: CallSlotProps) {
   const starts = useStarts(live, view);
   if (live === null || !starts.ring) return null;
   const { calls, state } = live;
-  if (liveCallIn(state.calls, conversationId) !== undefined) return null;
+  // Not offered while a call is live there, but its place is kept: the card's row keeps its height,
+  // so a card at the end of the list does not move the rows on the screen as a call starts or ends
+  // (m5-e2e-calls). Hidden, it is neither seen, nor focused, nor read.
+  const hidden = liveCallIn(state.calls, conversationId) !== undefined;
   const busy = isBusy(calls, conversationId);
   return (
     <Button
       size="sm"
       variant="ghost"
-      tabIndex={tabIndex}
+      tabIndex={hidden ? -1 : tabIndex}
       aria-disabled={busy || undefined}
+      {...(hidden ? { className: 'invisible', 'aria-hidden': true } : {})}
       onClick={() => {
-        if (!busy) void act(calls, conversationId, { kind: 'ring' });
+        if (!busy && !hidden) void act(calls, conversationId, { kind: 'ring' });
       }}
     >
       {t('callBack')}
