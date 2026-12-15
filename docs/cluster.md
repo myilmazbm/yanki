@@ -218,7 +218,21 @@ süresini kapsar. Yerel sıralayıcı kendi teslim ettiğini ikinci kez teslim e
   tetiklenir. Yalnız `IDrainCoordinator` kayıtlı değilse `NodeBye` ve kapanış `ApplicationStopping`'de olur.
 - Ayrılan düğüm `cluster_nodes` kalp atışını keser; satırı silinemediyse bile yerinde durur.
 - Peer, `NodeBye`'dan sonra **temiz** biten akışı kontrollü sayar ve yakalama yapmaz; `NodeBye`'dan sonra sıfırlanan
-  akış kontrolsüzdür (sonrasında gönderilen çerçeveler kaybolmuş olabilir).
+  akış kontrolsüzdür (sonrasında gönderilen çerçeveler kaybolmuş olabilir). Bağlantının nasıl bittiğine **okuyan taraf**
+  karar verir: ayrılan peer çağrıyı bitirdiği an yoldaki bir yazım başarısız olabilir; bu tek başına sıfırlama sayılmaz.
+  Yazımı başarısız olan bağlantı yeni çerçeve almaz; okuyan taraf 1 sn içinde temiz sonu okursa son kontrollüdür,
+  okumazsa bağlantı kontrolsüz (`Transport`) biter.
+- Ayrılan düğüm, ayrılıştan sonra host'un durmasını **yarım saniye** (`MeshNode.LeaveGraceMs`) bekletir, böylece web
+  sunucusu (mesh dinleyicisi) bu süre açık kalır: onu arayan peer'ler kendilerine gönderilen `NodeBye`'ı ve temiz sonu
+  okur. Web sunucusu bağlantıyı kapattığında henüz okunmamış son okunamaz; o bağlantı da kontrolsüz biter ve peer bir
+  yakalama yapar (hiçbir şey kaybolmaz). Bekleme pencereyi daraltır, kapatmaz: okuyucusu ayrılıştan yarım saniyeden çok
+  geride kalan peer yine yakalar (pencereyi tümden kapatacak yarım kapatma tel davranışını değiştirir; M7'nin izleme
+  listesindedir). Bekleme yalnız ayrılış kabul ettiği (karşı tarafın aradığı) bir bağlantıyı temiz kapattıysa olur:
+  bağlantısı olmayan ya da yalnız kendi aradığı bağlantıları olan düğüm beklemez (arayan taraf zaten peer'in kendi
+  yönünü kapatmasını bekler). Süreç başına bir kezdir, drain'in süresine eklenir ama onu tekrarlamaz (drain kendi
+  `StoppingAsync`'inde biter, bekleme ondan sonradır), host'un zorunlu durdurması (`ShutdownTimeout` dolması) onu hemen
+  bitirir ve öldürülen düğümde yoktur. Bir düğümün kontrollü durması böylece drain + ayrılış + en çok 0,5 sn sürer;
+  `ShutdownTimeout`'un (`DrainSeconds` + 15 sn) içinde kalır.
 - Hizmet dururken satır `cluster_nodes`'tan silinir; silme başarısız olursa satır canlılık penceresinden düşer. Peer,
   `NodeBye` diyen düğümü yeni bir süreç gelene dek periyodik yakalamaya almaz: satırın `started_at`'i değişince ya da
   ayrılmadan sonraki ilk yenilemede görülen `last_seen_at` ilerleyince (aynı düğüm kimliğiyle yeniden başlayan süreç,

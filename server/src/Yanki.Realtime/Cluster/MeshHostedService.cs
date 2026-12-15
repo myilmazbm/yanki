@@ -110,6 +110,13 @@ internal sealed class MeshHostedService(
     /// <summary>The controlled leave (after the drain); idempotent, and nothing when the mesh does not run or was killed.</summary>
     public Task LeaveAsync() => _running && !mesh.IsKilled && _leave is { } leave ? leave.Value : Task.CompletedTask;
 
+    /// <summary>
+    /// After <see cref="LeaveAsync"/>: the leave grace (<see cref="MeshNode.HoldListenerAfterLeaveAsync"/>), once, and
+    /// nothing when the mesh does not run, did not leave or was killed.
+    /// </summary>
+    public Task HoldListenerAsync(CancellationToken cancellationToken) =>
+        _running && !mesh.IsKilled ? mesh.HoldListenerAfterLeaveAsync(cancellationToken) : Task.CompletedTask;
+
     private Task LeaveCoreAsync() => mesh.LeaveAsync(TimeSpan.FromMilliseconds(Math.Min(_options.ConnectTimeoutMs, 5_000)));
 
     /// <summary>

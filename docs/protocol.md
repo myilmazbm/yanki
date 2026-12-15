@@ -743,7 +743,8 @@ Düğümler arası sözleşme `api/proto/yanki/cluster/v1/mesh.proto`'dadır; is
   "`cluster_nodes`'ta canlı ama erişilemeyen peer" sunucu tarafı yakalamayı (T3 i) tetikler. `NodeBye`'dan sonra temiz
   biten bağlantı tetiklemez (`NodeBye`'dan sonra sıfırlanan bağlantı kontrolsüz kopmadır). Bağlantının nasıl bittiğine okuyan
   taraf karar verir: ayrılan peer çağrıyı bitirdiği an yoldaki bir yazım başarısız olabilir; bu tek başına sıfırlama sayılmaz,
-  okuyan taraf kısa bir süre içinde temiz sonu okursa son kontrollüdür. Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** yakalamayı
+  okuyan taraf kısa bir süre içinde temiz sonu okursa son kontrollüdür. Ayrılan düğüm, sonu okunabilsin diye ayrıldıktan sonra
+  dinleyicisini yarım saniye açık tutar; dinleyici kapanmadan okunmamış son okunamaz ve kopma kontrolsüz sayılır. Kontrolsüz kopmadan sonra yeniden kurulma, `NodeHello.lastLinkSeq` ne olursa olsun **her zaman** yakalamayı
   tetikler; `lastLinkSeq` yalnız tanı içindir (loglanır), kayıp kararı ona dayanmaz.
 - **Bir enkarnasyonla ilk bağlantı da yakalamayı tetikler** (peer'in yeni enkarnasyonu ya da alıcının kendisi yeniden
   başlamış olsun): bağlantı kapalıyken peer için hiçbir şey kuyruğa konmadığından, peer'in istemcilere hizmete başlamasıyla
