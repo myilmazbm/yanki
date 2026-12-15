@@ -4019,6 +4019,16 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
   bu yüzden bitmez (taşıma ve sağlık yoklamasının işidir). Aynı geçiş, düğümüyle kaybolmuş arama kartlarını da yazar.
   Kaybolan odayı istemcinin "aramam nerede" isteği de fark eder: arama başına üç saniyede bir medya düğümüne tek bir oda sorgusu,
   oda yoksa aynı korumalı yoldan yeniden kurulur (hangisi önce gelirse; 5115).
+  Yeri değişen (odası yeniden kurulan ya da başka düğüme taşınan) bir aramanın kişileri yeni yere birer birer, her biri kendi
+  bağlantısı kopunca döner; bu yüzden yerleşim değiştikten sonra **45 saniye boyunca** mutabakat o aramanın hiçbir koltuğunu
+  "odada yok" diye boşaltmaz. Sonra her zamanki kural geçerlidir: dönmeyen kişi ayrılmış sayılır, bire bir arama ve oturanı
+  kalmayan grup araması biter. Ayrılış (kapatma ya da LiveKit'in ayrılış olayı), çıkarma ve oturumun bitişi bu sürede de koltuğu
+  hemen boşaltır; süre yalnız "odada görünmüyor" içindir. Yer bu sürede yeniden değişirse süre baştan başlar; aynı yerin yeniden
+  yazılması (aynı odayı bulan ikinci istek) süreyi uzatmaz. Süre LiveKit'in oda sürelerini durdurmaz: yeni oda, son kişi
+  ayrıldıktan 15 saniye, hiç kimse katılmadıysa kuruluşundan 60 saniye sonra kapanır (`deploy/livekit/livekit.yaml`'daki
+  `departure_timeout` ve `empty_timeout`). Oda bu 45 saniye içinde kapanırsa arama `room_finished` kuralıyla biter ve korunan
+  koltuk hâlâ oturuyor sayıldığı için sonucu "başarısız" olur (örneğin dönenlerin hepsi kapattı, dönmeyen biri kaldı). Bu
+  `room_finished` webhook'u kaybolursa mutabakat odayı kaybolmuş bulur, yeniden kurar ve süre yeniden başlar.
 
 Her zincir `jobs`'ta **tek bir satırdır** (türü `call-ring` ya da `call-reconcile`): geçiş bitince satır tamamlanmaz, bir
 sonraki geçişe ertelenir. Yöneticinin iş listesinde (yeniden eskiye, kimliğe göre) aramaları kullanan kurulumda bu iki satır
@@ -4034,6 +4044,51 @@ gecikmez); medya düğümü eklenirken yeniden başlatılmış ve henüz başlat
 arada çalışabilir. `Yanki:Media:Nodes` her `Yanki:Media` ayarı gibi düğüm başlarken okunur:
 **medya düğümü eklemek ya da çıkarmak düğümün yeniden başlatılmasını ister**; aramalar, `Welcome`'daki duyuru ve bu zincirler
 yeni ayarı ancak o zaman görür. Kümedeki bütün `api` düğümlerinin `Yanki:Media:Nodes`'u (yeniden başlatma bitince) aynı olmalıdır.
+
+**Medya düğümünü hizmetten çıkarmak.** Bugün aramaları hiç bölmeden yapılamaz; sakin bir saatte yapılan bir iştir. Neden:
+yeniden başlatılan `api` düğümü çıkarılan medya düğümünü artık tanımaz. Sinyal bağlantısı o `api` düğümüne düşen bir istemci
+medya düğümüne ulaşamaz (vekil yazılı olmayan düğüme 404 verir), iki saniye sonra "aramam nerede" der ve arama tanınan, sağlıklı
+bir düğüme taşınır. Aramanın öteki kişilerine bu söylenmez; sinyalleri henüz yeniden başlatılmamış bir `api` düğümünden geçenler
+önce eski odada kalır ve konuşmayı sürdürdüklerini sanır. Eski oda da kalmaz: mutabakat zinciri her `api` düğümünün
+alabileceği tek bir satırdır ve henüz yeniden başlatılmamış (eski medya düğümünü hâlâ tanıyan) `api` düğümleri art arda iki
+geçiş koşturduğunda, eski oda başka düğümde yaşayan bir aramanın hayalet odası sayılıp silinir (çoğunlukla taşımadan 30–60
+saniye sonra; geçişleri yeniden başlatılmış düğümler alırsa daha geç). Odası silinen kişilerin bağlantısı kopar, yerlerini sorar
+ve yeni odaya gelir; kendi `api` düğümleri daha önce yeniden başlarsa yine böyle sorarlar. Taşımadan sonraki 45 saniye
+içinde dönen kişinin koltuğu sürer; dönmeyen kişi sonra "ayrıldı" bulunur ve **bire bir arama biter** (grup araması yeni
+odadakilerle sürer). Hayalet oda 45 saniyeden sonra silinirse eski odada kalmış kişi dönmeye vakit bulmadan ayrılmış sayılmış
+olabilir; bire bir arama o zaman biter. Mutabakat ise tanımadığı medya düğümündeki canlı aramayı ne bitirir ne taşır; böyle bir
+arama, kişileri ayrılınca ya da oturumları bitince biter, biri ona katılınca taşınır.
+
+Bu yüzden önerilen sıra şudur: (1) sakin bir saat seçin; kalan medya düğümlerinin o saatteki aramaları taşıyabildiğinden emin
+olun. (2) Çıkarılacak düğümün LiveKit hizmetini, düğüm hâlâ her `api` düğümünün listesindeyken durdurun. Katılımcısı olan
+düğümde `Stop-Service` yaklaşık 30 saniye sürer: LiveKit bu sürede kimseyi çıkarmaz, katılımcıların kendiliğinden ayrılmasını
+bekler ve hizmet sarmalayıcısı onu `stoptimeout` (30 saniye) dolunca sonlandırır (`docs/livekit-windows-spike.md`); bu bekleme
+olağandır, durdurmayı kesmeyin. LiveKit yanıt vermeyi bırakınca `api` düğümleri onu birkaç saniyede sağlıksız bulur (5301,
+`unreachable`) ve ona yeni arama kurmaz; oradaki aramaların istemcileri süreç sonlanınca sinyallerini birlikte kaybeder, iki
+saniye sonra yerlerini sorar ve ilk soran odayı sağlıklı bir düğüme taşır, ötekiler aynı yeri alır. Herkesin sesi ve
+görüntüsü birkaç saniye kesilir. Kişiler aynı anda koptuğu için genellikle birkaç saniye arayla döner; taşımadan sonraki 45 saniye
+içinde dönen kişinin koltuğu sürer, bire bir arama bu yüzden bitmez. 45 saniye içinde dönemeyen kişi (uygulaması kapalı, ağı
+kopuk) her zamanki gibi ayrılmış sayılır. (3) Sonra düğümü
+bütün `api` düğümlerinin `Yanki:Media:Nodes`'undan çıkarın ve onları birer birer yeniden başlatın; kişileri dönen aramalar artık
+başka düğümlerde olduğundan sıra önemli değildir. Kişilerinden hiçbiri yerini sormayan bir arama (uygulamaları kapalı, oturumları
+sürüyor) ise çıkarılan düğümde canlı kalır ve canlı görünür: mutabakat düğümü sağlıksızken atlar, ayardan çıkınca ona hiç
+dokunmaz. Böyle bir arama koltuklarının oturumları bitince biter; Yankı onu bugün kendiliğinden temizlemez. (4) LiveKit'i ancak bundan sonra kaldırın. Sıra ters çevrilirse (önce ayar, sonra yeniden
+başlatma, hizmet hâlâ çalışırken) yukarıdaki bölünme olur.
+
+Günlükte görülenler: hizmet durunca her `api` düğümünde 5301 (`unreachable`) ve vekilin 5402'si (`connect`); sağlıklı hiçbir
+düğüm aramayı alamazsa 5306. İstemcinin "aramam nerede" isteğiyle yapılan taşıma arama başına günlük satırı yazmaz; mutabakatın
+kurduğu oda 5106 ile görünür. Düğüm ayardan çıktıktan sonra ona gelen sinyal istekleri yalnız Debug düzeyinde (5400) ve
+`yanki.media.proxy.refused` ölçüsünde (`unknown_node`) görünür; mutabakat tanımadığı düğümdeki aramalar için satır yazmaz. Dönmeyen
+koltuklar `yanki.calls.jobs.actions`'ta `absent` olarak sayılır.
+
+**Medya düğümü eklemek.** LiveKit'i bölüm 4'teki gibi kurun ve anahtarını girin, sonra düğümü bütün `api` düğümlerinin
+`Yanki:Media:Nodes`'una ekleyip onları birer birer yeniden başlatın. Süren aramalara dokunulmaz: hepsi her `api` düğümünün
+tanıdığı düğümlerdedir ve henüz yeniden başlatılmamış düğümlerin mutabakatı yeni düğümdeki aramalara dokunmaz. Ancak yeniden
+başlatılmış `api` düğümleri yeni aramaları en az dolu düğüme, yani çoğunlukla yeni düğüme kurar; o aramanın bir kişisinin
+istekleri henüz yeniden başlatılmamış bir `api` düğümüne düşerse o düğüm yeni medya düğümünü tanımadığı için aramayı tanıdığı bir
+düğüme taşır ve arama yukarıdaki gibi bölünebilir. Bu yüzden ekleme de sakin bir saatte ve `api` düğümleri birbiri ardına
+yeniden başlatılarak yapılır. Sıralı yeniden başlatma bitince bütün `api` düğümlerinin listesi aynı olmalıdır; Yankı bugün
+listeleri karşılaştırmaz, denetim operatördedir.
 
 | Olay | Düzey | Ne zaman |
 |---|---|---|

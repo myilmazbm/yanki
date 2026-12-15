@@ -55,7 +55,7 @@ public sealed partial class M5CallsMigrationTests(YankiDatabaseFixture fixture) 
             new SqlParameter("@c", conversationId),
             new SqlParameter("@u", userId));
 
-        await MigrateToAsync(target: null, ct);
+        await MigrateToAsync(M5Calls.Id, ct);
         Assert.Equal(AddedTables, (await ListAsync("SELECT name FROM sys.tables;", ct)).Except(tablesBefore).Order(StringComparer.Ordinal));
         string[] added = [.. (await ListAsync(ColumnsSql, ct)).Except(columnsBefore)];
         Assert.Equal(AddedColumns, added.Where(c => !c.StartsWith("cluster_secrets.", StringComparison.Ordinal) && !c.StartsWith("web_push_subscriptions.", StringComparison.Ordinal)).Select(c => c.Split('|')[0]));
@@ -78,6 +78,18 @@ public sealed partial class M5CallsMigrationTests(YankiDatabaseFixture fixture) 
                  })
         {
             Assert.DoesNotMatch(HotTable(), script);
+        }
+
+        // M5CallsMovedAt (P46): one nullable, default-free column on calls, and its scripts name calls only.
+        Assert.Contains("calls.media_moved_at|1|0", await ListAsync(ColumnsSql, ct));
+        foreach (string script in new[]
+                 {
+                     migrator.GenerateScript(fromMigration: M5Calls.Id, toMigration: M5CallsMovedAt.Id),
+                     migrator.GenerateScript(fromMigration: M5CallsMovedAt.Id, toMigration: M5Calls.Id),
+                 })
+        {
+            Assert.DoesNotMatch(HotTable(), script);
+            Assert.DoesNotContain("[call_participants]", script, StringComparison.Ordinal);
         }
     }
 

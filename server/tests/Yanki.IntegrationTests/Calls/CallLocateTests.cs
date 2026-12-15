@@ -181,7 +181,7 @@ public sealed class CallLocateTests(YankiDatabaseFixture fixture) : IClassFixtur
         return ((await kit.Store.ReadAsync(meeting.CallId, Ct))!, people, requests, sessions);
     }
 
-    private static CallRequests Requests(CallJobsKit kit)
+    internal static CallRequests Requests(CallJobsKit kit)
     {
         MediaOptions media = kit.Get<IOptions<MediaOptions>>().Value;
         media.CallRequestsPerSecond = 1_000;
@@ -190,7 +190,7 @@ public sealed class CallLocateTests(YankiDatabaseFixture fixture) : IClassFixtur
             kit.Get<ICallAccessStore>(), kit.Store, kit.Transitions, Options.Create(media), kit.Fixture.Clock, NullLogger<CallRequests>.Instance);
     }
 
-    private static async Task<Results<Ok<CallJoinResponse>, ProblemHttpResult>> LocateAsync(CallRequests requests, Guid callId, Guid user, Guid session, Guid requestId)
+    internal static async Task<Results<Ok<CallJoinResponse>, ProblemHttpResult>> LocateAsync(CallRequests requests, Guid callId, Guid user, Guid session, Guid requestId)
     {
         var context = new DefaultHttpContext();
         byte[] body = Encoding.UTF8.GetBytes("{\"requestId\":\"" + requestId.ToString("D") + "\"}");

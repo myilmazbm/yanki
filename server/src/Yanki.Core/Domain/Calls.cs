@@ -63,6 +63,12 @@ public sealed class Call
     /// <summary>M5 (T6): the room id LiveKit gave (opaque ASCII, at most 64); null until placed.</summary>
     public string? MediaRoomId { get; set; }
 
+    /// <summary>
+    /// M5 (P46): when the placement last changed after the first one (the room made again, P29, or moved, T6); null when it
+    /// never changed. Written only by the guarded placement; read only by the reconciliation.
+    /// </summary>
+    public DateTime? MediaMovedAt { get; set; }
+
     /// <summary>M5 (T9): a webinar (only hosts publish); fixed at creation; false for every call that is not a meeting.</summary>
     public bool? Webinar { get; set; }
 

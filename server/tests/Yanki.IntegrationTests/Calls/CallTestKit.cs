@@ -138,7 +138,7 @@ internal sealed class CallTestKit
     {
         Fixture = fixture;
         Rooms = rooms ?? new StandInMediaRooms();
-        Store = new SqlCallStore(fixture.Resolve<SqlConnectionSource>());
+        Store = new SqlCallStore(fixture.Resolve<SqlConnectionSource>(), fixture.Clock);
         ServiceProvider services = new ServiceCollection()
             .AddSingleton<IMediaRooms>(Rooms)
             .AddSingleton<ICallEndedObserver>(Ended)

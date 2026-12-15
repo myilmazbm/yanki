@@ -24,7 +24,7 @@ namespace Yanki.Data.Calls;
 /// Participant changes travel as one JSON array parameter read with <c>OPENJSON</c> (no table type, no table variable,
 /// no temporary table). What is logged here: nothing (the callers log ids and outcomes).
 /// </remarks>
-public sealed class SqlCallStore(SqlConnectionSource connections) : ICallStore, ICallAccessStore
+public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider time) : ICallStore, ICallAccessStore
 {
     // ---------------------------------------------------------------------------------------------------------------
     // SQL
@@ -161,11 +161,18 @@ public sealed class SqlCallStore(SqlConnectionSource connections) : ICallStore, 
         SELECT @result;
         """ + "\n" + ReadSql;
 
-    /// <summary>The guarded placement (T6): only while the call lives and its node is the expected one; then the placement in force.</summary>
+    /// <summary>
+    /// The guarded placement (T6): only while the call lives and its node is the expected one; then the placement in force.
+    /// A change of a placement that existed (the room made again, P29, or moved, T6) stamps <c>media_moved_at</c> (P46: the
+    /// reconciliation finds no seat absent for a while after it); the first placement and the same placement written again
+    /// keep the stamp as it is. The column is in no index and no other statement of the hot reads.
+    /// </summary>
     internal const string SetPlacementSql =
         """
         SET NOCOUNT ON;
-        UPDATE dbo.calls SET media_node = @node, media_room_id = @room
+        UPDATE dbo.calls
+        SET media_moved_at = CASE WHEN media_node IS NULL OR (media_node = @node AND media_room_id = @room) THEN media_moved_at ELSE @now END,
+            media_node = @node, media_room_id = @room
         WHERE id = @id AND state < 2 AND media_node IS NOT DISTINCT FROM @expected;
         SELECT state, media_node, media_room_id FROM dbo.calls WHERE id = @id;
         """;
@@ -217,7 +224,8 @@ public sealed class SqlCallStore(SqlConnectionSource connections) : ICallStore, 
         """
                CASE WHEN p.state = 2 AND NOT EXISTS (
                    SELECT 1 FROM dbo.sessions AS s
-                   WHERE s.id = p.seat_session_id AND s.revoked_at IS NULL AND s.expires_at > @now) THEN 1 ELSE 0 END
+                   WHERE s.id = p.seat_session_id AND s.revoked_at IS NULL AND s.expires_at > @now) THEN 1 ELSE 0 END,
+               c.media_moved_at
         FROM (SELECT TOP (@max) id, state FROM dbo.calls
               WHERE state < 2 AND (state > @after_state OR (state = @after_state AND id > @after_id))
               ORDER BY state, id) AS k
@@ -311,6 +319,7 @@ public sealed class SqlCallStore(SqlConnectionSource connections) : ICallStore, 
             throw new ArgumentException("The placement is not a media node name and a LiveKit room id.", nameof(placement));
         }
 
+        DateTime now = time.GetUtcNow().UtcDateTime;
         return ChatSql.RunAsync(
             connections,
             SetPlacementSql,
@@ -320,6 +329,7 @@ public sealed class SqlCallStore(SqlConnectionSource connections) : ICallStore, 
                 AddAscii(command, "@node", placement.NodeName, CallContract.MaxMediaNodeNameLength);
                 AddAscii(command, "@room", placement.RoomId, CallContract.MaxLiveKitIdLength);
                 AddAscii(command, "@expected", expectedNode, CallContract.MaxMediaNodeNameLength);
+                SqlTime.AddTimestamp(command, "@now", now);
             },
             static async (command, ct) =>
             {
@@ -469,13 +479,19 @@ public sealed class SqlCallStore(SqlConnectionSource connections) : ICallStore, 
                 await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
                 var builder = new SnapshotBuilder();
                 var ended = new List<CallSeatSessionEndedEvent>();
+                DateTime? moved = null;
                 while (await reader.ReadAsync(ct))
                 {
                     if (builder.HasCall && reader.GetGuid(0) != builder.CallId)
                     {
-                        calls.Add(new LiveCallRead(builder.Build(), [.. ended]));
+                        calls.Add(new LiveCallRead(builder.Build(), [.. ended], moved));
                         builder = new SnapshotBuilder();
                         ended.Clear();
+                    }
+
+                    if (!builder.HasCall)
+                    {
+                        moved = ChatSql.ReadUtcOrNull(reader, 26);
                     }
 
                     builder.Add(reader);
@@ -487,7 +503,7 @@ public sealed class SqlCallStore(SqlConnectionSource connections) : ICallStore, 
 
                 if (builder.HasCall)
                 {
-                    calls.Add(new LiveCallRead(builder.Build(), [.. ended]));
+                    calls.Add(new LiveCallRead(builder.Build(), [.. ended], moved));
                 }
 
                 return (IReadOnlyList<LiveCallRead>)calls;

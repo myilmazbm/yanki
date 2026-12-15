@@ -245,7 +245,11 @@ public sealed record LiveCallCursor(CallState State, Guid CallId)
 /// The seated people whose seat's session no longer lives (gone, revoked, or expired at the read's <c>now</c>), as the
 /// event the jobs apply for each (P1; the same test as <see cref="LiveSeat.SeatSessionLive"/>). Empty for most calls.
 /// </param>
-public sealed record LiveCallRead(CallSnapshot Call, IReadOnlyList<CallSeatSessionEndedEvent> EndedSeatSessions);
+/// <param name="MediaMovedAt">
+/// When the call's placement last changed after its first one (the room made again, P29, or moved, T6): the
+/// reconciliation finds none of its seats absent for a while after it (P46). Null when it never changed.
+/// </param>
+public sealed record LiveCallRead(CallSnapshot Call, IReadOnlyList<CallSeatSessionEndedEvent> EndedSeatSessions, DateTime? MediaMovedAt = null);
 
 /// <summary>One call with a ringing row (T4): ringing, or active with other members still ringing.</summary>
 /// <param name="CallId">The call.</param>
