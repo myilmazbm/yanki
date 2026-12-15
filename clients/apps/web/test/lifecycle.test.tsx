@@ -25,6 +25,7 @@ import {
   subscribeSession,
 } from '../src/platform/lifecycle.ts';
 import type { ConnectionState, SessionState, SignInContext } from '../src/platform/lifecycle.ts';
+import { MEETING_LINK_KEY } from '../src/platform/meetingLink.ts';
 import { resetSession } from '../src/platform/session.ts';
 import { appRoute } from '../src/router/roots.ts';
 import { shellMessages } from '../src/shell/messages.ts';
@@ -196,6 +197,34 @@ test('a failed sign-out step does not skip the later ones, and the sign-in page 
   expect(await screen.findByText(auth('signOutIncomplete'))).toBeTruthy();
   expect(ran).toEqual(['stop', 'delete']);
   expect(document.activeElement).toBe(screen.getByRole('heading', { name: auth('title') }));
+});
+
+test('a sign-out forgets a meeting link waiting in the tab; a cancelled one keeps it', async () => {
+  const user = userEvent.setup();
+  let stay = true;
+  cleanups.push(registerSignOutStep(() => Promise.resolve(stay ? 'cancel' : 'continue')));
+  const node = fakeNode({
+    'GET /api/v1/auth/session': [() => respond(200, SESSION)],
+    'POST /api/v1/auth/signout': [() => respond(204)],
+    'GET /api/v1/auth/oidc/sources': [() => respond(200, [])],
+  });
+  renderApp(node.fetch, '/');
+  const account = await screen.findByRole('button', {
+    name: shell('account', { name: SESSION.displayName }),
+  });
+  window.sessionStorage.setItem(MEETING_LINK_KEY, '/meet/0190f0a1-0000-7000-8000-000000000001#s');
+
+  // The person chose to stay: the link still waits.
+  await user.click(account);
+  await user.click(await screen.findByRole('menuitem', { name: shell('signOut') }));
+  expect(window.sessionStorage.getItem(MEETING_LINK_KEY)).not.toBeNull();
+
+  // Signed out: the next person to sign in in this tab finds no link.
+  stay = false;
+  await user.click(account);
+  await user.click(await screen.findByRole('menuitem', { name: shell('signOut') }));
+  expect(await screen.findByText(auth('signOutDone'))).toBeTruthy();
+  expect(window.sessionStorage.getItem(MEETING_LINK_KEY)).toBeNull();
 });
 
 test("a page load without a session: subscribers read the check's reason from one request; an owed deletion is said", async () => {

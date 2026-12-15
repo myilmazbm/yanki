@@ -1,6 +1,7 @@
 import type { CurrentSessionResponse, SessionCheck } from '@yanki/core';
 import type { Locale } from '@yanki/i18n';
 import { useSyncExternalStore } from 'react';
+import { MEETING_LINK_KEY } from './meetingLink.ts';
 import type { AppServices } from './services.tsx';
 
 /**
@@ -278,6 +279,12 @@ export async function signOut(
     outcome = 'unconfirmed';
   }
   afterServer?.();
+  // P43 (h): a meeting link waiting in this tab was this session's: whoever signs in next here does not get it.
+  try {
+    sessionStorage.removeItem(MEETING_LINK_KEY);
+  } catch {
+    // Storage refused: nothing can be waiting in it.
+  }
   setState({ status: 'signed-out' });
   return stepFailed ? { outcome, stepError } : { outcome };
 }
