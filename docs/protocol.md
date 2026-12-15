@@ -2218,7 +2218,8 @@ yerde o kuralın yanında "**M5 değişikliği**" notu bu bölüme gösterir.
 - Akış koşucuları akışın kendi düzeyini duyurur ("M5 ekleri"). Düzey iki yanda `m5-level5`'ten beri 5'tir
   (`NodeFeatureLevel.Current`, istemcinin `CLIENT_FEATURE_LEVEL`'ı): yapının düğümü 5 duyurur, istemcinin etkin düzeyi düzeyi 5
   olan düğümde 5'tir. **Düzey 5 istemci, düzey 4 sunucu**: etkin düzey 4'tür; istemci hiçbir M5 ucunu çağırmaz, çalmaz, arama ve
-  toplantı sunmaz, abone olmaz, ve kendi arama kartı için M4'ün okuma kuralı sürer (düzeyi 4 olan düğüm bu uçları zaten sunmaz).
+  toplantı sunmaz, abone olmaz, ve kendi arama kartı için M4'ün okuma kuralı sürer (M4 yapısının düğümünde bu uçlar yoktur;
+  düzey yalnız duyuruyu belirlediği için M5 uçlarını uygulayan düğüm onları duyurduğu düzeyden bağımsız kabul eder).
 
 ### Arama modeli (T3, T5, T9)
 
