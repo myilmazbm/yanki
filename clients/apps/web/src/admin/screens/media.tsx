@@ -132,6 +132,10 @@ export function LiveCallsScreen() {
           calls.refresh();
         }}
       />
+      {nodes.error === undefined ? null : (
+        // Without the configured names no call can be marked: say so instead of showing none.
+        <p className="text-sm text-fg-muted">{t('liveCallsNodesUnread')}</p>
+      )}
       <PagedStatus paged={calls}>
         {calls.status === 'ready' && calls.items.length === 0 ? (
           <p className="text-sm text-fg-muted">{t('liveCallsNone')}</p>

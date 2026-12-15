@@ -163,6 +163,37 @@ test('no media node, no live call; push on through the relay with its numbers', 
   expect(screen.getByText(t('pushDoctor'))).toBeTruthy();
 });
 
+test('live calls: a failed read of the nodes is said, not shown as "no call is on an unknown node"', async () => {
+  const user = userEvent.setup();
+  renderPanel({
+    'GET /api/v1/admin/media/nodes': [
+      () => respond(500, { title: 'Internal Server Error', status: 500 }),
+    ],
+    'GET /api/v1/admin/media/calls?limit=50': [
+      () =>
+        respond(200, {
+          calls: [
+            {
+              id: ORPHAN,
+              kind: 'CALL_KIND_GROUP',
+              state: 'CALL_STATE_ACTIVE',
+              startedAt: '2026-12-15T07:59:00Z',
+              participants: [
+                { userId: ANA, state: 'CALL_PARTICIPANT_STATE_JOINED', role: 'participant' },
+              ],
+              node: 'media-gone',
+            },
+          ],
+        }),
+    ],
+  });
+
+  await user.click(screen.getByRole('button', { name: t('screen_liveCalls') }));
+  const calls = await screen.findByRole('table', { name: t('liveCallsTitle') });
+  expect(await screen.findByText(t('liveCallsNodesUnread'))).toBeTruthy();
+  expect(within(calls).queryByText(t('nodeNotConfigured'))).toBeNull();
+});
+
 test('the jobs list marks the standing rows and reads their count as passes', async () => {
   const user = userEvent.setup();
   const job = (id: string, type: string, state: string, attempts: number, maxAttempts: number) => ({

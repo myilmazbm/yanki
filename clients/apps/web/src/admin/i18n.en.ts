@@ -458,6 +458,8 @@ export default {
   colMediaNode: 'Media node',
   notPlaced: 'Not placed yet',
   nodeNotConfigured: 'not in this server’s configuration',
+  liveCallsNodesUnread:
+    'The media nodes’ configuration could not be read: calls on a node that is not configured are not marked (Refresh tries again).',
   pushTitle: 'Push notifications',
   pushHint:
     'This server’s push setting (Yanki:Push) and the numbers of registered devices and subscriptions.',

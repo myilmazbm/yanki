@@ -460,6 +460,8 @@ export default defineCatalog({
   colMediaNode: 'Medya düğümü',
   notPlaced: 'Henüz yerleşmedi',
   nodeNotConfigured: 'bu sunucunun yapılandırmasında yok',
+  liveCallsNodesUnread:
+    'Medya düğümlerinin yapılandırması okunamadı: yapılandırmada olmayan düğümdeki aramalar işaretlenmiyor (Yenile ile yeniden denenir).',
   pushTitle: 'Push bildirimleri',
   pushHint: 'Bu sunucunun push ayarı (Yanki:Push) ve kayıtlı cihaz ve abonelik sayıları.',
   pushOff:
