@@ -4,7 +4,7 @@
 // (`platform/meetingLink.ts`: by the link's route, a message's body or the new-chat page) is
 // opened by a lazy chunk of its own, loaded once calls are available (it follows the links left
 // later itself). Where they are not, `meeting/unavailable/` says so and removes the link.
-import type { CallsState } from '@yanki/core/calls';
+import type { CallProblem, CallResult, CallsState } from '@yanki/core/calls';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { browserEnvironment, RingLayer } from './ring/RingLayer.tsx';
@@ -20,14 +20,88 @@ import type { CallsSession } from './session.ts';
 export const LINK_KEY = 'yanki.meet';
 
 /**
- * A reload in the middle of a call (m5-e2e-calls): the call window keeps the call's id in the tab's
- * session storage while it is in it (`HERE_KEY`, `room/CallRoom.tsx` writes the same names). The
- * reloaded tab finds its seat held by the request of the page it replaced (another device to the
- * entry), takes it back with a join, and its window joins at once as after an answer
- * (`RESUMED_KEY`). Another tab, or a tab that left or was moved out of the call, has no key.
+ * A reload in the middle of a call (m5-e2e-calls): a page that goes while its call window is in a
+ * call leaves the call's id in the tab's session storage (`HERE_KEY`, `room/CallRoom.tsx` writes
+ * the same names). The reloaded tab finds its seat held by the request of the page it replaced
+ * (another device to the entry), takes it back with a join, and its window joins at once as after
+ * an answer (`RESUMED_KEY`). Another tab, or a tab that left or was moved out of the call, has no
+ * key. Open for the lead: docs/protocol.md's seat rule 5 calls taking the seat back the user's
+ * action, and no decision says yet that a reload is that action.
  */
 export const HERE_KEY = 'yanki.call.here';
 export const RESUMED_KEY = 'yanki.call.resumed';
+
+/**
+ * How long after its page went (`HERE_KEY` holds `{ id, at }`, written when the page goes) a tab
+ * may still take the seat back, and only when this load is a reload. A tab duplicated or restored
+ * after a crash or a restart carries a copy of the session storage but is no reload, or comes too
+ * late: it takes nothing from the device the person moved the call to.
+ */
+export const RELOAD_WINDOW_MS = 60_000;
+
+/** A passing failure of a read or a join is tried once more after this long. */
+const RETRY_MS = 1_000;
+
+/** The call this tab's page was in when it was reloaded a moment ago, or null (the key goes then). */
+function leftByReload(): string | null {
+  let raw: string | null;
+  try {
+    raw = sessionStorage.getItem(HERE_KEY);
+  } catch {
+    return null; // No session storage: nothing to take back.
+  }
+  if (raw === null) return null;
+  let entry: { id?: unknown; at?: unknown } = {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === 'object' && parsed !== null) entry = parsed;
+  } catch {
+    // Not ours: forgotten below.
+  }
+  const age = typeof entry.at === 'number' ? Date.now() - entry.at : Number.NaN;
+  if (typeof entry.id !== 'string' || !(age >= 0 && age <= RELOAD_WINDOW_MS) || !reloaded()) {
+    forget(HERE_KEY);
+    return null;
+  }
+  return entry.id;
+}
+
+/** Whether this page load is a reload (the navigation's own type; not a new, restored or back one). */
+function reloaded(): boolean {
+  try {
+    const entries = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+    return entries[0]?.type === 'reload';
+  } catch {
+    return false;
+  }
+}
+
+function forget(key: string): void {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // No session storage: nothing kept.
+  }
+}
+
+/**
+ * The answer of a read or a join, tried once more after a passing failure (no answer, too many
+ * requests, a server fault); null when the second try fails for a passing reason too.
+ */
+async function settled(ask: () => Promise<CallResult>): Promise<CallResult | null> {
+  for (let attempt = 0; ; attempt++) {
+    const answer = await ask();
+    if (answer.ok || !PASSING.has(answer.problem)) return answer;
+    if (attempt > 0) return null;
+    await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+  }
+}
+
+const PASSING: ReadonlySet<CallProblem> = new Set<CallProblem>([
+  'network',
+  'rate-limited',
+  'failed',
+]);
 
 export function CallsRoot({ environment }: { readonly environment?: RingEnvironment }) {
   const session = useCallsSession();
@@ -51,17 +125,17 @@ function SessionCalls({
   const [attempt, setAttempt] = useState(0);
   const { available } = state;
   useEffect(() => {
-    if (!available) return;
-    let id: string | null = null;
-    try {
-      id = sessionStorage.getItem(HERE_KEY);
-      sessionStorage.removeItem(HERE_KEY);
-    } catch {
-      // No session storage: nothing to take back.
-    }
-    if (id === null) return;
-    const callId = id;
-    void calls.read(callId).then(async (read) => {
+    if (!available) return undefined;
+    const callId = leftByReload();
+    if (callId === null) return undefined;
+    const run = { live: true };
+    void (async () => {
+      const read = await settled(() => calls.read(callId));
+      // Unmounted meanwhile (or React's second effect run in development): the key stays for the
+      // run that follows. A read that failed twice for a passing reason keeps it too: the next
+      // reload in time may try again.
+      if (!run.live || read === null) return;
+      forget(HERE_KEY);
       if (!read.ok || read.call.state !== 'active' || !read.call.elsewhere || !read.call.canJoin)
         return;
       try {
@@ -69,9 +143,13 @@ function SessionCalls({
       } catch {
         // Joined with the check, then.
       }
-      const joined = await calls.join(callId);
-      if (joined.ok) openCallWindow(joined.call);
-    });
+      const joined = await settled(() => calls.join(callId));
+      if (joined?.ok === true) openCallWindow(joined.call);
+      else forget(RESUMED_KEY);
+    })();
+    return () => {
+      run.live = false;
+    };
   }, [calls, available]);
   // The links' chunk (`meeting/link/`), once calls are available: it opens a link waiting in the tab
   // and every one left later. One that cannot be loaded is tried again when the next link is left

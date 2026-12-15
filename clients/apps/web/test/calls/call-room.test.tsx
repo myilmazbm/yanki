@@ -239,14 +239,23 @@ describe('the call window', () => {
     );
   });
 
-  test('the tab remembers the call while in it; a call taken back after a reload joins at once', async () => {
+  test('a page that goes in a call leaves the call in the tab; a call taken back after a reload joins at once', async () => {
     window.sessionStorage.setItem('yanki.call.resumed', CALL);
     // A join from the band (the check, by default) that the reloaded tab made to take its seat back.
     await openCall();
     await screen.findByRole('button', { name: 'Leave' });
     expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
-    expect(window.sessionStorage.getItem('yanki.call.here')).toBe(CALL);
     expect(window.sessionStorage.getItem('yanki.call.resumed')).toBeNull();
+    // Nothing is kept while the page stays (a duplicated tab copies nothing to take back) ...
+    expect(window.sessionStorage.getItem('yanki.call.here')).toBeNull();
+    // ... and the call and the moment when it goes.
+    window.dispatchEvent(new Event('pagehide'));
+    const kept = JSON.parse(window.sessionStorage.getItem('yanki.call.here') ?? '{}') as {
+      id?: string;
+      at?: number;
+    };
+    expect(kept.id).toBe(CALL);
+    expect(Math.abs(Date.now() - (kept.at ?? 0))).toBeLessThan(5_000);
     await act(async () => {
       await calls.leave(CALL);
     });

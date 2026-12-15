@@ -312,7 +312,7 @@ function useDuration(beganAt: number | undefined): string | undefined {
 /**
  * `HERE_KEY` and `RESUMED_KEY` of `../root.tsx`, written out: the window's chunk imports nothing
  * more from the calls chunk. In the tab's session storage, so a reload finds them and another tab
- * does not.
+ * does not; `HERE_KEY` holds `{ id, at }` (the call, and when the page went).
  */
 const HERE_KEY = 'yanki.call.here';
 const RESUMED_KEY = 'yanki.call.resumed';
@@ -343,15 +343,32 @@ function InCall({
   // reload (`../root.tsx`): the person was in it a moment ago.
   const [resumed] = useState(() => tabStore((store) => store.getItem(RESUMED_KEY)) === call.id);
   const rang = current.via === 'ring' || current.via === 'answer' || resumed;
-  // While this window is in the call, the tab remembers it: a reload takes the seat back.
+  // A page that goes away while this window is in the call leaves the call's id and the moment
+  // in the tab's session storage, and only then: a reload takes the seat back (`../root.tsx`),
+  // while a tab duplicated or restored later finds no key, or an old one. A page brought back
+  // from the browser's page cache is still in the call and needs no key.
   useEffect(() => {
     tabStore((store) => {
-      store.setItem(HERE_KEY, call.id);
       store.removeItem(RESUMED_KEY);
     });
-    return () => {
+    const leaving = (): void => {
       tabStore((store) => {
-        if (store.getItem(HERE_KEY) === call.id) store.removeItem(HERE_KEY);
+        store.setItem(HERE_KEY, JSON.stringify({ id: call.id, at: Date.now() }));
+      });
+    };
+    const back = (event: PageTransitionEvent): void => {
+      if (event.persisted)
+        tabStore((store) => {
+          store.removeItem(HERE_KEY);
+        });
+    };
+    addEventListener('pagehide', leaving);
+    addEventListener('pageshow', back);
+    return () => {
+      removeEventListener('pagehide', leaving);
+      removeEventListener('pageshow', back);
+      tabStore((store) => {
+        store.removeItem(HERE_KEY);
       });
     };
   }, [call.id]);
