@@ -13,9 +13,10 @@ namespace Yanki.Push.Rule;
 /// M5 (T15 a): runs the push rule on exactly one <c>api</c> node at a time, the way M4's verdict publication is a job an
 /// <c>api</c> node owns. Ownership is one row of the job queue (<see cref="JobType"/>, single-flight on
 /// <see cref="JobType"/> as its key): every <c>api</c> node offers it every few seconds and the one whose claim succeeds
-/// runs the rule, renews its claim every <see cref="RenewInterval"/>, and every <see cref="RollInterval"/> completes it and
-/// writes a new one carrying the rule's cursor, which it claims again; a node that stops hands the job (with the cursor)
-/// over the same way, and a node that dies leaves a claim that the others release after <see cref="StaleClaim"/>. The new
+/// runs the rule, renews its claim every <see cref="RenewInterval"/>, and every <see cref="RollInterval"/> puts the same row
+/// back carrying the rule's cursor and claims it again (P47 a: the job is one row, as M5's call chains are, so no completed
+/// row is left behind); a node that stops hands the job (with the cursor) over by putting the row back the same way, and a
+/// node that dies leaves a claim that the others release after <see cref="StaleClaim"/>. The new
 /// owner continues from the cursor when the job was without an owner for less than <see cref="PushRuleEngine.MaxReplay"/>
 /// by SQL Server's clock, and otherwise starts from now (P33 b, P39 a: <see cref="StartOf"/>); a new owner writes its own
 /// job right after its first pass (tried again at every pass until it succeeds), so that the job's stamps and the clock
@@ -44,7 +45,7 @@ internal sealed class PushRuleWorker(
     /// <summary>How often the owner renews its claim.</summary>
     public static readonly TimeSpan RenewInterval = TimeSpan.FromSeconds(5);
 
-    /// <summary>How often the owner writes its cursor into a new job.</summary>
+    /// <summary>How often the owner writes its cursor into the job (the roll).</summary>
     public static readonly TimeSpan RollInterval = TimeSpan.FromSeconds(30);
 
     /// <summary>The age after which an owner's claim is released (the owner died).</summary>
@@ -194,30 +195,53 @@ internal sealed class PushRuleWorker(
             : new RuleStart(state.After, state.Ringing, unowned, StartedFromNow: false);
     }
 
-    /// <summary>Writes the cursor into a new job and claims it again (another node may take it in between: then it owns).</summary>
+    /// <summary>Writes the cursor into the job and claims it again (another node may take it in between: then it owns).</summary>
     private async Task RollAsync(CancellationToken cancellationToken)
     {
-        ClaimedJob claim = _claim!;
-
-        // Read before the job is completed: a failed read leaves the claim held (renewed or rolled at the next pass).
+        // Read before the job is put back: a failed read leaves the claim held (renewed or rolled at the next pass).
         _offset = await engine.ReadClockOffsetAsync(cancellationToken);
-        if (!await jobs.CompleteAsync(claim, cancellationToken))
-        {
-            Lose();
-            return;
-        }
-
-        await jobs.EnqueueAsync(JobType, WriteState(engine), dedupeKey: JobType, maxAttempts: JobAttempts, cancellationToken: cancellationToken);
-        IReadOnlyList<ClaimedJob> claimed = await jobs.ClaimAsync(node.NodeId, JobTypes, 1, cancellationToken);
-        if (claimed.Count == 0)
+        ClaimedJob? claimed = await RollJobAsync(jobs, _claim!, WriteState(engine), time.GetUtcNow(), node.NodeId, cancellationToken);
+        if (claimed is null)
         {
             Lose();
             return;
         }
 
         // The job just written carries this node's own cursor: the engine keeps its state.
-        _claim = claimed[0];
+        _claim = claimed;
     }
+
+    /// <summary>
+    /// The roll's two statements (P47 a): the held row is put back, pending and due at once, with the new payload
+    /// (<see cref="PutBackAsync"/>), then claimed again. Null when the claim was no longer held or another node claimed
+    /// the row in between (it owns the rule now). The row keeps its id: the jobs table holds one row of the job's type
+    /// for as long as the rule runs.
+    /// </summary>
+    internal static async Task<ClaimedJob?> RollJobAsync(
+        IJobQueue jobs,
+        ClaimedJob claim,
+        string payload,
+        DateTimeOffset now,
+        string nodeId,
+        CancellationToken cancellationToken)
+    {
+        if (!await PutBackAsync(jobs, claim, payload, now, cancellationToken))
+        {
+            return null;
+        }
+
+        IReadOnlyList<ClaimedJob> claimed = await jobs.ClaimAsync(nodeId, [claim.JobType], 1, cancellationToken);
+        return claimed.Count == 0 ? null : claimed[0];
+    }
+
+    /// <summary>
+    /// Puts the held row back, pending, due at <paramref name="now"/> and carrying <paramref name="payload"/> (the roll and
+    /// the hand-over). The row's stamps are then those of a fresh write: its claim time is cleared and its last write is
+    /// <paramref name="now"/> by this node's clock, so the claim after it measures <see cref="ClaimedJob.Idle"/> from this
+    /// write, as it measured from the enqueue of the successor row before P47 a. False when the claim is no longer held.
+    /// </summary>
+    internal static Task<bool> PutBackAsync(IJobQueue jobs, ClaimedJob claim, string payload, DateTimeOffset now, CancellationToken cancellationToken) =>
+        jobs.RescheduleAsync(claim, payload, now, JobAttempts, cancellationToken);
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A failed hand-over leaves a stale claim that the other nodes release; stopping must go on.")]
@@ -232,10 +256,7 @@ internal sealed class PushRuleWorker(
         try
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            if (await jobs.CompleteAsync(claim, limit.Token))
-            {
-                await jobs.EnqueueAsync(JobType, WriteState(engine), dedupeKey: JobType, maxAttempts: JobAttempts, cancellationToken: limit.Token);
-            }
+            await PutBackAsync(jobs, claim, WriteState(engine), time.GetUtcNow(), limit.Token);
         }
         catch (Exception)
         {
