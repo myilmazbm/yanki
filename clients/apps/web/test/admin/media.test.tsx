@@ -20,6 +20,7 @@ const CALL = '0193a2b4-0000-7000-8000-0000000000e1';
 const ORPHAN = '0193a2b4-0000-7000-8000-0000000000e2';
 const ANA = '0193a2b4-0000-7000-8000-0000000000e3';
 const CAN = '0193a2b4-0000-7000-8000-0000000000e4';
+const ANA_NAME = 'Ana Demir';
 
 beforeEach(() => {
   window.scrollTo = () => undefined;
@@ -32,6 +33,7 @@ function renderPanel(routes: Parameters<typeof fakeNode>[0]) {
     ...routes,
   });
   const chat = new FakeChat();
+  chat.directory.remember([{ id: ANA, displayName: ANA_NAME, active: true }]);
   render(
     <UiProvider>
       <ServicesProvider
@@ -137,8 +139,9 @@ test('media nodes, live calls and push: each says what the answer says', async (
   expect(within(orphan).getByText(t('nodeNotConfigured'))).toBeTruthy();
   expect(within(orphan).getByText(t('linkMeeting'))).toBeTruthy();
   expect(within(orphan).getByText(`${t('seat_joined')} · ${t('callRole_host')}`)).toBeTruthy();
+  // The remover by name, resolved through the directory like the people's own names.
+  expect(within(orphan).getByText(t('seatRemovedBy', { name: ANA_NAME }))).toBeTruthy();
   const removedBy = t('seatRemovedBy', { name: '' });
-  expect(within(orphan).getAllByText((text) => text.startsWith(removedBy))).toHaveLength(1);
   expect(within(direct).queryAllByText((text) => text.startsWith(removedBy))).toHaveLength(0);
   expect(within(direct).queryByText(t('nodeNotConfigured'))).toBeNull();
   expect(within(direct).getByText(t('callState_ringing'))).toBeTruthy();
