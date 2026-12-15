@@ -2262,6 +2262,19 @@ yerde o kuralın yanında "**M5 değişikliği**" notu bu bölüme gösterir.
   getirmez; koltuğu yalnız kullanıcının açık "burada sürdür" eylemi (`join`) devralır.
 - **Koltuğun ardındaki oturum** (P1). Koltuğu tutan oturum bitince (çıkış, iptal, süre dolması, hesabın kapatılması) sunucu kişiyi
   aramadan çıkarır (satır `LEFT`, ayrılışın sonuçlarıyla), en geç T4'ün mutabakatında; iyi niyetli bir istemciye dayanmaz.
+- **Medyanın gitmesi ayrılış değildir** (P48). Koltuk yalnız kişinin kendi ayrılışıyla, çıkarmayla, aramanın konuşmasının
+  üyeliğinin ya da koltuğu tutan oturumun bitmesiyle, koltuğu başka bir isteğin (`join`) almasıyla ve aramanın bitmesiyle hemen
+  biter. LiveKit koltuğun medya oturumunun ayrıldığını bildirince ya da mutabakat koltuğu odada bulamayınca koltuk `JOINED` kalır ve
+  sunucu onu "medyası şu andan beri yok" diye işaretler (hiç medya oturumu bildirmemiş koltuk koltuğu aldığı andan beri yok sayılır);
+  aynı koltuğun yeni bir medya oturumu (kitaplığın tam yeniden bağlanması, yenilenen sayfa, taşınan aramanın yeni odası) işareti
+  kaldırır. **45 saniye** sonra hâlâ işaretli olan koltuk ayrılışın geçişiyle `LEFT` olur (bire bir arama biter; grup araması ve
+  toplantı oturan kalmadıysa biter); bunu mutabakat yapar: işaretten en erken 45 saniye, en geç 45 saniye artı bir mutabakat
+  aralığı (30 saniye; geçişin kendi süresiyle) sonra, aramanın medya düğümü ne durumda olursa olsun. Aramanın yeri değişince (oda
+  yeniden kuruldu, P29, ya da taşındı, T6) bütün koltuklar o anda işaretlenir: herkes yeni odaya gelmek zorundadır ve her biri
+  değişiklikten itibaren aynı süreyi alır; yer yeniden değişirse süre baştan başlar (P46, bu kuralın özel hâli). 45 saniyeden
+  sonra dönen kişi koltuğunu kendiliğinden geri almaz: bire bir arama bitmiştir, grup araması ya da toplantı onsuz sürer, yeniden
+  katılmak kişinin kendi eylemidir. İşaret telde yoktur (ipucu alanı, okuma alanı değildir); bire bir aramada kalan kişi öteki
+  kişinin bağlantısının koptuğunu kendi medya bağlantısından görür.
 - **Çıkarılan dışarıda kalır** (T5). `REMOVED` satırı olan kişi o arama için hiçbir cihazdan medya belirteci alamaz
   (`403 call_removed`); katılım webhook'u ve mutabakat onu odada görürse yeniden çıkarır. Dışarıda tutan belirtecin süresi değil
   sunucudur.
@@ -2321,6 +2334,10 @@ sıralayıcıdan geçmez, kaçırılan ipucu yeniden gönderilmez; doğrusu `GET
      göndermez; kural eski ya da yabancı bir göndericiyi zararsız kılar).
   5. **Koltuk.** Kişinin kendi bağlantısına gelen ipucunda `seatRequestId` cihazın kendi isteği değilse cihaz susar; aramadaysa
      medyasını bırakır ve "başka cihazda sürüyor" der. Aramayı geri almak kullanıcının eylemidir: yeni bir `requestId` ile `join`.
+     **Yenilenen sekme** (P52 a) bu eylemi kendisi yapar: koltuğu kendi yenilenmesine dek tutan sekme (gerçek bir yenileme, sayfa
+     gittikten sonraki 60 saniye içinde) aramayı okur ve sormadan bir kez yeniden katılır; mikrofon sayfa giderkenki hâlindedir ve
+     hiçbir zaman ondan açık değildir, kamera kapalıdır. Kopyalanan sekme ve tarayıcının geri getirdiği oturum koltuk almaz. Sayfa
+     giderken medya bağlantısı LiveKit'e ayrıldığını söyler; koltuk bu yüzden bitmez (yukarıda "Medyanın gitmesi ayrılış değildir").
   6. **Okuma** (T1 a). İstemci **her `Welcome`'dan ve her `ResyncRequired`'dan sonra** `GET /api/v1/calls`'u çağırır:
      `Welcome`'dan sonra gecikmesiz (zil otuz saniye sürer; `/sync`'in yeniden bağlanma gecikmesi burada yoktur),
      `ResyncRequired`'dan sonra `/sync` ile aynı `[0, 1 sn]` gecikmeyle. Listedeki her arama sürüm kuralıyla, aynı alanları taşıyan
@@ -2409,11 +2426,12 @@ hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 | ret; satırı `RINGING` olanın ayrılışı | satırı `RINGING` olan (bitişten önce) | `RINGING` `DIRECT`: biter; `RINGING` `GROUP`: `RINGING` satır kalmadıysa biter; `ACTIVE`: değişmez | `DECLINED` | biterse `DECLINED` |
 | iptal (kimse yanıtlamamışken); arayanın çalarken ayrılması; `DIRECT`'te arayanın çalarken herkes için bitirmesi | arayan | `RINGING` ise biter; `ACTIVE` ise değişmez | `RINGING` → `MISSED` | `CANCELLED` |
 | çalma bitişi (sunucunun işi; bitişi geçmiş satırları bulan her olay da önce bunu uygular) | sunucu | `RINGING` ise biter; `ACTIVE` ise sürer | `RINGING` → `MISSED` | `RINGING` idiyse `MISSED` |
-| ayrılış; koltuğu tutan oturumun bitişi; bu koltuğun LiveKit oturumunun ayrıldığı (webhook ya da mutabakat) | `JOINED` | `ACTIVE` `DIRECT`: biter; `ACTIVE` `GROUP` ve `MEETING`: `JOINED` satır kalmadıysa biter (kalan `RINGING` satırlar o zamana dek çalmayı sürdürür) | `LEFT`; arama biterse `RINGING` → `MISSED` | biterse `COMPLETED` |
+| ayrılış; koltuğu tutan oturumun bitişi; medyası 45 saniye boyunca dönmeyen koltuk (mutabakat, P48) | `JOINED` | `ACTIVE` `DIRECT`: biter; `ACTIVE` `GROUP` ve `MEETING`: `JOINED` satır kalmadıysa biter (kalan `RINGING` satırlar o zamana dek çalmayı sürdürür) | `LEFT`; arama biterse `RINGING` → `MISSED` | biterse `COMPLETED` |
+| bu koltuğun LiveKit oturumunun ayrıldığı (webhook) ya da koltuğun odada bulunmadığı (mutabakat); aramanın yerinin değişmesi (bütün koltuklar) | sunucu | değişmez | `JOINED` kalır, "medyası şu andan beri yok" diye işaretlenir (işaret varsa anı değişmez); aynı koltuğun yeni medya oturumu işareti kaldırır (P48) | — |
 | herkes için bitirme | `DIRECT`'in arayanı; `MEETING`'in `host`'u ve `cohost`'ları (`GROUP`'ta kimse) | canlıysa biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `COMPLETED` (`DIRECT` çalarken `CANCELLED`) |
 | çıkarma | `host`, `cohost` | `JOINED` satır kalmadıysa biter | hedef `REMOVED` | biterse `COMPLETED` |
 | konuşmadan çıkma (P19: kişi konuşmadan çıkarıldı ya da ayrıldı; satırı `RINGING` ya da `JOINED`) | sunucu | `JOINED` satırda ayrılıştaki gibi; `RINGING` satırda retteki gibi (aynı kural: `RINGING` `DIRECT` biter, `RINGING` `GROUP` çalan satır kalmadıysa biter, `ACTIVE` değişmez) | `JOINED` → `LEFT` (LiveKit'ten iptal anı yazılarak düşürülür; bu düşürme medya düğümüne ulaşmazsa kişinin koltuksuz bağlantısı her bulunuşunda (katılım webhook'u ya da mutabakat), kişi aramanın konuşmasının üyesi olmadığı sürece, yine iptal anı yazılarak düşürülür: elindeki belirteç odayı bir daha açmaz; konuşmanın üyesi olan birinin koltuksuz bağlantısı ise yalnız düşürülür), `RINGING` → `DECLINED` (kişiye cevapsız arama düşmez); satır `REMOVED` olmaz: kişiyi dışarıda yalnız üyelik tutar, arama sürerken yeniden üye olan katılabilir | `JOINED` satırda ayrılıştaki gibi; `RINGING` satırda retteki gibi (biterse `DECLINED`) |
-| oda bitti (webhook ya da mutabakat; bu düğüm ve oda kimliği) | sunucu | canlıysa biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `JOINED` satır kalmamışsa `COMPLETED`, kalmışsa `FAILED` |
+| oda bitti (webhook ya da mutabakat; bu düğüm ve oda kimliği) | sunucu | canlıysa biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | medyası olan `JOINED` satır kalmamışsa (hiç kalmamış ya da kalanların hepsinin medyası gitmiş, P48) `COMPLETED`, kalmışsa ya da arama çalıyorsa `FAILED` |
 | oda yerleştirilemedi (yerleşmemiş arama, P20: hiçbir medya düğümü odayı almadı ya da yerleşimsiz toplantı bir dakikayı geçti) | sunucu | biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `FAILED` |
 
 Odası yerleşmiş bir aramayı ne odanın medya düğümünde kaybolması (oda yeniden kurulur, P29) ne medya düğümünün yapılandırmadan
@@ -2664,7 +2682,7 @@ dengeleyicinin ardında adres medya düğümününki olmaz). Yanıt: alınan, yi
 (yok sayılır) `200`; doğrulanmayan imza ya da özet `401`; yapılandırılmamış düğüm adı `404`; 64 KiB'ı aşan gövde `413` (okuma
 sınırda kesilir); düğümün anahtarı okunamıyor ya da olay kuyruğu dolu `503` (geçicidir: LiveKit isteği yeniden dener).
 Geçişler yinelenebilirdir; katılımcı
-olayları LiveKit oturum kimliğiyle eşlenir (eski oturumun ayrılışı yenisini kapatmaz). Teslim garantili olmadığından mutabakat
+olayları LiveKit oturum kimliğiyle eşlenir (eski oturumun ayrılışı yenisini işaretlemez; bir ayrılış koltuğu bitirmez, P48). Teslim garantili olmadığından mutabakat
 zorunludur (T4). Gövde ve `Authorization` başlığı günlüğe yazılmaz.
 
 ### Sınırlar (M5)
