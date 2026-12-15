@@ -769,7 +769,9 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   /** Whether the own-row read is still wanted: in the call, no answer carried its version yet. */
   function rowWanted(): boolean {
     const h = held.get(rowId);
-    return current?.id === rowId && !gone(current) && h !== undefined && (h.readVersion ?? 0n) < rowWant;
+    return (
+      current?.id === rowId && !gone(current) && h !== undefined && (h.readVersion ?? 0n) < rowWant
+    );
   }
 
   /**
