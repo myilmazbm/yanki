@@ -2461,6 +2461,11 @@ aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
 - **Sahip denetimleri** sunucudan, LiveKit'in oda hizmetiyle uygulanır (arayüzden değil): susturma (uzaktan açma yoktur), çıkarma,
   herkes için bitirme `host` ve `cohost`'undur; ortak sahip yapmak ve geri almak yalnız `host`'undur. `host` çıkarılamaz ve ortak
   sahipliği değiştirilemez; `host` ayrılınca toplantı sürer, `cohost`'lar denetimlerini korur (M5'te sahiplik devri yoktur).
+- **Rol değişikliği kişiye medya sunucusundan ulaşır (P50).** İpucu rol taşımaz ve ipucu okuma başlatmaz. Webinar dışında ortak sahip
+  yapılan ya da geri alınan, koltuğu olan kişinin LiveKit katılımcısının üstverisine yazma işlendikten sonra rolün adı (`cohost`,
+  `participant`) yazılır (odadakilere görünür, kişiler listesindeki rol gibi); istemci kendi üstverisi değişince aramayı bir kez okur
+  ve rolü okumadan alır, ayrıca medya oturumu yeniden katılmak zorunda kaldığında da bir kez okur. Üstveri yazılamazsa rol yine
+  değişmiştir ve istek düşmez; kişi rolü sonraki okumasında görür. Webinar'da yayın hakkının değişmesi kişiye zaten ulaşır, üstveri yazılmaz.
 - **Webinar** oluşturmada seçilir ve değişmez. `host` ve `cohost` yayınlar; öteki herkes `viewer`'dır. Belirteç her izni açıkça
   yazar (yazılmayan verilmiş sayılır, T5): katılma ve abone olma herkese; yayın, veri gönderme ve yayın kaynakları (kamera,
   mikrofon, ekran, ekran sesi) yalnız yayınlayana; kendi üstverisini değiştirme, gizli katılım, kayıt ve oda yönetimi hiç kimseye.

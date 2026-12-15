@@ -981,6 +981,15 @@ okuma kuralı M4'ünkidir. Web uygulaması girişin parçasını yalnız aramala
   Çalma bitişini geçip onu kapatan ipucu beş saniye içinde gelmeyen arama (arayanınki dahil) bir kez okunur; bitmiş
   arama listeden düşer. Tanınmayan tür ya da durum
   çalmaz, arama bir kez okunur.
+- **Rol ve ipucu (P50).** İpucu rol taşımaz ve giriş ipucu yüzünden aramayı okumaz: ipucundaki sürüm bütün aramanındır
+  (başkasının her katılışı ve ayrılışı onu yükseltir, kişiye ipucu gitmez), bu yüzden "sürümü yeni, gösterdiği bir şey
+  değişmemiş" kendi ipucu kişinin satırının değiştiğini söylemez; mesh onarımı her `JOINED` satırın sahibine ipucunu
+  güncel sürümle yeniden gönderir. `current.call.role` (ve ona bağlı `canEnd`) aramayı taşıyan HTTP yanıtlarından gelir:
+  koltuk alan istek, `locate` (T6: medya yeniden bağlanırken sorulur, yanıtı koltuğun rolünü taşır), `read` ve
+  denetimlerin yanıtları. Toplantıda rolü değişen kişi bunu medya sunucusundan öğrenir: sunucu katılımcının üst verisine
+  rolün adını yazar, web'in medya sarmalayıcısı bunu sayar ve toplantı görünümü aramayı `read` ile bir kez okur; medya
+  oturumu yeniden katılmak zorunda kaldığında da (kütüphanenin tam yeniden bağlanması ya da yeni çift) bir kez okur,
+  çünkü o arada yazılan üst veri yeni oturuma ulaşmaz. Gösterilen rol hep okumanındır, üst verinin değil.
 - **İstekler** (`start`, `createMeeting`, `accept`, `decline`, `cancel`, `leave`, `end`, `join`, `read`, `mute`,
   `remove`, `setCohost`) hiç atmaz: `CallResult` döner; ret `CallProblem`'dır (`answered-elsewhere`, `ended`,
   `removed`, `full`, `media-unavailable`, `rate-limited`, `ring-not-allowed`, `not-found`, `forbidden`, `network`,
