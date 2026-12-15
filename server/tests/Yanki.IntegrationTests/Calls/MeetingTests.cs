@@ -3,11 +3,13 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Yanki.Core.Calls;
 using Yanki.Core.Domain;
 using Yanki.Core.Media;
 using Yanki.Data.Calls;
 using Yanki.IntegrationTests.Data;
+using Yanki.IntegrationTests.Identity.SignIn;
 using Yanki.IntegrationTests.Integration;
 using Yanki.IntegrationTests.Media;
 using Yanki.Media;
@@ -34,6 +36,7 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
     private readonly FakeLiveKit _livekit = new();
     private readonly SemaphoreSlim _start = new(1, 1);
     private readonly Dictionary<HttpClient, Guid> _users = [];
+    private readonly CapturingLoggerProvider _logs = new();
     private FakeLiveKitNode? _node;
     private SeamCluster? _cluster;
 
@@ -57,6 +60,7 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
     {
         _livekit.Dispose();
         _start.Dispose();
+        _logs.Dispose();
     }
 
     [Fact]
@@ -301,6 +305,18 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
             Answer made = await SendAsync(host, "PUT", $"{call}/participants/{oneId:D}/cohost", new { cohost = true }, ct);
             Assert.True(made.Status == HttpStatusCode.OK, made.Text);
             Assert.Equal(CallParticipantRole.Cohost, (await Store.ReadAsync(callId, ct))!.SeatOf(oneId)!.Role);
+
+            // The media server cannot be told: the host's request still succeeds, the role is changed, and the failure is
+            // logged once with the seam's event (5000, effect "role"); LiveKit keeps what it had.
+            Node.BeforeAnswer = (method, _) => method == "UpdateParticipant"
+                ? throw new HttpRequestException(HttpRequestError.ConnectionError, "Connection refused (test).")
+                : Task.CompletedTask;
+            Answer unreachable = await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = true }, ct);
+            Node.BeforeAnswer = null;
+            Assert.True(unreachable.Status == HttpStatusCode.OK, unreachable.Text);
+            Assert.Equal(CallParticipantRole.Cohost, (await Store.ReadAsync(callId, ct))!.SeatOf(twoId)!.Role);
+            Assert.Equal("participant", Node.Metadata(room, identity));
+            Assert.Single(_logs.Lines, line => line.Contains("[5000]", StringComparison.Ordinal) && line.Contains("Effect=role", StringComparison.Ordinal));
         }
     }
 
@@ -467,6 +483,9 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
                     services.AddSingleton<IMediaNodeKeyStore>(keys);
                     services.AddYankiCalls();
                     services.AddYankiMedia();
+                    // The node logs through Serilog to files; the call transitions' lines are also kept here (5000).
+                    services.AddSingleton<ILogger<CallTransitions>>(provider => new TeeLogger<CallTransitions>(
+                        new Logger<CallTransitions>(provider.GetRequiredService<ILoggerFactory>()), _logs.CreateLogger(nameof(CallTransitions))));
                 },
                 settings:
                 [
@@ -537,5 +556,20 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
         public JsonElement Media => Root.GetProperty("media");
 
         public string? Code => Root.ValueKind == JsonValueKind.Object && Root.TryGetProperty("code", out JsonElement code) ? code.GetString() : null;
+    }
+
+    /// <summary>Writes to the node's own logger and to a test's capture.</summary>
+    private sealed class TeeLogger<T>(ILogger node, ILogger capture) : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => node.BeginScope(state);
+
+        public bool IsEnabled(LogLevel logLevel) => node.IsEnabled(logLevel) || capture.IsEnabled(logLevel);
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            node.Log(logLevel, eventId, state, exception, formatter);
+            capture.Log(logLevel, eventId, state, exception, formatter);
+        }
     }
 }
