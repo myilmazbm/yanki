@@ -7,11 +7,14 @@ import { expect, test as base } from '@playwright/test';
 import type {
   APIRequestContext,
   APIResponse,
+  Browser,
   BrowserContext,
   Page,
   WebSocket,
 } from '@playwright/test';
 import type { Locale } from '@yanki/i18n';
+import { mediaRig } from '../rig/media.ts';
+import type { MediaRigInfo } from '../rig/media.ts';
 import type { RigInfo } from '../rig/rig-info.ts';
 import { readRigInfo, SESSION_COOKIE, sessionToken } from '../rig/rig-info.ts';
 
@@ -26,11 +29,29 @@ export interface PersonOptions {
    */
   readonly cuttable?: boolean;
   /**
-   * Which node the person uses: the product's (`yanki.exe`, default) or the test node, whose fake
-   * scanner gives files a verdict (`rig/global-setup.ts`; its own database, the same seeded users).
+   * Which node the person uses: the product's (`yanki.exe`, default), the test node, whose fake
+   * scanner gives files a verdict (`rig/global-setup.ts`; its own database, the same seeded users),
+   * or the node with real media (`rig/media.ts`: LiveKit behind it, started on first use; its own
+   * database, the same seeded users). A `media` person's context is in the browser with fake
+   * devices (`MEDIA_BROWSER_ARGS`) and has the camera and the microphone allowed for the page.
    */
-  readonly node?: 'product' | 'test';
+  readonly node?: NodeChoice;
 }
+
+export type NodeChoice = 'product' | 'test' | 'media';
+
+/**
+ * The browser of the `media` people: the rig's installed Edge, headless as the others, with
+ * Chromium's fake camera and microphone, muted, and loopback allowed in WebRTC (LiveKit announces
+ * only 127.0.0.1, docs/spike-media.md section 1). Not `--use-fake-ui-for-media-stream`: the
+ * camera and the microphone are allowed per context instead, so a screen capture would get no
+ * automatic yes (no screen of this machine is ever shared). Notifications are not allowed.
+ */
+export const MEDIA_BROWSER_ARGS = [
+  '--use-fake-device-for-media-stream',
+  '--mute-audio',
+  '--allow-loopback-in-peer-connection',
+] as const;
 
 export interface Person {
   readonly ordinal: number;
@@ -179,16 +200,64 @@ interface Fixtures {
   /** A browser context with no session (the sign-in page). */
   stranger: () => Promise<Page>;
   /** The server's view of a seeded user without a browser (the administrator's calls). */
-  serverAs: (ordinal: number, node?: 'product' | 'test') => Promise<ServerView>;
+  serverAs: (ordinal: number, node?: NodeChoice) => Promise<ServerView>;
+}
+
+/** The run's media part and its browser, each started on first use (rig/media.ts). */
+export interface MediaAccess {
+  /** The node with real media; fails the flow with the reason when the media part cannot start. */
+  node(): Promise<Exclude<MediaRigInfo, { error: string }>>;
+  /** The browser with fake devices (`MEDIA_BROWSER_ARGS`). */
+  browser(): Promise<Browser>;
+}
+
+interface WorkerFixtures {
+  media: MediaAccess;
+}
+
+/** The origin of the node a person or a server view uses. */
+async function nodeUrl(
+  rig: RigInfo,
+  media: MediaAccess,
+  node: NodeChoice = 'product',
+): Promise<string> {
+  if (node === 'test') return rig.testNodeUrl;
+  if (node === 'media') return (await media.node()).nodeUrl;
+  return rig.baseUrl;
 }
 
 // A fixture hands its value on through its second argument; it is named `provide` here, not
 // Playwright's usual `use`, which the React hooks lint rules would take for React's `use`.
-export const test = base.extend<Fixtures>({
+export const test = base.extend<Fixtures, WorkerFixtures>({
   // eslint-disable-next-line no-empty-pattern -- Playwright's fixture signature
   rig: async ({}, provide) => {
     await provide(readRigInfo());
   },
+  media: [
+    async ({ playwright }, provide) => {
+      let node: Promise<Exclude<MediaRigInfo, { error: string }>> | undefined;
+      let browser: Promise<Browser> | undefined;
+      await provide({
+        node: () =>
+          (node ??= mediaRig(readRigInfo(), (line) => {
+            console.info(`[e2e] ${line}`);
+          }).then((info) => {
+            if ('error' in info) throw new Error(`the media part could not start: ${info.error}`);
+            return info;
+          })),
+        browser: () =>
+          (browser ??= playwright.chromium.launch({
+            channel: 'msedge',
+            headless: true,
+            args: [...MEDIA_BROWSER_ARGS],
+          })),
+      });
+      // LiveKit and the media node stay for the run (a later worker uses them); the browser is
+      // this worker's.
+      if (browser !== undefined) await (await browser).close();
+    },
+    { scope: 'worker' },
+  ],
   verdicts: [
     async ({ rig }, provide) => {
       const release = () => {
@@ -221,20 +290,22 @@ export const test = base.extend<Fixtures>({
       pageGuard.allowed.push(pattern);
     });
   },
-  person: async ({ browser, rig, playwright, pageGuard }, provide) => {
+  person: async ({ browser, rig, playwright, pageGuard, media }, provide) => {
     const opened: { context: BrowserContext; request: APIRequestContext }[] = [];
     await provide(async (ordinal, options = {}) => {
       const token = sessionToken(ordinal);
-      const baseUrl = options.node === 'test' ? rig.testNodeUrl : rig.baseUrl;
+      const withMedia = options.node === 'media';
+      const baseUrl = await nodeUrl(rig, media, options.node);
       const request = await playwright.request.newContext({
         baseURL: baseUrl,
         extraHTTPHeaders: { Authorization: `Bearer ${token}` },
       });
       const locale = options.locale ?? 'tr';
-      const context = await browser.newContext({
+      const context = await (withMedia ? await media.browser() : browser).newContext({
         baseURL: baseUrl,
         locale: locale === 'tr' ? 'tr-TR' : 'en-US',
         colorScheme: options.colorScheme ?? 'light',
+        ...(withMedia ? { permissions: ['camera', 'microphone'] } : {}),
       });
       opened.push({ context, request });
       await guard(context, pageGuard);
@@ -362,11 +433,11 @@ export const test = base.extend<Fixtures>({
       Promise.all([person(first, options), person(second, options)]),
     );
   },
-  serverAs: async ({ playwright, rig }, provide) => {
+  serverAs: async ({ playwright, rig, media }, provide) => {
     const requests: APIRequestContext[] = [];
     await provide(async (ordinal, node = 'product') => {
       const request = await playwright.request.newContext({
-        baseURL: node === 'test' ? rig.testNodeUrl : rig.baseUrl,
+        baseURL: await nodeUrl(rig, media, node),
         extraHTTPHeaders: { Authorization: `Bearer ${sessionToken(ordinal)}` },
       });
       requests.push(request);

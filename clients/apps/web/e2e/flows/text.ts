@@ -11,6 +11,9 @@ import { reactionPickerMessages } from '../../src/features/reactions/picker/mess
 import { threadMessages } from '../../src/features/threads/messages.ts';
 import { threadPanelMessages } from '../../src/features/threads/panel/messages.ts';
 import { authMessages } from '../../src/features/auth/messages.ts';
+import { callsMessages } from '../../src/features/calls/messages.ts';
+import { roomMessages } from '../../src/features/calls/room/messages.ts';
+import { callMessages } from '../../src/ui/call/messages.ts';
 import { composerMessages } from '../../src/features/composer/messages.ts';
 import { composerPartMessages } from '../../src/features/composer/picker/messages.ts';
 import { runtimeMessages } from '../../src/files/runtime/messages.ts';
@@ -35,6 +38,9 @@ export function texts(locale: Locale) {
     activity: createTranslator(activityMessages, locale),
     admin: createTranslator(adminMessages, locale),
     auth: createTranslator(authMessages, locale),
+    calls: createTranslator(callsMessages, locale),
+    callKit: createTranslator(callMessages, locale),
+    callRoom: createTranslator(roomMessages, locale),
     composer: createTranslator(composerMessages, locale),
     composerParts: createTranslator(composerPartMessages, locale),
     data: createTranslator(dataMessages, locale),

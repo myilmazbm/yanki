@@ -19,7 +19,9 @@ namespace Yanki.TestNode;
 /// measurement can never be held and a hold can never silently replace the measurement scanner. M5 (m5-push-finish):
 /// <c>--testnode-push off|measure</c> with <c>--testnode-push-dump &lt;file&gt;</c> and, for <c>measure</c>,
 /// <c>--testnode-push-subscriber &lt;file&gt;</c> (<see cref="PushMeasurement"/>: push's load measurement, an in-memory key
-/// and a transport that drops every request inside the process).
+/// and a transport that drops every request inside the process). M5 (m5-e2e-rig): <c>--testnode-media-set-key</c> runs
+/// the product's <c>media-node set-key</c> handler without the privilege check instead of a node
+/// (<see cref="MediaKeyCommand"/>).
 /// </remarks>
 internal static class Program
 {
@@ -32,6 +34,11 @@ internal static class Program
     public static async Task<int> Main(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
+        if (await MediaKeyCommand.TryRunAsync(args).ConfigureAwait(false) is int keyCode)
+        {
+            return keyCode;
+        }
+
         string scanner = "fake";
         string? filesDump = null;
         string? holdFile = null;

@@ -216,7 +216,7 @@ export interface NodeSpec {
   /** More `--set` settings (the file flows' share and scanning). */
   readonly settings?: readonly string[];
   /** The state file's key of its process; default `nodePid`. */
-  readonly pidKey?: 'nodePid' | 'testNodePid';
+  readonly pidKey?: 'nodePid' | 'testNodePid' | 'mediaNodePid';
   /**
    * Suffix of the node's own folders in the run folder (data, search index, logs); default none.
    * A second node of the same run must have its own: two nodes on one index root fight for the
