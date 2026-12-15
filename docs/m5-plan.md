@@ -796,6 +796,27 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   bağlantıya tıklayan kişinin en olağan hâlidir ve oturum açınca toplantıya girebilmelidir. Paylaşılan bilgisayarda
   kalan durum (başkasının bekleyen sekmesinde oturum açan kişi) katılmadan önceki denetimle karşılaşır; kabul edildi.
   (a) ve (b) `m5-admin-followups`'ındır.
+- **P48. Medyanın gitmesi ayrılış değildir (2026-12-15).** Gerçek medyalı toplantı akışlarının bulduğu en önemli
+  kusur. Protokolün durum makinesi "bu koltuğun LiveKit oturumunun ayrıldığı (webhook ya da mutabakat)" olayını kişinin
+  ayrılışıyla aynı satırda tutar: koltuk hemen "ayrıldı" olur ve bire bir arama biter. Oysa medya kitaplığı, kısa
+  kesinti kurtarması tutmayınca yaptığı tam yeniden bağlanmada önce eski oturumu bırakır, sonra yeniden katılır (ağ
+  değişimi, uzunca kesinti; sayfa yenileme de aynı olayı doğurur): sunucu koltuğu bitirir, yeniden katılan oturumun
+  koltuğu kalmaz, kişi aramanın dışındadır; bire bir aramada arama iki taraf için de biter. P40'ın ("bağlantısı giden
+  cihaz geri gelir") sözü bu yüzden tutmuyor. Karar: **koltuk yalnız kişinin kendi isteğiyle (ayrıl), çıkarmayla,
+  üyeliğin ya da oturumun bitmesiyle, koltuğu başka cihazın almasıyla ve aramanın bitmesiyle hemen biter.** Medya
+  sunucusunun bildirdiği ayrılış ya da geçişin gördüğü yokluk koltuğu bitirmez: koltuk "medyası şu andan beri yok"
+  diye işaretlenir ve aynı koltuğun yeni bir medya oturumu katılmazsa **45 saniye** sonra "ayrıldı" olur (P46'nın
+  süresiyle aynı tek sayı; P46 bu kuralın özel hâlidir). Bire bir aramada öteki kişi o süre boyunca aramada kalır ve
+  karşı tarafın bağlantısının koptuğunu görür. Medya sunucusunun kendi oda süreleri bu süreden kısa olmamalıdır
+  (P46'nın açık noktası a ile birlikte çözülür). Protokolün satırı buna göre değişir (tel biçimi değişmez).
+  `m5-calls-media-gone` kurar; gerçek medyalı arama akışlarının sonucu geldikten sonra başlar.
+- **P49. Rolü değişen kişi bunu okumayla öğrenir, okumayı da ipucu başlatır (2026-12-15).** Olağan bir toplantıda
+  yardımcı sunucu yapılan kişi denetimlerini görmüyordu: ipucu rol taşımaz (rol HTTP'dedir), toplantı görünümü de
+  yalnız sunucular için ya da kişiler paneli açıkken okur. Karar: sözleşme değişmez. Kişinin kendi satırı değişince
+  giden ipucu (durumu, kendi durumu ve koltuğu değişmemiş, sürümü yeni) çekirdeğe "satırımda ipucunun göstermediği bir
+  şey değişti" der: çekirdek aramayı bir kez okur ve rol geçerli aramanın görünümünde güncellenir; toplantı görünümü
+  rolü oradan alır. Başkalarının satır değişiklikleri kişiye ipucu göndermediği için kalabalık toplantıda okuma
+  dalgası doğmaz (paket bunu gösterir). `m5-call-role-read` kurar.
 
 ## 4. İş paketleri
 
@@ -1777,6 +1798,33 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   Okuyucunun iki bulgusundan biri düzeltildi; öteki metin olarak kaldı. *İzlenen:* içerik ucunun "biten oturum 401
   alır" testi hedefli bir koşuda bir kez 200 gördü (paketin dokunmadığı kod; tek başına ve tam koşuda geçti);
   yinelenirse oturum iptalinin ne kadar çabuk görüldüğüne bakılır.
+- **`de704b4f` gönderiminin CI'ı kırmızı bitti; yeniden koşulan iş de (2026-12-15).** Masaüstü iş akışı, istemciler,
+  web akışları ve kurulum betikleri yeşil; sunucu işinde iki koşuda da aynı tek test:
+  `CallNodeTests.A_call_started_while_the_mesh_link_was_down_…`, olumsuz doğrulamasında (bağlantı kopukken öteki
+  düğümdeki kişiye zil gelmemeliydi; arama başladıktan ~0,9 sn sonra gelmiş). Bu makinede her koşuda geçiyor. Liderin
+  okuması (doğrulanmadı): zili bağlantı dışında bir yol ulaştırdı (bağlantı olayından sonra SQL'den okuyan onarım, ya da
+  bölünme altında yeniden kurulan bağlantı, ya da arama işinin yeniden duyurusu); bu ürünün tasarımıdır ve testin
+  beklediği sessizlik söz verilmiş bir şey değildir. `m5-node-tests-race` nedeni gösterir ve kaynağında onarır, sonra
+  **iki ve daha çok düğümlü bütün testleri koşucuya benzer koşullarda otuzar kez koşturup** düşen her birini onarır ve
+  liderin gönderimden önce koşturacağı kalıcı bir denetim bırakır. O birleşip doğrulanana dek gönderim yok.
+- **`m5-e2e-meetings` birleşti (2026-12-15): toplantıların gerçek medyalı akışları ve buldukları.** Altı akış ve
+  bilinen bir kusuru sabitleyen bir akış: bağlantıyla toplantı (gizli parça hiçbir istek satırında, yuva adresinde,
+  konsol satırında, geçmiş kaydında yok), ekran paylaşımı (akışın kendi sekmesi; büyük karoda kendi boyutunda
+  çözülür, ikinci paylaşım reddedilir, tarayıcının "durdur"u, yeniden paylaşım), paylaşan kişinin sinyalinde kısa
+  kesinti (kitaplık kaldığı yerden sürdürür), sunucunun denetimleri (susturulan gerçekten duyulmaz; çıkarılanın
+  belirtecini medya sunucusunun kendisi reddeder), webinar (izleyicinin sahte yayını medya sunucusunca reddedilir; iki
+  kez yükseltme ve geri alma gerçek yoldan), çok kişi (sekiz kişi, yedide dördü görünürde: yalnız görünenlerin
+  görüntüsü alınır, herkes duyulur). Vekilden geçen en uzun istek satırı sekiz kişilik toplantıda ve paylaşım
+  sürerken de ~3,5 kB'tır. **Düzeneğin medya sunucusu artık kurulumun kurallarını taşır** (belirteç iptali açık; odayı
+  yalnız ürün kurar; kurulumun oda süreleri): önceden iptal kapalıydı ve çıkarılan kişinin belirtecini LiveKit kabul
+  ediyor, onu ürünün ikinci kalkanı ~80 ms sonra düşürüyordu. Medya parçası ve medya düğümü artık onları başlatan
+  sınama işçisinden uzun yaşar. **Üründe bulunan ve burada onarılmayan:** tam yeniden bağlanmanın koltuğu bitirmesi
+  (P48; yalnız o adımda düşmesi beklenen bir akışla sabit) ve yardımcı sunucu yapılan kişinin bunu öğrenmemesi (P49).
+  Sekiz kişi makinenin sınırı değildir (işlemci %8–45): kabul edildi; kapasite laboratuvarın ve gerçek donanımın
+  sorusudur. Dalında istemci zinciri ve web akışları düzeltme turundan önce gerçek medyayla iki kez geçti; birleşik
+  ağaçta biçim (bir akış yardımcısını lider biçimlendirdi), tür ve lint geçer; lider toplantı akışlarını ve ilk aramayı
+  gerçek medyayla koşturdu: yedisi geçti, sabitlenen akış beklenen adımda düştü, medya süreci kalmadı. Okuyucunun
+  dokuz bulgusundan altısı düzeltildi; üçü liderindir (P48, P49, sekiz kişi).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
