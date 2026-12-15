@@ -94,6 +94,105 @@ function Find-All([System.Windows.Automation.AutomationElement] $root, [System.W
     return @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond))
 }
 
+# The run found nothing in the picker on the runner (docs/m5-plan.md, "CI koşucusundaki yoklama"): the search above
+# looked only at the shell's own top-level window, in UI Automation's control view, by three control types. WebView2's
+# picker and its permission question are windows of WebView2's browser process (msedgewebview2.exe, a child of the
+# shell), owned by the shell's window; Chromium builds their accessibility tree on the first request and may expose an
+# entry or a switch under another control type. So the search below takes every top-level window of the shell and of
+# the WebView2 processes under it, walks the raw view, asks again after a pause, and matches by pattern as well as by
+# type; whatever it finds or not, it prints the tree it saw (bounded), so the next run can be read without guessing.
+
+# The shell and every process under it (WebView2's browser, renderer and utility processes).
+function Get-ProcessTree([int] $rootPid) {
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId, ParentProcessId)
+    $ids = New-Object System.Collections.Generic.HashSet[int]
+    [void]$ids.Add($rootPid)
+    $grew = $true
+    while ($grew) {
+        $grew = $false
+        foreach ($p in $all) { if ($ids.Contains([int]$p.ParentProcessId) -and $ids.Add([int]$p.ProcessId)) { $grew = $true } }
+    }
+    return $ids
+}
+
+# Top-level windows of those processes (the desktop's children; an owned dialog is one too).
+function Get-TreeWindows([int] $rootPid) {
+    $ids = Get-ProcessTree $rootPid
+    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+    $found = @()
+    $child = $walker.GetFirstChild([System.Windows.Automation.AutomationElement]::RootElement)
+    while ($null -ne $child) {
+        try { if ($ids.Contains([int]$child.Current.ProcessId)) { $found += $child } } catch { }
+        $child = $walker.GetNextSibling($child)
+    }
+    return $found
+}
+
+function Get-Patterns([System.Windows.Automation.AutomationElement] $e) {
+    $names = @()
+    try {
+        foreach ($p in $e.GetSupportedPatterns()) {
+            $short = $p.ProgrammaticName -replace 'PatternIdentifiers.Pattern', ''
+            if ($short -eq 'Toggle') {
+                $state = try { $e.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState } catch { '?' }
+                $short = "Toggle=$state"
+            }
+            $names += $short
+        }
+    } catch { }
+    return ($names -join ',')
+}
+
+# Every element under $root in the raw view, depth first, at most $max (with its depth).
+function Get-RawTree([System.Windows.Automation.AutomationElement] $root, [int] $max = 400, [int] $maxDepth = 14) {
+    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+    $list = New-Object System.Collections.ArrayList
+    $stack = New-Object System.Collections.Stack
+    $stack.Push(@($root, 0))
+    while ($stack.Count -gt 0 -and $list.Count -lt $max) {
+        $item = $stack.Pop()
+        $e = $item[0]; $d = $item[1]
+        [void]$list.Add(@($e, $d))
+        if ($d -ge $maxDepth) { continue }
+        $kids = @()
+        try { $k = $walker.GetFirstChild($e); while ($null -ne $k) { $kids += $k; $k = $walker.GetNextSibling($k) } } catch { }
+        for ($i = $kids.Count - 1; $i -ge 0; $i--) { $stack.Push(@($kids[$i], ($d + 1))) }
+    }
+    return $list
+}
+
+function Describe([System.Windows.Automation.AutomationElement] $e) {
+    try {
+        $c = $e.Current
+        return "$($c.ControlType.ProgrammaticName -replace 'ControlType.', '') | $($c.LocalizedControlType) | $($c.ClassName) | $($c.Name) | id=$($c.AutomationId) | $(Get-Patterns $e)"
+    } catch { return 'unreadable' }
+}
+
+# Elements of the WebView2 windows of the shell that match $test, read twice if the first read is thin.
+function Find-InTree([int] $rootPid, [scriptblock] $test) {
+    $hits = @()
+    foreach ($w in (Get-TreeWindows $rootPid)) {
+        foreach ($pair in (Get-RawTree $w)) { if (& $test $pair[0]) { $hits += $pair[0] } }
+    }
+    return $hits
+}
+
+function Is-Type([System.Windows.Automation.AutomationElement] $e, [string[]] $types) {
+    try { return $types -contains ($e.Current.ControlType.ProgrammaticName -replace 'ControlType.', '') } catch { return $false }
+}
+
+function Has-Pattern([System.Windows.Automation.AutomationElement] $e, [System.Windows.Automation.AutomationPattern] $pattern) {
+    try { return @($e.GetSupportedPatterns()) -contains $pattern } catch { return $false }
+}
+
+function Invoke-Element([System.Windows.Automation.AutomationElement] $e) {
+    if (Has-Pattern $e ([System.Windows.Automation.InvokePattern]::Pattern)) { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return 'invoke' }
+    if (Has-Pattern $e ([System.Windows.Automation.SelectionItemPattern]::Pattern)) { $e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); return 'select' }
+    if (Has-Pattern $e ([System.Windows.Automation.TogglePattern]::Pattern)) { $e.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle(); return 'toggle' }
+    try { $e.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern).DoDefaultAction(); return 'default-action' } catch { }
+    return 'none'
+}
+
 try {
     switch ($Mode) {
         'facts' {
@@ -134,7 +233,18 @@ try {
                 $button = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
                 if ($null -eq $button) { Start-Sleep -Milliseconds 500 }
             }
+            if ($null -eq $button -and $ShellPid -gt 0) {
+                # Not in the control view of the desktop: the raw view of the shell's and WebView2's own windows.
+                $hits = @(Find-InTree $ShellPid { param($e) (Is-Type $e @('Button')) -and $e.Current.Name -eq $Name })
+                if ($hits.Count -gt 0) { $button = $hits[0]; Say 'button-found-in' 'webview2-raw-view' }
+                else { foreach ($w in (Get-TreeWindows $ShellPid)) { foreach ($pair in (Get-RawTree $w 120)) { Say 'press-node' ("$($pair[1]) " + (Describe $pair[0])) } } }
+            }
             Say 'button-found' ($null -ne $button)
+            if ($null -ne $button -and -not (Has-Pattern $button ([System.Windows.Automation.InvokePattern]::Pattern))) {
+                Say 'button-process' ((Get-Process -Id $button.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName)
+                Say 'button-invoked' (Invoke-Element $button)
+                $button = $null
+            }
             if ($null -ne $button) {
                 $owner = Get-Process -Id $button.Current.ProcessId -ErrorAction SilentlyContinue
                 Say 'button-process' ($owner.ProcessName)
@@ -143,50 +253,88 @@ try {
             }
         }
         'picker' {
-            # WebView2's "choose what to share" dialog inside the shell's window: every tab, list entry, check box and
-            # button by name; then the entry named $Pick (the shell's own window) is selected and shared.
+            # WebView2's "choose what to share" dialog (a window of WebView2's browser process, owned by the shell's
+            # window): every window of the shell's process tree, its raw tree, then its tabs, source entries, switches
+            # and buttons; then the entry named $Pick (the shell's own window) is selected and shared.
             Add-Uia
             $deadline = (Get-Date).AddSeconds($TimeoutSec)
-            $win = $null
-            $root = [System.Windows.Automation.AutomationElement]::RootElement
-            while ($null -eq $win -and (Get-Date) -lt $deadline) {
-                $cond = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $ShellPid)
-                $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $cond)
-                if ($null -eq $win) { Start-Sleep -Milliseconds 500 }
-            }
-            Say 'shell-window' ($null -ne $win)
-            if ($null -eq $win) { break }
-            $tabs = @()
+            $windows = @()
+            # A visible window of a WebView2 process (the dialog), not the shell's own (which hosts the page).
+            $dialogs = { param($list) @($list | Where-Object { try { $_.Current.ProcessId -ne $ShellPid -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 } catch { $false } }) }
             while ((Get-Date) -lt $deadline) {
-                $tabs = Find-All $root ([System.Windows.Automation.ControlType]::TabItem)
-                if ($tabs.Count -gt 0) { break }
+                $windows = @(Get-TreeWindows $ShellPid)
+                if ((& $dialogs $windows).Count -gt 0) { break }
                 Start-Sleep -Milliseconds 500
             }
-            Say 'picker-tabs' (($tabs | ForEach-Object { $_.Current.Name }) -join ' | ')
-            foreach ($tab in $tabs) {
-                try { $tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() } catch { }
+            Say 'shell-window' (@($windows | Where-Object { $_.Current.ProcessId -eq $ShellPid }).Count -gt 0)
+            foreach ($w in $windows) {
+                $c = $w.Current
+                $owner = (Get-Process -Id $c.ProcessId -ErrorAction SilentlyContinue).ProcessName
+                Say 'picker-window' "$owner | $($c.ClassName) | $($c.Name) | offscreen=$($c.IsOffscreen) | $($c.BoundingRectangle)"
+            }
+            # Chromium builds the tree when it is first asked: a thin first read is read again after a pause.
+            # The dialog's tree only (the shell's own window holds the page: its tree is the page's, not the picker's). When
+            # no dialog came, the shell's window is read for printing only, bounded: nothing of it is chosen or invoked.
+            $nodes = @()
+            $fromDialog = $false
+            foreach ($attempt in 1, 2, 3) {
+                $nodes = @()
+                $read = & $dialogs $windows
+                $fromDialog = $read.Count -gt 0
+                $limit = 400
+                if (-not $fromDialog) { $read = @($windows | Where-Object { $_.Current.ProcessId -eq $ShellPid }); $limit = 150 }
+                foreach ($w in $read) { foreach ($pair in (Get-RawTree $w $limit)) { $nodes += , $pair } }
+                if ($fromDialog -and $nodes.Count -ge 10) { break }
                 Start-Sleep -Milliseconds 1500
-                $items = Find-All $root ([System.Windows.Automation.ControlType]::ListItem)
-                # Window titles of the runner's own programs only (a throw-away machine with nobody's work on it).
-                Say "picker-entries[$($tab.Current.Name)]" (($items | ForEach-Object { $_.Current.Name }) -join ' | ')
-                $boxes = Find-All $root ([System.Windows.Automation.ControlType]::CheckBox)
-                Say "picker-checkboxes[$($tab.Current.Name)]" (($boxes | ForEach-Object {
+                $windows = @(Get-TreeWindows $ShellPid)
+            }
+            Say 'picker-dialog-found' $fromDialog
+            Say 'picker-node-count' $nodes.Count
+            foreach ($pair in $nodes) { Say $(if ($fromDialog) { 'picker-node' } else { 'picker-shell-node' }) ("$($pair[1]) " + (Describe $pair[0])) }
+            $elements = @()
+            if ($fromDialog) { $elements = @($nodes | ForEach-Object { $_[0] }) }
+            $tabs = @($elements | Where-Object { Is-Type $_ @('TabItem') })
+            Say 'picker-tabs' (($tabs | ForEach-Object { $_.Current.Name }) -join ' | ')
+            $entryOf = { param($e) (Is-Type $e @('ListItem', 'DataItem', 'TreeItem')) -or ((Is-Type $e @('Button', 'Custom', 'Image')) -and (Has-Pattern $e ([System.Windows.Automation.SelectionItemPattern]::Pattern))) }
+            $toggleOf = { param($e) Has-Pattern $e ([System.Windows.Automation.TogglePattern]::Pattern) }
+            # The dialog's elements now (read afresh: Chromium may rebuild nodes after a selection); never the shell's own
+            # window, whose tree is the page's: with no dialog the read is empty and says so.
+            $read = {
+                param([string] $label)
+                $now = @()
+                $in = & $dialogs (Get-TreeWindows $ShellPid)
+                if ($in.Count -eq 0) { Say "picker-no-dialog[$label]" 'true' }
+                foreach ($w in $in) { foreach ($pair in (Get-RawTree $w)) { $now += $pair[0] } }
+                Say "picker-entries[$label]" ((@($now | Where-Object { & $entryOf $_ }) | ForEach-Object { $_.Current.Name }) -join ' | ')
+                Say "picker-switches[$label]" ((@($now | Where-Object { & $toggleOf $_ }) | ForEach-Object {
                             $state = try { $_.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState } catch { '?' }
                             "$($_.Current.Name)=$state" }) -join ' | ')
+                return $now
             }
-            $buttons = Find-All $root ([System.Windows.Automation.ControlType]::Button)
-            Say 'picker-buttons' (($buttons | Where-Object { $_.Current.ProcessId -ne 0 } | ForEach-Object { $_.Current.Name } | Select-Object -First 30) -join ' | ')
+            if ($tabs.Count -eq 0) { [void](& $read 'no-tabs') }
+            foreach ($tab in $tabs) {
+                $how = Invoke-Element $tab
+                Start-Sleep -Milliseconds 1500
+                [void](& $read "$($tab.Current.Name) ($how)")
+            }
+            $buttons = @($elements | Where-Object { Is-Type $_ @('Button') })
+            Say 'picker-buttons' (($buttons | ForEach-Object { $_.Current.Name } | Select-Object -First 30) -join ' | ')
             if ($Pick -ne '') {
                 $windowTab = $tabs | Where-Object { $_.Current.Name -match 'Window|Pencere' } | Select-Object -First 1
-                if ($null -ne $windowTab) { $windowTab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 1500 }
-                $entry = Find-All $root ([System.Windows.Automation.ControlType]::ListItem) | Where-Object { $_.Current.Name -like "*$Pick*" } | Select-Object -First 1
+                if ($null -ne $windowTab) { [void](Invoke-Element $windowTab); Start-Sleep -Milliseconds 1500 }
+                $now = & $read 'before-pick'
+                $entry = @($now | Where-Object { (& $entryOf $_) -and $_.Current.Name -like "*$Pick*" }) | Select-Object -First 1
+                if ($null -eq $entry) { $entry = @($now | Where-Object { $_.Current.Name -like "*$Pick*" }) | Select-Object -First 1 }
                 Say 'picker-own-window-listed' ($null -ne $entry)
                 if ($null -ne $entry) {
-                    $entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                    Say 'picker-own-window-element' (Describe $entry)
+                    Say 'picker-own-window-chosen' (Invoke-Element $entry)
                     Start-Sleep -Milliseconds 500
-                    $share = Find-All $root ([System.Windows.Automation.ControlType]::Button) | Where-Object { $_.Current.Name -match '^(Share|Paylaş)$' } | Select-Object -First 1
+                    # Read again: the Share button may be a new or newly enabled node after the choice.
+                    $now = & $read 'after-pick'
+                    $share = @($now | Where-Object { (Is-Type $_ @('Button')) -and $_.Current.Name -match '^(Share|Paylaş)$' }) | Select-Object -First 1
                     Say 'picker-share-button' ($null -ne $share)
-                    if ($null -ne $share) { $share.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Say 'picker-shared' 'true' }
+                    if ($null -ne $share) { Say 'picker-shared' (Invoke-Element $share) }
                 }
             }
         }

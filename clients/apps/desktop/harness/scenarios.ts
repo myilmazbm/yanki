@@ -40,9 +40,13 @@ import { fallbackScenario, nowebviewScenario } from './fallback.ts';
 import { quitScenario } from './quit.ts';
 import { MEDIA_NO_NODE, mediaScenarios } from './media.ts';
 import { RING_NO_NODE, ringScenarios } from './ring.ts';
+import { CALL_NODE, callScenarios } from './call.ts';
+import type { CallRig } from './callrig.ts';
 
 export interface Context {
   readonly rig: Rig;
+  /** The node with real media (callrig.ts), in a run that names a call scenario (call.ts) and can start it. */
+  readonly call?: CallRig | null;
   readonly out: string;
   log(line: string): void;
 }
@@ -238,9 +242,15 @@ function relaunchedByUpdater(shell: Shell): void {
 
 /**
  * Scenarios that need no node (main.ts starts none for a run that names only these): the media scenarios (media.ts) and
- * the call's (ring.ts).
+ * the call's (ring.ts); the real call's (call.ts) start the node with real media instead (main.ts, callrig.ts).
  */
-export const NO_NODE: ReadonlySet<string> = new Set([...MEDIA_NO_NODE, ...RING_NO_NODE]);
+export const NO_NODE: ReadonlySet<string> = new Set([
+  ...MEDIA_NO_NODE,
+  ...RING_NO_NODE,
+  ...CALL_NODE,
+]);
+
+export { CALL_NODE };
 
 /** Scenarios that start no test build of the shell (main.ts does not ask for it). */
 export const NO_SHELL: ReadonlySet<string> = new Set(['updatereal', 'cut-web']);
@@ -282,6 +292,8 @@ export const scenarios: Record<string, Scenario> = {
   ...mediaScenarios,
   /** The ring of an incoming call, the tray's question during a call, the update held by a call (ring.ts). */
   ...ringScenarios,
+  /** The shell as one side of a real call, against the node with real media (call.ts). */
+  ...callScenarios,
   /** The pin happens only after the shell's own confirmation; until then every command is refused. */
   async pin(ctx) {
     const { rig } = ctx;

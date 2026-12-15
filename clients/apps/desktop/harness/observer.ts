@@ -40,6 +40,8 @@ export class Observer {
   private id = 0;
   private readonly waiting = new Map<number, (value: unknown) => void>();
   readonly events: Observed[] = [];
+  /** Uncaught errors of the page while this connection was open (the text only). */
+  readonly errors: string[] = [];
   closedAt: number | null = null;
 
   private constructor(ws: WebSocket) {
@@ -50,13 +52,20 @@ export class Observer {
         result?: unknown;
         error?: unknown;
         method?: string;
-        params?: { args?: { value?: unknown }[] };
+        params?: {
+          args?: { value?: unknown }[];
+          exceptionDetails?: { text?: string; exception?: { description?: string } };
+        };
       };
       if (msg.id !== undefined) this.waiting.get(msg.id)?.(msg.result ?? { error: msg.error });
       if (msg.method === 'Runtime.consoleAPICalled') {
         const value = msg.params?.args?.[0]?.value;
         const text = typeof value === 'string' ? value : '';
         if (text.startsWith('YANKI-OBS ')) this.events.push(JSON.parse(text.slice(10)) as Observed);
+      }
+      if (msg.method === 'Runtime.exceptionThrown') {
+        const details = msg.params?.exceptionDetails;
+        this.errors.push(details?.exception?.description ?? details?.text ?? 'exception');
       }
     };
     ws.onclose = () => {

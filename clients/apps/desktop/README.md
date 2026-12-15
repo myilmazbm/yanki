@@ -275,6 +275,7 @@ DESKTOP_OUT=<geçici klasör> node harness/main.ts presence draftquit sessionend
 DESKTOP_OUT=<geçici klasör> node harness/main.ts cut-desktop cut-web                        # kesinti akışı, iki yüzey
 DESKTOP_OUT=<geçici klasör> node harness/main.ts fallback nowebview quit    # proxy çözümleyicisinden geri çekilme, kurulamayan web görünümü, --quit
 DESKTOP_OUT=<geçici klasör> node harness/main.ts media-grant media-saved media-frames media-capture ring ring-fail ring-front quit-call ring-update   # düğümsüz: medya ve arama
+DESKTOP_OUT=<geçici klasör> YANKIE2E_LIVEKIT=<doğrulanmış livekit-server.exe> node harness/main.ts call-real call-tray call-quit call-update call-second call-front   # gerçek arama (aşağıda)
 DESKTOP_OUT=<geçici klasör> node harness/main.ts network stall startup     # gözlem ve ölçüm
 DESKTOP_OUT=<geçici klasör> node harness/measure.ts                         # masaüstü bütçeleri (aşağıda)
 ```
@@ -661,7 +662,17 @@ media-saved media-frames media-capture` (düğüm başlatılmaz, ~20 sn).
   bir zilde "Probe Decline"a basış, `decline-reached-shell`), `picker` (seçicinin sekmeleri, girdileri, ses seçeneği;
   kabuğun kendi penceresi seçilip paylaşılır; aynısı `--auto-select-desktop-capture-source` ile kişisiz), `ask` (ilke
   kapalı: WebView2'nin kendi sorusuna "Allow" basılır, kamera yeniden istenir; `ask.answer-kept-for-session` yanıtın
-  oturum boyunca saklanıp saklanmadığını söyler).
+  oturum boyunca saklanıp saklanmadığını söyler). 2026-12-14 koşusunda seçici ve WebView2'nin sorusu bulunamadı: arama
+  yalnız kabuğun kendi üst düzey penceresine, UI Automation'ın denetim görünümünde ve üç denetim türüne bakıyordu.
+  `m5-shell-scenarios` aramayı genişletti (bu makinede seçici açılmadığı için yalnız kod ve sözdizimi okuması; betik
+  koşucu dışında hiçbir şey yapmaz): kabuğun ve altındaki WebView2 süreçlerinin bütün üst düzey pencereleri (seçici ve soru
+  WebView2'nin tarayıcı sürecinin, kabuğun penceresine bağlı pencereleridir), ham görünüm, ince bir ilk okumadan sonra yeniden
+  okuma (Chromium ağacını ilk istekte kurar), girdi ve anahtarın türe ek olarak desene göre eşleşmesi (seçilebilir öğe,
+  `Toggle` deseni olan her öğe), seçme ve basmanın desenden yapılması; ne bulursa bulsun gördüğü ağacı sınırlı olarak
+  `PROBE picker-node` satırlarıyla yazar (ad, tür, sınıf, kimlik, desenler), "Allow" bulunamazsa da `press-node` satırlarıyla.
+  Seçme ve basma yalnız seçicinin penceresinde yapılır: pencere gelmezse kabuğun kendi penceresi (sayfanın ağacı) yalnız
+  yazılır (`picker-shell-node`), hiçbir öğesi seçilmez; girdi seçildikten sonra ağaç yeniden okunur ve "Paylaş" o okumada
+  aranır (Chromium seçimden sonra düğümü yeniden kurabilir).
 
 ## Arama (`ring.rs`, M5)
 
@@ -741,6 +752,94 @@ sunucuda oturum açmış ikinci bir cihaz (tarayıcı yeterli), iki kullanıcı 
 
 Her adımda görüleni ve `%LOCALAPPDATA%\Yanki\Desktop\logs\shell.jsonl`'deki `ring.*` satırlarını not edin (satırlarda kişi
 adı yoktur).
+
+## Gerçek arama (`harness/call.ts`, M5)
+
+`docs/m5-plan.md` K6, K7, T14, T18, P26, P40; `m5-shell-scenarios`. Kabuk gerçek bir aramanın bir yanıdır: düğümde gerçek
+medya vardır (`harness/callrig.ts`: web akış düzeneğinin `rig/media.ts`'i, düz Node'dan; sabitlenen sürümde resmî
+`livekit-server.exe` koşunun düz alt süreci olarak, bütün dinleyicileri 127.0.0.1'de, ikilinin yolu `YANKIE2E_LIVEKIT`'ten ve
+yanındaki özetle her başlangıçtan önce doğrulanır; anahtar ve giz koşu için üretilir ve yalnız koşunun klasöründe durur).
+Kabuk doğrudan medya düğümüne bakar (`PublicUrl`'i kendi loopback kökenidir; düğümün verdiği sinyal adresi o kökende olduğu
+için başka kökenli bir "ön" olmaz). Öteki kişi kurulu Edge'dedir (başsız, web akışlarının medya tarayıcısının anahtarları:
+sahte kamera ve mikrofon, sessiz, loopback adayları). Kabuğa da aynı sahte aygıtlar, sessizlik ve
+`--allow-loopback-in-peer-connection` verilir; kamera ve mikrofonu kabuğun kendi işleyicisi verir (sahte soru anahtarı yok).
+
+**Windows ile oturum açma kapalı.** Kabuğun ilk sayfası giriş sayfasıdır ve o sayfa sessiz Windows girişi dener. Medya
+düğümü bunu açık bırakıyordu (web akışlarının tarayıcıları çerezlerini ilk sayfadan önce taşır, giriş sayfasını hiç
+görmez): ilk koşularda kabuğun WebView2'si Negotiate sorusu aldı ve Windows'un kimlik bilgisi penceresi kabuğun
+penceresine bağlı olarak açıldı (pencere devre dışı kaldı, `WM_CLOSE` geri çevrildi). Düzenek artık medya düğümünün veri
+klasörüne `appsettings.Local.json` yazar (`Yanki:Identity:Negotiate:Enabled=false`; düğüm `--data-dir`'den bunu okur) ve
+hiçbir kabuk başlamadan önce düğümün `POST /api/v1/auth/negotiate`'e `WWW-Authenticate` döndürmediğine bakar (önce 401
+`Negotiate`, şimdi 404). Bu, düzeneğin sahibi olduğu klasöre yazan bir geçici çözümdür: anahtarın web düzeneğinin
+`rig/media.ts`'inde medya düğümünün ayarlarına eklenmesi (oturum açmadan gelen kişinin akışları da o düğümdedir) o dosyanın
+sahibinin ya da liderin işidir; eklenince buradaki yazma kalkar, 404 denetimi kalır. Her senaryo kabuğun penceresinin üstünde başka bir sürecin penceresi (WebView2'nin ya da
+Windows'un bir sorusu) olmadığını da denetler.
+
+**Medya yalnız sayfanın kendisinden okunur:** uzak kutunun kendi `<video>`'su (gösterilen kare ve boyutu,
+`getVideoPlaybackQuality`) ve sayfanın eş bağlantılarının istatistikleri (çözülen kare, alınan ses paketi, gizleme dışı çözülen
+ses örneği), uygulamanın betiğinden önce her belgeye konan bir kaydedicinin (`MEDIA_STATS`) okuduğu. Hiçbir adım bir öğenin
+var olmasıyla geçmez. Pencere ekranda hiç görünmez: gizli başlar, yalnız bütün monitörlerin dışında ve etkinleştirmeden
+gösterilir; zilin bildirimi kaydedilir, Windows'un basışı ikinci başlatmadır (`--test-toast-activate`); tepsinin sorusunun
+yanıtı kaydedilmiştir. Girdi üretilmez (sayfalar yalnız DevTools'tan sürülür), ses hoparlöre gitmez, ekran yakalanmaz.
+
+**Playwright ve tepsi.** Playwright bağlandığı sayfanın odağını taklit eder ve bağlıyken sayfa pencere tepsiye gidince de
+`visible` kalır (görüldü). Bu yüzden pencere tepsideyken Playwright ayrılır, sayfa taklit yapmayan kendi DevTools
+bağlantımızla okunur (`observer.ts`; o arada yakalanmamış sayfa hatası senaryoyu düşürür) ve pencere döndükten sonra yeniden
+bağlanır.
+
+| Senaryo       | Gösterdiği                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `call-real`   | Pencere tepsideyken (sayfa `hidden`) Edge arar: kabuk çalar (`ring.decided` `shell`, bildirim kaydedilir, iki düğme; arayanın adı yalnız kaydedilen bildirimin XML'inde), Yanıtla basışı kişinin eylemidir (gösterim burada bastırılır, pencere ekran dışında gösterilir); iki yan ötekinin görüntüsünü gösterir ve sesini çözer, süre sayar, kabuk kapatır, ikisi de bitişi ve kartı görür, sunucu aramayı "tamamlandı" tutar, LiveKit odayı bırakır. Sonra kabuk arar, Edge sayfasından yanıtlar, Edge kapatır; arayan kabuk zil bildirimi kurmaz. Kamera ve mikrofon kabuğun işleyicisince düğümün kökenine verilmiştir, hiç reddedilmez |
+| `call-tray`   | Arama sürerken pencere önce simge durumuna küçültülür (test yapısının kendi dikişi, `--test-presence minimize`, sonra `restore`: etkinleştirmeden `ShowWindow`, pencere ekranların dışında; `CALL_MINIMISED_SECONDS`, varsayılan 15), sonra tepsiye gider (`CALL_TRAY_SECONDS`, varsayılan 30). İkisinde de her beş saniyede Edge kabuğun görüntüsünü gösterir ve sesini çözer, kabuk ötekinin sesini çözer, bağlantılar açık, sayfa `hidden` kalır, süre sayar; pencere dönünce resim hemen gelir (sınır 5 sn) ve sayfa yeniden `visible` olur                                                                                             |
+| `call-quit`   | Arama sürerken tepsinin "Çık"ı bir kez sorar, "evet"te sayfaya önce "ayrıl" denir, sayfanın `leave` isteği süreç bitmeden çıkar ve başarıyla (2xx) yanıtlanır, sunucu aramayı süreç bitmeden bitirir (kabuğun koltuğu `LEFT`, arama `COMPLETED`: kayıp değil, ayrılmış), Edge bitişi 10 sn içinde görür. Yanıtın denetimi olmadan medyanın gitmesi tek başına aynı sunucu durumunu bırakırdı                                                                                                                                                                                                                                                |
+| `call-update` | Medya düğümünde yayımlanan sürüm (bellekte üretilmiş anahtar) arama sürerken bulunur: sayfanın kendisi aramayı "elimde iş var" diye bildirmiştir (düzenek hiçbir şey koymaz), güncelleme bekler (`update.postponed`), medya iki yönde sürer; arama bitince sayfa söyler, bekleme biter ve paket kurucuya devredilir                                                                                                                                                                                                                                                                                                                         |
+| `call-second` | Arama sürerken ikinci başlatma ve konuşmaya bağlantıyla ikinci başlatma çalışan kabuğa ulaşır: yeni belge yok, yeni medya bağlantısı yok, koltuk yerinde, medya sürer (bağlantı uygulama içinde gezinmedir ve arama penceresini şeridine küçültür: tasarım). Sayfanın yeniden yüklenmesi P48'i bekler ve bugünkü kusuru sabitler (aşağıda)                                                                                                                                                                                                                                                                                                  |
+| `call-front`  | Yalnız koşucuda (pencere gerçekten ekranda ve önde; burada tek satırla atlanır, hiçbir şey başlatmaz): Edge arar, kabukta zil sayfanındır (`ring.decided` `page`, `active`, bildirim kaydı yok), kişi WebView2'deki sayfanın zil kutusunda Yanıtla'ya basar, iki yan kamerasını açar ve ötekini iki yönde çözer, kabuk kapatır. Henüz hiçbir yerde koşmadı (`m5-ci-media`)                                                                                                                                                                                                                                                                  |
+
+**Kabuk sayfayı ne zaman yeniden yükler?** Arama sürerken hiçbir zaman, kendiliğinden (kod okuması, `webview.rs`, `ui.rs`,
+`bridge.rs`): gezinme yalnız açılışta, ulaşılamayan adresin yeniden denemesinde (ana belge yüklenemediyse), proxy
+çözümleyicisinden geri çekilmede (açılışta, sayfa kullanılmadan), tepsinin "Adresi değiştir"inde (kişinin eylemi; kurulum
+sayfasına gider) ve sayfa dinlemiyorken ya da sabitlenen kökende değilken açılan bir bağlantıda olur. Sayfa hazırken bağlantı
+ve bildirim basışı sayfaya olayla gider. Bir işleyici süreci çökerse (`webview.process-failed`) kabuk sayfayı yeniden
+yüklemez. WebView2 tarayıcı kısayollarını açık bırakır, yani kişinin F5'i sayfayı yeniler: `call-second` bunu DevTools'un
+yeniden yüklemesiyle sınar. Yeniden yükleme bir medya ayrılışıdır ve P48'e göre ayrılış değildir (`docs/m5-plan.md`,
+2026-12-15): adım P48'i bekler. Önce koltuk kalır: yüklemeden sonra 10 sn boyunca arama sunucuda sürer, kabuğun koltuğu
+`LEFT` olmaz, Edge aramada kalır. Sonra iki yoldan biri: yüklenen sayfa canlı aramasını bulup yeniden katılır (medya iki
+yönde, sonra Edge kapatır) ya da aynı koltuğun yeni medya oturumu gelmez ve koltuk 45 sn'den önce değil "ayrıldı" olur, bire
+bir arama iki yan için biter. Ürünün hangisini yapması gerektiği (P40'ın "geri gelir"i mi, P48'in 45 sn'lik süresi mi)
+liderin açık sorusudur; ikisi de o karara dek kabul edilir. Bugün ürün P48'den öncedir: sayfa yüklenince medya tarafı
+koltuğu "ayrıldı" bildirir ve 1:1 arama iki yan için hemen "tamamlandı" biter (Edge bitişi ~0,1 sn'de görür). Bu bilinen
+kusur adımın ilk denetiminde sabitlenir (`P48_KNOWN_DEFECT`, web akışlarındaki `test.fail` gibi): senaryo geçer, sonucuna
+`knownDefect` yazar ve koşu satırı `passed (known defect pinned: P48)` der; başka her hata olağan biçimde düşer.
+`m5-calls-media-gone` kusuru onarınca ilk denetim tutar ve senaryo "no longer shows" diye düşer: sabitleme bir koşu
+`CALL_P48_PINNED=0` ile, sonra `call.ts`'teki varsayılan çevrilerek kaldırılır.
+
+Ölçülen (tanı amaçlı; geliştirme makinesi, başka paketlerin koşularıyla paylaşılan, işlemci maskesi yok, LiveKit 1.14.0,
+WebView2 158, Edge 158): tepside kabuğun gönderdiği görüntü Edge'de saniyede 20 kare çözülür ve gösterilir, ses iki yönde
+saniyede 50 paket, gizleme payı 0; kabuğun aldığı görüntü ~10 sn sonra 0 kareye iner (LiveKit'in uyarlanır akışı görünmeyen
+kutunun aboneliğini durdurur, Edge de o katmanı kodlamayı bırakır; T14 f bunu kabul eder); pencere dönünce resim 1,4 sn'de
+gelir. Tepsiden "Çık": sorudan çıkışa ~410 ms, sayfanın `leave` isteği çıkıştan ~310 ms önce, sunucunun bitişi çıkıştan ~330
+ms önce, Edge bitişi sorudan ~550 ms sonra görür. Güncelleme aramayı ~11 sn bekledi ve arama bitince ~0,8 sn'de devredildi.
+
+**CI.** Masaüstü iş akışının "The shell in a real call" adımı koşucuda medya sunucusu ikilisi olmadığı sürece tek satırla
+atlanır (`YANKIE2E_LIVEKIT` yok; ikiliyi `m5-ci-media` getirir); iş akışı hiçbir şey indirmez. Değişken yerel koşuda da
+yoksa düzenek gerçek arama senaryolarını tek satırla atlar ve sonuçlarına `skipped` yazar. **Ekran paylaşımı** burada
+senaryo değildir: kabukta paylaşım WebView2'nin kendi seçicisinden geçer ve bu makinede seçici hiç açılmaz; dürüst bir
+senaryo için seçicinin kişisiz bir seçimi (`--auto-select-desktop-capture-source`, kabuğun kendi penceresi; yoklamanın
+`autoselect` adımı WebView2'nin bunu onurlandırıp onurlandırmadığını gösterir) ya da UI Automation ile seçici gerekir, yani
+kendi masaüstü olan bir koşucu: `m5-ci-media`'ya kaldı. **Sayfanın kendi zili** de burada sınanamaz (pencere hiç önde
+olmadığı için T14 a zili hep kabuğa verir; `call-real`'de kabuğun kişisi bildirimin dikişiyle yanıtlar, ikinci yönde kabuk
+arayandır): `call-front` bunu koşucuda yapar (adımın senaryo listesindedir; yazıldı, burada hiç koşmadı).
+
+**Bir koşu öldürülürse** `harness/watchdog.ts` (koşunun başında ayrık başlatılır, koşu kendisi bitince durdurulur): koşunun
+çıkış klasörünü komut satırında taşıyan kabuklara `--quit`, bitmeyenlere sonlandırma, aynı klasörü taşıyan Edge ve WebView2
+süreçlerine sonlandırma, sonra web düzeneğinin sahibi ölmüş bütün koşularının (düğüm, LiveKit, LocalDB örneği, klasör)
+temizliği. Kabuk ve Edge Node'un ayrık olmayan alt süreçleridir ve Node ölünce Windows'ça zaten sonlandırılır (libuv'nin iş
+nesnesi; bu yüzden öldürülen bir koşunun kabuğu tepsi simgesini geride bırakabilir, fare üstünden geçince kaybolur). Web
+düzeneğinin medya düğümü ve LiveKit ise `m5-e2e-meetings`'ten beri ayrık başlatılır ve öldürülen koşuyu yaşar: onları
+yalnız gözcünün süpürmesi durdurur (`run-state.ts` temizliği, `stopMedia`). Gözcü süreçleri çıkış klasörü ve ardından bir yol
+ayırıcısıyla eşler (`harness/outfolder.ts`); kullanıcı profili, AppData ya da geçici klasörün kendisi (ya da üstü) gibi
+genel bir `DESKTOP_OUT` ile düzenek hiç başlamaz, gözcü de böyle bir klasör için hiçbir süreci durdurmaz.
 
 ## Bilinen ve kabul edilenler
 
