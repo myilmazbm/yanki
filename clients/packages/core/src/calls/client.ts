@@ -268,6 +268,9 @@ interface Answer {
   code?: string;
 }
 
+/** What a hint shows this device of a held call: its state, the person's place, the seat (P49). */
+const shown = (h: Held | undefined): string =>
+  h === undefined ? '' : [h.state, h.own, h.seat].join(' ');
 /** Whether this device is out of the call (read through a function: it changes across awaits). */
 const gone = (c: Current): boolean => c.out !== undefined;
 const isObject = (value: unknown): value is Json =>
@@ -334,10 +337,10 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   const readTimer = new OneShotTimer(timers);
   const locateTimer = new OneShotTimer(timers);
   const waitingTimer = new OneShotTimer(timers);
-  /** P49: the own-row read asked for (the call and the newest hint's version), and its flight. */
+  /** P49: the own-row read asked for: the call and its newest such hint's version. */
   const rowTimer = new OneShotTimer(timers);
-  let rowWant: { id: string; version: bigint } | undefined;
-  let rowFlying = false;
+  let rowId = '';
+  let rowWant = 0n;
   const waits = new Set<() => void>();
   /** Seat requests of this device not settled yet, by call (or start): their ids are reused. */
   const pendingSeats = new Map<string, string>();
@@ -553,7 +556,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     }
     if (next.extra !== undefined) {
       readExtras(h, next.extra);
-      if (h.readVersion === undefined || next.version > h.readVersion) h.readVersion = next.version;
+      // Never older than what is held (an older answer returned above).
+      h.readVersion = next.version;
     }
     if (next.began !== undefined) {
       // Each answer's estimate is late by the time the answer travelled: the earliest is the best.
@@ -688,25 +692,19 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     if (frame.body.case === 'callHint') {
       const next = fromHint(frame.body.value, arrived);
       const was = held.get(next.id);
-      const before =
-        was === undefined
-          ? undefined
-          : { version: was.version, state: was.state, own: was.own, seat: was.seat };
+      const before = shown(was);
+      const version = was?.version ?? next.version;
       const h = apply(next);
       // P49: the person's own hint, newer, about the meeting this device is in, showing nothing
       // new for this device (the call's state, its own place, its seat): something about its row
       // changed that a hint does not say (its role). Older, repeated and ended ones read nothing.
       if (
-        h !== undefined &&
-        before !== undefined &&
+        h?.kind === MEETING &&
         next.own !== undefined &&
-        next.version > before.version &&
-        h.kind === MEETING &&
+        next.version > version &&
         current?.id === h.id &&
-        current.out === undefined &&
-        h.state === before.state &&
-        h.own === before.own &&
-        h.seat === before.seat
+        !gone(current) &&
+        shown(h) === before
       )
         rowRead(h.id, next.version);
       changed();
@@ -750,37 +748,27 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
 
   /**
    * P49: the call this device is in is read once for the hints about its own row that show
-   * nothing new; the read carries the role. Hints that arrive within `ROW_READ_MS` of the first,
-   * or while the read flies, make one read (one more after it, only if a hint came that the
-   * answer is older than). Any HTTP answer of the call at that version (a control's, a locate's,
-   * the meeting view's) settles it too.
+   * nothing new; the read carries the role. Hints that arrive within `ROW_READ_MS` of the first
+   * make one read (one read per `ROW_READ_MS` at most). When the timer fires nothing is read if
+   * the device left, the call is over, or an HTTP answer of the call (the last read, a control's,
+   * a locate's, the meeting view's) already carried the newest such hint's version.
    */
   function rowRead(id: string, version: bigint): void {
-    if (rowWant?.id !== id || version > rowWant.version) rowWant = { id, version };
-    if (!rowFlying && !rowTimer.armed) rowTimer.arm(ROW_READ_MS, () => void rowReadNow());
-  }
-
-  /** Whether the call of `want` is held and no HTTP answer carried its version yet. */
-  const rowUnread = (want: { id: string; version: bigint }): boolean => {
-    const h = held.get(want.id);
-    return h !== undefined && (h.readVersion ?? 0n) < want.version;
-  };
-
-  async function rowReadNow(): Promise<void> {
-    const want = rowWant;
-    const cur = current;
-    if (want === undefined || cur?.id !== want.id || gone(cur) || !rowUnread(want)) {
-      rowWant = undefined;
-      return;
+    if (rowId !== id || version > rowWant) {
+      rowId = id;
+      rowWant = version;
     }
-    rowFlying = true;
-    await read(want.id);
-    rowFlying = false;
-    // A hint the answer is older than came meanwhile: one more read.
-    const again = rowWant;
-    if (again !== undefined && again.version > want.version && rowUnread(again))
-      rowTimer.arm(ROW_READ_MS, () => void rowReadNow());
-    else rowWant = undefined;
+    if (!rowTimer.armed)
+      rowTimer.arm(ROW_READ_MS, () => {
+        const h = held.get(rowId);
+        if (
+          current?.id === rowId &&
+          !gone(current) &&
+          h !== undefined &&
+          (h.readVersion ?? 0n) < rowWant
+        )
+          void read(rowId);
+      });
   }
 
   /**
@@ -1282,7 +1270,6 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     locateTimer.clear();
     waitingTimer.clear();
     rowTimer.clear();
-    rowWant = undefined;
     waiting = null;
     for (const done of [...waits]) done();
     for (const h of [...held.values()]) forget(h);

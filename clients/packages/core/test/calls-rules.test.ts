@@ -572,20 +572,21 @@ describe('calls: a hint about my own row that shows nothing new (P49)', () => {
     expect(reads(stub)).toBe(2);
   });
 
-  it('made and unmade five times quickly: one read for the burst, one more for what came during it', async () => {
+  it('made and unmade five times quickly: one read for the burst, one more for what came after its answer was sent', async () => {
     const { stub, seat } = await inMeeting();
-    // The read flies 300 ms; three hints come while it flies, the last one newer than its answer.
+    // The first read flies 150 ms; five more hints come while it flies (its answer is older).
     stub.answer(
       read,
-      answerAt(7, 'participant', () => seat, 300),
+      answerAt(7, 'participant', () => seat, 150),
       answerAt(12, 'participant', () => seat),
     );
     for (let v = 3n; v <= 7n; v += 1n) {
       stub.hint(own(seat, v));
       await stub.advance(20);
     }
-    await stub.advance(200); // the first read leaves 200 ms after the burst's first hint
+    await stub.advance(100); // the read leaves 200 ms after the burst's first hint
     expect(reads(stub)).toBe(1);
+    await stub.advance(20);
     for (let v = 8n; v <= 12n; v += 1n) {
       stub.hint(own(seat, v));
       await stub.advance(20);
