@@ -33,7 +33,7 @@ yoktur, tarayıcı `msedge` kanalıyla sürülür.
 4. Kendi LocalDB örneğini (`YankiWebE2E-<koşu>`) ve dosyaları koşu klasöründe olan veritabanını kurar. Paylaşılan
    `MSSQLLocalDB` kullanılmaz: makinedeki öteki paketlerin yükünden ve adlarından ayrıdır, koşunun sonunda örnekle birlikte
    bütünüyle silinir.
-5. `yanki-seed run` ile şemayı, 86 yük kullanıcısını (`load-000000` …, uydurma) ve her birinin oturumunu yazar; oturum
+5. `yanki-seed run` ile şemayı, 90 yük kullanıcısını (`load-000000` …, uydurma) ve her birinin oturumunu yazar; oturum
    belirteçleri koşu başına üretilen sırdan türer (`YANKILOAD_RUN_SECRET`, `docs/load-tools.md`), hiçbir yere yazılmaz,
    düğümün ortamına girmez. Kullanıcı 0 kurum yöneticisidir.
 6. Düğümü başlatır: `--environment Production`, roller `api,worker,search`, yalnız `127.0.0.1` üzerinde boş bir port,
@@ -54,9 +54,70 @@ mesaj gövdesi, kişisel veri taşımaz). Koşucu
 görüntüleri çalışma kökünün `results/flows` klasöründedir (checkout'ın dışında; CI'da yüklenecek klasör budur).
 İz kaydı (trace) oturum çerezini taşıdığı için yalnız `YANKIE2E_TRACE=1` ile tutulur ve yüklenmez.
 
+## Gerçek medya (`m5-e2e-rig`)
+
+Arama akışları gerçek bir medya sunucusuna ve tarayıcının sahte aygıtlarına karşı koşar (`docs/m5-plan.md` K3, T18).
+Medya sunucusu ürünün kurulum betiğinin sabitlediği LiveKit sürümüdür (`deploy/livekit/Get-LiveKit.ps1`: sürüm ve SHA-256
+yalnız orada yazılıdır). Akış koşusu hiçbir şey indirmez; ikilinin yolunu `YANKIE2E_LIVEKIT` verir:
+
+```powershell
+# Bir kez: resmî sürüm sayfasından indirir, SHA-256'yı sürümün checksums.txt'si ve sabitle denetler, klasöre koyar
+pwsh -NoProfile -File clients/apps/web/e2e/rig/fetch-livekit.ps1 -Folder <checkout dışında bir klasör>
+#   ya da daha önce indirilmiş arşivden (ağ yok): ... -Folder <klasör> -SourceDir <arşivin klasörü>
+$env:YANKIE2E_LIVEKIT = '<klasör>\livekit-server.exe'
+pnpm --filter @yanki/web e2e
+```
+
+Değişken yoksa medya akışları atlanır (koşunun başında tek satır söyler) ve öteki akışlar bugünkü gibi koşar. Değişken bir
+dosya göstermiyorsa ya da ikili sabitlenen sürüm değilse medya isteyen akış nedeniyle düşer.
+
+**Ne zaman ve nasıl başlar** (`rig/media.ts`): koşunun ilk medya isteyen akışında, koşu başına bir kez; medya istemeyen
+akışlar bunun bedelini ödemez. Sırayla: koşunun LocalDB örneğinde medya düğümünün kendi veritabanı ve aynı tohumlanmış
+kişiler; koşu için üretilen LiveKit anahtarı ve sırrı; ürünün kendi `yanki media-node set-key` işleyicisiyle düğüm anahtarı
+(sır standart girdiden; ürünün komutu yükseltilmiş yerel yönetici ister, geliştiricinin kabuğu öyle değildir: sınama düğümü
+`yanki-testnode --testnode-media-set-key` aynı işleyiciyi yalnız yetki denetimi değiştirilmiş olarak koşar, ürünün kendi
+testlerinin yaptığı gibi; medya düğümünün kendisi `yanki.exe`'dir); LiveKit düz bir alt süreç olarak (hizmet değil);
+sonra medya düğümü yapılandırılmış üçüncü düğüm. LiveKit'in bütün dinleyicileri `127.0.0.1`'dedir (sinyal ve HTTP boş bir
+TCP kapısında, medya boş bir UDP kapısında, `rtc.tcp_port: 0` ile ICE/TCP kapalı, TURN kapalı, dış adres aranmaz:
+`docs/spike-media.md` §1); başladıktan hemen sonra sürecin soketleri okunur ve loopback dışında bir soket varsa durdurulur.
+Düğüm bir kurulumdaki gibidir: `Yanki:Media:Nodes:0` (`media-1`, LiveKit'in adresi), anahtar halkası SQL'de ve DPAPI-NG ile
+bu hesaba korumalı (`Yanki:Identity:KeyRing:ProtectionDescriptor=LOCAL=user`; kurulumda düğümlerin grubu), LiveKit'in
+webhook'u düğümün `/internal/livekit/webhook/media-1` ucuna, arama işleri çalışır, tarayıcı LiveKit'e yalnız düğümün
+`/media/media-1` vekilinden ulaşır. Anahtar ve sır LiveKit'e ortam değişkeniyle (`LIVEKIT_KEYS`) verilir; diskte yalnız
+koşu klasöründe (`livekit/room-service.json`, düzeneğin kendi oda okumaları için) bulunur, koşuyla silinir, sonuçlara
+kopyalanmaz, hiçbir loga yazılmaz. Medya sunucusu ve medya düğümü koşunun sonunda (başarılı, başarısız ya da yarıda
+kesilmiş: kapanış, bekçi, sonraki koşunun süpürmesi) durdurulur: önce durum dosyasındaki süreç kimlikleriyle, sonra komut
+satırında koşu klasörünün `livekit` ya da `node-media` yolunu taşıyan her `livekit-server.exe` ve `yanki.exe`. Medya
+düğümünün logu `results/node-logs-media`'ya kopyalanır; LiveKit'in logu (info düzeyinde katılımcı kimliklerini, oda
+adlarını ve oda hizmeti çağrılarında anahtarın adını yazar; sırrı ve belirteçleri yazmaz) koşu klasöründe kalır ve onunla
+silinir.
+
+**Akış ne yazar:**
+
+- Medya düğümündeki kişi: `person(n, { node: 'media' })`. Bağlamı sahte aygıtlı ayrı tarayıcıdadır (`MEDIA_BROWSER_ARGS`:
+  kurulu Edge, başsız, `--use-fake-device-for-media-stream`, `--mute-audio`, `--allow-loopback-in-peer-connection`);
+  kamera ve mikrofon bağlama izin olarak verilir (ekranda soru yok). `--use-fake-ui-for-media-stream` konmaz: bir ekran
+  yakalaması kendiliğinden "evet" almasın (ekran paylaşımı akışı kendi tarayıcısını `--auto-accept-this-tab-capture` ile
+  açar, `docs/spike-media.md` §9). Bildirim izni verilmez. İkinci kişi aynı çağrıyla açılır; her biri kendi bağlamıdır.
+- Sunucunun görüşü: `serverAs(n, 'media')` ya da kişinin `api`'si. Düğümün adresi ve LiveKit'in süreci: fikstür
+  `media.node()` (`nodeUrl`, `liveKitPid`).
+- Atlamak: dosyanın başında `test.skip(mediaSkipReason() !== null, …)` (C1 gibi).
+- Çözülen görüntü: uzak karonun kendi `<video data-call-video="<kişinin kimliği>">` öğesinin
+  `getVideoPlaybackQuality().totalVideoFrames` sayısı ve `videoWidth`'i (`first-call.flow.ts`, `decodes`): kare sayısı
+  bir süre sonra yine artmalı (donmuş ilk kare saymaz). Kendi karosu (`data-call-video="self"`) uzak görüntünün kanıtı
+  değildir.
+- LiveKit'in kendi gördüğü: `liveKitRooms(runDir)` (oda hizmetinin `ListRooms`'u; oda adı aramanın kimliğidir),
+  `nonLoopbackSockets(liveKitPid)` (boş olmalı).
+- Çalan arama mikrofon açık, kamera kapalı bağlanır (`m5-call-relocate`): görüntü isteyen akış kamerayı açar.
+- Tarayıcı konsolu başarısız bir medya WebSocket'inde belirteçli adresi yazar ve iz kaydı istekleri tutar: iz yalnız
+  `YANKIE2E_TRACE=1` ile tutulur, konsol kaydedilmez.
+
+**Süre:** bu makinede (paylaşılan, sıcak derleme) medyayı başlatmak ~7 sn (veritabanı ve tohum ~3 sn, anahtar ~2 sn,
+LiveKit ve düğüm ~2 sn), C1'in kendisi ~7 sn: medyalı bir koşu ~14 sn uzar.
+
 ## Süre
 
-Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu yaklaşık 3 dk (27 akış; bugün 48 akış). Hazırlık yaklaşık
+Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu yaklaşık 3 dk (27 akış; bugün 49 akış). Hazırlık yaklaşık
 20 sn (web derlemesi 9 sn, artımlı sunucu derlemesi 2 sn, LocalDB 2 sn, tohum 2 sn, düğüm 1 sn); akışların her biri 1–7 sn;
 bilinen kusuru `test.fail` ile sabitleyen akışlar beklenen öğe gelmediği için zaman aşımına kadar ~16 sn sürer.
 `YANKIE2E_SKIP_BUILD=1` son derlemeleri yeniden kullanır.

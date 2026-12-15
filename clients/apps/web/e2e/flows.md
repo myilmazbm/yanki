@@ -103,6 +103,15 @@ kabuğun sözü geçer (pencere önde, oturum kilitli değil ve bağlı); bunu k
 yüklemenin sözü artık neden söylemez ("Yükleme yarıda kaldı…"); onu bekleyen web akışı (`files-unscanned.flow.ts`) metni
 katalogdan okuduğu için onu da izler.
 
+## Gerçek medya (M5, `m5-e2e-rig`)
+
+Medyalı düğümde (`README.md`, "Gerçek medya": koşunun LiveKit'i düğümün vekilinin ardında, tarayıcının sahte kamerası ve
+mikrofonu). `YANKIE2E_LIVEKIT` yoksa bu akışlar atlanır.
+
+| #   | Akış             | Kişinin yaptığı                                                                                                                                                                          | Sonunda doğru olan                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| --- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1  | İlk gerçek arama | A, B ile birebir sohbette "Arama başlat (çaldır)"a basar; B'nin zili görünür, B yanıtlar; ikisi de kamerasını açar (çalan arama kamera kapalı bağlanır); bir süre sonra A "Ayrıl"a basar | B'nin zil kutusu A'nın adıyla gelir; iki yanda arama penceresi açılır; her sayfa ötekinin görüntüsünü gerçekten çözer (uzak karonun `<video>`'sunun çözülmüş kare sayısı artmaya devam eder, boyutu sıfır değil); süre sayar; arama sürerken LiveKit'te aramanın odası vardır ve LiveKit loopback dışında hiçbir soket tutmaz; A'nın penceresi kapanır, B "Arama bitti" görür; aramanın kartı iki zaman çizelgesinde; sunucu aramayı "bitti, tamamlandı" tutar (yanıtlanma anıyla); LiveKit odayı artık tutmaz. Vekilden geçen en uzun katılım isteği satırı ölçülür (sınır 8 kB) |
+
 ## Bilerek yazılmayanlar
 
 | Konu                                                  | Neden                                                                                                                                                                                                             |
