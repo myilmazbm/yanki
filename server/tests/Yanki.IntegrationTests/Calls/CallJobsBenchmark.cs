@@ -153,6 +153,60 @@ public sealed class CallJobsBenchmark(YankiDatabaseFixture fixture, ITestOutputH
     }
 
     /// <summary>
+    /// m5-calls-move-grace (P46): the reconciliation's pass over live calls whose rooms agree with SQL (every seat bound,
+    /// nothing to do), on the fake LiveKit; and the guarded placement write, alternating between two placements of one
+    /// live call (every write a change, so every write stamps). Every call is ended afterwards.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task Settled_reconcile_pass_and_placement_write_costs()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        const int LiveCalls = 20;
+        await using var kit = new CallJobsKit(fixture, liveKit: true);
+        await kit.ProbeAsync();
+        var calls = new List<(CallSnapshot Call, Guid[] People)>();
+        for (int i = 0; i < LiveCalls; i++)
+        {
+            (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(2, Ct);
+            CallSnapshot call = await kit.RingAsync(conversation, CallKind.Direct, people, sessions, Ct);
+            await kit.ActAsync(call, people[1], new CallAcceptEvent(people[1], Guid.NewGuid(), sessions[1]), Ct);
+            call = (await kit.Store.ReadAsync(call.CallId, Ct))!;
+            Testing.Media.FakeLiveKitNode node = call.MediaNode == kit.A!.Name ? kit.A : kit.B!;
+            var room = new Core.Media.MediaRoomRef(call.MediaNode!, call.MediaRoomId!, call.CallId);
+            foreach (Guid person in people)
+            {
+                Core.Media.MediaSeat seat = await kit.Rooms.IssueSeatAsync(room, person, Core.Media.MediaGrants.For(CallParticipantRole.Participant), Ct);
+                Assert.True((await node.JoinAsync(seat.Token)).Joined);
+            }
+
+            calls.Add((call, people));
+        }
+
+        // Past the seats' connect grace, one pass binds every session; from then on every pass finds nothing to do.
+        fixture.Clock.Advance(TimeSpan.FromSeconds(31));
+        await kit.Reconcile.PassAsync(new HashSet<string>(), Ct);
+        Assert.Equal(0, (await kit.Reconcile.PassAsync(new HashSet<string>(), Ct)).Differences);
+        await Measure($"reconcile pass, {LiveCalls} settled live calls on the fake LiveKit (2 nodes)", 20, () => kit.Reconcile.PassAsync(new HashSet<string>(), Ct));
+
+        // The guarded placement write: a move back and forth between two room ids (each write changes the placement).
+        CallSnapshot first = calls[0].Call;
+        var placements = new[] { new CallPlacement(first.MediaNode!, "RM_benchmove_a"), new CallPlacement(first.MediaNode!, "RM_benchmove_b") };
+        int writes = 0;
+        Func<Task> move = async () => Assert.NotNull(await kit.Store.SetPlacementAsync(first.CallId, first.MediaNode, placements[writes++ % 2], Ct));
+        await RunWarmAsync(move, Warmup);
+        await Measure("placement write (a change each time)", Writes, move);
+
+        foreach ((CallSnapshot call, Guid[] people) in calls)
+        {
+            await kit.ActAsync(call, people[0], new CallEndEvent(people[0]), Ct);
+        }
+    }
+
+    /// <summary>
     /// The cached plan of this database's statement whose text contains <paramref name="marker"/>: its operators with the
     /// object each touches, and the logical reads of its last execution.
     /// </summary>
