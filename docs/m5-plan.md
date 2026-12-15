@@ -1755,6 +1755,28 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   Birleşik ağaçta derleme uyarısız; yönetim, arama, sözleşme ve açılış testleri (473), kilit testleri ve bütün birim
   testleri (985) geçti; üretim farksız; boyutlar (ilk yük 243,76 / 250 kB; yönetim parçası 46,07 kB), biçim, tür,
   lint ve istemci testleri geçti. Okuyucunun dört bulgusundan biri düzeltildi; üçü P47'dir.
+- **`main` doğrulandı ve gönderildi (2026-12-15 03:28Z, `de704b4f`).** Gerçek medya düzeneği ve yönetici
+  ekranlarıyla: .NET 2.397 test ve 21 atlanan (sözleşme 173, bütünleştirme 1.052, arama 103, birim 985, yük araçları
+  84); istemci denetimleri; **web 49 akış, ilk kez gerçek medyayla** (ilk gerçek arama tam koşunun içinde de geçti;
+  medya süreci kalmadı); ilk yük 243,76 / 250 kB; kabuk 90 ve 90 test. Kalan yok; tarama temiz. CI'da medya akışı
+  atlanır (koşucuda ikili yok): `m5-ci-media`'nın işi.
+- **`m5-admin-followups` birleşti (2026-12-15): P47 a ve b kuruldu.** *Push kuralının işi tek satırdır:* yenileme
+  ve el değiştirme aynı satırı imleciyle yeniden zamanlar; bin yenileme ve bir el değiştirme aynı kimlikli tek satır
+  bırakır (önce: push açıkken günde ~2.880 tamamlanmış satır). P39 a'nın kurduğu her şey durur (el değiştirme
+  testleri artık işçinin kendi yenilemesinden geçer; eski yenilemeyle beşi de düşer); eski satırı tamamlamakla yenisini
+  eklemek arasındaki, başka düğümün boş bir iş başlatıp imleci yitirebildiği aralık kapandı. Kuralın boş dakikası
+  biraz ucuzladı (iki `api` düğümünde 108 → 104 ifade, 457 → 437 okuma; paylaşılan makine, tanılama). *Yöneticinin
+  yanıtlarında iki alan:* canlı arama listesinde çıkarılan kişinin satırında çıkaran (yöneticinin kendi katılımcı
+  kaydında; kullanıcıya dönen ortak kayıt değişmedi) ve medya düğümünde sağlıksızlığın nedeni (son yoklamanın kapalı
+  kümesi: ulaşılamıyor, anahtar reddedildi, anahtar yok, sunucu hatası, LiveKit değil); ekranlar çıkaranı adıyla,
+  nedeni iki dilde birer cümleyle gösterir. OpenAPI belgesi ve üretilen tipler güncellendi; kilit dalın son
+  commit'idir ve yalnız kilidi taşır. Push açıkken kapatılırsa bekleyen tek satır push yeniden açılana dek kalır: iş
+  listesinin ipucu ve işletim belgesi söyler (push'u kapalı düğüme ifade eklenmedi: K4). Paketin ucunda bütün .NET
+  takımları geçti; birleşik ağaçta derleme uyarısız; yönetim, push, iş ve sözleşme testleri (398), kilit testleri ve
+  bütün birim testleri (985) geçti; üretim farksız; istemci zincirinin tamamı geçti (ilk yük 243,76 / 250 kB).
+  Okuyucunun iki bulgusundan biri düzeltildi; öteki metin olarak kaldı. *İzlenen:* içerik ucunun "biten oturum 401
+  alır" testi hedefli bir koşuda bir kez 200 gördü (paketin dokunmadığı kod; tek başına ve tam koşuda geçti);
+  yinelenirse oturum iptalinin ne kadar çabuk görüldüğüne bakılır.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
