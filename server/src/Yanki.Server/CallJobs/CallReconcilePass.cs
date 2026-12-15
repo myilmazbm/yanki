@@ -30,7 +30,9 @@ namespace Yanki.Server.CallJobs;
 /// its room is missing, or has another LiveKit id than ours (the node restarted between two probes and lost it): the room
 /// is made again with the call's current placement (<see cref="MediaPlacements.PlaceAsync"/>, P29; the same node unless
 /// another healthy one exists), never a reason to end the call; people who do not come back are found absent by the
-/// following passes. "Where is my call" does the same when a client asks first (<see cref="CallRoomCheck"/>, P29's other
+/// following passes, once <see cref="PlacementGrace"/> (45 s) has passed since the change (P46: the people of a call whose
+/// placement changed come back one by one; the store stamps every change, whoever made it, so a client's move counts
+/// alike). "Where is my call" does the same when a client asks first (<see cref="CallRoomCheck"/>, P29's other
 /// half); both take the same guarded path, so whichever comes first places the room and the other finds it. Otherwise, per participant listed: a seat that has not reported this LiveKit session gets it
 /// (<see cref="IMediaEvents.ParticipantJoinedAsync"/>: a lost <c>participant_joined</c>); a person on the call's removed list
 /// is removed again with the revocation moment written (the same event: the state machine drops whoever is connected
@@ -94,6 +96,14 @@ internal sealed class CallReconcilePass(
     /// </summary>
     public static readonly TimeSpan UnplacedLimit = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// P46: how long after a call's placement changed (<see cref="LiveCallRead.MediaMovedAt"/>: its room made again, P29, or
+    /// moved, T6) none of its seats is reported absent. Its people come back one by one, each when its own connection
+    /// notices (seconds apart); without it the first pass after the change would end a 1:1 call whose second person is
+    /// not back yet. Longer than a pass's interval, so the pass right after a change never judges absence.
+    /// </summary>
+    public static readonly TimeSpan PlacementGrace = TimeSpan.FromSeconds(45);
+
     private readonly Lazy<IMediaRooms?> _rooms = new(() => services.GetService<IMediaRooms>());
     private readonly Lazy<MediaPlacements?> _placements = new(() => services.GetService<MediaPlacements>());
 
@@ -143,6 +153,7 @@ internal sealed class CallReconcilePass(
 
         // (1) Every live call, and the seats whose session ended (P1).
         var byNode = new Dictionary<string, List<CallSnapshot>>(StringComparer.Ordinal);
+        HashSet<Guid>? settling = null;
         LiveCallCursor? cursor = null;
         while (true)
         {
@@ -162,6 +173,10 @@ internal sealed class CallReconcilePass(
                     }
 
                     list.Add(call);
+                    if (read.MediaMovedAt is { } moved && now - moved < PlacementGrace)
+                    {
+                        (settling ??= []).Add(call.CallId);
+                    }
                 }
             }
 
@@ -205,7 +220,7 @@ internal sealed class CallReconcilePass(
 
                 result.NodesListed++;
                 IReadOnlyList<CallSnapshot> ours = byNode.TryGetValue(health.NodeName, out List<CallSnapshot>? found) ? found : [];
-                await CompareNodeAsync(rooms, health.NodeName, listing, ours, ghosts, now, result, cancellationToken);
+                await CompareNodeAsync(rooms, health.NodeName, listing, ours, settling, ghosts, now, result, cancellationToken);
             }
         }
 
@@ -282,6 +297,7 @@ internal sealed class CallReconcilePass(
         string node,
         IReadOnlyList<MediaRoomListing> listing,
         IReadOnlyList<CallSnapshot> ours,
+        HashSet<Guid>? settling,
         IReadOnlySet<string> ghosts,
         DateTime now,
         ReconcileResult result,
@@ -306,7 +322,7 @@ internal sealed class CallReconcilePass(
             }
 
             matched.Add(name);
-            await CompareParticipantsAsync(rooms, call, node, room, now, result, cancellationToken);
+            await CompareParticipantsAsync(rooms, call, node, room, settling?.Contains(call.CallId) == true, now, result, cancellationToken);
         }
 
         int foreign = 0;
@@ -354,7 +370,8 @@ internal sealed class CallReconcilePass(
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "One call's difference failing must not stop the pass; the next pass finds it again.")]
     private async Task CompareParticipantsAsync(
-        IMediaRooms rooms, CallSnapshot call, string node, MediaRoomListing room, DateTime now, ReconcileResult result, CancellationToken cancellationToken)
+        IMediaRooms rooms, CallSnapshot call, string node, MediaRoomListing room, bool settling, DateTime now, ReconcileResult result,
+        CancellationToken cancellationToken)
     {
         var source = new MediaEventSource(node, room.RoomId, call.CallId);
         var present = new HashSet<Guid>();
@@ -393,9 +410,11 @@ internal sealed class CallReconcilePass(
                 }
             }
 
+            // P46: while the placement settles nobody is absent yet (a leave, a removal and an ended session are not absence
+            // and end their seats at once as always).
             foreach (CallSeat seat in call.Participants)
             {
-                if (seat.State == CallParticipantState.Joined && !present.Contains(seat.UserId) &&
+                if (!settling && seat.State == CallParticipantState.Joined && !present.Contains(seat.UserId) &&
                     await events.ParticipantAbsentAsync(source, seat.UserId, seat.MediaSessionId, cancellationToken) == MediaEventOutcome.Applied)
                 {
                     result.Differences++;

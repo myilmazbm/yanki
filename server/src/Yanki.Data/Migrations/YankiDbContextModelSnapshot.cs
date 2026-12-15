@@ -299,6 +299,10 @@ namespace Yanki.Data.Migrations
                         .HasColumnName("link_secret")
                         .IsFixedLength();
 
+                    b.Property<DateTime?>("MediaMovedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("media_moved_at");
+
                     b.Property<string>("MediaNode")
                         .HasMaxLength(32)
                         .IsUnicode(false)
