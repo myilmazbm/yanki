@@ -1679,6 +1679,22 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   gerçek medyalı akışlar sıradaki paketlerindir (`m5-e2e-rig`, `m5-e2e-media`). *`m5-e2e-rig`'e:* akışların sınama
   düğümü artık aramaları duyurur (anahtarsız medya düğümü; orada başlatılan arama 503 alır); anahtar verilince düğüm
   her iki saniyede medya düğümünü yoklar.
+- **`main` düzey 5 ile doğrulandı (2026-12-15 01:59Z, `e2c3a979`).** `b07b21c7`'den sonra birleşenlerin tümüyle
+  (toplantıya giriş yolları, bildirim adları ve K12, taşınan aramada süre, küme yarışı, düzey 5): .NET 2.395 test ve
+  21 atlanan (sözleşme 173, bütünleştirme 1.050, arama 103, birim 985, yük araçları 84); istemci denetimleri; **web
+  48 akış**; ilk yük 243,74 / 250 kB, boşta yüklenen parça 24,74 / 25 kB; kabuk 90 ve 90 test. Kalan yok.
+  `m5-e2e-rig` (akış düzeneğine gerçek LiveKit ve ilk gerçek arama) ve `m5-admin-media` bu commit'ten başladı.
+- **`m5-mesh-leave-grace` birleşti (2026-12-15).** Ayrılan düğüm, kabul ettiği bir bağlantıyı bitirdiyse web
+  sunucusunu ayrılıştan sonra yarım saniye açık tutar (konağın durma öncesi aşamasında; süreç başına bir kez; öldürülen
+  düğümde hiç; zorla durdurmada hemen biter). Okuyucusu ~500 ms'ye dek geciken eş artık denetimli bitişi okur
+  (önce ~15 ms). Bağlantı kabul etmiş düğümün durması yarım saniye uzadı (düzenekte 0,2 → 0,7 sn); eşi olmayan ya da
+  yalnız kendisi bağlanmış düğüm eskisi kadar çabuk durur. İki test iki yarıyı da sabitler: 100 ms geciken okuyucu
+  artık denetimli bitiş görür (tabanda her seferinde düşüyordu); web sunucusu durduktan sonraya kalan okuyucu yine
+  denetimsiz bitiş görür (pencere daraldı, kapanmadı: yarım kapatma M7'nin izleme listesinde). Dalında CI'ı
+  kırmızıya çeviren test iki yeni testle birlikte yük altında 140 koşuda 140 kez, bütün .NET takımları bir kez geçti.
+  Birleşik ağaçta derleme uyarısız; küme testleri art arda üç kez, açılış, push ve gerçek zamanlı testler (167) ile
+  bütün birim testleri (985) geçti. Okuyucunun tek bulgusu düzeltildi (bekleme, konağın her hizmet için durma öncesi
+  aşamasını bitirmeden hiçbirini durdurmamasına dayanır; ayrılış ve bekleme oradan taşınmamalıdır).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
