@@ -1652,6 +1652,33 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   (düzeltme turunun deneyinde 15 denemede 15). Karar: tel davranışını değiştiren yarım kapatma M7'nin izleme
   listesine; şimdi ucuz çare: düğüm ayrıldıktan sonra dinleyicisini yarım saniye açık tutar (`m5-mesh-leave-grace`;
   küme belgesinin cümlesi de onunladır). **Gönderim o da birleşip `main` doğrulanınca yapılır.**
+- **`m5-level5` birleşti (2026-12-15): yapı iki yanda da düzey 5'tedir; M5'in on üç akışı donduruldu (T16'nın son
+  adımı).** Ürün artık arama yapar: düğüm düzey 5'i ve aramanın alanlarını duyurur (aramaları yalnız medya düğümü
+  yapılandırılmışsa, push anahtarını yalnız push çalışabilirse); istemcide arama girişi, zil, toplantılar, "Toplantı
+  başlat" ve web push, bağlantının duyurduğu her yerde açıktır. Web arama parçasını yalnız aramalar bağlantıya
+  duyurulmuşsa yükler (önceden düzey 5'te Welcome ne derse desin yüklüyordu; ilk yüke 0,07 kB: kabul edildi) ve bir
+  kez yüklenince bırakmaz; iki yeni web akışı ikisini de gerçek tarayıcıda gösterir (medya düğümü olmayan düğümde
+  aramalardan hiçbir şey istenmez; olan düğümde gerçek Welcome bunu söyler ve parça boşta gelir: akışların sınama
+  düğümü anahtarsız bir medya düğümü taşır, hiçbir yere bağlanılmaz). Düzey 5 düğüm düzey 4 küme eşini reddeder:
+  M4'ten yükseltme tek bakım penceresidir (işletim belgesinin yeni bölümü; geri dönüşün canlı aramalardan ne bıraktığı
+  ile; geri dönüş laboratuvarda denenmedi, bölüm öyle der). Düzey 5 istemci düzey 4 düğüme arama ve toplantı isteği
+  göndermez; düzey 4 istemci düzey 5 düğümde eski kart kuralını korur (her biri testle). Protokolün M5 bölümü
+  dondurmadan önce kararlara karşı bir kez daha okundu: reddedilen belirtecin genişletilmiş kuralı, medya bağlantısı
+  gittikten sonra gelen çiftin adres aynı olsa da kullanılması (P40 a), arşivlenmiş konuşmada kart (P31 a),
+  yerleşmemiş aramanın durum satırı (P20; kaybolan oda ve yapılandırmadan çıkan düğüm yerleşmiş aramayı bitirmez:
+  P29, P45), düzey 4 duyurusunun uçları kaldırmadığı. Dondurulmuş hiçbir şey değişmedi. **Dondurulan akışlar**
+  (protokolün tablosuna eşit): `m5_call_cancel`, `m5_call_card_history`, `m5_call_decline`, `m5_call_group_ring`,
+  `m5_call_live_in_conversation`, `m5_call_not_member`, `m5_call_reconnect_ringing`, `m5_call_ring_accept`,
+  `m5_call_ring_timeout`, `m5_meeting_link_join`, `m5_meeting_remove`, `m5_meeting_webinar_viewer`,
+  `m5_push_subscription_revoke`; kilidin commit'i dalın sonuncusudur ve yalnız kilidi taşır. Düzeyi okuyan kapıların
+  listesi paketin raporundadır. Dalında bütün .NET takımları, istemci zinciri, **48 web akışı** ve masaüstü kabuğunun
+  denetimleri geçti (küme testi ve yeniden bağlanma akışı düşmedi). Birleşik ağaçta derleme uyarısız; kilit testleri,
+  arama, medya, toplantı, küme ve açılış testleri (181) ile bütün birim testleri (985) geçti; üretim farksız; boyutlar
+  (ilk yük 243,74 / 250 kB, boşta yüklenen parça 24,74 / 25 kB), biçim, tür, lint ve istemci testleri geçti. Okuyucunun
+  dört bulgusu da düzeltildi. **Bir kişi için hâlâ olmayan:** hiçbir akış gerçek bir medya sunucusuyla denenmedi;
+  gerçek medyalı akışlar sıradaki paketlerindir (`m5-e2e-rig`, `m5-e2e-media`). *`m5-e2e-rig`'e:* akışların sınama
+  düğümü artık aramaları duyurur (anahtarsız medya düğümü; orada başlatılan arama 503 alır); anahtar verilince düğüm
+  her iki saniyede medya düğümünü yoklar.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
