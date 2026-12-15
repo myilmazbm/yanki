@@ -281,7 +281,14 @@ async function ask() {
     await o.eval(`probe.gumLater({ video: true })`);
     await sleep(2000);
     say('ask.first-handler', lines(firstAt));
-    uia('press', ['-Name', WEBVIEW_ALLOW, '-TimeoutSec', '15']);
+    uia('press', [
+      '-Name',
+      WEBVIEW_ALLOW,
+      '-ShellPid',
+      String(shell.child.pid ?? 0),
+      '-TimeoutSec',
+      '15',
+    ]);
     await sleep(2000);
     const first = (await o.eval('probe.pending')) as { ok?: boolean } | undefined;
     say('ask.first-result', first);
