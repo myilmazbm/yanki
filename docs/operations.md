@@ -4089,9 +4089,11 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
 Her zincir `jobs`'ta **tek bir satırdır** (türü `call-ring` ya da `call-reconcile`): geçiş bitince satır tamamlanmaz, bir
 sonraki geçişe ertelenir. Yöneticinin iş listesinde (yeniden eskiye, kimliğe göre) aramaları kullanan kurulumda bu iki satır
 görünür: durumu bekleyen ya da koşan, `attempts` satırın o güne dek koştuğu geçiş sayısı, `run_at` sonraki geçiş, oluşturulma
-zamanı zincirin başladığı an; tamamlanmış geçiş satırı birikmez. Panel bu satırları (ve push açıkken push kuralının yarım
-dakikada bir yenilenen satırını, `push-rule`) "sürekli" diye işaretler ve zincirlerin sayısını geçiş olarak okur; bu türlerin
-"başarısız" (dead) satırı ise her işinki gibi bir arızadır. **Medya düğümü yapılandırılmamış `api` düğümünde zincirler
+zamanı zincirin başladığı an; tamamlanmış geçiş satırı birikmez. Panel bu satırları (ve push açıkken push kuralının bekleyen
+ya da koşan satırını, `push-rule`) "sürekli" diye işaretler ve zincirlerin sayısını geçiş olarak okur; bu türlerin "başarısız"
+(dead) satırı ise her işinki gibi bir arızadır. Push kuralı zincirlerden farklıdır: yarım dakikada bir satırını tamamlayıp yeni
+satır açar, bu yüzden push açık kurulumda tamamlanmış `push-rule` satırları `CompletedJobRetentionDays` boyunca listede birikir
+(günde yaklaşık 2.880) ve işaretsiz görünür. **Medya düğümü yapılandırılmamış `api` düğümünde zincirler
 dinlenir**: geçiş koşmaz, satır tutulmaz (dizin eşitleme gibi öteki işler listede yalnız kalır); düğüm dakikada bir çalan ya da
 canlı arama arar. Yapılandırma değişmeden önceden kalmış çalan ya da canlı bir arama varsa zincirler o arama bitene kadar koşar
 (5118): çalan arama süresi dolunca cevapsız biter; hiç yerleşmemiş, çalma süresi olmayan arama bir dakikada başarısız biter; artık yapılandırılmamış bir

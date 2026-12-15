@@ -198,7 +198,7 @@ export default defineCatalog({
   attemptsOf: '{value} / {max}',
   jobStanding: 'sürekli',
   jobStandingHint:
-    '"Sürekli" işaretli satırlar arama işlerinin iki zinciri (call-ring, call-reconcile) ve push kuralıdır (push-rule): sıkışmış iş değildir, çalıştıkları sürece tamamlanmadan kalırlar. Bir zincirin oluşturulma anı zincirin başladığı an, çalışma zamanı sonraki geçişi, sayısı başarısız deneme değil koşulan geçiş sayısıdır; push kuralının satırı yarım dakikada bir yenilenir.',
+    '"Sürekli" işaretli satırlar arama işlerinin iki zinciri (call-ring, call-reconcile) ile push kuralının (push-rule) bekleyen ya da koşan satırıdır: sıkışmış iş değildir. Bir zincirin satırı zincir çalıştığı sürece tamamlanmaz: oluşturulma anı zincirin başladığı an, çalışma zamanı sonraki geçiş, sayısı başarısız deneme değil koşulan geçiş sayısıdır. Push kuralı ise yarım dakikada bir satırını tamamlayıp yenisini açar: tamamlanmış push-rule satırları, tamamlanmış işlerin saklandığı sürece listede birikir; işaretsizdirler ve arıza değildirler.',
   jobPasses: '{value} geçiş',
   jobClaims: '{value} kez alındı',
 

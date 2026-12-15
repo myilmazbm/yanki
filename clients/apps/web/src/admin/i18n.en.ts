@@ -192,7 +192,7 @@ export default {
   attemptsOf: '{value} / {max}',
   jobStanding: 'standing',
   jobStandingHint:
-    'Rows marked “standing” are the two chains of the call jobs (call-ring, call-reconcile) and the push rule (push-rule): they are not stuck work, they stay uncompleted while they run. A chain’s creation time is when the chain started, its run time is the next pass, and its count is the number of passes run, not of failed attempts; the push rule’s row is renewed every half minute.',
+    'Rows marked “standing” are the two chains of the call jobs (call-ring, call-reconcile) and the pending or running row of the push rule (push-rule): they are not stuck work. A chain’s row stays uncompleted while the chain runs: its creation time is when the chain started, its run time is the next pass, and its count is the number of passes run, not of failed attempts. The push rule instead completes its row every half minute and opens a new one: its completed push-rule rows pile up in the list for as long as completed jobs are kept; they are not marked and are not faults.',
   jobPasses: '{value} passes',
   jobClaims: 'claimed {value} times',
 
