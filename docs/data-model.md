@@ -617,7 +617,8 @@ sayfası okur: o an 45 saniyeden yeniyse geçiş aramanın hiçbir koltuğunu "y
   oturmuyorken NULL), `seat_session_id uniqueidentifier` (o isteğin geldiği oturum; bitince sunucu kişiyi çıkarır, P1),
   `media_session_id varchar(64)` (koltuğu tutan bağlantının LiveKit oturum kimliği; eski bağlantının webhook'u yenisini kapatamaz),
   `removed_by uniqueidentifier`, `removed_at datetime2(3)` (çıkarılan: durum 6; çıkarılanların listesi budur ve o kişiye bu
-  arama için hiçbir cihazdan belirteç verilmez).
+  arama için hiçbir cihazdan belirteç verilmez). `removed_by`'ı yöneticinin süren aramalar listesi çıkarılan satırda
+  çıkaran olarak gösterir (P47 b; kişilerin kendi arama yanıtlarında yoktur).
 
 | İndeks | Hizmet ettiği sorgu |
 |---|---|
@@ -766,6 +767,15 @@ istemcinin bu okumayı HTTP ile yapması T1'in ölçümüyle seçildi (`docs/m5-
   ondan (yoksa satırın son yazılışından, `updated_at`) bu yana geçen süreyi aynı deyimde döndürür; talebin
   planı ve okumaları değişmez (çıktıda tek bir hesaplanan değer). Push kuralının işi bununla sahipsiz
   kaldığı süreyi ölçer (`docs/operations.md` §19).
+- **Push kuralının işi tek satırdır** (`push-rule`, P47 a). Sahip yarım dakikada bir ve dururken satırı tamamlamaz, imleciyle
+  `RescheduleAsync` ile hemen vadeli bekleyen yapar (`locked_at` silinir, `updated_at` yazılış anı) ve yarım dakikalık yazımda
+  hemen yeniden talep eder; `max_attempts` her yazımda `attempts + 1000` olur. Sonraki talebin `ClaimedJob.Idle`'ı böylece,
+  önceden ardıl satırın eklenişinden ölçtüğü gibi, bu yazılıştan ölçer. Push açıkken tabloda bu türden tek satır vardır
+  (önce her yarım dakika tamamlanmış bir satır kalıyordu: günde ~2.880, yedi günlük saklamada ~20.000); push hiç açılmamışsa
+  satır yoktur. *Ölçüm* (tanısal; 2026-12-15, paylaşılan 32 mantıksal işlemcili makine, SQL Server 2025 Express LocalDB, testin
+  kendi boş veritabanı, `dm_exec_query_stats`; iki tur, önce–sonra): iki `api` düğümlü boş kümenin bir dakikasında işin kendi
+  ifadeleri (sahibin iki saat farkı okuması, iki yazımı ve on yenilemesi; öteki düğümün otuz önerisi) önce 108 ifade, 457
+  okuma, sonra 104 ifade, 437 okuma; kuralın 250 ms'lik geçişleri değişmedi ve sayıya girmez.
 - Kilit kiralaması yenileme ve iptal API'si yoktur (`JobState.Cancelled` değeri ayrılmıştır, henüz
   yazan kod yoktur).
 
