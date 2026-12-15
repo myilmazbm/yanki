@@ -1639,6 +1639,19 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   doğrulamasıdır. Birleşik ağaçta derleme uyarısız; arama, medya, toplantı ve göç testleri (96) ile bütün birim
   testleri (985) geçti. Okuyucunun altı bulgusundan dördü düzeltildi; ikisi P46'nın açık noktalarıdır. *Veri
   modeli:* yeni bir göç vardır; var olan veritabanı yükseltmede bir sütun kazanır (yalnız üst veri).
+- **`m5-mesh-bye-race` birleşti (2026-12-15): CI'ı kırmızıya çeviren yarış kapandı.** Liderin okuması doğruydu.
+  Yeni bir test yarışı tabanda her seferinde gösterir (eşin okuması tutulur, düğümün küme bağlantısı ayrılır, eş
+  yazar; test düşen yazmayı bir sınama kancasıyla bekler). Artık yazması düşen bağlantı yeni çerçeve almaz ve kendi
+  okuma yanını en çok bir saniye bekler: `NodeBye`'dan sonra temiz bitiş denetimli bitiştir (telafi yok); sıfırlama
+  ya da hata okuma döngüsünden "taşıma koptu"dur; bir saniyede bitiş yoksa eskisi gibi "taşıma koptu". Yalnız yazma
+  döngüsünün hata yolu değişti; çerçevenin olağan yolu aynıdır; ölü eşin fark edilmesi gecikmedi (ölçüldü: öldürmeden
+  kopuşa 0,4–1,6 ms, önce ve sonra). Dalında özgün test yük altında 140 koşuda 140 kez, küme testleri 60 koşuda
+  geçti; bütün .NET takımları bir kez geçti. Birleşik ağaçta derleme uyarısız, küme testleri art arda üç kez geçti.
+  **İkinci, daha dar bir pencere kaldı** (yazmalardan bağımsız, eskiden beri): ayrılan düğümün web sunucusu
+  ayrılıştan ~15 ms sonra bağlantıyı kapatır; o ana dek okunmamış bitiş okunamaz ve bağlantı "taşıma koptu" diye biter
+  (düzeltme turunun deneyinde 15 denemede 15). Karar: tel davranışını değiştiren yarım kapatma M7'nin izleme
+  listesine; şimdi ucuz çare: düğüm ayrıldıktan sonra dinleyicisini yarım saniye açık tutar (`m5-mesh-leave-grace`;
+  küme belgesinin cümlesi de onunladır). **Gönderim o da birleşip `main` doğrulanınca yapılır.**
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
