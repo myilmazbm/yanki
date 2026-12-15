@@ -101,8 +101,8 @@ const SCRIPT_RULE = "script-src 'self';";
 
 export const test = base.extend<MeetingFixtures>({
   // Test-scoped, not worker-scoped: a worker fixture of its own would make Playwright start a
-  // second worker for these flows, and the run's media part does not outlive the worker that
-  // started it (rig/media.ts; reported to the lead).
+  // second worker for these flows (the media part outlives it, rig/media.ts, but a worker more is
+  // a browser and a start more for nothing).
   shareBrowser: async ({ playwright }, provide) => {
     let browser: Promise<Browser> | undefined;
     await provide(

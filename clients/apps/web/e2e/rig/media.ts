@@ -235,6 +235,8 @@ function mediaNodeSpec(
     database: MEDIA_DATABASE,
     pidKey: 'mediaNodePid',
     folderSuffix: MEDIA_FOLDERS,
+    // Started from a test worker; the run's later workers use it too (`mediaRig`).
+    detached: true,
     settings: [
       `Yanki:Files:ShareUnc=${join(base.runDir, `share${MEDIA_FOLDERS}`)}`,
       'Yanki:Files:ScanWithAmsi=false',
@@ -315,10 +317,13 @@ async function startLiveKit(
     if (!key.toUpperCase().startsWith('YANKI')) env[key] = value;
   env.LIVEKIT_KEYS = `${spec.apiKey}: ${spec.secret}`;
   const out = openSync(join(folder, 'livekit.log'), 'a');
+  // Detached: started from a test worker, it must outlive that worker (on Windows a child that is
+  // not detached dies with its starter, libuv's kill-on-close job); stopped by process id.
   const child = spawn(binary, ['--config', config], {
     env,
     cwd: folder,
     windowsHide: true,
+    detached: true,
     stdio: ['ignore', out, out],
   });
   closeSync(out);
@@ -418,7 +423,8 @@ function known(runDir: string, file: string): MediaRigInfo {
 
 /**
  * The run's media part: started on the first call of the run, then the same for every later call
- * (also from a new test worker after a failed flow). A start that failed is not tried again: its
+ * (also from a new test worker after a failed flow: LiveKit and the media node are detached from
+ * the worker that started them). A start that failed is not tried again: its
  * reason is every later caller's answer. Callers in other workers at the same moment do not start
  * a second one: the first takes `media.lock` exclusively, the others wait for its `media.json`
  * (a second start would fail and its clean-up would stop the first one's processes).

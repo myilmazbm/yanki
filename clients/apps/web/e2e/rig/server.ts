@@ -228,6 +228,12 @@ export interface NodeSpec {
    * the product's command line sees them).
    */
   readonly extraArguments?: readonly string[];
+  /**
+   * Outlives the process that starts it (the media node, started from a test worker): on Windows a
+   * child that is not detached is in libuv's kill-on-close job of its starter and dies when that
+   * process exits. Stopped like the others, by process id (teardown, watchdog, sweep).
+   */
+  readonly detached?: boolean;
 }
 
 /** The node's own folders in the run folder. */
@@ -309,10 +315,12 @@ export async function startNode(spec: NodeSpec): Promise<ChildProcess> {
     env: nodeEnvironment(spec.instance, spec.database),
     cwd: spec.runDir,
     windowsHide: true,
+    detached: spec.detached === true,
     stdio: ['ignore', out, out],
   });
   closeSync(out);
   if (child.pid === undefined) throw new Error('yanki.exe did not start');
+  if (spec.detached === true) child.unref();
   updateState(spec.runDir, { [spec.pidKey ?? 'nodePid']: child.pid });
   const exited = new Promise<number>((resolve) => {
     child.on('exit', (code) => {
