@@ -141,7 +141,8 @@ function freeUdpPort(): Promise<number> {
 /**
  * LiveKit's configuration (docs/spike-media.md section 1): every listener on 127.0.0.1, ICE/TCP
  * off (it takes no address and would listen on every interface), TURN off, no STUN lookup, the
- * webhook to the node. The keys are not in it (`LIVEKIT_KEYS`).
+ * webhook to the node, token revocation on as in the installation. The keys are not in it
+ * (`LIVEKIT_KEYS`).
  */
 function liveKitConfig(spec: {
   port: number;
@@ -168,6 +169,10 @@ function liveKitConfig(spec: {
     `  api_key: ${spec.apiKey}`,
     '  urls:',
     `    - ${spec.webhook}`,
+    // As the installation's (deploy/livekit/livekit.yaml): a removal's revoke_token_ts keeps the
+    // removed identity's earlier tokens out of the room (T5, P28, P35).
+    'token_revocation:',
+    '  enabled: true',
     'logging:',
     '  level: info',
     '',
