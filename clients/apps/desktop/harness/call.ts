@@ -923,31 +923,18 @@ async function shellCalls(
   return callId;
 }
 
-/**
- * P48 (docs/m5-plan.md, 2026-12-15): a media departure is not a leave. Until m5-calls-media-gone builds it, the server
- * ends the seat the moment the media server reports the reloaded page's media session gone, and the 1:1 call ends for
- * both: `reloadDuringCall` expects P48 and, while this is true, records that defect at exactly its first check and
- * passes with `knownDefect`; any other failure fails as usual. When the defect is repaired that check holds and the
- * scenario fails with "no longer shows": the pin is then removed (as the web flows' `test.fail` is), first for one run
- * with `CALL_P48_PINNED=0`, then by turning this default to '0'.
- *
- * Since m5-e2e-calls (P52 a) the pin is off by default: the page no longer tells the media server that it left when it
- * is reloaded, and the reloaded page takes its seat back, so a reload keeps the seat already. The server's own rule
- * (P48) is still m5-calls-media-gone's; `CALL_P48_PINNED=1` runs the scenario against a tree without that repair.
- */
-const P48_KNOWN_DEFECT = (process.env.CALL_P48_PINNED ?? '0') === '1';
 /** P48's grace: a seat whose media left is found left after this unless a new media session of the seat joins. */
 const P48_GRACE_MS = 45_000;
-/** How long after the reload the seat must visibly stay (well inside the grace; today's end comes in ~0.1 s). */
+/** How long after the reload the seat must visibly stay (well inside the grace). */
 const SEAT_KEPT_MS = 10_000;
 
 /**
  * The page reloaded during the call (DevTools' reload, standing for the person's F5, which WebView2 allows; not
- * something the shell does). P48: the seat is kept: for SEAT_KEPT_MS the call stays active on the server, the shell's
- * seat is not left and Edge stays in the call (it sees the other side's media go). Then one of two things, and which
- * one the product must do is the lead's open question (P40 says a device whose connection went comes back; P48 gives
- * the seat 45 s): the reloaded page finds its live call and joins again (media both ways, then Edge hangs up), or no
- * new media session comes and the seat is found left no earlier than the grace, which ends the 1:1 call for both.
+ * something the shell does). A media departure is not a leave (P48): for SEAT_KEPT_MS the call stays active on the
+ * server, the shell's seat is not left and Edge stays in the call (it sees the other side's media go). The reloaded
+ * page takes its seat back by itself (P52 a): a join, its window in the call, the microphone as it was when the page
+ * went (on: the call was answered with it on and nobody muted it) and the camera off; then media both ways, and Edge
+ * hangs up. A seat that lapses instead fails the step.
  */
 async function reloadDuringCall(
   rig: CallRig,
@@ -964,9 +951,8 @@ async function reloadDuringCall(
   const sinceReload = () =>
     shell.requests.filter((q) => q.at >= reloadAt).map((q) => `${q.method} ${q.path}`);
 
-  // P48's first check: the seat is kept.
-  let gone: Record<string, unknown> | null = null;
-  while (gone === null && Date.now() - reloadAt < SEAT_KEPT_MS) {
+  // The seat is kept.
+  while (Date.now() - reloadAt < SEAT_KEPT_MS) {
     const call = await callOnServer(rig, edge.who.ordinal, callId);
     const edgeInCall = await callWindow(edge, shell).isVisible();
     if (
@@ -974,88 +960,62 @@ async function reloadDuringCall(
       shellSeat(call) === 'CALL_PARTICIPANT_STATE_LEFT' ||
       !edgeInCall
     )
-      gone = {
-        afterMs: Date.now() - reloadAt,
-        state: call.state,
-        outcome: call.outcome,
-        seats: call.participants?.map((p) => p.state),
-        edgeInCall,
-      };
-    else await sleep(500);
+      throw new Failure(
+        `after the reload the seat was not kept (P48): ${JSON.stringify({
+          afterMs: Date.now() - reloadAt,
+          state: call.state,
+          outcome: call.outcome,
+          seats: call.participants?.map((p) => p.state),
+          edgeInCall,
+        })}`,
+      );
+    if (
+      sinceReload().some((q) => q.startsWith('POST ') && q.endsWith(`/calls/${callId}/join`)) &&
+      shellSeat(call) === 'CALL_PARTICIPANT_STATE_JOINED' &&
+      (await callWindow(shell, edge).isVisible())
+    )
+      break;
+    await sleep(500);
   }
-  if (gone !== null) {
-    if (!P48_KNOWN_DEFECT)
-      throw new Failure(`after the reload the seat was not kept (P48): ${JSON.stringify(gone)}`);
-    // The known defect, as found before P48: the call ends for both at once; recorded, nothing else is asserted.
-    await edge.page.getByText(edge.t.calls('outEnded')).first().waitFor({ timeout: MEDIA_WAIT });
-    return {
-      knownDefect: {
-        id: 'P48',
-        step: 'reload',
-        what: 'the reload ended the seat at once (a media departure counted as a leave); m5-calls-media-gone repairs it',
-        observed: gone,
-        edgeSawEndMs: Date.now() - reloadAt,
-        shellRequests: sinceReload(),
-      },
-    };
-  }
-  if (P48_KNOWN_DEFECT)
-    throw new Failure(
-      'the known defect P48 no longer shows (the seat was kept after the reload): run with CALL_P48_PINNED=0, then turn the default of P48_KNOWN_DEFECT in call.ts to 0',
-    );
-  const edgeWhileGone = await flowOver(edge, 3000);
 
-  // Then: back in the call, or found left after the grace.
-  const seen: { outcome: 'came back' | 'lapsed' | null; lapsedAfterMs: number } = {
-    outcome: null,
-    lapsedAfterMs: 0,
-  };
+  // Back in the call by itself, well within the grace.
+  let backAfterMs = 0;
   await waitUntil(
-    'after the reload: the page joins again or the seat lapses',
+    'after the reload: the page takes its seat back',
     async () => {
       const call = await callOnServer(rig, edge.who.ordinal, callId);
-      if (shellSeat(call) === 'CALL_PARTICIPANT_STATE_LEFT' || call.state === 'CALL_STATE_ENDED') {
-        seen.outcome = 'lapsed';
-        seen.lapsedAfterMs = Date.now() - reloadAt;
-        return true;
-      }
-      if (
+      if (shellSeat(call) === 'CALL_PARTICIPANT_STATE_LEFT' || call.state === 'CALL_STATE_ENDED')
+        throw new Failure(
+          `the seat lapsed ${String(Date.now() - reloadAt)} ms after the reload instead of being taken back`,
+        );
+      const back =
         sinceReload().some((q) => q.startsWith('POST ') && q.endsWith(`/calls/${callId}/join`)) &&
         shellSeat(call) === 'CALL_PARTICIPANT_STATE_JOINED' &&
-        (await callWindow(shell, edge).isVisible())
-      ) {
-        seen.outcome = 'came back';
-        return true;
-      }
-      return false;
+        (await callWindow(shell, edge).isVisible());
+      if (back) backAfterMs = Date.now() - reloadAt;
+      return back;
     },
-    P48_GRACE_MS + 20_000,
+    P48_GRACE_MS,
   );
+  const window = callWindow(shell, edge);
+  const microphone = window.getByRole('button', {
+    name: shell.t.callKit('microphone'),
+    exact: true,
+  });
+  await waitUntil(
+    'after the reload: the microphone is on, as the page left it',
+    async () => (await microphone.getAttribute('aria-pressed')) === 'true',
+    MEDIA_WAIT,
+  );
+  // The camera comes back off (P52 a): the person turns it on again.
+  await cameraOn(shell, edge);
   const result: Record<string, unknown> = {
-    outcome: seen.outcome,
-    edgeWhileGone,
+    outcome: 'came back',
+    backAfterMs,
     shellRequests: sinceReload(),
   };
-  if (seen.outcome === 'came back') {
-    // The reloaded page comes back with its camera off (P52 a): the person turns it on again.
-    await cameraOn(shell, edge);
-    result.media = await bothWays(shell, edge, 'after the reload');
-    result.end = await hangUp(rig, edge, shell, callId, conversationId);
-    return result;
-  }
-  expect(
-    seen.lapsedAfterMs >= P48_GRACE_MS - 2000,
-    `the seat was found left ${String(seen.lapsedAfterMs)} ms after the reload, before P48's grace of ${String(P48_GRACE_MS)} ms`,
-  );
-  await edge.page.getByText(edge.t.calls('outEnded')).first().waitFor({ timeout: MEDIA_WAIT });
-  const after = await callOnServer(rig, edge.who.ordinal, callId);
-  expect(
-    after.state === 'CALL_STATE_ENDED' &&
-      (after.participants ?? []).every((p) => p.state === 'CALL_PARTICIPANT_STATE_LEFT'),
-    `after the grace: ${JSON.stringify(after)}`,
-  );
-  result.lapsedAfterMs = seen.lapsedAfterMs;
-  result.call = { state: after.state, outcome: after.outcome };
+  result.media = await bothWays(shell, edge, 'after the reload');
+  result.end = await hangUp(rig, edge, shell, callId, conversationId);
   return result;
 }
 
@@ -1471,7 +1431,7 @@ export const callScenarios: Record<string, Scenario> = {
    * second start with a link into the conversation reach the running shell and disturb nothing: no new document, no new
    * media connection, the seat stays, media flows both ways. The shell itself never reloads the page during a call
    * (README, "Gerçek arama"); a reload by the person (F5, which WebView2 allows) is a media departure, which P48 says is
-   * not a leave: the step `reload` expects P48 and pins today's defect until m5-calls-media-gone (`P48_KNOWN_DEFECT`).
+   * not a leave: the step `reload` expects the seat kept and the reloaded page back in the call by itself (P52 a).
    */
   async 'call-second'(ctx) {
     const rig = need(ctx);
@@ -1540,10 +1500,7 @@ export const callScenarios: Record<string, Scenario> = {
         (r['second start with a link'] as { opened: string }).opened === 'page',
         'the link reached the page by a navigation, not by the page',
       );
-      const reload = await reloadDuringCall(rig, shell, edge, callId, conversationId);
-      r.reload = reload;
-      // A pinned known defect is carried to the result's top, where main.ts and summary.ts name it.
-      if ('knownDefect' in reload) r.knownDefect = reload.knownDefect;
+      r.reload = await reloadDuringCall(rig, shell, edge, callId, conversationId);
       expectNothingShown(shell.shell);
       return r;
     });

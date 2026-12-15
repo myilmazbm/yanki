@@ -154,6 +154,7 @@ export const PEOPLE_E = {
   many: [123, 124, 125, 126, 127, 128, 129, 130],
 } as const;
 
-// The real call flows (D1-D9, m5-e2e-calls) have 91-110 (`PEOPLE_CALLS_REAL` in flows/calls-real.ts).
-// 130 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 131): a new flow raises
-// `RIG_USERS` for its people instead of reusing an ordinal of another flow.
+// The real call flows (D1-D9, m5-e2e-calls) have 91-110, and D10 (m5-calls-media-gone) 131-134
+// (`PEOPLE_CALLS_REAL` in flows/calls-real.ts). 134 is the last of the rig's seeded users (`RIG_USERS`
+// in rig/rig-info.ts is 135): a new flow raises `RIG_USERS` for its people instead of reusing an
+// ordinal of another flow.

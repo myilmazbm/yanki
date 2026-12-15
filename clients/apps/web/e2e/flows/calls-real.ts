@@ -21,8 +21,8 @@ import type { Person, PersonOptions } from './fixtures.ts';
 import type { Texts } from './text.ts';
 
 /**
- * The people of these flows (91-110; the meetings' flows have 111-130): each flow its own, so a
- * flow can run alone and sees no other flow's calls.
+ * The people of these flows (91-110 and 131-134; the meetings' flows have 111-130): each flow its
+ * own, so a flow can run alone and sees no other flow's calls.
  */
 export const PEOPLE_CALLS_REAL = {
   /** D1: the caller and the one whose ring is declined, cancelled and not answered. */
@@ -43,6 +43,10 @@ export const PEOPLE_CALLS_REAL = {
   restartNobody: [107, 108],
   /** D9: the band and the list in a real browser. */
   band: [109, 110],
+  /** D10 (m5-calls-media-gone): the one who stays and the one cut off who comes back in time. */
+  reconnect: [131, 132],
+  /** D10: the one who stays and the one cut off who stays away. */
+  reconnectGone: [133, 134],
 } as const;
 
 /** A real join's first steps take seconds on a shared machine: wait long, fail only when it never comes. */

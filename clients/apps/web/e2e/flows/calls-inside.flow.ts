@@ -3,8 +3,10 @@
 // decoded); the device menu lists the fake devices and a microphone chosen there is heard; the
 // length is the server's (Can's device clock is seven minutes behind, his window counts the same
 // length as Ada's and as the server's answer time says); Can reloads the page and comes back into
-// the call, and Ada's picture returns on his side. The audio's codec is read from the statistics
-// (T17: RED, docs/m5-measurements.md).
+// the call, and Ada's picture returns on his side, his microphone as it was when the page went
+// (once on, once muted: never more open; P52 a). The audio's codec is read from the statistics
+// (T17: RED, docs/m5-measurements.md). Can closes his tab: Ada is told in words at once that his
+// connection dropped, and the call ends after P48's 45 s (P52 b).
 import { expect, test } from './fixtures.ts';
 import type { Person } from './fixtures.ts';
 import { openConversation, send, startDirectChat, textsOf } from './chat.ts';
@@ -38,11 +40,13 @@ const HEARD = 0.001;
 const SILENT = 0.0001;
 
 /**
- * A closed tab ends a 1:1 call within this: the media server's own finding that the person is gone
- * (about 20 s measured), P48's 45 s for a seat whose media left, one 30 s reconciliation pass, and
- * room to spare. Today's server ends it at the first of these.
+ * A closed tab ends a 1:1 call within this: the page tells the media server it goes (at once), P48's
+ * 45 s for a seat whose media left, one 30 s reconciliation pass, and room to spare.
  */
 const CLOSED_TAB_ENDS_MS = 150_000;
+
+/** Ada is told that Can's connection dropped within this of his tab closing (the rule: a second or two). */
+const DROPPED_NOTE_MS = 5_000;
 
 test('inside a call: toggles seen and heard, devices, the length, a reload, the codec', async ({
   person,
@@ -170,29 +174,68 @@ test('inside a call: toggles seen and heard, devices, the length, a reload, the 
     test.info().annotations.push({ type: 'audio payload', description: line });
   }
 
-  // Can reloads: he comes back into the call; Ada's picture returns on his side, his on hers; the
-  // length goes on from where it was.
+  // Can reloads with his microphone on: he comes back into the call by himself, the microphone on
+  // and heard, the camera off; Ada's picture returns on his side; the length goes on from where it
+  // was (P52 a).
+  const canMicrophone = canWindow.getByRole('button', {
+    name: t.callKit('microphone'),
+    exact: true,
+  });
+  await expect(canMicrophone).toHaveAttribute('aria-pressed', 'true');
   const before = (await shownLength(canWindow)) ?? 0;
   await can.page.reload();
   await expect(canWindow).toBeVisible({ timeout: MEDIA_WAIT });
   await decodes(can, ada);
+  await expect(canMicrophone).toHaveAttribute('aria-pressed', 'true', { timeout: MEDIA_WAIT });
+  await expect(
+    canWindow.getByRole('button', { name: t.callKit('camera'), exact: true }),
+  ).toHaveAttribute('aria-pressed', 'false');
+  await keepsRising(ada.page, 'audioEnergy', HEARD, 'Ada hears Can after his reload');
   await expect.poll(() => shownLength(canWindow), { timeout: MEDIA_WAIT }).toBeGreaterThan(before);
   await expect.poll(lengths, { timeout: MEDIA_WAIT }).toBeLessThanOrEqual(1.5);
   await keepsRising(can.page, 'audioEnergy', HEARD, 'Can hears Ada after the reload');
   expect((await serverCall(ada, callId)).call.state).toBe('CALL_STATE_ACTIVE');
 
-  // Can closes the tab (no "leave" is sent from a page on its way out): the media server finds him
-  // gone and the call ends for Ada. The limit is the decided rule's (P48), not today's time; the
-  // annotation keeps the time measured.
+  // Can mutes and reloads: he comes back muted (never more open than he left it), Ada hears
+  // nothing of him and sees him muted; he turns it on and is heard again.
+  await canMicrophone.click();
+  await expect(canMicrophone).toHaveAttribute('aria-pressed', 'false');
+  await can.page.reload();
+  await expect(canWindow).toBeVisible({ timeout: MEDIA_WAIT });
+  await decodes(can, ada);
+  await expect(canMicrophone).toHaveAttribute('aria-pressed', 'false');
+  await standsStill(
+    ada.page,
+    'audioEnergy',
+    SILENT,
+    'Ada hears nothing of Can, muted, after his reload',
+  );
+  await expect(adaWindow.locator(`[data-call-tile="${can.userId}"]`)).toContainText(
+    t.callKit('mutedMark'),
+    { timeout: MEDIA_WAIT },
+  );
+  await canMicrophone.click();
+  await expect(canMicrophone).toHaveAttribute('aria-pressed', 'true', { timeout: MEDIA_WAIT });
+  await keepsRising(ada.page, 'audioEnergy', HEARD, 'Ada hears Can again after he unmuted');
+  expect((await serverCall(ada, callId)).call.state).toBe('CALL_STATE_ACTIVE');
+
+  // Can closes the tab: the page tells the media server it goes, so Ada is told at once, in words,
+  // that his connection dropped and he is waited for; his seat waits P48's 45 s and the 1:1 call
+  // then ends as completed. The annotations keep the times measured.
   const closed = Date.now();
   await can.page.close();
+  const dropped = adaWindow.locator('[data-call-dropped]');
+  await expect(dropped).toHaveText(t.callRoom('otherDropped', { name: can.displayName }), {
+    timeout: DROPPED_NOTE_MS,
+  });
+  const told = Date.now() - closed;
   await expect(callNote(ada.page, t, t.calls('outEnded'))).toBeVisible({
     timeout: CLOSED_TAB_ENDS_MS,
   });
   const ended = Date.now() - closed;
-  console.info(`[e2e] D4: the call ended ${String(ended)} ms after the other tab closed`);
-  test
-    .info()
-    .annotations.push({ type: 'closed tab', description: `ended after ${String(ended)} ms` });
+  const line = `told after ${String(told)} ms, the call ended after ${String(ended)} ms`;
+  console.info(`[e2e] D4: the other tab closed: ${line}`);
+  test.info().annotations.push({ type: 'closed tab', description: line });
+  expect(ended).toBeGreaterThanOrEqual(45_000);
   expect((await serverCall(ada, callId)).call.outcome).toBe('CALL_OUTCOME_COMPLETED');
 });

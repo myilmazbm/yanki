@@ -1,0 +1,169 @@
+// Flow D10 (flows.md, m5-calls-media-gone): a 1:1 call in which one side's connection is cut all
+// the way to the media, the way E2b cuts it (the app's socket, the media signal socket, HTTP and the
+// page's own peer connections: the library cannot resume and makes its full reconnect, which leaves
+// the old media session first). A media departure is not a leave (docs/protocol.md "Medyanın
+// gitmesi ayrılış değildir", P48): the seat waits 45 s for the same seat's new media session.
+// - Back within the time: the call goes on for both, media flows both ways again, and the person who
+//   stayed was told in words that the other's connection dropped, and the note went when they came
+//   back.
+// - Away for good: the call ends as completed for both after the rule's time (the person who stayed
+//   sees the end), and the page that comes back afterwards shows the call over.
+import { mediaSkipReason } from '../rig/media.ts';
+import { openConversation, send, startDirectChat, textsOf } from './chat.ts';
+import type { Person, PersonOptions } from './fixtures.ts';
+import {
+  callNote,
+  callWindow,
+  cameraOn,
+  PEOPLE_CALLS_REAL,
+  ringBox,
+  seatOf,
+  serverCall,
+  startCall,
+} from './calls-real.ts';
+import { decodesVideo, expect, MEDIA_WAIT, test, watchMedia } from './meetings.ts';
+import type { Guest, GuestOptions } from './meetings.ts';
+import type { Texts } from './text.ts';
+
+const skip = mediaSkipReason();
+test.skip(skip !== null, skip ?? '');
+
+/**
+ * How long the media server takes to find a connection cut this way gone (no leave can be sent):
+ * measured about 42 s with the installation's settings; Ada is told within a second or two of that.
+ */
+const GONE_FOUND_WAIT = 90_000;
+
+/** The seat's 45 s from the media server's finding (P48), a 30 s reconciliation pass, and room to spare. */
+const END_WAIT = 150_000;
+
+interface Cut {
+  readonly ada: Person;
+  readonly ben: Guest;
+  readonly t: Texts;
+  readonly callId: string;
+  /** When Ben's connection was cut. */
+  readonly cutAt: number;
+  /** How long after the cut Ada was told that Ben's connection dropped. */
+  readonly toldAfter: number;
+}
+
+function note(line: string): void {
+  console.info(`[e2e] ${line}`);
+  test.info().annotations.push({ type: 'full reconnect', description: line });
+}
+
+/**
+ * Ada calls Ben, Ben answers, both cameras on and decoded both ways; then Ben's connection is cut
+ * all the way and Ada is told in words that it dropped (once the media server finds his session
+ * gone), while the server keeps his seat.
+ */
+async function callAndCut(
+  person: (ordinal: number, options?: PersonOptions) => Promise<Person>,
+  guest: (ordinal: number, options?: GuestOptions) => Promise<Guest>,
+  ordinals: readonly [number, number],
+): Promise<Cut> {
+  const ada = await person(ordinals[0], { node: 'media' });
+  await watchMedia(ada.context);
+  const ben = await guest(ordinals[1], { cuttable: true });
+  const t = textsOf(ada);
+  const conversationId = await startDirectChat(ada.page, t, ben.displayName);
+  await send(ada.page, t, 'Bağlantın kesilecek.');
+  await openConversation(ben.page, t, conversationId);
+  const callId = await startCall(ada.page, t, conversationId);
+  const ring = ringBox(ben.page, ada.displayName);
+  await expect(ring).toBeVisible({ timeout: MEDIA_WAIT });
+  await ring.getByRole('button', { name: t.callKit('answer'), exact: true }).click();
+  for (const window of [
+    callWindow(ada.page, t, ben.displayName),
+    callWindow(ben.page, t, ada.displayName),
+  ]) {
+    await expect(window).toBeVisible({ timeout: MEDIA_WAIT });
+    await cameraOn(window, t);
+  }
+  await decodesVideo(ada.page, callId, ben.userId, { message: 'Ada decodes Ben' });
+  await decodesVideo(ben.page, callId, ada.userId, { message: 'Ben decodes Ada' });
+
+  const cutAt = Date.now();
+  await ben.cut();
+  const dropped = callWindow(ada.page, t, ben.displayName).locator('[data-call-dropped]');
+  await expect(dropped).toHaveText(t.callRoom('otherDropped', { name: ben.displayName }), {
+    timeout: GONE_FOUND_WAIT,
+  });
+  const toldAfter = Date.now() - cutAt;
+  // The seat waits: still Ben's, the call goes on.
+  const held = (await serverCall(ada, callId)).call;
+  expect(held.state).toBe('CALL_STATE_ACTIVE');
+  expect(seatOf(held, ben.userId)).toBe('CALL_PARTICIPANT_STATE_JOINED');
+  return { ada, ben, t, callId, cutAt, toldAfter };
+}
+
+test('D10: a 1:1 call whose one side is cut off and returns within the time goes on for both', async ({
+  person,
+  guest,
+}) => {
+  test.setTimeout(300_000);
+  const { ada, ben, t, callId, cutAt, toldAfter } = await callAndCut(
+    person,
+    guest,
+    PEOPLE_CALLS_REAL.reconnect,
+  );
+  // Ben's connection returns: he presses nothing; his media comes back from a new session that
+  // holds the same seat, both ways, and Ada's note goes.
+  const restored = Date.now();
+  await ben.restore();
+  await decodesVideo(ada.page, callId, ben.userId, { message: 'Ada decodes Ben again' });
+  await decodesVideo(ben.page, callId, ada.userId, { message: 'Ben decodes Ada again' });
+  const back = Date.now() - restored;
+  await expect(callWindow(ada.page, t, ben.displayName).locator('[data-call-dropped]')).toHaveCount(
+    0,
+    { timeout: MEDIA_WAIT },
+  );
+  await expect(callWindow(ben.page, t, ada.displayName)).toBeVisible();
+  note(
+    `D10 back: Ada told ${String(toldAfter)} ms after the cut; cut for ${String(restored - cutAt)} ms; media both ways ${String(back)} ms after the connection returned`,
+  );
+  // Past the seat's time since the cut and a pass more: still the same call, both seated.
+  await ada.page.waitForTimeout(Math.max(0, cutAt + 80_000 - Date.now()));
+  const held = (await serverCall(ada, callId)).call;
+  expect(held.state).toBe('CALL_STATE_ACTIVE');
+  expect(seatOf(held, ada.userId)).toBe('CALL_PARTICIPANT_STATE_JOINED');
+  expect(seatOf(held, ben.userId)).toBe('CALL_PARTICIPANT_STATE_JOINED');
+  await decodesVideo(ada.page, callId, ben.userId, { message: 'Ada still decodes Ben' });
+  await callWindow(ada.page, t, ben.displayName)
+    .getByRole('button', { name: t.callKit('leave'), exact: true })
+    .click();
+  await expect
+    .poll(async () => (await serverCall(ada, callId)).call.outcome, { timeout: MEDIA_WAIT })
+    .toBe('CALL_OUTCOME_COMPLETED');
+});
+
+test('D10: a 1:1 call whose one side stays away ends as completed after the time, and the page that returns shows it over', async ({
+  person,
+  guest,
+}) => {
+  test.setTimeout(420_000);
+  const { ada, ben, t, callId, cutAt, toldAfter } = await callAndCut(
+    person,
+    guest,
+    PEOPLE_CALLS_REAL.reconnectGone,
+  );
+  // Ben stays away: after the seat's time the call ends for Ada (she sees the end) as completed.
+  await expect(callNote(ada.page, t, t.calls('outEnded'))).toBeVisible({ timeout: END_WAIT });
+  const endedAfter = Date.now() - cutAt;
+  const held = (await serverCall(ada, callId)).call;
+  expect(held.outcome).toBe('CALL_OUTCOME_COMPLETED');
+  expect(seatOf(held, ben.userId)).toBe('CALL_PARTICIPANT_STATE_LEFT');
+  expect(endedAfter - toldAfter, 'not before the seat waited 45 s').toBeGreaterThanOrEqual(44_000);
+
+  // Ben's connection returns: his page shows the call over and does not take a seat back.
+  await ben.restore();
+  await expect(callNote(ben.page, t, t.calls('outEnded'))).toBeVisible({ timeout: MEDIA_WAIT });
+  await expect(callWindow(ben.page, t, ada.displayName)).toHaveCount(0, { timeout: MEDIA_WAIT });
+  const after = (await serverCall(ada, callId)).call;
+  expect(after.outcome).toBe('CALL_OUTCOME_COMPLETED');
+  expect(seatOf(after, ben.userId)).toBe('CALL_PARTICIPANT_STATE_LEFT');
+  note(
+    `D10 away: Ada told ${String(toldAfter)} ms after the cut; the call ended ${String(endedAfter)} ms after the cut (${String(endedAfter - toldAfter)} ms after Ada was told)`,
+  );
+});

@@ -6,9 +6,8 @@
 // shared again, it is decoded again. The longest request line of a join through the node's proxy
 // with the share running is measured (docs/m5-measurements.md). The second and third tests are the
 // share after a cut of the sharer's connection: a short one (the signal lost, the media flowing: the
-// library resumes, E2a) and one that reaches the media (the library's full reconnect, E2b: a known
-// defect, pinned with `test.fail`; its comment says why).
-import type { Locator } from '@playwright/test';
+// library resumes, E2a) and one that reaches the media (the library's full reconnect, E2b: the seat
+// waits for it, P48).
 import { createTranslator } from '@yanki/i18n';
 import { meetingMessages } from '../../src/features/calls/meeting/messages.ts';
 import { mediaSkipReason } from '../rig/media.ts';
@@ -195,26 +194,17 @@ test('sharing a screen: the share survives a short cut of the sharer’s signal 
   await expect(sharing).toContainText(tm('sharingBrowser'));
 });
 
-// The share after a cut that reaches the media (E2b): a known defect is pinned here (`test.fail`).
-// A cut that reaches WebRTC can only be made on this machine by closing the page's peer connections
-// (the browser's offline switch does not reach UDP; nothing may touch the firewall). The library
-// then cannot resume the media and makes its full reconnect while its signal connection is up
-// again, which first sends a leave for the session the seat holds; the server takes that session's
-// departure as the person leaving (docs/protocol.md, "Durum makinesi": this seat's LiveKit session
-// left -> LEFT), the rejoined connection has no seat, and the sharer is out of the meeting: the
-// share never comes back. Reported to the lead (m5-e2e-meetings); the repair is the lead's decision.
-// Only the last step may fail: a step before the connection returns that fails ends the test
-// without an error, which `test.fail` reports as "expected to fail, but passed" (red), so a broken
-// setup is never taken for the known defect. When the defect is repaired this test passes (red as
-// well) and `test.fail` must go.
+// The share after a cut that reaches the media (E2b). A cut that reaches WebRTC can only be made on
+// this machine by closing the page's peer connections (the browser's offline switch does not reach
+// UDP; nothing may touch the firewall). The library then cannot resume the media and makes its full
+// reconnect once its signal connection is up again: it first leaves the session the seat holds and
+// then joins afresh. A media departure is not a leave (docs/protocol.md "Medyanın gitmesi ayrılış
+// değildir", P48): the seat waits for its new session, which takes it back, and the share returns
+// without the sharer pressing anything.
 test('sharing a screen: the share comes back by itself after the sharer’s connection is cut and returns', async ({
   person,
   guest,
 }) => {
-  test.fail(
-    true,
-    'known defect: a full reconnect of the media library ends the seat (m5-e2e-meetings)',
-  );
   test.setTimeout(240_000);
   const [, sharerOrdinal, watcherOrdinal] = PEOPLE_E.share;
   const fuat = await guest(sharerOrdinal, { browser: 'share', cuttable: true });
@@ -222,65 +212,63 @@ test('sharing a screen: the share comes back by itself after the sharer’s conn
   await watchMedia(gul.context);
   const t = textsOf(gul);
   const tm = createTranslator(meetingMessages, gul.locale);
-  let call: { readonly id: string } | undefined;
-  let sharing: Locator | undefined;
-  try {
-    const created = await createMeeting(fuat.api, { title: TITLE });
-    call = created;
-    const link = linkOf(new URL(gul.page.url()).origin, created);
-    const fuatWindow = await joinByLink(fuat.page, t, link, TITLE);
-    await joinByLink(gul.page, t, link, TITLE);
-    await fuat.page.evaluate((key) => {
-      localStorage.setItem(key, '1');
-    }, SHARE_THIS_TAB_KEY);
-    await fuatWindow.getByRole('button', { name: t.callKit('screenShare'), exact: true }).click();
-    sharing = fuatWindow.locator('[data-meeting-sharing]');
-    await expect(sharing).toContainText(tm('sharingBrowser'), { timeout: MEDIA_WAIT });
-    await decodesVideo(gul.page, created.id, fuat.userId, { message: 'decodes the share' });
+  const call = await createMeeting(fuat.api, { title: TITLE });
+  const link = linkOf(new URL(gul.page.url()).origin, call);
+  const fuatWindow = await joinByLink(fuat.page, t, link, TITLE);
+  await joinByLink(gul.page, t, link, TITLE);
+  await fuat.page.evaluate((key) => {
+    localStorage.setItem(key, '1');
+  }, SHARE_THIS_TAB_KEY);
+  await fuatWindow.getByRole('button', { name: t.callKit('screenShare'), exact: true }).click();
+  const sharing = fuatWindow.locator('[data-meeting-sharing]');
+  await expect(sharing).toContainText(tm('sharingBrowser'), { timeout: MEDIA_WAIT });
+  await decodesVideo(gul.page, call.id, fuat.userId, { message: 'decodes the share' });
 
-    // Fuat's connection is cut: the share stops reaching Gül.
-    const before = (await sidsByIdentity(created.id)).get(fuat.userId) ?? '';
-    await fuat.cut();
-    let last = -1;
-    await expect
-      .poll(
-        async () => {
-          const frames = (await inbound(gul.page))
-            .filter((s) => s.kind === 'video' && s.participantSid === before)
-            .reduce((sum, s) => sum + s.frames, 0);
-          const still = frames === last;
-          last = frames;
-          return still;
-        },
-        { timeout: MEDIA_WAIT, message: 'the share stops reaching Gül while Fuat is cut off' },
-      )
-      .toBe(true);
-    // Cut off until the window says it is reconnecting and the library has tried to reconnect (it
-    // tries to resume first; its full reconnect, with the leave that ends the seat, comes once the
-    // signal is back and the closed peer connections cannot be resumed).
-    await expect(fuatWindow.getByText(t.callRoom('reconnecting'))).toBeVisible({
-      timeout: MEDIA_WAIT,
-    });
-    await expect
-      .poll(
-        () => {
-          const tried = fuat.refusedWhileCut();
-          return tried.resumes + tried.joins;
-        },
-        { timeout: MEDIA_WAIT, message: 'the library tries to reconnect while cut off' },
-      )
-      .toBeGreaterThan(0);
-  } catch (error) {
-    const text = (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
-    test.info().annotations.push({ type: 'setup failed before the cut ended', description: text });
-    console.error(`[e2e] E2b: a step before the connection returned failed: ${text}`);
-    return;
-  }
+  // Fuat's connection is cut: the share stops reaching Gül.
+  const before = (await sidsByIdentity(call.id)).get(fuat.userId) ?? '';
+  await fuat.cut();
+  let last = -1;
+  await expect
+    .poll(
+      async () => {
+        const frames = (await inbound(gul.page))
+          .filter((s) => s.kind === 'video' && s.participantSid === before)
+          .reduce((sum, s) => sum + s.frames, 0);
+        const still = frames === last;
+        last = frames;
+        return still;
+      },
+      { timeout: MEDIA_WAIT, message: 'the share stops reaching Gül while Fuat is cut off' },
+    )
+    .toBe(true);
+  // Cut off until the window says it is reconnecting and the library has tried to reconnect (it
+  // tries to resume first; its full reconnect, with the leave of the old session, comes once the
+  // signal is back and the closed peer connections cannot be resumed).
+  await expect(fuatWindow.getByText(t.callRoom('reconnecting'))).toBeVisible({
+    timeout: MEDIA_WAIT,
+  });
+  await expect
+    .poll(
+      () => {
+        const tried = fuat.refusedWhileCut();
+        return tried.resumes + tried.joins;
+      },
+      { timeout: MEDIA_WAIT, message: 'the library tries to reconnect while cut off' },
+    )
+    .toBeGreaterThan(0);
 
-  // The connection returns: the share comes back by itself (Fuat presses nothing).
+  // The connection returns: the share comes back by itself (Fuat presses nothing), from a new
+  // media session that holds the same seat.
+  const restored = Date.now();
   await fuat.restore();
   await decodesVideo(gul.page, call.id, fuat.userId, {
     message: 'decodes the share again after the cut',
   });
+  const back = Date.now() - restored;
   await expect(sharing).toContainText(tm('sharingBrowser'));
+  const after = (await sidsByIdentity(call.id)).get(fuat.userId) ?? '';
+  expect(after).not.toBe('');
+  const line = `the share decoded again ${String(back)} ms after the connection returned (session ${after === before ? 'resumed' : 'new'})`;
+  console.info(`[e2e] E2b: ${line}`);
+  test.info().annotations.push({ type: 'full reconnect', description: line });
 });
