@@ -1919,6 +1919,13 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   geçer (ilk yük 243,76 / 250 kB; aramaların boşta parçası 24,29 / 25; arama penceresi 18,39 / 20) ve kabuğun gerçek
   arama senaryoları, yenilenen sayfa aramaya dönerek geçer. Okuyucunun yedi bulgusundan beşi düzeltildi; ikisi
   liderindir (P52 a, e).
+- **`main` doğrulandı; gönderilmedi (2026-12-15 06:45Z, `edcc2e01`).** Yönetici ekleri, toplantı ve arama akışları,
+  kabuk senaryoları birlikte: .NET 2.402 test ve 21 atlanan (sözleşme 173, bütünleştirme 1.057, arama 103, birim 985,
+  yük araçları 84); istemci denetimleri; **web 65 akış gerçek medyayla, 13,8 dk** (sabitlenen akış beklenen yerde
+  düştü); ilk yük 243,76 / 250 kB; kabuk 90 ve 90 test. Kalan yok. Gönderim, `de704b4f`'in CI'ını kırmızı bitiren
+  iki düğümlü testin onarımını (`m5-node-tests-race`) bekliyor: o test koşucuda iki koşuda iki kez düştü ve
+  gönderilen her commit sahibe bir kırmızı ileti daha gönderirdi. Bu doğrulamadan sonra başlatılanlar (tabanları bu
+  commit): `m5-calls-media-gone` (P48 ve P52 a, b), `m5-ci-media`, `m5-web-test-compiler` (P52 f).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
