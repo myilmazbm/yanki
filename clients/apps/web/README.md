@@ -268,7 +268,9 @@ aşağıdaki döküm `m5-web-diet`'in ölçümüdür. Sınır yükseltilmez: ilk
 - **Aramalar (M5, `features/calls`)**: ilk yükte yalnız yükleyici (`loader.tsx`, kabuk kapısı) ve yuva kaydı (`slots.tsx`)
   durur. Çekirdeğin arama girişi, zil, arama penceresinin yeri ve sonraki paketlerin başlık düğmeleri ile "sürüyor, katıl"
   bandı tek bir parçadadır (`calls.lazy.tsx`, bütçesi "calls: idle chunk"): sohbet bağlantısını taşıyan sekmede, istemci
-  başladıktan sonra ve sayfa boştayken, etkin özellik düzeyi 5 ise yüklenir; düzey 4'te hiç yüklenmez. Parça ilk yükten
+  başladıktan sonra ve sayfa boştayken, aramalar bağlantıya duyurulmuşsa (etkin özellik düzeyi 5 ve `Welcome`'da
+  `callsEnabled`) yüklenir; düzey 4'te ve medya düğümü olmayan düğümde hiç yüklenmez (B22 ve B23 akışları). Bir kez yüklenen parça
+  yeniden bağlanmada kalır, ikinci kez yüklenmez ve başlatılmaz. Parça ilk yükten
   gerekeni içe aktarmaz, yükleyiciden alır (`CallsContext`: sohbet istemcisi, hizmetler, yönlendirici, yuva kaydı). Kişinin
   bildirim tercihi ayarlar özelliğinindir; zil ona `platform/notifyPolicy.ts` üzerinden ulaşır (ayarların bildirim parçası
   yüklenince kaydeder). Web push açıkken zilin ve cevapsız aramanın bildirimi de hizmet işçisinin kaydı üzerinden gösterilir

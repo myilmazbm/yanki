@@ -19,13 +19,15 @@ export const FEATURE_LEVEL_M4 = 4;
 export const FEATURE_LEVEL_M5 = 5;
 
 /**
- * The level this client implements: 4, the M4 client rules (attachments, uploads, the group
- * rename; m4-level4, docs/m4-plan.md T14). Against a node that announces 3 the effective level is
- * 3 and every M4 request waits or is refused locally ("Düzey 4 (T14)"). The client flow runner
- * gates flows on it (`clientFlowGate` of `@yanki/test-utils`). Tests that need a lower level set
+ * The level this client implements: 5, the M5 client rules (calls, meetings, devices and web push
+ * through `@yanki/core/calls` and the web, the call card's read-cursor exception; m5-level5,
+ * docs/m5-plan.md T16). Against a node that announces 4 the effective level is 4: no M5 endpoint
+ * is called, nothing rings and the call card's rule stays the M4 one ("Düzey 5 (T16)"); against 3,
+ * every M4 request also waits or is refused locally ("Düzey 4 (T14)"). The client flow runner gates
+ * flows on it (`clientFlowGate` of `@yanki/test-utils`). Tests that need a lower level set
  * `ChatClientOptions.supportedFeatureLevel` instead of changing this constant.
  */
-export const CLIENT_FEATURE_LEVEL = 4;
+export const CLIENT_FEATURE_LEVEL = 5;
 
 /**
  * The effective level (P19 g): `min(announced, supported)`, where `announced` is the latest

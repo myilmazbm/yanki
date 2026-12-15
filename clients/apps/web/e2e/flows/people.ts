@@ -123,5 +123,15 @@ export const PEOPLE_MEETING = {
   unavailable: 85,
 } as const;
 
-// 85 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 86): a new flow raises
+/**
+ * Level 5 (m5-level5): on the node without a media node, the person whose page asks for nothing of
+ * calls (B22); on the test node, which has a media node's name and address, the person whose page
+ * loads the calls' idle chunk (B23).
+ */
+export const PEOPLE_CALLS = {
+  notAnnounced: 86,
+  announced: 87,
+} as const;
+
+// 87 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 88): a new flow raises
 // `RIG_USERS` for its people instead of reusing an ordinal of another flow.

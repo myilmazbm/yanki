@@ -35,13 +35,24 @@ public sealed class MeshFeatureLevelTests
         Assert.Null(MeshHandshake.Validate(m2Hello, self, 0, Cluster, null, out _));
         Assert.Null(MeshHandshake.Validate(m3Hello, self, 0, Cluster, null, out _));
 
-        // The build's level (m4-level4): an M4 node refuses an M3 peer as an M3 node refuses an M2 one (a cluster runs
-        // one build, docs/protocol.md "Duyuru ve sürüm uyumu (T8)"), and the M3 node accepts the M4 peer.
-        Assert.Equal(NodeFeatureLevel.M4, NodeFeatureLevel.Current);
-        NodeHello m4Hello = MeshHandshake.Hello(peer, NodeFeatureLevel.Current, Cluster, Guid.CreateVersion7().ToString("D"), 0).Hello;
+        // m4-level4: an M4 node refuses an M3 peer as an M3 node refuses an M2 one (a cluster runs one build,
+        // docs/protocol.md "Duyuru ve sürüm uyumu (T8)"), and the M3 node accepts the M4 peer.
+        NodeHello m4Hello = MeshHandshake.Hello(peer, NodeFeatureLevel.M4, Cluster, Guid.CreateVersion7().ToString("D"), 0).Hello;
         Assert.Equal("feature_level", MeshHandshake.Validate(m3Hello, self, NodeFeatureLevel.M4, Cluster, null, out _));
         Assert.Null(MeshHandshake.Validate(m4Hello, self, NodeFeatureLevel.M4, Cluster, null, out _));
         Assert.Null(MeshHandshake.Validate(m4Hello, self, NodeFeatureLevel.M3, Cluster, null, out _));
+
+        // The build's level (m5-level5, docs/protocol.md "Düzey 5 (T16)", Mesh): an M5 node refuses an M4 peer of the older
+        // build; the M4 node would accept the M5 peer, but the link needs both sides, so during an upgrade the two builds
+        // never link (one maintenance window, docs/operations.md §6 "M4'ten M5'e").
+        Assert.Equal(NodeFeatureLevel.M5, NodeFeatureLevel.Current);
+        NodeHello m5Hello = MeshHandshake.Hello(peer, NodeFeatureLevel.Current, Cluster, Guid.CreateVersion7().ToString("D"), 0).Hello;
+        Assert.Equal((uint)NodeFeatureLevel.M5, m5Hello.FeatureLevel);
+        Assert.Equal(1u, m5Hello.MeshVersion);
+        Assert.Equal("feature_level", MeshHandshake.Validate(m4Hello, self, NodeFeatureLevel.Current, Cluster, null, out _));
+        Assert.Equal("feature_level", MeshHandshake.Validate(m3Hello, self, NodeFeatureLevel.Current, Cluster, null, out _));
+        Assert.Null(MeshHandshake.Validate(m5Hello, self, NodeFeatureLevel.Current, Cluster, null, out _));
+        Assert.Null(MeshHandshake.Validate(m5Hello, self, NodeFeatureLevel.M4, Cluster, null, out _));
     }
 
     private sealed class Node(string nodeId) : INodeInfo

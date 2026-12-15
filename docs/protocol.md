@@ -2217,8 +2217,11 @@ yerde o kuralın yanında "**M5 değişikliği**" notu bu bölüme gösterir.
   böyle bir sekme yalnız yenilenene kadar yaşar.
 - **Mesh.** Düzeyi 5 olan düğüm düzeyi 5'in altındaki eşi "Mesh (M3)"teki gibi reddeder (neden `feature_level`); M4'ten M5'e kademeli
   yükseltme yoktur, yükseltme tek bir bakım penceresidir.
-- Akış koşucuları akışın kendi düzeyini duyurur ("M5 ekleri"); düzeyin iki yanda 5'e çıkması (`NodeFeatureLevel.Current`,
-  istemcinin düzeyi ve kapısı) `m5-level5`'in sabit değişikliğidir.
+- Akış koşucuları akışın kendi düzeyini duyurur ("M5 ekleri"). Düzey iki yanda `m5-level5`'ten beri 5'tir
+  (`NodeFeatureLevel.Current`, istemcinin `CLIENT_FEATURE_LEVEL`'ı): yapının düğümü 5 duyurur, istemcinin etkin düzeyi düzeyi 5
+  olan düğümde 5'tir. **Düzey 5 istemci, düzey 4 sunucu**: etkin düzey 4'tür; istemci hiçbir M5 ucunu çağırmaz, çalmaz, arama ve
+  toplantı sunmaz, abone olmaz, ve kendi arama kartı için M4'ün okuma kuralı sürer (M4 yapısının düğümünde bu uçlar yoktur;
+  düzey yalnız duyuruyu belirlediği için M5 uçlarını uygulayan düğüm onları duyurduğu düzeyden bağımsız kabul eder).
 
 ### Arama modeli (T3, T5, T9)
 
@@ -2354,10 +2357,13 @@ satırı yoksa yok; `requestId` yalnız koltuğu bir istek tutuyorsa), `particip
 
 **Medya nesnesi** (`{"url", "token"}`, T5–T7): `url` düğümün kendi kökeninde bir `wss://` sinyal adresidir; istemci için opaktır
 (biçimi vekilindir). `token` koltuğun kısa ömürlü medya belirtecidir ve hemen kullanılır; yenisi aynı `requestId` ile `locate`'ten
-alınır. Odadan düşürülen ama ipucu ya da okuması koltuğunu hâlâ bu `requestId` ile `JOINED` gösteren istemci (webinar'da yayın
-hakkı geri alınan kişi, P28) bunu bitiş saymaz: aynı `requestId` ile `locate` eder ve iptalin sürdüğü iki saniye boyunca reddedilen
-belirteç için saniyede bir kez yeniden dener. `locate`'ten gelen yeni bir `url` ve `token` çifti (başka düğüm ya da yeniden
-kurulmuş oda, P29) aramanın sonu değildir: istemci yeni çiftle yeniden bağlanır. İkisi de günlüğe yazılmaz; istemci kitaplığı belirteci sinyal adresinin sorgusunda taşıdığından vekilin ve istek günlüğünün
+alınır. Koltuğu ipucuna ya da okumasına göre hâlâ kendi `requestId`'siyle `JOINED` olan istemci, medya düğümünün reddettiği
+belirteci bitiş saymaz; istemci odadan düşürülmüş olsun (webinar'da yayın hakkı geri alınan kişi, P28) ya da belirteç yeni bir
+kabulden, katılımdan veya `locate`'ten gelmiş olsun (konuşmaya geri eklenen kişinin katılımı bir iptalin iki saniyelik penceresine
+denk gelebilir, P36) aynıdır: aynı `requestId` ile `locate` eder ve iptalin sürdüğü iki saniye boyunca saniyede bir kez yeniden
+dener, sonra T6'nın olağan aralığıyla sormayı sürdürür. `locate`'ten gelen yeni bir `url` ve `token` çifti (başka düğüm ya da
+yeniden kurulmuş oda, P29) aramanın sonu değildir: istemci yeni çiftle yeniden bağlanır; medya bağlantısı gittikten sonra gelen
+çifti `url`'si öncekiyle aynı olsa da kullanır (P40 a). İkisi de günlüğe yazılmaz; istemci kitaplığı belirteci sinyal adresinin sorgusunda taşıdığından vekilin ve istek günlüğünün
 hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 
 **Yanıtlar**: `{"call", "serverTime"}`; koltuğa medya veren isteklerde `{"call", "media", "serverTime"}`; listede `{"calls",
@@ -2407,7 +2413,11 @@ hiçbir satırı medya yollarının sorgusunu yazmaz (T7).
 | çıkarma | `host`, `cohost` | `JOINED` satır kalmadıysa biter | hedef `REMOVED` | biterse `COMPLETED` |
 | konuşmadan çıkma (P19: kişi konuşmadan çıkarıldı ya da ayrıldı; satırı `RINGING` ya da `JOINED`) | sunucu | `JOINED` satırda ayrılıştaki gibi; `RINGING` satırda retteki gibi (aynı kural: `RINGING` `DIRECT` biter, `RINGING` `GROUP` çalan satır kalmadıysa biter, `ACTIVE` değişmez) | `JOINED` → `LEFT` (LiveKit'ten iptal anı yazılarak düşürülür; bu düşürme medya düğümüne ulaşmazsa kişinin koltuksuz bağlantısı her bulunuşunda (katılım webhook'u ya da mutabakat), kişi aramanın konuşmasının üyesi olmadığı sürece, yine iptal anı yazılarak düşürülür: elindeki belirteç odayı bir daha açmaz; konuşmanın üyesi olan birinin koltuksuz bağlantısı ise yalnız düşürülür), `RINGING` → `DECLINED` (kişiye cevapsız arama düşmez); satır `REMOVED` olmaz: kişiyi dışarıda yalnız üyelik tutar, arama sürerken yeniden üye olan katılabilir | `JOINED` satırda ayrılıştaki gibi; `RINGING` satırda retteki gibi (biterse `DECLINED`) |
 | oda bitti (webhook ya da mutabakat; bu düğüm ve oda kimliği) | sunucu | canlıysa biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `JOINED` satır kalmamışsa `COMPLETED`, kalmışsa `FAILED` |
-| medya düğümü kalmadı, medya tarafı olağandışı | sunucu | biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `FAILED` |
+| oda yerleştirilemedi (yerleşmemiş arama, P20: hiçbir medya düğümü odayı almadı ya da yerleşimsiz toplantı bir dakikayı geçti) | sunucu | biter | `JOINED` → `LEFT`, `RINGING` → `MISSED` | `FAILED` |
+
+Odası yerleşmiş bir aramayı ne odanın medya düğümünde kaybolması (oda yeniden kurulur, P29) ne medya düğümünün yapılandırmadan
+çıkarılması (mutabakat o aramayı ne bitirir ne taşır, P45) bitirir; medya tarafının aramayı olağandışı bitirmesi "oda bitti"
+satırıdır.
 
 Her geçiş tek bir durum korumalı güncellemedir: ya kazanır ya da bulduğu durumu söyler; aynı isteğin tekrarı zararsızdır. Biten
 aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
@@ -2461,7 +2471,8 @@ aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
 ### Arama kartı ve konuşmada süren arama (T10, T11)
 
 - Konuşmaya bağlı bir arama bittiğinde (hangi sonuçla olursa olsun; yalnız hiç duyurulmamış, odası yerleşmemiş arama hariç: "Arama
-  uçları", yerleşmemiş arama) sunucu o konuşmaya türü `MESSAGE_KIND_CALL` olan **tek** bir mesaj yazar. Göndereni aramayı başlatandır (arayan ya da toplantıyı başlatan); kart üyelik kanıtı istemeyen ayrı bir yazma
+  uçları", yerleşmemiş arama) sunucu o konuşmaya, konuşma o arada arşivlenmiş olsa da (kart olanın kaydıdır, P31 a), türü
+  `MESSAGE_KIND_CALL` olan **tek** bir mesaj yazar. Göndereni aramayı başlatandır (arayan ya da toplantıyı başlatan); kart üyelik kanıtı istemeyen ayrı bir yazma
   girişiyle yazılır (başlatan o arada konuşmadan ayrılmış olabilir). Kartı tek yapan, kartın mesajının aramanın kaydına aynı
   işlemde yazılmasıdır; mesajın anahtarı (`clientMsgId`) başlatan ile arama kimliğinden türetilen anahtardır, başlatanın istemcisi o
   anahtarı önce kendi bir mesajı için kullandıysa yeni bir anahtardır. Telde mesajın gövdesi, `metadata`'sı ve eki yoktur; `call` (`CallCard`) taşır: `callId`, `kind`,
@@ -2943,8 +2954,9 @@ dosyaları değişmeden aynı anlamı taşır.
 
 **Akışın düzeyi.** "M4 ekleri"ndeki kural sürer: koşucular akışın kendi düzeyini duyurur (düzey 5 akışta düğüm `featureLevel: 5` ve
 M5'in `limits` alanlarını duyurur). Sunucu koşucusu düzeyi 5'e kadar olan akışı ürünün kendi birleşimiyle koşar (arama, toplantı,
-medya, arama işleri ve push modülleri `yanki.exe`'nin kayıtlarıyla; düzey yalnız duyuruyu belirlediği için M5 akışı, düğümün
-varsayılanı 4 iken de koşar). Başvuru sunucusu düzey 5'i uygular (`m5-client-core-calls`) ve M5 akışlarını koşar. İstemci koşucusu
+medya, arama işleri ve push modülleri `yanki.exe`'nin kayıtlarıyla; düzey yalnız duyuruyu belirlediği için M5 akışları düğümün
+varsayılanı 4 iken de koşuyordu; `m5-level5`'ten beri yapının kendi düzeyindedir, M4 akışlarında düğüm 4 duyurur). Başvuru
+sunucusu düzey 5'i uygular (`m5-client-core-calls`) ve M5 akışlarını koşar. İstemci koşucusu
 istemcinin düzeyine bakar.
 
 **Kilit** (**M5 değişikliği**, "M4 ekleri" Kilit). Kilitte adı geçmeyen ve kendi `featureLevel`'ı yapının düzeyinin
@@ -2952,10 +2964,10 @@ istemcinin düzeyine bakar.
 bir M5 akışı için kilidi değiştirmez. Dalga 1'in paketleri akışlarını taslak olarak kendi testlerinin yanında tuttu (sunucu
 koşucusu onları gövdeleri `501` iken koşardı); `m5-integration` modüller ürüne kaydedilince her birini tek kopya olarak
 `api/fixtures/chat`'e taşıdı ve tablonun eksik dördünü yazdı. Kilit testi M5'in akışlarını "bilerek henüz dondurulmamış" diye
-adıyla sayar (`ContractLockTests`): `m5-level5` yapının düzeyini 5'e çıkarınca bu akışlar yapının kendi düzeyindedir ve o test
-kasıtlı olarak kırmızıya döner; lider onları M4'teki iki anahtarla dondurur ya da gerekçesiyle dışarıda bırakır ve listeyi
-kaldırır. Kural geneldir; sonraki düzeyin yükselişi de yalnız sabit değişikliğidir. Yapının düzeyindeki ve altındaki kilitte adı
-geçmeyen her fixture eskisi gibi sorundur.
+adıyla sayıyordu (`ContractLockTests`). `m5-level5` yapının düzeyini 5'e çıkardı: bu akışlar yapının kendi düzeyindedir, liste
+ve test kaldırıldı ve on üç akış M4'teki iki anahtarla, kendi commit'inde donduruldu (aşağıdaki tablo; hiçbiri dışarıda
+bırakılmadı). Kural geneldir; sonraki düzeyin yükselişi de yalnız sabit değişikliğidir. Yapının düzeyindeki ve altındaki kilitte
+adı geçmeyen her fixture eskisi gibi sorundur.
 
 **Biçimin M5 ekleri.**
 
@@ -2990,7 +3002,7 @@ ipucunu, konuşmanın her üyesi konuşma ipucunu alır, arayan ikisini de ("Ara
 bir bağlantıya giden ipuçları ve kartı (`messageAppended`) aralarında sırasızdır: akış onları `unordered` bir küme olarak bekler.
 (3) Akış sırasında yeniden duyuru gelmez (yukarıda); duyuru gelseydi aynı sürümün tekrarıydı ve istemcinin kuralıyla zararsızdı.
 
-**M5'in akışları** (§1.3 madde 1; `api/fixtures/chat`'tedir, iki koşucuda geçer, düzey 5'le dondurulur; "Paket" yazan pakettir):
+**M5'in akışları** (§1.3 madde 1; `api/fixtures/chat`'tedir, iki koşucuda geçer, düzey 5'le donduruldu; "Paket" yazan pakettir):
 
 | Akış | Gösterdiği | Paket |
 |---|---|---|

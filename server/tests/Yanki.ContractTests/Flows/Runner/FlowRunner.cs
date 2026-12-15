@@ -414,8 +414,9 @@ internal static class FlowServerSupport
 {
     /// <summary>
     /// The highest <c>featureLevel</c> the server runner runs: M5 since m5-contracts (as M4's contract raised it to 4 before
-    /// m4-level4), so a wave-1 package's level-5 flow runs on the server runner the day it arrives. The level gates the
-    /// announcement only (P19 b), so the host announces each flow's own level (<see cref="AnnouncedLevel"/>) and a frozen
+    /// m4-level4), so a wave-1 package's level-5 flow ran on the server runner the day it arrived; the build's own level
+    /// since m5-level5. The level gates the announcement only (P19 b), so the host announces each flow's own level
+    /// (<see cref="AnnouncedLevel"/>) and a frozen
     /// flow stays byte-identical when <c>NodeFeatureLevel.Current</c> moves: an M3 flow meets a node that announces 3, an
     /// M4 flow 4, an M5 flow 5.
     /// </summary>

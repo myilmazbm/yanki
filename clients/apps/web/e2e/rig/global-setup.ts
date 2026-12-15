@@ -149,6 +149,11 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
           settings: [
             `Yanki:Files:ShareUnc=${join(runDir, 'share-test')}`,
             'Yanki:Node:Id=e2e-test-node',
+            // A media node's name and address, so this node announces calls (B23): the node holds
+            // no key for it, so its health probe stops at the missing key and nothing is contacted
+            // (port 1 on loopback would refuse anyway); a call placed here would answer 503.
+            'Yanki:Media:Nodes:0:Name=media-1',
+            'Yanki:Media:Nodes:0:Url=http://127.0.0.1:1',
           ],
           extraArguments: ['--scan-hold-file', scanHoldFile],
         }),

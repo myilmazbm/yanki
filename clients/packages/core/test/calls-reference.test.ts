@@ -4,7 +4,12 @@ import { createFakeClock, flush, startFakeChatServer } from '@yanki/test-utils';
 import type { FakeChatServer, FakeClock } from '@yanki/test-utils';
 import { createCallsClient } from '../src/calls/index.js';
 import type { CallsClient } from '../src/calls/index.js';
-import { createChatApi, createChatClient, MemoryStorage } from '../src/index.js';
+import {
+  CLIENT_FEATURE_LEVEL,
+  createChatApi,
+  createChatClient,
+  MemoryStorage,
+} from '../src/index.js';
 import type { ChatClient, HttpFetch, StoredCallCard } from '../src/index.js';
 import { RecordingPort } from './calls/stub.js';
 
@@ -327,6 +332,30 @@ describe('calls against the reference server', () => {
       const row = caller.chat.store.getState().conversations.find((c) => c.id === w.dm);
       expect(Number(row?.unread ?? 0)).toBe(0);
     }
+  });
+
+  it('a level-5 client against a level-4 node: effective level 4, no call or meeting request, nothing rings', async () => {
+    // "Düzey 5 (T16)": the client calls an M5 endpoint only after a Welcome with featureLevel >= 5.
+    // The reference server at 4 announces no `callsEnabled` either, so `available: false` and the
+    // refused start would hold without the level gate: the effective level is what pins it here.
+    // Push and device requests are the web's (`webPush`), pinned at level 4 by web-push.test.ts.
+    expect(CLIENT_FEATURE_LEVEL).toBe(5);
+    const w = createWorld();
+    w.server.setFeatureLevel(4);
+    const caller = await w.device(w.alice, CLIENT_FEATURE_LEVEL);
+    const callee = await w.device(w.bob, CLIENT_FEATURE_LEVEL);
+    await w.advance(5_000);
+    for (const device of [caller, callee]) {
+      expect(device.chat.store.getState()).toMatchObject({
+        featureLevel: 4,
+        featureLevelKnown: true,
+      });
+      expect(device.calls.getState()).toMatchObject({ available: false, calls: [], ringing: [] });
+      expect(await device.calls.start(w.dm, 'ring')).toEqual({ ok: false, problem: 'unavailable' });
+    }
+    await w.advance(5_000);
+    const m5 = /^\/api\/v1\/(calls|meetings)(\/|$)|\/calls$/;
+    expect([...caller.paths, ...callee.paths].filter((path) => m5.test(path))).toEqual([]);
   });
 
   it('the card reaches the store from a frame and from every HTTP read; a deleted card keeps its kind and loses its content', async () => {

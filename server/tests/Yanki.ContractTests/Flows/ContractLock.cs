@@ -125,7 +125,8 @@ internal static class ContractLock
     /// check counts it as neither a problem nor freezable (docs/protocol.md "M5 ekleri", Kilit). A flow of a coming level
     /// arrives with the package that passes it and no package edits the lock for it; when the level's package raises the
     /// constant, these flows become the build's own and the lead freezes or excludes them (M4 ended its own "outside, M4"
-    /// rule at m4-level4; the rule is general since m5-contracts, so the next raise is a change of constants only).
+    /// rule at m4-level4; the rule is general since m5-contracts, so m5-level5's raise was a change of constants only, and
+    /// no flow is outside today).
     /// </summary>
     public static bool IsOutsideAboveBuildLevel(string repositoryRoot, string fixture)
     {

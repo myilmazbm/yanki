@@ -200,7 +200,7 @@ internal sealed class ServerFlowHostBuilder
                 services.AddSingleton<IReplayPausePoints>(pauses);
 
                 // T14: the node announces the flow's own level, so a frozen flow keeps its bytes when the default moves. A flow
-                // of the build's own level (M4 since m4-level4; M2 and v1 flows, which name none) runs on the product's
+                // of the build's own level (M5 since m5-level5; M2 and v1 flows, which name none) runs on the product's
                 // registration, without this seam.
                 int announced = FlowServerSupport.AnnouncedLevel(fixture);
                 if (announced != NodeFeatureLevel.Current)

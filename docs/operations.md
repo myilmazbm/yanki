@@ -1317,6 +1317,46 @@ ve üye indeksini M3 listesiyle yeniden kurar (ileri yön gibi süresi üyelik s
 Ürün geri yönü çalıştıran bir komut taşımaz: DBA, M4 kaynağından üretilmiş göç betiğini çalıştırır; yalnız M4'ten kalıcı
 olarak vazgeçildiğinde gerekir, çünkü yüklenmiş her dosyanın kaydını siler. Ondan sonra paydaki klasörler elle silinir (§13.5).
 
+### M4'ten M5'e
+
+M5 yapısı özellik düzeyi 5'i duyurur (`docs/protocol.md` "Düzey 5 (T16)"; `m5-level5`). M3'ten M4'e geçişteki kural aynen
+geçerlidir: düzeyi 5 olan düğüm mesh'te düzeyi 4 olan eşi reddeder (eşin kendisi kabul etse de bağlantı iki yanın kabulünü
+ister), yani kademeli yükseltme yoktur; bütün düğümler tek bakım penceresinde birlikte durur ve yeni yapıyla birlikte başlar.
+
+1. **Hazırlık** (pencereden önce): aramalar kullanılacaksa medya düğümleri ve `Yanki:Media` ayarları (bölüm 4'teki LiveKit
+   kurulumu, §18, §20); push açılacaksa §19 ve aktarıcı (§21). İkisi de isteğe bağlıdır: medya düğümü yazılmamış kurulumda
+   aramalar duyurulmaz ve arama işleri dinlenir, push kurulumda kapalıdır. Pencerenin başında veritabanı yedeği.
+2. **Bütün düğümler durur** (M3'ten M4'e geçişteki 2. adım gibi).
+3. **Göç, bir kez, düğümler dururken**: `yanki migrate`. `M5Calls` yalnız ekler (iki yeni tablo; o güne dek hiç yazılmamış iki
+   arama tablosuna boş bırakılabilir sütunlar ve indeksler; `docs/data-model.md` "`M5Calls` göçü"): sıcak tablolara dokunmaz,
+   büyük tablo kuralına girmez, süresi veri miktarından bağımsızdır.
+4. **Düğümler yeni sürümle başlar**, hepsi aynı pencerede. Eski sürümde unutulmuş bir düğüm kümeye katılmaz (log: el sıkışma
+   reddi, neden `feature_level`); onu da yükseltin. Bütün `api` düğümleri aynı medya düğümü listesini taşımalıdır.
+5. **Doğrula**: her düğümde `/readyz` ve `yanki doctor` (medya ve push satırları, §19, §20).
+
+**Eski sekmeler.** Yükseltmeden önce açılmış bir sekme (M4 kodu) yeni düğüme bağlanır ve çalışmaya devam eder: kendi düzeyi
+4'tür, düğüm 5 duyurur. Arama ipucunu bilinmeyen çerçeve olarak yok sayar, çalmaz, arama ve toplantı sunmaz; arama kartını
+"desteklenmeyen mesaj" satırıyla görür ve kendi kartı yüzünden okunmamış sayısı bir sonraki eşitlemeye dek ayrışabilir (kabul
+edilen geçiş durumu, `docs/m5-plan.md` T10, P12). Sekme yeniden yüklenince M5 kodu gelir; yerel depo v3 kalır (göç yoktur).
+Masaüstü uygulaması arayüzü sunucudan yüklediği için aynı yoldan geçer.
+
+**Pencere tek tutulmazsa** (desteklenmez): düzeyi 5 ve 4 olan düğümler mesh'te birbirine bağlanmaz; canlı olaylar karşı
+taraftaki bağlantılara gitmez, mesajlar periyodik yakalamayla ve istemcinin uzlaşmasıyla gecikerek ulaşır, SQL'deki hiçbir şey
+kaybolmaz. Düzeyi 4 olan düğüme bağlanan M5 sekmesinin etkin düzeyi 4'tür: arama sunmaz, çalmaz, M5 uçlarını çağırmaz, abone
+olmaz; eski düğüm arama ipucu yayımlamaz. Yük dengeleyicinin eski düğüme düşürdüğü bir arama, toplantı, cihaz ya da push isteği
+`404` alır (o düğümde bu uçlar yoktur).
+
+**M5'ten M4'e dönüş.** Önceki yayına bütün düğümlerde aynı pencerede dönülür (yukarıdaki "Geri alma"). Şema M5'te kalabilir:
+M4 kodu M5'in tablolarını ve sütunlarını okumaz. Sürmekte olan aramalar dönüşle kesilir, ama SQL'de canlı kalır: M4'te
+onları bitirecek arama işleri yoktur. Yeniden M5'e yükseltilince bir M5 düğümünün mutabakatı onları bulur, odası kaybolmuşsa
+yeniden kurar (`docs/m5-plan.md` P29) ve ondan sonra 45 saniye bekler (P46); geri gelmeyen koltukları ancak sonra "ayrıldı"
+bulup aramayı bitirir. Yani yükseltmeden sonraki bir iki dakika konuşmada eski arama "sürüyor, katıl" diye görünür ve
+kartı o anda, yeniden yükseltmenin tarihiyle yazılır. Medya düğümü artık yapılandırmada değilse mutabakat böyle bir aramaya hiç
+dokunmaz (P45). Bunu istemeyen, dönüş penceresinden önce sürmekte olan aramaların bitmesini bekler. Arama kartları M4 sekmesinde
+"desteklenmeyen mesaj"dır. Yerel depo v3 kaldığı için tarayıcıda silinecek bir şey yoktur; tarayıcıdaki push aboneliği
+kullanılmaz kalır (M4 düğümü push göndermez). `M5Calls`'ın geri yönü yalnız M5'ten kalıcı olarak vazgeçildiğinde gerekir: M5'te
+yazılmış arama, abonelik ve sır satırlarını siler. Dönüş henüz laboratuvarda denenmedi.
+
 ---
 
 ## 7. Yedekleme ve geri yükleme
