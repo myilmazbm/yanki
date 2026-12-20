@@ -249,6 +249,33 @@ describe('timeline window', () => {
     });
   });
 
+  test('an open at the first unread message takes in a message stored while it is placed', async () => {
+    // m5-timeline-open-race: the conversation opens at its first unread message (seq 4) while
+    // the newest one (seq 11) is stored, after the placement read the device and before it stood.
+    const chat = setUp(10, 0);
+    chat.patch(C, { lastReadSeq: 3n, unread: 7n });
+    const read = chat.client.messageViews.bind(chat.client);
+    let reads = 0;
+    chat.client.messageViews = async (id, query) => {
+      const views = await read(id, query);
+      reads += 1;
+      if (reads === 2) {
+        chat.stored.get(C)?.push(message(C, 11));
+        chat.patch(C, { messagesVersion: 1, lastSeq: 11n, unread: 8n });
+      }
+      return views;
+    };
+    const { result } = renderHook(() => useTimeline(C, { start: { at: 'unread', after: 3n } }), {
+      wrapper: wrapper(chat),
+    });
+    await waitFor(() => {
+      expect(result.current.entries.at(-1)?.key).toBe('m:m-11');
+    });
+    // Where it landed does not change, and the window knows it reaches the newest message.
+    expect(result.current.placement.key).toBe('m:m-4');
+    expect(result.current.hasNewer).toBe(false);
+  });
+
   test('what was seen moves the read cursor only while the timeline is readable', async () => {
     const chat = setUp(5, 0);
     const { result, rerender } = renderHook(

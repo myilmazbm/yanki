@@ -37,9 +37,20 @@ class HandDrivenResizeObserver {
   }
   /** The timeline's own observer (of the list's scroller) reports once. */
   static reportScroller(): void {
+    HandDrivenResizeObserver.report('[data-virtuoso-scroller]');
+  }
+  /** The timeline's observer reports that the rows' box (the feed) changed size. */
+  static reportRows(): void {
+    HandDrivenResizeObserver.report('[role="feed"]');
+  }
+  private static report(selector: string): void {
     for (const observer of [...HandDrivenResizeObserver.all])
       for (const target of observer.targets)
-        if (target.matches('[data-virtuoso-scroller]')) observer.callback([], observer);
+        if (target.matches(selector))
+          observer.callback(
+            [{ target, borderBoxSize: [] } as unknown as ResizeObserverEntry],
+            observer,
+          );
   }
 }
 
@@ -222,4 +233,94 @@ test('an open at the first unread message is placed with that row at the top of 
   // jsdom has no header box. Above the first unread row (seq 10): nine rows at the list's estimate
   // (28 px, not measured: the stretch measured starts at that row).
   expect(drawn).toEqual({ top: 9 * 28, unread: true });
+});
+
+/**
+ * The list's content (m5-timeline-open-race): `height` px, read through the scroller's
+ * `scrollHeight` (jsdom has no layout).
+ */
+function stubContent(): { height: number } {
+  const content = { height: 1500 };
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.matches('[data-virtuoso-scroller]') ? content.height : 0;
+  });
+  return content;
+}
+
+test('a list at its end stays there when its rows grow under it; a reader above the end keeps the place', async () => {
+  // Rows are measured as they are drawn at the open; a part drawn later (a call card's "call
+  // back") makes them taller. The list was placed at its end with the newest message on it.
+  stubLayout();
+  const content = stubContent();
+  const chat = new FakeChat();
+  chat.add(...Array.from({ length: 30 }, (_, index) => message(index + 1)));
+  render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  await waitFor(() => {
+    expect(keptBoxes()).toBeGreaterThan(0);
+  });
+  const scroller = document.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+  if (scroller === null) throw new Error('no list');
+  act(() => {
+    HandDrivenResizeObserver.reportScroller();
+  });
+  expect(scroller.scrollTop).toBe(1500 - 400);
+
+  // Every row a little taller: the end moved down by 300 px, the list goes with it.
+  content.height = 1800;
+  act(() => {
+    HandDrivenResizeObserver.reportRows();
+  });
+  expect(scroller.scrollTop).toBe(1800 - 400);
+
+  // A reader who went up is not taken down by the next growth.
+  scroller.scrollTop = 600;
+  content.height = 2000;
+  act(() => {
+    HandDrivenResizeObserver.reportRows();
+  });
+  expect(scroller.scrollTop).toBe(600);
+});
+
+test('a list placed at its first unread message near the end follows a growth only as far as that row stays on screen', async () => {
+  // Read up to seq 26: the first unread row (seq 27) and the three below it are shorter than the
+  // list, so the placement stands at the list's end with that row on screen, below its top.
+  // jsdom has no layout to clamp the placement with: the content is made to end where jsdom
+  // places that row (456 px, the rows above it), and the row's box is put below the list's top
+  // at the growth, where a placement clamped at the end leaves it.
+  stubLayout();
+  const content = stubContent();
+  content.height = 456 + 400;
+  const chat = new FakeChat();
+  chat.add(...Array.from({ length: 30 }, (_, index) => message(index + 1)));
+  chat.patch({ lastReadSeq: 26n, unread: 4n });
+  render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  await waitFor(() => {
+    expect(keptBoxes()).toBeGreaterThan(0);
+  });
+  const scroller = document.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+  if (scroller === null) throw new Error('no list');
+  act(() => {
+    HandDrivenResizeObserver.reportScroller();
+  });
+  const placed = scroller.scrollTop;
+  expect(placed).toBe(456);
+  expect(document.querySelector('[data-seq="27"]')).not.toBeNull();
+
+  // The rows grew by 300 px; the first unread row stands 120 px below the list's top. The list
+  // goes down by those 120 px, not to its new end: the row stays at the top of the screen.
+  const rowTop = 120;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.matches('[data-seq="27"]')
+      ? DOMRect.fromRect({ x: 0, y: rowTop, width: 800, height: 50 })
+      : DOMRect.fromRect({ x: 0, y: 0, width: 800, height: 0 });
+  });
+  content.height = 856 + 300;
+  act(() => {
+    HandDrivenResizeObserver.reportRows();
+  });
+  expect(scroller.scrollTop).toBe(placed + rowTop);
 });
