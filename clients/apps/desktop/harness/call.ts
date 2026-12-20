@@ -26,6 +26,7 @@ import { MEDIA_BROWSER_ARGS } from '../../web/e2e/flows/fixtures.ts';
 import { texts } from '../../web/e2e/flows/text.ts';
 import type { Texts } from '../../web/e2e/flows/text.ts';
 import { SESSION_COOKIE } from '../../web/e2e/rig/rig-info.ts';
+import { liveKitLineTime } from '../../web/e2e/rig/livekit-log.ts';
 import { MEDIA_LIVEKIT_FOLDER } from '../../web/e2e/rig/run-state.ts';
 import { freePort } from '../../web/e2e/rig/server.ts';
 import {
@@ -1066,10 +1067,9 @@ function sessionClosed(
       !line.includes('PEER_CONNECTION_DISCONNECTED')
     )
       continue;
-    const stamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)([+-]\d\d)(\d\d)/.exec(line);
-    if (stamp === null) continue;
-    const at = Date.parse(`${stamp[1] ?? ''}${stamp[2] ?? ''}:${stamp[3] ?? ''}`);
-    if (at < since) continue;
+    // `Z` on a runner set to UTC, a numeric offset elsewhere: the web rig's reader (shared with D10) takes both.
+    const at = liveKitLineTime(line);
+    if (at === undefined || at < since) continue;
     return { at, reason: /"reason": "([A-Z_]+)"/.exec(line)?.[1] ?? 'unknown' };
   }
   return null;

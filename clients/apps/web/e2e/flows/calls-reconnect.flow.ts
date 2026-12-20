@@ -14,6 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mediaSkipReason } from '../rig/media.ts';
+import { liveKitLineTime } from '../rig/livekit-log.ts';
 import { MEDIA_LIVEKIT_FOLDER } from '../rig/run-state.ts';
 import { openConversation, send, startDirectChat, textsOf } from './chat.ts';
 import type { Person, PersonOptions } from './fixtures.ts';
@@ -77,8 +78,8 @@ function closedAt(runDir: string, identity: string): number | undefined {
       !line.includes('PEER_CONNECTION_DISCONNECTED')
     )
       continue;
-    const stamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)([+-]\d\d)(\d\d)/.exec(line);
-    if (stamp !== null) found = Date.parse(`${stamp[1] ?? ''}${stamp[2] ?? ''}:${stamp[3] ?? ''}`);
+    // `Z` on a runner set to UTC, a numeric offset elsewhere: the rig's reader takes both.
+    found = liveKitLineTime(line) ?? found;
   }
   return found;
 }
