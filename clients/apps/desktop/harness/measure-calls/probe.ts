@@ -1,0 +1,248 @@
+// The page side of the call measurements (docs/m5-plan.md section 6, exit lines 2, 3, 5 and 6): what a page itself
+// says about its media, and the decision "first decoded sound / picture" made from that. Nothing here starts a browser
+// or knows how the page is reached: the script goes into a page by whatever connection the caller has (Playwright's
+// addInitScript and evaluate here; a raw DevTools `Page.addScriptToEvaluateOnNewDocument` and `Runtime.evaluate` on a
+// lab machine), and the readings come back as plain JSON. Times are the page's own clock as milliseconds since the
+// epoch (`performance.timeOrigin + performance.now()`): two pages on one machine share it; between two machines the
+// caller measures the offset and passes it to `setupOf`.
+//
+// What it records, only while armed (`__yankiFirst.arm()`; one arm per call):
+// - the call requests the page sends, when `fetch` is called (before the request leaves the page): the invite
+//   (POST /api/v1/conversations/{id}/calls) and the accept (POST /api/v1/calls/{id}/accept);
+// - when the incoming call's box (`[data-incoming-call]`) is first in the document (the ring shown);
+// - when the page asks for a camera (getUserMedia with video);
+// - from the page's peer connections' statistics, read every POLL_MS after the previous read finished: the first read
+//   in which received audio has decoded samples that are not concealment (`totalSamplesReceived - concealedSamples >
+//   0`) and the first read in which received video has decoded frames (`framesDecoded > 0`). The time written is when
+//   that read finished (an upper bound); the read before it finished at `...Before` (a lower bound). The largest gap
+//   between two reads is kept, so a throttled page shows.
+
+/** The statistics are read this long after the previous read finished. */
+export const POLL_MS = 50;
+
+/** The script, put into every document before the application's own script. Idempotent. */
+export const PROBE_SCRIPT = `(() => {
+  if (window.__yankiFirst) return;
+  const now = () => performance.timeOrigin + performance.now();
+  const pcs = new Set();
+  const streams = {};
+  const P = RTCPeerConnection.prototype;
+  for (const m of ['setLocalDescription', 'setRemoteDescription']) {
+    const original = P[m];
+    P[m] = function (...args) {
+      if (!pcs.has(this)) {
+        pcs.add(this);
+        this.addEventListener('track', (e) => { const s = e.streams[0]; if (s) streams[e.track.id] = s.id; });
+      }
+      return original.apply(this, args);
+    };
+  }
+  let s = null;
+  const blank = () => ({ armedAt: now(), invite: null, inviteAnswered: null, accept: null, ring: null, camera: null, firstAudio: null,
+    firstAudioBefore: null, firstVideo: null, firstVideoBefore: null, reads: 0, maxGap: 0, lastRead: null });
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    if (s !== null) {
+      const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      const url = typeof input === 'string' ? input : (input && input.url) || String(input);
+      const path = new URL(url, location.href).pathname;
+      if (method === 'POST' && /^\\/api\\/v1\\/conversations\\/[^/]+\\/calls$/.test(path) && s.invite === null) {
+        s.invite = now();
+        const mine = s;
+        return originalFetch(input, init).then((r) => { mine.inviteAnswered = now(); return r; });
+      }
+      if (method === 'POST' && /^\\/api\\/v1\\/calls\\/[^/]+\\/accept$/.test(path) && s.accept === null) s.accept = now();
+    }
+    return originalFetch(input, init);
+  };
+  const devices = navigator.mediaDevices;
+  if (devices) {
+    const gum = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = (c) => { if (s !== null && c && c.video && s.camera === null) s.camera = now(); return gum(c); };
+  }
+  new MutationObserver(() => {
+    if (s !== null && s.ring === null && document.querySelector('[data-incoming-call]')) s.ring = now();
+  }).observe(document, { childList: true, subtree: true });
+  const totals = async () => {
+    const t = { audioSamples: 0, audioPackets: 0, videoFrames: 0 };
+    for (const pc of [...pcs]) {
+      if (pc.connectionState === 'closed') { pcs.delete(pc); continue; }
+      let report;
+      try { report = await pc.getStats(); } catch { continue; }
+      report.forEach((x) => {
+        if (x.type !== 'inbound-rtp') return;
+        if (x.kind === 'audio') {
+          t.audioSamples += (x.totalSamplesReceived || 0) - (x.concealedSamples || 0);
+          t.audioPackets += x.packetsReceived || 0;
+        }
+        if (x.kind === 'video') t.videoFrames += x.framesDecoded || 0;
+      });
+    }
+    return t;
+  };
+  let timer = null;
+  const poll = async () => {
+    const mine = s;
+    if (mine === null) return;
+    const t = await totals();
+    const at = now();
+    if (s !== mine) return;
+    if (mine.lastRead !== null) mine.maxGap = Math.max(mine.maxGap, at - mine.lastRead);
+    if (mine.firstAudio === null && t.audioSamples > 0 && t.audioPackets > 0) { mine.firstAudio = at; mine.firstAudioBefore = mine.lastRead; }
+    if (mine.firstVideo === null && t.videoFrames > 0) { mine.firstVideo = at; mine.firstVideoBefore = mine.lastRead; }
+    mine.lastRead = at;
+    mine.reads += 1;
+    if (mine.firstAudio === null || mine.firstVideo === null) timer = setTimeout(poll, ${String(POLL_MS)});
+  };
+  // Per-stream statistics for the meeting (health of what a page sends, what it receives from whom).
+  const streamStats = async () => {
+    const out = { inbound: [], outbound: [] };
+    for (const pc of [...pcs]) {
+      if (pc.connectionState === 'closed') { pcs.delete(pc); continue; }
+      let report;
+      try { report = await pc.getStats(); } catch { continue; }
+      report.forEach((x) => {
+        if (x.type === 'inbound-rtp') {
+          const stream = streams[x.trackIdentifier] || '';
+          out.inbound.push({ kind: x.kind, participant: stream.split('|')[0] || '', bytes: x.bytesReceived || 0,
+            frames: x.framesDecoded || 0, width: x.frameWidth || 0, height: x.frameHeight || 0,
+            samples: (x.totalSamplesReceived || 0) - (x.concealedSamples || 0) });
+        }
+        if (x.type === 'outbound-rtp') {
+          const d = x.qualityLimitationDurations || {};
+          out.outbound.push({ kind: x.kind, rid: x.rid || '', active: x.active !== false, ssrc: x.ssrc,
+            frames: x.framesEncoded || 0, packets: x.packetsSent || 0, bytes: x.bytesSent || 0,
+            width: x.frameWidth || 0, height: x.frameHeight || 0, fps: x.framesPerSecond || 0,
+            limitation: x.qualityLimitationReason || 'none', cpuSeconds: d.cpu || 0 });
+        }
+      });
+    }
+    out.at = now();
+    return out;
+  };
+  window.__yankiFirst = {
+    arm() { if (timer !== null) clearTimeout(timer); s = blank(); timer = setTimeout(poll, 0); return s.armedAt; },
+    read() { return s === null ? null : { ...s }; },
+    disarm() { if (timer !== null) clearTimeout(timer); timer = null; s = null; },
+    streams: streamStats,
+  };
+})();`;
+
+/** What a page recorded for one call (`__yankiFirst.read()`). Times in ms since the epoch, null when not seen. */
+export interface ProbeRead {
+  readonly armedAt: number;
+  readonly invite: number | null;
+  /** The invite's answer reached the caller's page. */
+  readonly inviteAnswered: number | null;
+  readonly accept: number | null;
+  readonly ring: number | null;
+  readonly camera: number | null;
+  readonly firstAudio: number | null;
+  readonly firstAudioBefore: number | null;
+  readonly firstVideo: number | null;
+  readonly firstVideoBefore: number | null;
+  readonly reads: number;
+  readonly maxGap: number;
+}
+
+/** One received stream as the page's statistics give it (`__yankiFirst.streams()`). */
+export interface InboundStream {
+  readonly kind: 'audio' | 'video';
+  /** LiveKit's participant sid of the sender (`''` when unknown). */
+  readonly participant: string;
+  readonly bytes: number;
+  readonly frames: number;
+  readonly width: number;
+  readonly height: number;
+  readonly samples: number;
+}
+
+/** One sent stream (a simulcast layer is one stream with its `rid`). */
+export interface OutboundStream {
+  readonly kind: 'audio' | 'video';
+  readonly rid: string;
+  readonly active: boolean;
+  readonly ssrc: number;
+  readonly frames: number;
+  readonly packets: number;
+  readonly bytes: number;
+  readonly width: number;
+  readonly height: number;
+  readonly fps: number;
+  readonly limitation: string;
+  readonly cpuSeconds: number;
+}
+
+export interface StreamStats {
+  readonly at: number;
+  readonly inbound: readonly InboundStream[];
+  readonly outbound: readonly OutboundStream[];
+}
+
+/** Expressions to evaluate in the page (any connection that returns a value by JSON). */
+export const PROBE = {
+  arm: 'window.__yankiFirst.arm()',
+  read: 'window.__yankiFirst.read()',
+  disarm: 'window.__yankiFirst.disarm()',
+  streams: 'window.__yankiFirst.streams()',
+} as const;
+
+/** Both media kinds were decoded (the probe stops reading then). */
+export const decodedBoth = (r: ProbeRead | null): boolean =>
+  r !== null && r.firstAudio !== null && r.firstVideo !== null;
+
+export interface SetupTimes {
+  /** Accept leaving the callee's page to the first decoded sound: at the caller, at the callee, the later of the two. */
+  readonly audio: { readonly caller: number; readonly callee: number; readonly both: number };
+  /** The same for the first decoded picture frame. */
+  readonly video: { readonly caller: number; readonly callee: number; readonly both: number };
+  /** The invite leaving the caller's page to the ring shown on the callee's device. */
+  readonly ring: number | null;
+  /** The accept to the callee's page asking for its camera (the rig's press; P40 c joins with the camera off). */
+  readonly calleeCamera: number | null;
+  /** The largest gap between two statistics reads on either side (the time's resolution in this call). */
+  readonly maxReadGap: number;
+}
+
+/**
+ * The set-up times of one call from the two pages' readings. `ringShownAt` replaces the callee page's own ring time
+ * when the ring is not the page's (the desktop shell's notification, from its own log). `calleeOffset` is added to every
+ * time of the callee (the callee's clock minus the caller's, measured by the caller; 0 on one machine). Null when the
+ * accept or a first frame is missing.
+ */
+export function setupOf(
+  caller: ProbeRead,
+  callee: ProbeRead,
+  options: { readonly ringShownAt?: number; readonly calleeOffset?: number } = {},
+): SetupTimes | null {
+  const off = options.calleeOffset ?? 0;
+  const at = (v: number | null): number | null => (v === null ? null : v - off);
+  const accept = at(callee.accept);
+  const ca = caller.firstAudio;
+  const cv = caller.firstVideo;
+  const ea = at(callee.firstAudio);
+  const ev = at(callee.firstVideo);
+  if (accept === null || ca === null || cv === null || ea === null || ev === null) return null;
+  const ms = (v: number) => Math.round(v);
+  const ring = options.ringShownAt ?? at(callee.ring);
+  const camera = at(callee.camera);
+  return {
+    audio: { caller: ms(ca - accept), callee: ms(ea - accept), both: ms(Math.max(ca, ea) - accept) },
+    video: { caller: ms(cv - accept), callee: ms(ev - accept), both: ms(Math.max(cv, ev) - accept) },
+    ring: ring === null || caller.invite === null ? null : ms(ring - caller.invite),
+    calleeCamera: camera === null ? null : ms(camera - accept),
+    maxReadGap: ms(Math.max(caller.maxGap, callee.maxGap)),
+  };
+}
+
+/** p50, p95 and the worst of `values` (nearest rank). */
+export function percentiles(values: readonly number[]): {
+  n: number;
+  p50: number;
+  p95: number;
+  worst: number;
+} {
+  const sorted = [...values].sort((a, b) => a - b);
+  const rank = (p: number) => sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] ?? Number.NaN;
+  return { n: sorted.length, p50: rank(0.5), p95: rank(0.95), worst: sorted.at(-1) ?? Number.NaN };
+}
