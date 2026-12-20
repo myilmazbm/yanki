@@ -63,6 +63,12 @@ internal sealed class UploadNode : IAsyncDisposable
         try
         {
             await app.StartAsync(CancellationToken.None);
+
+            // A node accepts no session from SQL before its first session end poll (K4) and answers 503 until then; its
+            // readiness says so. Wait for /readyz as a load balancer does (SeamCluster does the same): the two-node test's
+            // first request to a node it had just started again lost that race on a starved run.
+            using var probe = new HttpClient { BaseAddress = RoleHost.ClientAddress(app) };
+            await Readiness.WaitAsync(probe);
         }
         catch
         {

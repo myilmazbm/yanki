@@ -30,12 +30,19 @@ public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture, ITestOutput
 
         // sender on node 0, peer on node 1, removed and witness on node 2.
         await using RealtimeTestClient onA = await cluster.ConnectAsync(0, senderToken, ct);
-        await using RealtimeTestClient onB = await cluster.ConnectAsync(1, await cluster.IssueTokenAsync(peer, ct), ct);
+        string peerToken = await cluster.IssueTokenAsync(peer, ct);
+        await using RealtimeTestClient onB = await cluster.ConnectAsync(1, peerToken, ct);
         await using RealtimeTestClient removedOnC = await cluster.ConnectAsync(2, await cluster.IssueTokenAsync(removed, ct), ct);
         await using RealtimeTestClient witnessOnC = await cluster.ConnectAsync(2, await cluster.IssueTokenAsync(witness, ct), ct);
 
-        // Until the links are up a message may arrive by catch-up; wait for one that crosses live to both nodes.
+        // Until every link of the three is up a message may arrive by catch-up, also one sent on node 0 after its own
+        // links are up: while node 1 and node 2 are not linked yet, each runs the catch-up of a peer alive but unreached
+        // (and then the one of the new link), which reads every message of its window whoever sent it, and can deliver
+        // a message before the live frame does. Wait for a probe that crosses live from node 0 to both nodes, then for
+        // one from node 1 (a second connection of the peer, read by nobody after this) that crosses live to node 2.
         await WarmUpAsync(onA, conversation, [onB, removedOnC, witnessOnC], ct);
+        await using RealtimeTestClient probeOnB = await cluster.ConnectAsync(1, peerToken, ct);
+        await WarmUpAsync(probeOnB, conversation, [onB, removedOnC, witnessOnC], ct);
 
         Ack first = await SeamCluster.SendAsync(onA, conversation, "first", ct, output);
         foreach (RealtimeTestClient receiver in new[] { onB, removedOnC, witnessOnC })

@@ -214,6 +214,13 @@ public sealed class SearchEndToEndTests(YankiDatabaseFixture fixture, ITestOutpu
             fixture, ["api,search"], static (_, data) => File.WriteAllText(Path.Combine(data, "search"), "not a directory"), "Yanki:Search:QueryTimeoutMs=500");
         using HttpClient asAlice = nodes.Http(0, await nodes.TokenAsync(alice));
 
+        // The node's first request pays its cold start (the pipeline's first compilation, the session and scope reads'
+        // first SQL connections), which has nothing to do with the search: on a starved runner it alone took 1.6 s with no
+        // search attempt at all. It must answer 503 too, under a looser bound that still catches a hang (a cold node is not
+        // what the query timeout's bound measures); the tight bound applies from the second request on.
+        var cold = Stopwatch.StartNew();
+        Assert.Equal(503, (await SearchAnswer.GetAsync(asAlice, "q=zurafa")).Status);
+        Assert.True(cold.ElapsedMilliseconds < 5_000, $"cold first request: {cold.ElapsedMilliseconds} ms");
         for (int i = 0; i < 3; i++)
         {
             var watch = Stopwatch.StartNew();

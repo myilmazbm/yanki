@@ -36,9 +36,12 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
         using var traffic = new CancellationTokenSource();
         Task sendA = a.SendLoopAsync(2, traffic.Token);
         Task sendB = b.SendLoopAsync(2, traffic.Token);
-        await Task.Delay(500);
 
-        DateTimeOffset dropAt = DateTimeOffset.UtcNow;
+        // Each side has taken at least two live messages from the other before the drop (the condition, not a time).
+        Assert.True(
+            await MeshTestCluster.EventuallyAsync(() => LiveFrom(a, b).Length >= 2 && LiveFrom(b, a).Length >= 2, Settle),
+            "no live traffic in both directions before the drop");
+        var liveBeforeDrop = new Dictionary<string, TruthMessage[]> { [a.Name] = LiveFrom(a, b), [b.Name] = LiveFrom(b, a) };
         a.Mesh.DropLink(b.NodeId);
         await Task.Delay(700);
         await traffic.CancelAsync();
@@ -51,11 +54,21 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
             ClusterLinkEvent lost = Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.LostUncontrolled);
             ClusterLinkEvent restored = Assert.Single(events, static e => e.Kind == ClusterLinkEventKind.Restored);
 
-            // The window starts at the watermark (at most one heartbeat before the drop) minus the margin.
-            DateTime floor = (dropAt - TimeSpan.FromMilliseconds(MeshTestCluster.MarginMs + MeshTestCluster.HeartbeatMs) - Slack).UtcDateTime;
-            Assert.True(lost.CatchUp!.Value.FromUtc >= floor, $"{node.Name}: window from {lost.CatchUp.Value.FromUtc:O}, drop at {dropAt:O}");
+            // The window starts at the watermark minus the margin, and the watermark covers what the link had delivered:
+            // frames are read in order and an event moves the watermark right after its delivery, so once the latest
+            // message delivered before the drop was seen, the one before it had moved the watermark to at least its own
+            // id time. The floor is taken from what arrived, not from the clock at the drop: on a starved run the reader
+            // took nothing in the second before the drop, and the product was right to start the window earlier.
+            TruthMessage[] live = liveBeforeDrop[node.Name];
+            DateTime floor = (live[^2].IdTime - TimeSpan.FromMilliseconds(MeshTestCluster.MarginMs)).UtcDateTime;
+            Assert.True(lost.CatchUp!.Value.FromUtc >= floor, $"{node.Name}: window from {lost.CatchUp.Value.FromUtc:O}, floor {floor:O}");
             Assert.Equal(lost.CatchUp, restored.CatchUp);
         }
+
+        // The messages of peer that node took over the live link, in commit order.
+        static TruthMessage[] LiveFrom(MeshTestNode node, MeshTestNode peer) =>
+            [.. node.Receiver.Truth.Snapshot().Where(m => m.OriginNodeId == peer.NodeId &&
+                node.Receiver.Delivered.TryGetValue((m.ConversationId, m.Seq), out string? path) && path == "live")];
     }
 
     [RequiresSqlServerFact]
@@ -146,16 +159,27 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
         await AssertConvergedAsync([a, b, c]);
         foreach ((MeshTestNode node, MeshTestNode peer) in new[] { (a, b), (b, a) })
         {
-            (DateTimeOffset At, ClusterLinkEvent Event)[] ticks = node.Receiver.LinkEvents
-                .Where(e => e.Event.PeerNodeId == peer.NodeId && e.Event.Kind == ClusterLinkEventKind.Unreachable)
+            (DateTimeOffset At, ClusterLinkEvent Event)[] events = node.Receiver.LinkEvents
+                .Where(e => e.Event.PeerNodeId == peer.NodeId)
                 .ToArray();
-            Assert.True(ticks.Length >= 3, $"{node.Name}: {ticks.Length} periodic runs");
-            foreach ((DateTimeOffset at, ClusterLinkEvent tick) in ticks)
+            Assert.True(events.Count(static e => e.Event.Kind == ClusterLinkEventKind.Unreachable) >= 3, $"{node.Name}: too few periodic runs");
+
+            // Each periodic window reaches back to the previous run (the loss for the first) and the margin, never to the
+            // partition's start. Measured from the previous event, not from the interval: a tick that a stalled process
+            // raised late rightly covers the longer gap (on a starved run one came 1.3 s after the one before it, and a
+            // bound of interval + margin + slack failed on a window the product was right to widen).
+            for (int i = 1; i < events.Length; i++)
             {
-                TimeSpan width = at.UtcDateTime - tick.CatchUp!.Value.FromUtc;
+                if (events[i].Event.Kind != ClusterLinkEventKind.Unreachable)
+                {
+                    continue;
+                }
+
+                TimeSpan width = events[i].At.UtcDateTime - events[i].Event.CatchUp!.Value.FromUtc;
+                TimeSpan sincePrevious = events[i].At - events[i - 1].At;
                 Assert.True(
-                    width <= TimeSpan.FromMilliseconds(MeshTestCluster.UnreachableIntervalMs + MeshTestCluster.MarginMs) + Slack,
-                    $"{node.Name}: periodic window of {width.TotalMilliseconds} ms");
+                    width <= sincePrevious + TimeSpan.FromMilliseconds(MeshTestCluster.MarginMs) + Slack,
+                    $"{node.Name}: periodic window of {width.TotalMilliseconds} ms, {sincePrevious.TotalMilliseconds} ms after the previous event");
             }
         }
 
