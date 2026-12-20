@@ -192,8 +192,9 @@ bilinen kusuru `test.fail` ile sabitleyen akışlar beklenen öğe gelmediği i�
   Playwright'ın çevrimdışı anahtarı (`setOffline`, CDP `Network.emulateNetworkConditions`) tek bir bağlamı hedefler, ama
   aynı tarayıcı sürecindeki başka kişilerin sayfalarını da tıkıyordu (medya sunucusunun iletileri, kendi medyaları ve
   uygulamanın soketi onlarca saniye gecikiyordu; bire bir aramada kalan taraf bu yüzden medya oturumunu kaybediyordu,
-  `m5-calls-peer-cut`). Aynı kesinti ayrı süreçte ötekilere dokunmaz. `person(n, { cuttable: true })` hâlâ ortak tarayıcıdadır:
-  medya akışlarında kesilecek kişi konuktur.
+  `m5-calls-peer-cut`). Aynı kesinti ayrı süreçte ötekilere dokunmaz. Bu yüzden `person(n, { cuttable: true })` de kendi
+  tarayıcı sürecini alır (`pair(..., { cuttable: true })` iki kişiye birer süreç); kesilemeyen kişiler ortak tarayıcıda
+  kalır.
 - Tarama sonucunu tutmak (sınama düğümü): `verdicts.hold()` / `verdicts.release()` (fikstür). Tutulurken sınama düğümünün
   sahte tarayıcısı sonuç vermez (`--scan-hold-file` ile verilen dosya var oldukça bekler); akış dosyayı "taranıyor"
   görür, bırakınca sonucun canlı geldiğini görür. Her akıştan sonra fikstür bırakır; unutulan tutma da düğümde bir dakikada

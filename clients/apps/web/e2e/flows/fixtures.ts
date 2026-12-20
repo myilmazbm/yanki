@@ -26,7 +26,8 @@ export interface PersonOptions {
   readonly colorScheme?: 'light' | 'dark';
   /**
    * The person's connection can be cut (`cut`, `restore`): the app's WebSocket goes through a
-   * Playwright route that forwards it to the node unchanged until it is cut.
+   * Playwright route that forwards it to the node unchanged until it is cut. The person's context
+   * is then in a browser process of its own: a cut never reaches another person's page.
    */
   readonly cuttable?: boolean;
   /**
@@ -296,23 +297,36 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     });
   },
   person: async ({ browser, rig, playwright, pageGuard, media }, provide) => {
-    const opened: { context: BrowserContext; request: APIRequestContext }[] = [];
+    const opened: (() => Promise<void>)[] = [];
     await provide(async (ordinal, options = {}) => {
       const token = sessionToken(ordinal);
       const withMedia = options.node === 'media';
       const baseUrl = await nodeUrl(rig, media, options.node);
+      // A cuttable person has a browser process of their own (m5-calls-peer-cut): the cut's
+      // offline switch acts on one context, but in a browser process shared with other people's
+      // pages it stalled their connections too, for up to tens of seconds.
+      const own =
+        options.cuttable === true
+          ? await playwright.chromium.launch({
+              channel: 'msedge',
+              headless: true,
+              ...(withMedia ? { args: [...MEDIA_BROWSER_ARGS] } : {}),
+            })
+          : undefined;
+      if (own !== undefined) opened.push(() => own.close());
       const request = await playwright.request.newContext({
         baseURL: baseUrl,
         extraHTTPHeaders: { Authorization: `Bearer ${token}` },
       });
+      opened.push(() => request.dispose());
       const locale = options.locale ?? 'tr';
-      const context = await (withMedia ? await media.browser() : browser).newContext({
+      const context = await (own ?? (withMedia ? await media.browser() : browser)).newContext({
         baseURL: baseUrl,
         locale: locale === 'tr' ? 'tr-TR' : 'en-US',
         colorScheme: options.colorScheme ?? 'light',
         ...(withMedia ? { permissions: ['camera', 'microphone'] } : {}),
       });
-      opened.push({ context, request });
+      opened.push(() => context.close());
       await guard(context, pageGuard);
       let cutOff = false;
       let deaf = false;
@@ -428,10 +442,8 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         },
       };
     });
-    for (const { context, request } of opened) {
-      await context.close();
-      await request.dispose();
-    }
+    // Last opened first: a context closes before its browser.
+    for (const close of opened.reverse()) await close();
   },
   pair: async ({ person }, provide) => {
     await provide(async ([first, second], options) =>
