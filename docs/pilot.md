@@ -692,7 +692,7 @@ asılı kalan var mı, medya düğümü sağlıklı kaldı mı. Arama ölçüler
 
    | Olay | Ne söyler | Ne yapılır |
    |---|---|---|
-   | 5119 | Medyası 45 sn dönmeyen bir koltuk "ayrıldı" bulundu: bire bir arama kişiler kapatmadan bitti | Sayısını günün notuna yazın. Tek tük olağandır (kapanan sekme, kopan ağ); aynı kişide yineleniyorsa ağına bakın (§6.6) |
+   | 5119 | Medyası 45 sn dönmeyen bir koltuk "ayrıldı" bulundu (`docs/operations.md` §20): bire bir arama ve oturanı kalmayan grup araması burada biter; toplantıda yalnız o koltuk ayrılır, toplantı sürer | Sayısını günün notuna yazın. Tek tük olağandır (kapanan sekme, kopan ağ); aynı kişide yineleniyorsa ağına bakın (§6.6) |
    | 5114 | Hiç yerleşmemiş bir arama bir dakikada "başarısız" bitirildi | Araştırın: o anda medya düğümü sağlıklı mıydı (5301) |
    | 5306 | Hiçbir sağlıklı medya düğümü aramayı alamadı (aramalar 503) | Kesintidir: saatini ve süresini yazın; 5301 ile birlikte okunur |
    | 5301 / 5300 | Medya düğümü sağlıksız oldu (neden: `unreachable`, `key_refused`, `key_missing`, `server_error`, `not_livekit`) / yeniden sağlıklı | Aradaki süre medya kesintisinin süresidir |
