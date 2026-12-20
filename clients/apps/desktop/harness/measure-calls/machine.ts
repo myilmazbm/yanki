@@ -97,11 +97,15 @@ export function machineSampler(everyMs = 10_000): {
 }
 
 /**
- * The validity rule of a run (README, the valid run): a sample is disturbed when everyone else's processes together
- * used one logical processor or more. Returns the disturbed samples.
+ * Everyone else's processes together at this many logical processors or more make a sample disturbed (an eighth of
+ * this machine's 32). One processor, the first rule, marked 45 % of the first run's samples: the owner's virtual
+ * machines and the system's services use one to two processors all the time (README, the valid run).
  */
+export const DISTURBED_PROCESSORS = 4;
+
+/** The validity rule of a run (README, the valid run): the disturbed samples. */
 export function disturbed(samples: readonly MachineSample[]): MachineSample[] {
-  return samples.filter((s) => s.othersProcessors >= 1);
+  return samples.filter((s) => s.othersProcessors >= DISTURBED_PROCESSORS);
 }
 
 export const logicalProcessors = (): number => cpus().length;

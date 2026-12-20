@@ -10,7 +10,8 @@ import { sql } from '../../../web/e2e/rig/server.ts';
 import type { CallRig } from '../callrig.ts';
 import { expect, Failure, waitUntil } from '../lib.ts';
 import { liveKitParticipants } from './livekit.ts';
-import { machineSampler } from './machine.ts';
+import { disturbed, machineSampler } from './machine.ts';
+import type { MachineSample } from './machine.ts';
 import type { Party } from './parties.ts';
 import { decodedBoth, percentiles, PROBE, setupOf } from './probe.ts';
 import type { ProbeRead, SetupTimes, StreamStats } from './probe.ts';
@@ -343,7 +344,7 @@ export async function runCycles(
     await sampler.stop();
     writeFileSync(join(options.out, 'machine.json'), JSON.stringify(sampler.samples));
   }
-  const summary = summarise(records);
+  const summary = summarise(records, sampler.samples);
   const result = {
     cyclesAsked: options.cycles,
     cyclesDone: records.length,
@@ -356,8 +357,20 @@ export async function runCycles(
   return result;
 }
 
-/** Per direction (caller -> callee): the calls after the first five, and their p50 / p95 / worst. */
-export function summarise(records: readonly CycleRecord[]): Record<string, unknown> {
+/** A counted call is near a disturbed machine sample when one lies within this of its accept (README, the valid run). */
+const NEAR_MS = 10_000;
+/** A run with more than this share of its counted calls near a disturbed sample is repeated. */
+const DISTURBED_SHARE = 0.05;
+
+/**
+ * Per direction (caller -> callee): the calls after the first five, and their p50 / p95 / worst; how many of them were
+ * near a disturbed machine sample, and whether the run stands by the README's rule.
+ */
+export function summarise(
+  records: readonly CycleRecord[],
+  samples: readonly MachineSample[],
+): Record<string, unknown> {
+  const bad = disturbed(samples);
   const byDirection = new Map<string, CycleRecord[]>();
   for (const r of records) {
     const key = `${r.caller} -> ${r.callee}`;
@@ -369,6 +382,9 @@ export function summarise(records: readonly CycleRecord[]): Record<string, unkno
     out[key] = {
       calls: list.length,
       counted: counted.length,
+      soundAndPicture: percentiles(
+        counted.map((r) => Math.max(r.setup.audio.both, r.setup.video.both)),
+      ),
       audioBoth: percentiles(counted.map((r) => r.setup.audio.both)),
       videoBoth: percentiles(counted.map((r) => r.setup.video.both)),
       audioAtCaller: percentiles(counted.map((r) => r.setup.audio.caller)),
@@ -382,7 +398,27 @@ export function summarise(records: readonly CycleRecord[]): Record<string, unkno
       maxReadGap: Math.max(...counted.map((r) => r.setup.maxReadGap)),
       cleanMs: percentiles(counted.map((r) => r.endMs.mediaServer)),
       callsWithMediaStall: list.filter((r) => r.media.secondsBeforeGoodRun > 0).length,
+      disturbedCalls: counted.filter((r) =>
+        bad.some((m) => Math.abs(m.at - (r.reads.callee.accept ?? 0)) <= NEAR_MS),
+      ).length,
     };
   }
-  return out;
+  const near = Object.values(out).reduce<number>(
+    (n, d) => n + (d as { disturbedCalls: number }).disturbedCalls,
+    0,
+  );
+  const counted = Object.values(out).reduce<number>(
+    (n, d) => n + (d as { counted: number }).counted,
+    0,
+  );
+  return {
+    ...out,
+    machine: {
+      samples: samples.length,
+      disturbed: bad.length,
+      othersProcessorsMax: Math.max(0, ...samples.map((m) => m.othersProcessors)),
+      oursProcessorsMax: Math.max(0, ...samples.map((m) => m.oursProcessors)),
+      valid: counted > 0 && near <= DISTURBED_SHARE * counted,
+    },
+  };
 }
