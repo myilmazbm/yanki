@@ -3363,15 +3363,19 @@ yüklemeden sonra durur; o sırada WebView2'nin ana süreci de biterse pencere a
 yeniden yükleme yapılmaz; güncellemeye devrederken bekler, devir geri dönerse (kurucu meşgul ya da başarısız) yapılır. Ölen sayfanın söyledikleri
 onunla gider: süren arama (tepsideki "Çık" artık sormaz) ve "elimde iş var" (güncelleme ölen bir sayfa yüzünden
 beklemez); geri gelen sayfa kendininkini söyler. Köken, köprü, kamera ve mikrofon kuralları geri gelen sayfa için ilk
-sayfadakiyle aynıdır. **Aramadaki kişi:** geri gelen sayfa aramaya kendiliğinden geri katılmaz (bunun için gerekeni sayfa
-yalnız düzenli ayrılırken yazar, çöken süreç yazamaz); kişi uygulamayı ve aramanın bandını ya da kartını görür ve isterse
-banttan yeniden katılır. Bugün (ölçülen, iki koşu): 1:1 aramada sayfa 1,3–1,5 sn'de geri gelir ve bant "aramayı bu cihaza
-taşı"yı önerir; kişi katılmazsa arama ~22 sn sonra iki taraf için biter. Bağlantıyla girilen toplantıda sayfa 1,0–1,3 sn'de
-geri gelir ama toplantı ekranında değil, sohbet listesinde (toplantının bandı yoktur; kişi bağlantıyı yeniden açar);
-kişinin koltuğu ~21 sn sonra "ayrıldı" olur, toplantı ötekiler için sürer. Bu süreler aramalardaki 45 sn'lik bekleme kuralı
-gelmeden önce ölçüldü ve yenilenecek: o kuraldan beri kişi dönmezse koltuk medyanın gidişinden 45–75 sn sonra "ayrıldı" olur
-(bölüm 20, "Medyanın gitmesi ayrılış değildir"). Çöken sayfa M5'te aramaya kendiliğinden dönmez (`docs/m5-plan.md` P55):
-kişi banttan ya da bağlantıdan döner.
+sayfadakiyle aynıdır. **Aramadaki kişi:** geri gelen sayfa aramaya kendiliğinden geri katılmaz (P55: bunun için gerekeni sayfa
+yalnız düzenli ayrılırken yazar, çöken süreç yazamaz; M5'te sayfa aramaya kendiliğinden dönmez, bant ya da bağlantı döndürür).
+Ölen sayfanın medya oturumu bir medya ayrılışıdır, ayrılış değildir (P48): koltuk medya sunucusu oturumu kapatıp bildirince
+işaretlenir ve 45 sn içinde aynı koltuğun yeni medya oturumu gelmezse "ayrıldı" olur. Bekleme boyunca kişi uygulamayı görür;
+1:1 ve grup aramasında konuşmanın bandını da görür ("Buraya taşı"; isterse aramayı banttan yeniden alır), bağlantıyla girilen
+toplantıda bant yoktur ve kişi bağlantıyı yeniden açar; 1:1 aramada öteki taraf aramada kalır ve
+karşısındakinin bağlantısının koptuğunu okur. Ölçülen (tanı amaçlı, üç koşu, süreler çöküşten): 1:1 aramada sayfa 1,0–1,4
+sn'de geri gelir ve bant 1,1–1,5 sn'de görünür; medya sunucusu ölen oturumu 20,5–22,3 sn'de kapatır ve öteki taraf "bağlantısı
+koptu"yu hemen ardından (20,7–22,8 sn) okur; kişi banda basmazsa arama bildirimden 61–64 sn sonra iki taraf için "tamamlandı"
+biter (öteki taraf bitişi çöküşten 84–85 sn sonra görür). Bağlantıyla girilen toplantıda sayfa 1,0–1,1 sn'de geri gelir ama
+toplantı ekranında değil, sohbet listesinde (toplantının bandı yoktur; kişi bağlantıyı yeniden açar); medya sunucusu oturumu
+~22 sn'de kapatır, koltuk bildirimden 66 sn sonra (çöküşten ~88 sn) "ayrıldı" olur, toplantı ötekiler için sürer. Kuralın
+sınırı bildirimden 45–75 sn'dir; yüklü bir sunucuda mutabakatın geçişi kayarsa biraz daha geç olabilir.
 Logda (`shell.jsonl`): `webview.process-failed` (her biten süreç; `page`: `renderer`, `unresponsive`, `browser` ya da
 `survived`), `page.recovery` (karar: `reload`, `wait`, `give-up`, `resting`; kaçıncı çöküş, bekleme), `page.gone`,
 `page.reload`, `page.gave-up` (bir dakikadaki çöküş sayısı), `page.crashed-shown`, `page.retry` (kişinin düğmesi),
