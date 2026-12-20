@@ -141,6 +141,8 @@ export const test = base.extend<MeetingFixtures>({
               args: [...(options.browser === 'share' ? SHARE_BROWSER_ARGS : MEDIA_BROWSER_ARGS)],
             })
           : undefined;
+      // Registered at once: a setup that fails below still closes the guest's own browser.
+      if (own !== undefined) opened.push(() => own.close());
       const browser =
         own ?? (options.browser === 'share' ? await shareBrowser() : await media.browser());
       const locale = options.locale ?? 'tr';
@@ -152,16 +154,13 @@ export const test = base.extend<MeetingFixtures>({
         timezoneId: 'Europe/Istanbul',
         permissions: ['camera', 'microphone'],
       });
+      opened.push(() => context.close());
       const token = sessionToken(ordinal);
       const request = await playwright.request.newContext({
         baseURL: nodeUrl,
         extraHTTPHeaders: { Authorization: `Bearer ${token}` },
       });
-      opened.push(async () => {
-        await context.close();
-        await request.dispose();
-        await own?.close();
-      });
+      opened.push(() => request.dispose());
       // The fixtures' guard, for a context the fixtures did not make.
       await context.exposeBinding('__yankiE2eViolation', (_source, text: string) => {
         pageGuard.violations.push(text);
@@ -283,7 +282,8 @@ export const test = base.extend<MeetingFixtures>({
       }
       return guest;
     });
-    for (const close of opened) await close();
+    // Last opened first: a context closes before its own browser.
+    for (const close of opened.reverse()) await close();
   },
 });
 
