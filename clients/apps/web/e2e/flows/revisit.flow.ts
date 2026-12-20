@@ -69,18 +69,29 @@ function rowsSeen(page: Page, t: Texts): Promise<string[] | null> {
 
 /**
  * {@link rowsSeen} once the list has settled: the same answer in two readings in a row (the
- * virtual list draws, measures and draws again in its first frames).
+ * virtual list draws, measures and draws again in its first frames). When it never settles, the
+ * failure names every reading (the distance from the end and the rows): the flow failed once in
+ * about seventy constrained runs and the state it saw was not kept.
  */
 async function settledRows(page: Page, t: Texts): Promise<string[]> {
   const read: { last: string[] | null; settled: string[] | null } = { last: null, settled: null };
-  await expect
-    .poll(async () => {
-      const now = await rowsSeen(page, t);
-      if (now !== null && JSON.stringify(read.last) === JSON.stringify(now)) read.settled = now;
-      read.last = now;
-      return read.settled !== null;
-    })
-    .toBe(true);
+  const readings: string[] = [];
+  try {
+    await expect
+      .poll(async () => {
+        const now = await rowsSeen(page, t);
+        const distance = await distanceFromEnd(page, t).catch(() => Number.NaN);
+        readings.push(`${String(distance)} px: ${JSON.stringify(now)}`);
+        if (now !== null && JSON.stringify(read.last) === JSON.stringify(now)) read.settled = now;
+        read.last = now;
+        return read.settled !== null;
+      })
+      .toBe(true);
+  } catch (error) {
+    throw new Error(`the list never settled at its end; readings:\n${readings.join('\n')}`, {
+      cause: error,
+    });
+  }
   return read.settled ?? [];
 }
 
