@@ -26,7 +26,7 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
 | A3 | Kapandı: karar bekleyen beş bağımlılığı sahip 2026-12-08'de koşullarıyla kabul etti; `THIRD-PARTY-NOTICES.md` onları "Accepted by the owner's decision" bölümünde koşullarıyla listeler ve karar bekleyen paket yoktur. Lisansı ya da getirdiği malzeme değişen ya da yeni gelen bir paket yine karar bekler (kural: `docs/operations.md` §4.1, "Çıkış kodu 2" ve "Sahibin kararıyla kabul edilenler"). | – | – |
 | A4 | Kapandı: `yanki config validate` düğümün bağladığı her bölümü (kayıp denetimi dahil) yazdırır; türüne çevrilemeyen bir değer (bool, sayı, süre, enum) anahtarı ve beklenen biçimi söyleyen tek satır ve çıkış kodu 3'tür. | – | – |
 | A5 | **Push kurulumda kapalıdır** (`docs/m5-plan.md` K4) ve pilotta kapalı kalır. | Uygulama ve tarayıcı sekmesi kapalıyken kişiye hiçbir bildirim (mesaj, zil, cevapsız arama) gitmez (§5). | Pilotu durdurmaz. Açmak sahibin kararıdır (`docs/operations.md` §19, §21). |
-| A6 | **Kısıtlı ağdan katılım** (yalnız TCP 443'e çıkabilen istemci) TURN/TLS ister: kurumun yetkilisinden, `.local` ile bitmeyen bir adla sertifika ve medya düğümünün adresinde boş bir 443 (`docs/m5-plan.md` T7, K10). | Bunlar yoksa pilot yalnız medya düğümüne UDP'nin (ya da TCP 7881'in) açık olduğu ağlarda yapılır. | Pilottan önce sahibin kararı (§1, madde 9; adımlar §3.8). |
+| A6 | **Kısıtlı ağdan katılım** (yalnız TCP 443'e çıkabilen istemci) TURN/TLS ister: kurumun yetkilisinden, `.local` ile bitmeyen bir adla sertifika ve medya düğümünün TURN adresinde boş bir 443 (`docs/m5-plan.md` T7, K10). Böyle bir istemci Yankı'nın kendisine de 8443'ten ulaşamaz: tek sunucuda ya ikinci bir adres (Yankı 443'te) ya da ağ ekibinden Yankı'nın 8443'üne yol gerekir (§1, madde 9). | Bunlar yoksa pilot yalnız Yankı'ya 8443'ün ve medya düğümüne UDP'nin (ya da TCP 7881'in) açık olduğu ağlarda yapılır. | Pilottan önce sahibin kararı (§1, madde 9; adımlar §3.8). |
 | A7 | **Bir sunucunun kaç arama ve toplantı taşıdığı bilinmiyor.** Spike A yalnız laboratuvarda koştu (`docs/livekit-windows-spike.md` §4: "Söyleyemediği: bir sunucunun kaç toplantı taşıdığı ve nerede doyduğu"); gerçek donanımdaki ölçüm M7'den önce yapılır (K1). M5'in ölçüm paketleri (kurulum süresi, art arda yüz arama, 25 kişilik toplantı ve masaüstü belleği) bu sürümde daha koşmadı: sayıları `docs/m5-measurements.md`'ye yazılacak. | Pilot küçük kalır (§1, madde 8). | Pilotu durdurmaz. |
 | A8 | **Henüz kimsenin görmediği davranışlar**: masaüstünde gerçek zil bildirimi, düğmeleri ve "Rahatsız etmeyin" altındaki hâli (CI koşucusunda bildirim hiç gösterilemedi, `docs/m5-plan.md` T14 c); masaüstünden ekran paylaşımı, WebView2'nin seçicisiyle (P54: otomatik sınaması yok); kullanılmış bir tarayıcı profilinde, arka sekmede ve uyuyan sekmede zilin sesi (T13); yönetici olmayan kullanıcının istemci Windows'una kurulumu ve güncellemesi ve kişinin oturumuna bağlı masaüstü davranışları (M4'ün iki adlı sapması). | Pilot bunları ilk kez gösterir; gösterilemeyen her biri adıyla sahibe gider (M5 13. satır). | §6.7'deki liste. |
 | A9 | **Sessizce kopan kişinin karşısındaki geç öğrenir** (`docs/m5-plan.md` P57 f): sayfasını kapatan kişiyi karşısı hemen görür (27–34 ms), ama ağı sessizce kopan kişi için kalan kişinin sayfası "bağlantısı koptu" cümlesini medya sunucusu bunu bildikten 20–30 sn sonra söylüyor ve kalan kişinin kendi medyası 36–40 sn sonra düşüp yaklaşık 19 sn'de geri geliyor (üç koşu, P57 f). | Bire bir aramada kalan kişi yarım dakikaya yakın konuştuğunu sanabilir, sonra kendi sesi de bir an kesilir. | Kendi paketi var (`m5-calls-peer-cut`); pilotu durdurmaz. Görülürse §6.6'daki gibi kaydedin. |
@@ -52,23 +52,34 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
    (`docs/livekit-windows-spike.md` §4). Medya düğümüne en az bu kadarını verin; pilot bu kılavuzla 20 kişiden öteye
    büyütülmez. Medya düğümü (LiveKit) iki yerde olabilir:
    - **Yankı ile aynı sunucuda**: makine az, ama ses ve görüntü trafiği sohbetle aynı işlemciyi paylaşır ve hiç ölçülmedi.
-     Yankı 443'ü tutuyorsa TURN/TLS için ikinci bir adres gerekir (madde 9).
-   - **Ayrı bir sunucuda** (Windows Server 2022/2025, etki alanı üyesi): ölçülen biçim budur; ikinci adres hiç gerekmez.
+     Kısıtlı ağ seçilirse (madde 9) bu biçim ya ikinci bir adres ya da ağ ekibinden Yankı'nın portu için ek bir yol ister.
+   - **Ayrı bir sunucuda** (Windows Server 2022/2025, etki alanı üyesi): ölçülen biçim budur; TURN/TLS medya sunucusunun
+     kendi 443'ünü alır, ikinci adres gerekmez. Kısıtlı ağın Yankı'ya ulaşması yine madde 9'daki gibi çözülür.
 9. **Kısıtlı ağ (K10): TURN/TLS olacak mı?** UDP'si kapalı ve yalnız TCP 443'e çıkabilen istemci (ör. misafir ağı, sıkı bir
-   şube ağı) medyaya yalnız TURN/TLS ile ulaşır (`docs/m5-plan.md` T7). İki seçenek:
-   - **(a) Kısıtlı ağ pilotun dışında.** Ek tedarik yok. Bedeli: pilot yalnız istemcilerin medya düğümüne UDP 7882–7897,
-     3478 ve 30000–40000 ya da TCP 7881 ile ulaşabildiği ağlarda yapılır; bunun dışındaki bir katılımcı mesajlaşır ama
-     aramaya bağlanamaz. Medya düğümü yine bir TURN sertifikası ister (şablon onsuz başlamaz, §3.7).
-   - **(b) TURN/TLS açık.** Tedarik: (1) medya düğümünün adresine çözülen, **`.local` ile bitmeyen** bir DNS adı (Chromium
-     `.local` adı önce yalnız çok noktaya yayınla arar ve üç saniye bekler: her TURN/TLS katılımı o kadar uzar; `docs/m5-plan.md`
-     T7, `docs/operations.md` §3); etki alanı `.local` ise ad başka bir bölgeden açılır ya da ad yerine adres kullanılır;
-     (2) o adı (ya da adresi) taşıyan, kurumun sertifika yetkilisinden bir sertifika (Edge onu Windows'un makine deposuna
-     karşı denetler: kurumun kökü istemcilerde, Yankı'nın kendi sertifikası için olduğu gibi, güvenilen kökler arasında
-     olmalıdır; `docs/operations.md` §3, "TURN/TLS sertifikası"); (3) medya düğümünün adresinde boş bir TCP 443: Yankı
-     varsayılanı olan 8443'te dinliyorsa aynı sunucuda da ikinci adres gerekmez, Yankı (ya da IIS) 443'ü tutuyorsa medya
-     düğümüne ikinci bir adres verilir; (4) ağ ekibinden istemci ağlarından medya düğümünün 443'üne yol. Bedeli bu dördüdür. Adımlar §3.8'dedir.
-   Önerim (b)'dir: sertifika (a)'da da gerekir, kurumun kendi yetkilisinden almak aynı iştir ve Yankı 8443'te kalırsa adres de
-   gerekmez. Kısıtlı ağın 3 sn'lik hedefi (M5 7. satır) laboratuvarda ölçülür, pilotta değil.
+   şube ağı) medyaya yalnız TURN/TLS ile ulaşır (`docs/m5-plan.md` T7). **Ama böyle bir istemci önce Yankı'nın kendisine
+   ulaşmalıdır**: web uygulaması da aramanın sinyali de Yankı'nın adresinden gelir (§2, "Ağ ekibinden istek"), Yankı'nın
+   varsayılan portu da 8443'tür. İki seçenek:
+   - **(a) Kısıtlı ağ pilotun dışında.** Ek tedarik yok. Bedeli: pilot yalnız istemcilerin Yankı'ya 8443'ten ve medya
+     düğümüne UDP 7882–7897, 3478 ve 30000–40000 ya da TCP 7881 ile ulaşabildiği ağlarda yapılır; bunun dışındaki bir
+     katılımcı aramaya bağlanamaz. Depodaki şablon olduğu gibi kullanılırsa medya düğümü yine bir TURN sertifikası bekler
+     (şablonda `turn.enabled: true` ve `tls_port: 443`; sertifika dosyası yoksa hizmet başlamaz, §3.7). TURN'ü kapatan bir
+     şablon değişikliğiyle (a) sertifikasız da kurulabilir; bu kılavuz o değişikliği yapmaz ve denenmedi.
+   - **(b) TURN/TLS açık.** Tedarik: (1) medya düğümünün TURN adresine çözülen, **`.local` ile bitmeyen** bir DNS adı
+     (Chromium `.local` adı önce yalnız çok noktaya yayınla arar ve üç saniye bekler: her TURN/TLS katılımı o kadar uzar;
+     `docs/m5-plan.md` T7, `docs/operations.md` §3); etki alanı `.local` ise ad başka bir bölgeden açılır ya da ad yerine
+     adres kullanılır; (2) o adı (ya da adresi) taşıyan, kurumun sertifika yetkilisinden bir sertifika (Edge onu Windows'un
+     makine deposuna karşı denetler: kurumun kökü istemcilerde, Yankı'nın kendi sertifikası için olduğu gibi, güvenilen
+     kökler arasında olmalıdır; `docs/operations.md` §3, "TURN/TLS sertifikası"); (3) medya düğümünün TURN adresinde boş
+     bir TCP 443; (4) ağ ekibinden istemci ağlarından medya düğümünün TURN adresindeki 443'e yol; (5) **kısıtlı ağdan
+     Yankı'nın portuna yol**. (3) ile (5) birlikte, tek sunucuda iki yoldan biriyle sağlanır; **seçim sahibindir**:
+     - **(b-i) Yankı 443'te, TURN ikinci bir adreste** (K10'un onaylanan cümlesi: tek makinede kısıtlı ağ ikinci bir adres
+       ister). Kısıtlı ağın kuralı "yalnız 443" olarak kalır. Bedeli: sunucuya ikinci bir adres (ağ ekibinin işi) ve
+       Yankı'nın 443'le kurulması (§3.2). Bu biçim laboratuvarda denenmedi (§3.8).
+     - **(b-ii) Yankı 8443'te, TURN aynı adresin 443'ünde.** İkinci adres gerekmez. Bedeli: ağ ekibi kısıtlı ağdan Yankı
+       sunucusunun **8443**'üne de yol açar; kısıtlı ağ artık "yalnız 443" değildir ve bu istisnayı ağ ekibi kabul etmelidir.
+     Ayrı medya sunucusunda (madde 8) (3) kendiliğinden vardır; (5) için Yankı ya kendi sunucusunda 443'le kurulur ya da ağ
+     ekibi 8443'e yol açar. Adımlar §3.8'dedir.
+   Kısıtlı ağın 3 sn'lik hedefi (M5 7. satır) laboratuvarda ölçülür, pilotta değil.
 10. **Masaüstü uygulaması.** Pilot katılımcılarının bir kısmı (en az birkaç kişi) masaüstü uygulamasını **kendileri, yönetici
     hakkı olmadan, kendi istemci Windows'larına (10 ya da 11)** kurar: M4'ün adlı sapması ancak böyle gösterilir (§4.1, §6.7).
     Kaç kişi ve hangi bilgisayarlar: sahibin kararı. Sapma kurulumla **güncellemeyi birlikte** adlandırır (`docs/m4-measurements.md`,
@@ -90,7 +101,7 @@ Ayrıntılar `docs/operations.md`'dedir; tek düğümlü pilotun seçimleri aşa
 |---|---|---|
 | Windows Server 2022/2025, etki alanı üyesi, x64 | `docs/operations.md` §1 | Tek Yankı sunucusu, bütün roller (`all`): `api`, `worker`, `search`, `push-relay` (aktarıcı yapılandırılmadığı için ek port açmaz; `docs/operations.md` §21). Tek medya düğümü (LiveKit), aynı ya da ayrı sunucuda (§1, madde 8; kurulumu §3.7). Dosya payı isteğe bağlıdır (§3.5); yük dengeleyici gerekmez. |
 | Medya düğümü (LiveKit 1.14.0) | `docs/operations.md` §4.2 "Medya düğümü", §4.3, §20 | Windows PowerShell 5.1 (betikler PowerShell 7'yi reddeder); kurumun yetkilisinden TURN sertifikası (PEM, ad `.local` ile bitmez; §1, madde 9); `api` düğümünden medya düğümüne TCP 7880, medya düğümünden Yankı'nın adresine (`-PublicUrl`) webhook için HTTPS; düğümlerin saati etki alanının saatine bağlı (çıkarılan katılımcının iptal anı buna dayanır, `docs/operations.md` §4.2 "Çıkarılan katılımcı"). |
-| Ağ ekibinden istek (medya) | `docs/operations.md` §4.3 "Medya düğümünün trafiği yön yön" | İstemci ağlarından medya düğümüne: **UDP 7882–7897 (on altı port, tek port değil: `docs/m5-plan.md` P42)**, UDP 3478, UDP 30000–40000, TCP 7881; TURN/TLS seçildiyse TCP 443. İstemciler sinyalleşme için medya düğümüne değil Yankı'nın kendi adresine gider (8443). Windows Güvenlik Duvarı'nı medya düğümünde betik açar. |
+| Ağ ekibinden istek (medya) | `docs/operations.md` §4.3 "Medya düğümünün trafiği yön yön" | İstemci ağlarından medya düğümüne: **UDP 7882–7897 (on altı port, tek port değil: `docs/m5-plan.md` P42)**, UDP 3478, UDP 30000–40000, TCP 7881; TURN/TLS seçildiyse medya düğümünün TURN adresine TCP 443. İstemciler sinyalleşme için medya düğümüne değil Yankı'nın kendi adresine gider (8443): kısıtlı ağdan da Yankı'nın portuna yol gerekir (§1, madde 9). Windows Güvenlik Duvarı'nı medya düğümünde betik açar. |
 | SQL Server (2025 önerilir) ve veritabanı izinleri | §1, §4.1 "SQL izinleri" | Veritabanını kurulumdan önce DBA boş olarak kurar, gMSA'ya kullanıcı ve `db_datareader` + `db_datawriter`, kurulumu yapan hesaba `db_owner` verir (§3.2; komutlar `docs/operations.md` §4.1); şemayı `yanki migrate` kurar. SQL Server'ın sertifikası düğümün güvendiği bir CA'dan olmalıdır: değilse `Encrypt=true` bağlantısı "The certificate chain was issued by an authority that is not trusted" ile kurulamaz (`TrustServerCertificate=true` yalnız laboratuvar içindir). |
 | gMSA ve "Log on as a service" | §2 | `CORP\yanki$`. LocalSystem yalnız laboratuvar içindir. |
 | SPN | §2, §11.1 | `HTTP/yanki.corp.example` yalnız gMSA'da. Port SPN'e girmez. |
@@ -165,9 +176,10 @@ tek komut her şeyi yapar ve sonunda `yanki doctor`'ı çalıştırır.
 - `-PublicUrl` kullanıcıların tarayıcıda açacağı adrestir, **portuyla birlikte** (yük dengeleyici yoksa 8443). Oturum çerezi
   yalnız bu kökenden kabul edilir; yanlışsa sayfa açılır ama kimse giriş yapamaz (§4.4).
 - Güvenlik duvarı adımı 8443'ü Domain profilinde açar. 443 kullanmak isterseniz `-Urls https://+:443 -SkipFirewall` verip
-  `.\deploy\windows\Set-YankiFirewall.ps1 -HttpsPort 443` çalıştırın; `-PublicUrl` portsuz olur. **Medya düğümü aynı
-  sunucudaysa 443'ü Yankı'ya vermeyin**: TURN/TLS medya düğümünün adresinde 443 ister ve o zaman ikinci bir adres gerekir
-  (§1 madde 9, §3.8).
+  `.\deploy\windows\Set-YankiFirewall.ps1 -HttpsPort 443` çalıştırın; `-PublicUrl` portsuz olur. Medya düğümü aynı
+  sunucudaysa 443'ü Yankı'ya vermek TURN/TLS için ikinci bir adres ister (§1 madde 9, seçenek b-i; §3.8). Yankı'yı 8443'te
+  bırakmak ikinci adresi gereksiz kılar, ama o zaman kısıtlı ağdan Yankı'ya ulaşmak için ağ ekibinin 8443'e yol açması gerekir
+  (seçenek b-ii): hangisi olacağı sahibin kararıdır.
 - Servis **Automatic (Delayed Start)** başlar; kurtarma eylemleri 5 sn / 10 sn / 30 sn'dir ve **hata bayrağı** açıktır
   (§3.6).
 - `-DataDir D:\YankiData` yapılandırmayı `D:\YankiData\appsettings.json`'a, logları `D:\YankiData\logs`'a, arama indeksini
@@ -431,13 +443,15 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
    adres de olabilir; o zaman sertifikanın SAN'ında o adres bulunur (`docs/operations.md` §3).
 2. **443 boş mu**: medya düğümünde `Get-NetTCPConnection -LocalPort 443 -State Listen -ErrorAction SilentlyContinue` hiçbir
    şey göstermemeli (TURN/TLS düğümün adresinde 443'te dinler; LiveKit istemcilere her zaman `turns:<turn.domain>:443` verir,
-   `docs/operations.md` §4.3). Yankı aynı sunucuda ve 8443'teyse 443 boştur.
-3. **Yalnız 443 doluysa ikinci adres**: sunucuya ikinci bir adres verilir (ağ ekibinin işi); `rtc.node_ip`, TURN adının A
-   kaydı ve `turn.allow_restricted_peer_cidrs` o adresi gösterir, `turn.bind_addresses` yalnız onu listeler
-   (`docs/operations.md` §4.2 "Medya düğümü Yankı ile aynı sunucudaysa"). Yankı'yı `-Urls https://+:443` ile kurup aynı
-   sunucudaki ikinci adresi TURN'e vermek laboratuvarda denenmedi: pilotta Yankı'yı 8443'te bırakmak bu soruyu hiç doğurmaz.
-4. **Ağ yolu**: kısıtlı ağdan medya düğümünün (ya da ikinci adresin) TCP 443'üne izin. Windows Güvenlik Duvarı'ndaki
-   `LiveKit - TURN over TLS (TCP 443)` kuralını betik zaten açar.
+   `docs/operations.md` §4.3). Yankı aynı sunucuda ve 8443'teyse (seçenek b-ii) 443 boştur.
+3. **Seçenek b-i'de ikinci adres**: Yankı aynı sunucuda 443'te dinliyorsa sunucuya ikinci bir adres verilir (ağ ekibinin işi);
+   `rtc.node_ip`, TURN adının A kaydı ve `turn.allow_restricted_peer_cidrs` o adresi gösterir, `turn.bind_addresses` yalnız
+   onu listeler (`docs/operations.md` §4.2 "Medya düğümü Yankı ile aynı sunucudaysa"). Bu biçim laboratuvarda denenmedi:
+   `-Urls https://+:443` sunucunun bütün adreslerini ister, ikinci adresin 443'ünü TURN'e bırakmak için Yankı'nın yalnız
+   birinci adresle (`-Urls https://<birinci adres>:443`) kurulması gerekebilir; ilk gerçek aramadan önce 5. adımla sınayın.
+4. **Ağ yolu**: kısıtlı ağdan medya düğümünün TURN adresindeki (b-i'de ikinci adresin) TCP 443'üne ve Yankı'nın portuna
+   (b-i'de 443, b-ii'de 8443) izin. Medya düğümündeki Windows Güvenlik Duvarı'nda `LiveKit - TURN over TLS (TCP 443)`
+   kuralını betik zaten açar; Yankı'nın portunun kuralı §3.2'dekidir.
 5. **Sınama**: yalnız 443'e çıkabilen bir istemciden (kısıtlı ağdaki gerçek bir bilgisayar) bir aramaya katılın. Görüntü ve ses
    gelmeli. Yolu görmek için Edge'de aynı anda `edge://webrtc-internals` açılır: seçilen aday çifti `relay` türünde ve TLS
    üzerindendir. Görüntü gelmiyorsa sertifikanın zincirine ve istemcinin o köke güvenip güvenmediğine bakın (güvenilmeyen kökte
