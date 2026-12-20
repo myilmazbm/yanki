@@ -76,8 +76,9 @@ export interface Person {
   cut(): Promise<void>;
   /**
    * From now on nothing the node sends reaches the page (`cuttable` people only): a frame the
-   * page sends still arrives, its answer is lost, as when the network fails mid-request. Ends
-   * with `cut`.
+   * page sends still arrives, its answer is lost, as when the network fails mid-request. HTTP too:
+   * a request reaches the node and its answer is lost (otherwise the app's own reconciliation over
+   * HTTP, the loss audit's fill, learns what the lost frames said). Ends with `cut`.
    */
   deafen(): void;
   /**
@@ -325,6 +326,18 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       };
       const routed: { close: () => Promise<void> }[] = [];
       if (options.cuttable === true) {
+        // While deaf, the node's HTTP answers are lost as its frames are (`deafen`).
+        await context.route(
+          (url) => url.pathname.startsWith('/api/'),
+          async (route) => {
+            if (!deaf) {
+              await route.fallback();
+              return;
+            }
+            await route.fetch().catch(() => undefined);
+            await route.abort('failed');
+          },
+        );
         await context.routeWebSocket(
           (url) => url.pathname === '/ws',
           async (route) => {
