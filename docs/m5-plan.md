@@ -2000,6 +2000,24 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   klasörü verilmeden çalıştırılan iki geçiş komutu): silindi; talimat artık her `yanki.exe` çalıştırmasına kendi
   veri klasörünü şart koşuyor. (3) M0'daki LiveKit denemesinden kalan altı eski güvenlik duvarı kuralı, sahibin
   2026-12-14 izniyle, yedeklenip silindi ve sıfır kaldığı doğrulandı (oturum o gün yükseltilmiş değildi).
+- **`m5-call-role-signal` `main`'de (2026-12-20; `9f091b65`): P50 ve P53 yapıldı.** Toplantıda yardımcı sunucu
+  yapılan ya da bu rolü alınan kişi bunu kendi medya bağlantısından öğrenir: sunucu rol satırı yazıldıktan sonra
+  kişinin medya sunucusundaki üst verisini yazar (değer her yazımda farklıdır: rolün adı, iki nokta, arama sürümü);
+  sayfa canlı oturumda kendi üst verisinin her değişmesini "oku" sayar ve arama listesini bir kez okur. İpucu okuma
+  başlatmaz; P49'un kuralı koddan çıktı. Sayfa ayrıca bağlanan her medya oturumundan sonra (ilki dahil) bir kez okur.
+  İki okuma da ucuz olandır (kişinin kendi koltuğu ve rolüyle arama listesi; katılımcı listesi yok); çekirdeğin
+  arama girişine bunun için tek bir yeni yöntem eklendi. Medya düğümü yeniden başlayınca katılımcı başına bir ucuz
+  okuma olur. *Ölçülen (gerçek medya sunucusu, art arda üç koşu):* yeni yardımcı sunucunun sayfası 81–111 ms'de
+  bildirir, denetimler 122–173 ms'de görünür; kendisiyle ilgili bir şey değişmeyen kişinin sayfası başkalarının
+  katılması, bir susturma ve bir çıkarma boyunca hiç okuma yapmaz. Dal, geri çekilen P49 paketinin commit'lerini de
+  taşıdı (`wp/m5-call-role-read` silindi). İnceleme: altı bulgu, beşi düzeltildi (üçü P53 ile), boyutlar liderin.
+  *Birleşik ağaçta:* sunucu uyarısız derlendi; birim (986), sözleşme kilidi, arama/medya/toplantı sınamaları (90)
+  geçti; üretilen kodda fark yok; istemci zinciri ve gerçek sunucuyla 17 medya akışı (8,5 dk) geçti. Boyutlar:
+  aramaların boşta parçası 24,31 / 25 kB, **medya kitaplığı parçası 149,50 / 150 (dar: sonraki paketler buna
+  bakar)**, arama penceresi 18,39 / 20, toplantı görünümleri 12,34 / 14, çekirdek 35,72 / 36, arama girişi
+  6,46 / 7, ilk yükleme 243,75 / 250. *Sonraki UX listesine:* "artık yardımcı sunucu değilsiniz" bildirimi
+  yaklaşık 1,4 sn'de çıkıyor ("yardımcı sunucu oldunuz" 0,1 sn); bildirimin kendi zamanlaması gibi görünüyor,
+  işaretin değil.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
