@@ -91,7 +91,11 @@ export interface GuestOptions {
   /** The context starts without a session (the sign-in page). */
   readonly signedOut?: boolean;
   readonly locale?: Locale;
-  /** The app's socket and the media signal sockets go through a route the flow can cut. */
+  /**
+   * The app's socket and the media signal sockets go through a route the flow can cut. The guest's
+   * context is then in a browser process of its own (with the switches of `browser`): a cut never
+   * reaches another person's page.
+   */
   readonly cuttable?: boolean;
 }
 
@@ -124,7 +128,21 @@ export const test = base.extend<MeetingFixtures>({
     const opened: (() => Promise<void>)[] = [];
     await provide(async (ordinal, options = {}) => {
       const { nodeUrl } = await media.node();
-      const browser = options.browser === 'share' ? await shareBrowser() : await media.browser();
+      // A cuttable guest has a browser process of its own (m5-calls-peer-cut): the cut's offline
+      // switch acts on one context, but in a browser process shared with other people's pages it
+      // stalled their connections too (the media server's messages, their own media, their app
+      // socket: up to tens of seconds), and a 1:1 call's other side then lost its media session.
+      // In a process of its own the same cut leaves everyone else alone.
+      const own =
+        options.cuttable === true
+          ? await playwright.chromium.launch({
+              channel: 'msedge',
+              headless: true,
+              args: [...(options.browser === 'share' ? SHARE_BROWSER_ARGS : MEDIA_BROWSER_ARGS)],
+            })
+          : undefined;
+      const browser =
+        own ?? (options.browser === 'share' ? await shareBrowser() : await media.browser());
       const locale = options.locale ?? 'tr';
       const context = await browser.newContext({
         baseURL: nodeUrl,
@@ -142,6 +160,7 @@ export const test = base.extend<MeetingFixtures>({
       opened.push(async () => {
         await context.close();
         await request.dispose();
+        await own?.close();
       });
       // The fixtures' guard, for a context the fixtures did not make.
       await context.exposeBinding('__yankiE2eViolation', (_source, text: string) => {

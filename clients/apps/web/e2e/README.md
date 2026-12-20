@@ -187,6 +187,13 @@ bilinen kusuru `test.fail` ile sabitleyen akışlar beklenen öğe gelmediği i�
   rotasından geçer ve kesilince anormal kapanır (`setOffline` açık WebSocket'i kapatmaz). `deafen()` düğümün çerçevelerini
   tutar, `hold()` iki yönü de bekletir (takılan bağlantı: soket açık kalır, hiçbir şey geçmez; `restore` sırayla bırakır,
   arada kapanan soketin çerçevesi düğüme hiç varmaz).
+- Medyalı bir kişinin bağlantısını kesmek: `guest(n, { cuttable: true })` (`flows/meetings.ts`); ayrıca sayfanın eş
+  bağlantılarını da kapatır (çevrimdışı anahtarı WebRTC'ye ulaşmaz). Kesilebilir konuk **kendi tarayıcı sürecindedir**:
+  Playwright'ın çevrimdışı anahtarı (`setOffline`, CDP `Network.emulateNetworkConditions`) tek bir bağlamı hedefler, ama
+  aynı tarayıcı sürecindeki başka kişilerin sayfalarını da tıkıyordu (medya sunucusunun iletileri, kendi medyaları ve
+  uygulamanın soketi onlarca saniye gecikiyordu; bire bir aramada kalan taraf bu yüzden medya oturumunu kaybediyordu,
+  `m5-calls-peer-cut`). Aynı kesinti ayrı süreçte ötekilere dokunmaz. `person(n, { cuttable: true })` hâlâ ortak tarayıcıdadır:
+  medya akışlarında kesilecek kişi konuktur.
 - Tarama sonucunu tutmak (sınama düğümü): `verdicts.hold()` / `verdicts.release()` (fikstür). Tutulurken sınama düğümünün
   sahte tarayıcısı sonuç vermez (`--scan-hold-file` ile verilen dosya var oldukça bekler); akış dosyayı "taranıyor"
   görür, bırakınca sonucun canlı geldiğini görür. Her akıştan sonra fikstür bırakır; unutulan tutma da düğümde bir dakikada
