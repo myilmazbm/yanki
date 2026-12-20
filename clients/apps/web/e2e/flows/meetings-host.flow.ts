@@ -3,7 +3,8 @@
 // it off, and the host's page stops hearing them (the audio energy it receives stops rising). The
 // host makes the person co-host (the server holds the role; their page, its people list closed, is
 // told within seconds and offers the host's controls by itself: the media server carries the change
-// to their page as their participant's metadata and the page reads the call once, P50)
+// to their page as their participant's metadata and the page reads the person's list of calls once,
+// P50, P53)
 // and unmakes them (told, the controls go). The host
 // removes a third person: that person reads that the host removed them, the last token the node gave
 // them is refused by the media server itself (tried with the page's own media library), and
@@ -35,7 +36,7 @@ const skip = mediaSkipReason();
 test.skip(skip !== null, skip ?? '');
 
 const TITLE = 'Sahip denetimleri';
-/** A role change reaches the person's page within a few seconds (the media server's signal, one read). */
+/** A role change reaches the person's page within a few seconds (the media server's signal, one list read). */
 const ROLE_WAIT = 10_000;
 
 test("the host's controls: mute heard, co-host made and unmade, removal refused by the media server", async ({
@@ -56,13 +57,17 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
   const call = await createMeeting(hande.api, { title: TITLE });
   const link = linkOf(new URL(hande.page.url()).origin, call);
   const handeWindow = await joinByLink(hande.page, t, link, TITLE);
-  // İpek's page's reads of the call (`GET /api/v1/calls/{id}`), from before she joins (P50: none for
-  // what does not concern her).
+  // İpek's page's reads, from before she joins: of the call with its people (`GET /api/v1/calls/{id}`)
+  // and of her list of calls (`GET /api/v1/calls`: after the page's Welcome, after each media session
+  // of hers connected, and for each role signal, P53). None for what does not concern her (P50).
   const callRead = new RegExp(`/api/v1/calls/${call.id}$`, 'i');
   let ipekReads = 0;
+  let ipekLists = 0;
   const countRead = (request: Request): void => {
-    if (request.method() === 'GET' && callRead.test(new URL(request.url()).pathname))
-      ipekReads += 1;
+    if (request.method() !== 'GET') return;
+    const path = new URL(request.url()).pathname;
+    if (callRead.test(path)) ipekReads += 1;
+    else if (path === '/api/v1/calls') ipekLists += 1;
   };
   ipek.page.on('request', countRead);
   const ipekWindow = await joinByLink(ipek.page, t, link, TITLE);
@@ -116,9 +121,12 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
     )
     .toBe(true);
 
-  // P50: nothing that does not concern İpek made her page read the call (the joins, the mute).
+  // P50: nothing that does not concern İpek made her page read the call (the joins, the mute); her
+  // list was read after the page's Welcome and once when her media session connected (P53).
   const readsBefore = ipekReads;
+  const listsBefore = ipekLists;
   expect(readsBefore, "İpek's page read the call for others' joins or the mute").toBe(0);
+  expect(listsBefore, "İpek's list reads: the Welcome's and her media session's").toBe(2);
 
   // Co-host: made, İpek's page (its people list closed) is told and offers the host's controls on
   // Jale's tile by itself; then unmade: told, and the controls go. The media server's signal (her
@@ -177,18 +185,21 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
     (await seats(hande.api, call.id)).participants?.find((p) => p.userId === ipek.userId)?.role,
   ).toBe('participant');
   await expect(ipekPanel).toHaveCount(0);
-  // One read per change (made, unmade), and the people list's one read for the host's controls
+  // One list read per change (made, unmade), and the people list's one read for the host's controls
   // while she held them (the meeting view reads the people when it may act on them).
   const roleReads = ipekReads - readsBefore;
+  const roleLists = ipekLists - listsBefore;
   // The notices are the product's times; the controls' times include this flow's own menu checks
   // (its retries of up to 2 s), so they bound the product's from above.
   console.info(
-    `[e2e] E3: co-host told in ${toldIn.toString()} ms (controls checked by ${controlsIn.toString()} ms), unmade told in ${untoldIn.toString()} ms (controls gone, checked by ${goneIn.toString()} ms); İpek's page read the call ${roleReads.toString()} times for it, ${readsBefore.toString()} times before (joins, mute)`,
+    `[e2e] E3: co-host told in ${toldIn.toString()} ms (controls checked by ${controlsIn.toString()} ms), unmade told in ${untoldIn.toString()} ms (controls gone, checked by ${goneIn.toString()} ms); İpek's page read her list ${roleLists.toString()} times and the call ${roleReads.toString()} times for it; before (joins, mute): the list ${listsBefore.toString()} times, the call ${readsBefore.toString()} times`,
   );
-  expect(roleReads, "İpek's reads: one per role change and one for the people list").toBe(3);
+  expect(roleLists, "İpek's list reads: one per role change").toBe(2);
+  expect(roleReads, "İpek's call reads: the people list's one for the host's controls").toBe(1);
 
   // Remove: confirmed once; Jale reads that the host removed her.
   const readsAfterRole = ipekReads;
+  const listsAfterRole = ipekLists;
   const lastPair = jalePairs.last();
   if (lastPair === undefined) throw new Error('the node gave Jale no media pair');
   await (
@@ -226,7 +237,8 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
   await expect(jale.page.locator('[data-call-window]')).toHaveCount(0);
   ipek.page.off('request', countRead);
   console.info(
-    `[e2e] E3: İpek's page read the call ${(ipekReads - readsAfterRole).toString()} times while Jale was removed and tried again; ${ipekReads.toString()} in the whole flow`,
+    `[e2e] E3: İpek's page read the call ${(ipekReads - readsAfterRole).toString()} times and her list ${(ipekLists - listsAfterRole).toString()} times while Jale was removed and tried again; ${ipekReads.toString()} and ${ipekLists.toString()} in the whole flow`,
   );
   expect(ipekReads - readsAfterRole, "İpek's page read the call for another's removal").toBe(0);
+  expect(ipekLists - listsAfterRole, "İpek's page read her list for another's removal").toBe(0);
 });
