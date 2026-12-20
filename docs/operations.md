@@ -4156,7 +4156,8 @@ Günlükte görülenler: hizmet durunca her `api` düğümünde 5301 (`unreachab
 düğüm aramayı alamazsa 5306. İstemcinin "aramam nerede" isteğiyle yapılan taşıma 5020 ile (taşımayı yazan istek başına bir
 satır) ve `yanki.media.placements`'ta `moved` olarak görünür; mutabakatın kurduğu oda 5106 ile görünür. Düğüm ayardan çıktıktan sonra ona gelen sinyal istekleri yalnız Debug düzeyinde (5400) ve
 `yanki.media.proxy.refused` ölçüsünde (`unknown_node`) görünür; mutabakat tanımadığı düğümdeki aramalar için satır yazmaz. Dönmeyen
-koltuklar `yanki.calls.jobs.actions`'ta `absent` olarak sayılır.
+koltuklar `yanki.calls.jobs.actions`'ta 45 saniye sonra `media_gone` olarak sayılır (5119); odada bulunmayıp işaretlenen
+koltuk `absent` olarak sayılır.
 
 **Medya düğümü eklemek.** LiveKit'i bölüm 4'teki gibi kurun ve anahtarını girin, sonra düğümü bütün `api` düğümlerinin
 `Yanki:Media:Nodes`'una ekleyip onları birer birer yeniden başlatın. Süren aramalara dokunulmaz: hepsi her `api` düğümünün
@@ -4188,10 +4189,12 @@ listeleri karşılaştırmaz, denetim operatördedir.
 | 5116 | Warning | Mutabakat hiç yerleşmemiş bir aramayı şimdi bitiremedi; sonraki geçiş yeniden dener |
 | 5117 | Information | Arama işleri bu düğümde dinleniyor: medya düğümü yapılandırılmamış, çalan ya da canlı arama yok (dakikada bir yeniden bakılır) |
 | 5118 | Information | Medya düğümü yapılandırılmamış düğümde çalan ya da canlı bir arama var; arama işleri o arama bitene kadar koşuyor |
+| 5119 | Information | Medyası 45 saniye boyunca dönmeyen bir koltuk "ayrıldı" bulundu (P48; bire bir arama ve oturanı kalmayan grup araması biter) |
+| 5120 | Warning | Mutabakat, medyası dönmeyen bir koltuğu şimdi boşaltamadı; sonraki geçiş yeniden dener |
 
 **Ölçüler** (`Yanki.CallJobs` ölçeri): `yanki.calls.jobs.passes` (`job`: `ring`, `reconcile`; `result`: `ok`, `failed`,
 `overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `ring_failed`, `joined`, `absent`, `session_ended`,
-`room_recreated`, `room_deleted`, `foreign_room`, `viewer_publish_off`, `unplaced_ended`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
+`room_recreated`, `room_deleted`, `foreign_room`, `viewer_publish_off`, `unplaced_ended`, `media_gone`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
 
 **Toplantılar ve konuşmadan çıkanlar** (`m5-meetings`; `Yanki.Server.Endpoints.Meetings`). Bir konuşmadan çıkan ya da çıkarılan
 kişi o konuşmanın süren aramasından çıkar (P19): koltuğu varsa ayrılmış sayılır, çalıyorsa çalması reddedilmiş gibi biter
