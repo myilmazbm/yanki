@@ -287,6 +287,21 @@ impl Run {
         false
     }
 
+    /// The web view whose first navigation was watched went before that navigation got an answer (its browser process
+    /// failed, webview.rs): the next web view's first navigation to the node is watched as at the start, with the
+    /// checks counted from the beginning. True when the watch was re-armed.
+    pub fn rearm(&self) -> bool {
+        let Ok(mut p) = self.phase.lock() else { return false };
+        if !matches!(*p, Phase::Waiting(_)) {
+            return false;
+        }
+        *p = Phase::Armed;
+        if let Ok(mut n) = self.checks.lock() {
+            *n = 0;
+        }
+        true
+    }
+
     /// The watched navigation still waits (`id`).
     pub fn waiting(&self) -> Option<u64> {
         match self.phase() {
@@ -463,6 +478,15 @@ mod tests {
         let c = Run::new(true);
         let d: Vec<u64> = (0..5).map(|_| c.next_check()).collect();
         assert_eq!(d, vec![3_000, 10_000, 30_000, 60_000, 60_000]);
+
+        // The web view went before its first navigation was answered: the next one's first navigation is watched again,
+        // its checks from the beginning; an answered watch is not re-armed.
+        assert!(c.on_nav_start(1));
+        assert!(c.rearm());
+        assert_eq!(c.phase(), Phase::Armed);
+        assert_eq!(c.next_check(), 3_000);
+        assert!(c.on_nav_start(1) && c.waiting() == Some(1));
+        assert!(!ok.rearm() && ok.phase() == Phase::Answered);
     }
 
     #[test]

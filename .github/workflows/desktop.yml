@@ -254,6 +254,21 @@ jobs:
           DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
         run: node harness/main.ts ring ring-fail ring-front quit-call ring-update
 
+      # The page's process fails (m5-shell-crash-reload; README, "Sayfa süreci çökerse"): the shell loads the page
+      # again, stops after three failures in a minute on its own page with a retry button, and builds the window again
+      # after its browser process failed. It needs no node. A step of its own, set apart by the lead in the merge:
+      - name: The shell after its page's process failed
+        if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
+        # NOT COUNTED YET (m5-shell-crash-reload): until this step has been seen green on a runner, its failure shows
+        # in the step and in the log, and the job's conclusion stays what the other steps make it. Once it has been
+        # green the lead removes the next line, and from then on a failure fails the job.
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: clients/apps/desktop
+        env:
+          DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
+        run: node harness/main.ts crash-reload
+
       # The shell as one side of a real call (M5, m5-shell-scenarios, m5-ci-media; README, "Gerçek arama"): against the
       # node with real media, the pinned LiveKit behind it as a plain child process on loopback only (K3), a browser of
       # the runner's Edge at the other end. The binary comes from the official release through the web rig's own
@@ -265,6 +280,7 @@ jobs:
       # media rig logs the binary, its digest, the version line, LiveKit's ports and which path set the media node's
       # key (here: the product's own `yanki media-node set-key`, the runner is elevated); after a failure the next step
       # prints the filtered tails of LiveKit's and the media node's logs the rig kept (YANKIE2E_MEDIA_TAIL).
+      # call-crash: the shell's page process fails in a 1:1 call and in a meeting (m5-shell-crash-reload).
       - name: The shell in a real call
         id: calls
         if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
@@ -284,7 +300,7 @@ jobs:
           Write-Output "media server's version line: $(& $env:YANKIE2E_LIVEKIT --version)"
           $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           Write-Output "Edge (the other side): $(if ($edge) { (Get-Item -LiteralPath $edge).VersionInfo.ProductVersion } else { 'not found' })"
-          node harness/main.ts call-real call-tray call-quit call-update call-second call-front
+          node harness/main.ts call-real call-tray call-quit call-update call-second call-front call-crash
           exit $LASTEXITCODE
 
       # After a failure of the step above, a hang stopped at its limit included (that kills the harness before its

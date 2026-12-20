@@ -18,6 +18,7 @@ use webview2_com::*;
 use windows::core::{Interface, BOOL, HSTRING, PWSTR};
 
 use crate::cdp::{self, FetchError};
+use crate::crash;
 use crate::downloads;
 use crate::i18n::fill;
 use crate::links;
@@ -60,6 +61,9 @@ thread_local! {
         RefCell::new(HashMap::new());
     /// When the run's first navigation to the node started (resolver.rs watches it), ms since the epoch.
     static WATCH_AT: Cell<f64> = const { Cell::new(0.0) };
+    /// Counts the web views whose first navigation is watched: a check scheduled for a web view that went (its browser
+    /// process failed) does nothing to the next one's watch, whose navigation ids start again.
+    static WATCH_EPOCH: Cell<u64> = const { Cell::new(0) };
     /// While the first navigation is watched (resolver.rs): the engine put a request on the wire, and whether DevTools
     /// refused the watch.
     static NET_SENT: Cell<bool> = const { Cell::new(false) };
@@ -359,6 +363,10 @@ unsafe fn on_navigation_starting(
     if decision != NavDecision::Allow {
         args.SetCancel(true)?;
         return Ok(());
+    }
+    // A reload scheduled after a failed process is stale now; a navigation of the application ends the shell's rest.
+    if let Ok(mut b) = shell.crash.lock() {
+        b.navigation_started(Url::parse(&uri).is_ok_and(|u| origin::is_local(&u)));
     }
     if redirected.as_bool() {
         // The engine had an answer for this navigation: a redirect.
@@ -1461,7 +1469,7 @@ pub fn probe_state(app: &AppHandle) {
                     "foregroundPid": foreground_pid, "pid": std::process::id(),
                     "maximized": maximized, "zoomed": zoomed, "normal": normal,
                     "pinned": shell.pinned(), "unread": shell.unread(), "active": shell.presence.is_active(),
-                    "pending": shell.page_pending() }),
+                    "pending": shell.page_pending(), "inCall": shell.calls.in_call().is_some() }),
         );
     });
 }
@@ -1478,14 +1486,19 @@ fn watch_first_navigation(app: &AppHandle, id: u64) {
     schedule_resolver_check(app, id);
 }
 
+fn watch_epoch() -> u64 {
+    WATCH_EPOCH.with(|e| e.get())
+}
+
 fn schedule_resolver_check(app: &AppHandle, id: u64) {
     let delay = app.state::<Shell>().resolver.next_check();
+    let epoch = watch_epoch();
     let a = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(delay));
         let b = a.clone();
         let _ = a.run_on_main_thread(move || {
-            if b.state::<Shell>().resolver.waiting() == Some(id) {
+            if epoch == watch_epoch() && b.state::<Shell>().resolver.waiting() == Some(id) {
                 resolver_check(&b, id, "deadline");
             }
         });
@@ -1583,6 +1596,7 @@ fn resolver_check(app: &AppHandle, id: u64, trigger: &'static str) {
         return;
     };
     let url = format!("{origin}{PING_PATH}");
+    let check = Check { id, trigger, epoch: watch_epoch() };
     let a = app.clone();
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
@@ -1598,20 +1612,26 @@ fn resolver_check(app: &AppHandle, id: u64, trigger: &'static str) {
         };
         let windows_ms = started.elapsed().as_millis() as u64;
         let b = a.clone();
-        let _ = a.run_on_main_thread(move || conclude_check(&b, id, trigger, windows, windows_ms, false));
+        let _ = a.run_on_main_thread(move || conclude_check(&b, check, windows, windows_ms, false));
     });
 }
 
-/// `confirmed`: this is the second read of the engine, `CONFIRM_MS` after a first one that said fall back.
-fn conclude_check(
-    app: &AppHandle,
+/// One check of the watched navigation: its id, what started it, and the web view it belongs to (`WATCH_EPOCH`).
+#[derive(Clone, Copy)]
+struct Check {
     id: u64,
     trigger: &'static str,
-    windows: WindowsAnswer,
-    windows_ms: u64,
-    confirmed: bool,
-) {
+    epoch: u64,
+}
+
+/// `confirmed`: this is the second read of the engine, `CONFIRM_MS` after a first one that said fall back.
+fn conclude_check(app: &AppHandle, check: Check, windows: WindowsAnswer, windows_ms: u64, confirmed: bool) {
+    let Check { id, trigger, epoch } = check;
     let shell = app.state::<Shell>();
+    if epoch != watch_epoch() {
+        // The web view this check belonged to went (webview.rs, `recreate`).
+        return;
+    }
     if !matches!(shell.resolver.phase(), resolver::Phase::Waiting(_) | resolver::Phase::Answered) {
         // Another trigger fell back already.
         return;
@@ -1633,7 +1653,7 @@ fn conclude_check(
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(resolver::CONFIRM_MS));
                 let b = a.clone();
-                let _ = a.run_on_main_thread(move || conclude_check(&b, id, trigger, windows, windows_ms, true));
+                let _ = a.run_on_main_thread(move || conclude_check(&b, check, windows, windows_ms, true));
             });
         }
         Verdict::FallBack => fall_back(app, trigger, fields),
@@ -1659,12 +1679,18 @@ unsafe fn on_process_failed(app: &AppHandle, args: &ICoreWebView2ProcessFailedEv
         let _ = a2.ExitCode(&mut exit_code);
         description = read_str(|p| a2.ProcessDescription(p));
     }
+    let failed = crash::classify(kind.0);
     // The description is the runtime's name for the process (no address, no person).
     shell.log.event(
         "webview.process-failed",
         json!({ "processKind": kind.0, "reason": reason.0, "exitCode": exit_code, "description": description,
-                "phase": format!("{:?}", shell.resolver.phase()) }),
+                "phase": format!("{:?}", shell.resolver.phase()), "page": failed.name() }),
     );
+    if failed != crash::Failed::Survived {
+        // Out of WebView2's own event first: a recreation closes this web view.
+        from_event_loop(app, move |a| page_failed(a, failed));
+        return;
+    }
     let utility = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED;
     let action = resolver::event_action(utility, &description);
     if action == EventAction::Ignore {
@@ -1687,6 +1713,311 @@ unsafe fn on_process_failed(app: &AppHandle, args: &ICoreWebView2ProcessFailedEv
             EventAction::Ignore => {}
         }
     });
+}
+
+// ---- the page's process failed (crash.rs) ----------------------------------------------------------------------------
+
+// crash.rs reads the kinds as numbers; they are WebView2's.
+const _: () = assert!(COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED.0 == crash::kind::BROWSER_PROCESS_EXITED);
+const _: () = assert!(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED.0 == crash::kind::RENDER_PROCESS_EXITED);
+const _: () =
+    assert!(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE.0 == crash::kind::RENDER_PROCESS_UNRESPONSIVE);
+
+/// The page's own process failed (`failed` is never `Survived`): the loop guard decides, then the page is loaded again
+/// (the renderer), or the window is built again (the browser process), or the shell's own page is shown.
+fn page_failed(app: &AppHandle, failed: crash::Failed) {
+    let shell = app.state::<Shell>();
+    let now = now_ms();
+    let decision = match shell.crash.lock() {
+        Ok(mut b) if failed == crash::Failed::Unresponsive => b.on_unresponsive(now),
+        Ok(mut b) => b.on_dead(now),
+        Err(_) => return,
+    };
+    let (attempt, delay) = match decision {
+        crash::Decision::Reload { delay_ms, attempt } => (attempt, delay_ms),
+        _ => (0, 0),
+    };
+    shell.log.event(
+        "page.recovery",
+        json!({ "page": failed.name(), "decision": decision.name(), "attempt": attempt, "delayMs": delay,
+                "windowS": crash::WINDOW_MS / 1000.0 }),
+    );
+    if decision == crash::Decision::Wait {
+        return;
+    }
+    // The page is gone (or, unresponsive twice, given up for gone): what it said goes with it.
+    page_gone(app);
+    // Resting, a failed renderer is left alone (the shell's own page in its crashed form stays). A failed browser process
+    // has closed the web view and that page with it: the window is built again with that page, still resting.
+    let browser_resting = decision == crash::Decision::Resting && failed == crash::Failed::Browser;
+    if decision == crash::Decision::Resting && !browser_resting {
+        return;
+    }
+    if shell.presence.leaving() {
+        shell.log.event("page.reload-skipped", json!({ "reason": "leaving" }));
+        return;
+    }
+    let gave_up = matches!(decision, crash::Decision::GiveUp { .. }) || browser_resting;
+    if let crash::Decision::GiveUp { failures } = decision {
+        shell.log.event(
+            "page.gave-up",
+            json!({ "failures": failures, "windowS": crash::WINDOW_MS / 1000.0, "page": failed.name() }),
+        );
+        stop_unreachable_retry(&shell);
+    }
+    let target = if gave_up { local_page("unreachable.html") } else { reload_target(&shell) };
+    let generation = shell.crash.lock().map(|b| b.generation()).unwrap_or(0);
+    schedule_recovery(app, Recovery { failed, target, attempt, gave_up, generation, held: false }, delay);
+}
+
+/// A reload or a recreation decided after a failure, waiting for its time.
+struct Recovery {
+    failed: crash::Failed,
+    target: Url,
+    attempt: usize,
+    /// The shell's own page in its crashed form is loaded (the shell gave up, or rests).
+    gave_up: bool,
+    /// `crash::Budget::generation` when it was decided: a navigation since makes it stale.
+    generation: u64,
+    /// Held already for a hand-over to an update (logged once).
+    held: bool,
+}
+
+/// How often a recovery held for a hand-over to an update looks again whether the hand-over came back (the installer
+/// ended busy or failed and the run goes on: update.rs) or the application quits.
+const HAND_OVER_POLL_MS: u64 = 2_000;
+
+fn schedule_recovery(app: &AppHandle, r: Recovery, delay_ms: u64) {
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(delay_ms));
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || recover(&b, r));
+    });
+}
+
+fn recover(app: &AppHandle, mut r: Recovery) {
+    let shell = app.state::<Shell>();
+    if shell.crash.lock().map(|c| c.generation() != r.generation).unwrap_or(true) {
+        shell.log.event("page.reload-skipped", json!({ "reason": "navigated" }));
+        return;
+    }
+    match ending(app) {
+        Some(End::Leaving) => {
+            shell.log.event("page.reload-skipped", json!({ "reason": "leaving" }));
+            return;
+        }
+        Some(End::Update) => {
+            // The hand-over may come back (busy, failed): looked at again until it does or the application quits.
+            if !std::mem::replace(&mut r.held, true) {
+                shell.log.event("page.reload-held", json!({ "reason": "update", "pollMs": HAND_OVER_POLL_MS }));
+            }
+            schedule_recovery(app, r, HAND_OVER_POLL_MS);
+            return;
+        }
+        None => {}
+    }
+    if r.failed == crash::Failed::Browser {
+        recreate(app, r.target, r.attempt);
+        return;
+    }
+    if r.gave_up {
+        shell.log.event("page.crashed-shown", json!({ "page": r.failed.name() }));
+    } else {
+        shell.log.event(
+            "page.reload",
+            json!({ "page": r.failed.name(), "attempt": r.attempt, "local": origin::is_local(&r.target) }),
+        );
+    }
+    if let Some(core) = core() {
+        navigate_now(app, &core, &r.target);
+    }
+}
+
+/// Why nothing may be loaded now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// The application quits: for good.
+    Leaving,
+    /// The application hands over to an update: until the hand-over ends or comes back.
+    Update,
+}
+
+fn ending(app: &AppHandle) -> Option<End> {
+    if app.state::<Shell>().presence.leaving() {
+        Some(End::Leaving)
+    } else if crate::update::handed_over(app) {
+        Some(End::Update)
+    } else {
+        None
+    }
+}
+
+/// The page's process is gone: its rings and its call (the tray's question), its work in hand (the updater's hold) and
+/// its hello are forgotten, as for a new document; the page that comes back reports its own.
+fn page_gone(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    crate::ring::document_gone(app);
+    shell.page_ready.store(false, Ordering::Relaxed);
+    let pending = shell.page_pending.swap(false, Ordering::Relaxed);
+    shell.log.event("page.gone", json!({ "pending": pending }));
+}
+
+/// The unreachable page's own schedule stops: the shell's page in its `crashed` form loads nothing by itself.
+fn stop_unreachable_retry(shell: &Shell) {
+    if let Ok(mut r) = shell.retry.lock() {
+        r.generation += 1;
+        r.next_at = None;
+    }
+}
+
+/// What a reload loads: the dead page's address on the pinned origin or one of the shell's own pages (the person's
+/// place in the application stays); anything else (an identity provider's page, a page not confirmed) is left for the
+/// configured address, as at the start.
+fn reload_target(shell: &Shell) -> Url {
+    let source = core().map(|c| read_str(|p| unsafe { c.Source(p) })).unwrap_or_default();
+    let pinned = shell.pinned();
+    match Url::parse(&source) {
+        Ok(url) if origin::is_local(&url) => url,
+        Ok(url) if pinned.is_some() && origin::origin_of(&url) == pinned => url,
+        _ => start_url(shell),
+    }
+}
+
+/// The person's retry on the shell's page after it gave up: a fresh budget, and the configured address.
+pub fn retry_after_crash(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    if let Ok(mut b) = shell.crash.lock() {
+        b.retry();
+    }
+    shell.log.event("page.retry", json!({}));
+    navigate(app, start_url(&shell));
+}
+
+thread_local! {
+    /// The first page of a web view built again after its browser process failed (`first_url`).
+    static NEXT_FIRST: RefCell<Option<Url>> = const { RefCell::new(None) };
+}
+
+/// The first page of a web view being built: the start's (`start_url`), or the one a recreation asked for.
+pub fn first_url(shell: &Shell) -> Url {
+    NEXT_FIRST.with(|n| n.borrow_mut().take()).unwrap_or_else(|| start_url(shell))
+}
+
+/// The window is gone and its successor not yet built after the browser process failed (the process must not end with
+/// its last window: main.rs).
+static RECREATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn recreating() -> bool {
+    RECREATING.load(Ordering::SeqCst)
+}
+
+/// How often, and how far apart, the window is built again after its browser process failed (the process may still be
+/// on its way out: WebView2 refuses a second browser process on the profile).
+const RECREATE_ATTEMPTS: u32 = 10;
+const RECREATE_PAUSE_MS: u64 = 500;
+
+/// Forgets the web view that goes (its window is destroyed by the caller): its objects, the navigation in flight, the
+/// first navigation still held for the proxy resolver's watch, the page and its downloads.
+fn forget_web_view(shell: &Shell) {
+    CORE.with(|c| *c.borrow_mut() = None);
+    NAV_IN_FLIGHT.with(|n| *n.borrow_mut() = None);
+    PENDING_NAV.with(|p| *p.borrow_mut() = None);
+    shell.page_ready.store(false, Ordering::Relaxed);
+    if let Ok(mut c) = shell.current_origin.lock() {
+        *c = None;
+    }
+}
+
+/// WebView2's answer to a failed browser process: the web view is closed and must be built again. The window goes and
+/// is built again as at the start, with the proxy resolver switch the web view before it had (main.rs, `LAST_SWITCH`)
+/// and the resolver's watch re-armed if that one's first navigation had no answer yet, on the same profile, loading
+/// `target`; nothing is shown and nothing asks for the foreground (a window a person had up comes back at the first
+/// paint without activation). The tray, the single-instance lock, the updater and the log are the process's and stay.
+fn recreate(app: &AppHandle, target: Url, attempt: usize) {
+    let shell = app.state::<Shell>();
+    if shell.resolver.falling_back() || RECREATING.swap(true, Ordering::SeqCst) {
+        // The proxy resolver's fall-back is building the window already, or a recreation is under way.
+        shell.log.event("webview.recreate-skipped", json!({ "reason": "building" }));
+        return;
+    }
+    // The resolver's checks belonged to the web view that goes; a first navigation it had not answered yet is watched
+    // again in the next one, as at the start (the fall-back is for exactly that hang, M4).
+    WATCH_EPOCH.with(|e| e.set(e.get() + 1));
+    if shell.resolver.rearm() {
+        shell.log.event("proxy-resolver.rearmed", json!({}));
+    }
+    shell.log.event("webview.recreate", json!({ "attempt": attempt, "local": origin::is_local(&target) }));
+    forget_web_view(&shell);
+    DOWNLOADS.with(|d| d.borrow_mut().clear());
+    CHECKS.with(|c| c.borrow_mut().clear());
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        // A window a person has up comes back at the new first paint without activation; a window in the tray stays
+        // there (`shown` is left as it was, so the first paint does not show it as a start would).
+        if window.is_visible().unwrap_or(false) {
+            shell.resolver.set_reshow(true);
+            shell.shown.store(false, Ordering::Relaxed);
+        }
+        if let Err(e) = window.destroy() {
+            shell.log.event("webview.destroy-failed", json!({ "error": e.to_string() }));
+        }
+    }
+    // From the event loop: the window's destruction is handled there first (its label is free then).
+    let since = now_ms();
+    from_event_loop(app, move |b| recreate_attempt(b, target, since, 1, false));
+}
+
+/// `held`: this attempt waited for a hand-over to an update already (logged once).
+fn recreate_attempt(app: &AppHandle, target: Url, since: f64, n: u32, held: bool) {
+    let shell = app.state::<Shell>();
+    match ending(app) {
+        Some(End::Leaving) => {
+            RECREATING.store(false, Ordering::SeqCst);
+            shell.log.event("webview.recreate-skipped", json!({ "reason": "leaving" }));
+            // Nothing holds the process any more: the quit ends it.
+            return;
+        }
+        Some(End::Update) => {
+            // The window is gone already. The process stays (`RECREATING`) and the window is built once the hand-over
+            // came back (the installer ended busy or failed and the run goes on); an installer under way quits the
+            // application, and the next look sees it leaving.
+            if !held {
+                shell.log.event("webview.recreate-held", json!({ "reason": "update", "pollMs": HAND_OVER_POLL_MS }));
+            }
+            let a = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(HAND_OVER_POLL_MS));
+                let b = a.clone();
+                let _ = a.run_on_main_thread(move || recreate_attempt(&b, target, since, n, true));
+            });
+            return;
+        }
+        None => {}
+    }
+    NEXT_FIRST.with(|f| *f.borrow_mut() = Some(target.clone()));
+    let watch = crate::instance::CreationWatch::start(shell.log.clone(), "recreate", shell.config.test_create_bound_ms);
+    let built = crate::build_window(app);
+    watch.done();
+    match built {
+        Ok(()) => {
+            RECREATING.store(false, Ordering::SeqCst);
+            shell.log.event("webview.recreated", json!({ "attempt": n, "ms": (now_ms() - since).round() }));
+        }
+        Err(e) if n < RECREATE_ATTEMPTS => {
+            NEXT_FIRST.with(|f| *f.borrow_mut() = None);
+            shell
+                .log
+                .event("webview.recreate-retry", json!({ "attempt": n, "hresult": crate::instance::hresult_of(&e) }));
+            let a = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(RECREATE_PAUSE_MS));
+                let b = a.clone();
+                let _ = a.run_on_main_thread(move || recreate_attempt(&b, target, since, n + 1, held));
+            });
+        }
+        // As a web view that cannot be built at the start: a line that says why, exit code 3 (instance.rs).
+        Err(e) => crate::instance::creation_failed(&shell.log, "recreate", &e),
+    }
 }
 
 /// Runs `f` on the main thread from the event loop, never inside the caller's stack (`run_on_main_thread` called on
@@ -1750,14 +2081,8 @@ fn fall_back(app: &AppHandle, trigger: &str, fields: serde_json::Value) {
         let b = a.clone();
         let _ = a.run_on_main_thread(move || rebuild(&b, "bound", at));
     });
-    CORE.with(|c| *c.borrow_mut() = None);
-    NAV_IN_FLIGHT.with(|n| *n.borrow_mut() = None);
     // A first navigation still held for the watch belongs to the web view that goes.
-    PENDING_NAV.with(|p| *p.borrow_mut() = None);
-    shell.page_ready.store(false, Ordering::Relaxed);
-    if let Ok(mut c) = shell.current_origin.lock() {
-        *c = None;
-    }
+    forget_web_view(&shell);
     if let Some(window) = app.get_webview_window(WINDOW) {
         // A window a person brought up meanwhile (the tray) comes back at the new first paint.
         let visible = window.is_visible().unwrap_or(false);

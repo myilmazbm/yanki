@@ -25,7 +25,8 @@ pencere konumu, düzenli çıkış), `presence.rs` (kişinin pencereyi görüp k
 (bir kurulum kapattıktan sonra geri gelme, "Çıkış" altında), `downloads.rs`,
 `links.rs` (`yanki://`), `autostart.rs`, `registry.rs`, `update.rs` ve `update/` (güncelleyici, aşağıda), `i18n.rs`, `log.rs`,
 `config.rs`, `shell.rs`, `media.rs` (kamera, mikrofon ve ekran yakalama kararları, ilke; aşağıda), `ring.rs` (gelen
-aramanın zili ve cihazın içinde olduğu arama, köprü 2; aşağıda "Arama").
+aramanın zili ve cihazın içinde olduğu arama, köprü 2; aşağıda "Arama"), `crash.rs` (sayfanın süreci çökünce ne yapılır,
+döngü koruması; aşağıda "Sayfa süreci çökerse").
 
 ## Köprü (sürüm 2)
 
@@ -274,8 +275,8 @@ DESKTOP_OUT=<geçici klasör> node harness/main.ts session message files reconne
 DESKTOP_OUT=<geçici klasör> node harness/main.ts presence draftquit sessionend updatewait traylong focus # pencere ve çıkış (aşağıda)
 DESKTOP_OUT=<geçici klasör> node harness/main.ts cut-desktop cut-web                        # kesinti akışı, iki yüzey
 DESKTOP_OUT=<geçici klasör> node harness/main.ts fallback nowebview quit    # proxy çözümleyicisinden geri çekilme, kurulamayan web görünümü, --quit
-DESKTOP_OUT=<geçici klasör> node harness/main.ts media-grant media-saved media-frames media-capture ring ring-fail ring-front quit-call ring-update   # düğümsüz: medya ve arama
-DESKTOP_OUT=<geçici klasör> YANKIE2E_LIVEKIT=<doğrulanmış livekit-server.exe> node harness/main.ts call-real call-tray call-quit call-update call-second call-front   # gerçek arama (aşağıda)
+DESKTOP_OUT=<geçici klasör> node harness/main.ts media-grant media-saved media-frames media-capture ring ring-fail ring-front quit-call ring-update crash-reload   # düğümsüz: medya, arama, çöken sayfa
+DESKTOP_OUT=<geçici klasör> YANKIE2E_LIVEKIT=<doğrulanmış livekit-server.exe> node harness/main.ts call-real call-tray call-quit call-update call-second call-front call-crash   # gerçek arama (aşağıda)
 DESKTOP_OUT=<geçici klasör> node harness/main.ts network stall startup     # gözlem ve ölçüm
 DESKTOP_OUT=<geçici klasör> node harness/measure.ts                         # masaüstü bütçeleri (aşağıda)
 ```
@@ -800,8 +801,8 @@ bağlanır.
 `bridge.rs`): gezinme yalnız açılışta, ulaşılamayan adresin yeniden denemesinde (ana belge yüklenemediyse), proxy
 çözümleyicisinden geri çekilmede (açılışta, sayfa kullanılmadan), tepsinin "Adresi değiştir"inde (kişinin eylemi; kurulum
 sayfasına gider) ve sayfa dinlemiyorken ya da sabitlenen kökende değilken açılan bir bağlantıda olur. Sayfa hazırken bağlantı
-ve bildirim basışı sayfaya olayla gider. Bir işleyici süreci çökerse (`webview.process-failed`) kabuk sayfayı yeniden
-yüklemez. WebView2 tarayıcı kısayollarını açık bırakır, yani kişinin F5'i sayfayı yeniler: `call-second` bunu DevTools'un
+ve bildirim basışı sayfaya olayla gider. Sayfanın süreci çökerse (`webview.process-failed`) kabuk sayfayı yeniden yükler
+(`m5-shell-crash-reload`'dan beri; aşağıda "Sayfa süreci çökerse"). WebView2 tarayıcı kısayollarını açık bırakır, yani kişinin F5'i sayfayı yeniler: `call-second` bunu DevTools'un
 yeniden yüklemesiyle sınar. Yeniden yükleme bir medya ayrılışıdır ve P48'e göre ayrılış değildir (`docs/m5-plan.md`,
 2026-12-15): adım P48'i bekler. Önce koltuk kalır: yüklemeden sonra 10 sn boyunca arama sunucuda sürer, kabuğun koltuğu
 `LEFT` olmaz, Edge aramada kalır. Sonra iki yoldan biri: yüklenen sayfa canlı aramasını bulup yeniden katılır (medya iki
@@ -850,6 +851,68 @@ düzeneğinin medya düğümü ve LiveKit ise `m5-e2e-meetings`'ten beri ayrık 
 yalnız gözcünün süpürmesi durdurur (`run-state.ts` temizliği, `stopMedia`). Gözcü süreçleri çıkış klasörü ve ardından bir yol
 ayırıcısıyla eşler (`harness/outfolder.ts`); kullanıcı profili, AppData ya da geçici klasörün kendisi (ya da üstü) gibi
 genel bir `DESKTOP_OUT` ile düzenek hiç başlamaz, gözcü de böyle bir klasör için hiçbir süreci durdurmaz.
+
+## Sayfa süreci çökerse (`crash.rs`, M5)
+
+`m5-shell-crash-reload`'dan (P51 d) önce kabuk WebView2'nin `ProcessFailed` olayını yalnız günlüğe yazıyordu: sayfanın süreci
+ölünce pencere WebView2'nin hata sayfasında ya da boş kalıyordu, kişi uygulamayı tepsiden kapatıp açana dek; aramadaysa öteki
+taraf bekliyordu. Şimdi kabuk, WebView2'nin "Handling process-related events in WebView2" sayfasındaki ayrıma göre davranır
+(sayfa her türün ne zaman uygulamanın işi olduğunu söyler):
+
+| Tür (`ProcessFailedKind`)                                                     | Sayfa ne der                                                          | Kabuk ne yapar                                                                                          |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `RenderProcessExited` (ana çerçevenin işleyicisi)                             | İçerik hata sayfasıyla değişir; uygulama `Reload` ya da yeniden kurar | Sayfayı yeniden yükler: ölen sayfanın adresi sabitlenen kökendeyse oraya, değilse yapılandırılan adrese |
+| `RenderProcessUnresponsive`                                                   | Sürdükçe yinelenir (~15 sn); eşiği uygulama seçer, `Reload` "might"   | İkinci bildirim 40 sn içinde gelirse ölü sayar ve yeniden yükler                                        |
+| `BrowserProcessExited`                                                        | Bütün web görünümleri kapanır, "need to be recreated"                 | Pencereyi açılıştaki gibi yeniden kurar (aynı profil, öncekinin proxy çözümleyicisi anahtarı)           |
+| Çerçeve işleyicisi, GPU, yardımcı, kum havuzu yardımcısı, eklenti, bilinmeyen | Sayfa yaşar, uygulamanın bir şey yapması gerekmez                     | Yalnız log (yardımcı süreç proxy çözümleyicisinin geri çekilmesini hâlâ besler)                         |
+
+**Döngü koruması.** Bir dakikadaki çöküşler sayılır: birincisi hemen, ikincisi 3 sn sonra yeniden yükler, üçüncüsü durur.
+Kabuk o zaman kendi "ulaşılamıyor" sayfasını `crashed` biçimiyle gösterir ("Uygulama gösterilemiyor", yalnız "Şimdi dene";
+geri sayım yok, ulaşılamayan adresin yeniden denemesi durdurulur) ve kendiliğinden hiçbir şey yüklemez; kişinin düğmesi bütçeyi
+yeniler ve yapılandırılan adresi yükler, uygulamanın başka bir gezinmesi (bir bağlantı) dinlenmeyi bitirir ama geçmişi
+silmez. Dinlenirken kendi sayfasının işleyicisi çökerse hiçbir şey yapılmaz; WebView2'nin ana süreci çökerse (web görünümünü
+ve kabuğun sayfasını o da kapatır) pencere aynı sayfayla, hâlâ `crashed` biçiminde yeniden kurulur. Çıkış başladıysa
+(`presence.leaving`) yeniden yükleme ya da yeniden kurma yapılmaz. Güncelleme devredildiyse (`update::handed_over`) bekler
+(`page.reload-held`, `webview.recreate-held`) ve 2 sn'de bir yeniden bakar: kurucu meşgul ya da başarısız bitip devir geri
+dönerse yapılır, kurucu sürüyorsa uygulama zaten çıkar. Bekleyen bir yeniden yükleme araya giren bir gezinmeyle düşer. Proxy
+çözümleyicisinin geri çekilmesi pencereyi kuruyorsa yeniden kurma yapılmaz; yeniden kurulan web görünümünün ilk gezinmesi,
+öncekininki yanıt almadan gittiyse, açılıştaki gibi yeniden izlenir (`proxy-resolver.rearmed`).
+
+**Yanıt vermeyen işleyici ölçülmedi.** Yol birim sınamasıyla (`crash.rs`) sabitlenir, bir senaryoyla değil. Chromium bu
+bildirimi yalnız görünür bir sayfada ve sayfaya bir girdi gidip yanıtı gelmeyince verir, bir DevTools istemcisi bağlıyken hiç
+vermez (`WebContentsImpl::ShouldIgnoreUnresponsiveRenderer`, `DevToolsAgentHost::IsDebuggerAttached`). Bu makinede sayfayı
+kilitleyip ekran dışında gösterip DevTools'tan girdi göndermek 50 sn'de tek bildirim getirmedi; işletim sistemi girdisi bu
+makinede gönderilmez. Kabuğun kendisi de sayfaya DevTools protokolüyle bağlanır (`Page.lifecycleEvent`, proxy izlemesi), bu
+yüzden bu bildirimin üründe hiç gelmeyebileceği açık bir sorudur; o durumda donan sayfayı kabuk görmez.
+
+**Ölen sayfayla giden.** Süreç gidince kabuk sayfanın söylediklerini unutur, yeni bir belgede olduğu gibi: zilleri ve
+araması (`ring::document_gone`; tepsinin "Çık"ı artık sormaz), "elimde iş var"ı (güncelleyici ölen bir sayfa yüzünden
+beklemez), merhabası. Geri gelen sayfa kendininkini söyler. Köken sabitlemesi, köprünün yetkisi (pencerenin etiketine bağlı,
+yeniden kurulan pencerede de geçerli), izin işleyicisi, çerçeve korumaları ve ekran yakalama dinleyicisi geri gelen sayfa için
+ilk sayfadakinin aynısıdır: yeniden kurulan web görünümü bütün işleyicilerini açılıştaki yoldan yeniden kaydeder ve profildeki
+kamera ve mikrofon yanıtlarını ilk sayfadan önce yeniden siler.
+
+**Aramadaki kişi.** Geri gelen sayfa koltuğunu kendiliğinden geri almaz: P52 a'nın yeniden katılması sayfanın düzenli
+ayrılırken yazdığı işarete dayanır ve çöken süreç onu yazamaz (sayfa değişmedi). Kişi uygulamayı ve aramanın bandını ya da
+kartını görür, isterse banttan yeniden katılır. `call-crash`'in ölçtüğü (tanı amaçlı; bu makine, başka paketlerin koşularıyla
+paylaşılan, LiveKit 1.14.0, WebView2 ve Edge 158 ile 159, iki koşu; süreler çöküş olayından): **1:1 aramada** sayfa 1,3–1,5 sn
+sonra geri gelir (merhaba), 1,4–1,5 sn'de konuşmanın bandı görünür: "Bu aramadasınız, başka bir cihazınızda. Burada
+katılırsanız arama bu cihaza taşınır" ve "Buraya taşı" (sayfa ölen sayfanın koltuğunu başka bir cihaz sanar); kişi basmazsa
+medya sunucusu kişiyi 22,4–22,6 sn'de gitmiş bulur, koltuk "ayrıldı" olur ve 1:1 arama iki yan için "tamamlandı" biter (Edge
+bitişi aynı anda görür), kabukta bandın yerine aramanın kartı gelir. **Toplantıda** (bağlantıyla girilmiş) sayfa 1,0–1,3 sn'de
+geri gelir, ama `/chat`'e: toplantı sayfası bağlantının sırrını okuduktan sonra adresini değiştirmiştir; bağlantıyla girilen
+toplantının konuşması olmadığı için bant da yoktur, kişi toplantıya ancak bağlantıyı yeniden açarak döner. Koltuğu
+21,5–21,6 sn'de "ayrıldı" olur, toplantı Edge için sürer.
+Bu süreler P48'in paketi (`m5-calls-media-gone`, 45 sn) birleşmeden önce ölçüldü; o paket birleşince `call-crash` yeniden
+ölçülür ve buradaki sayılar yenilenir. P51 d bu paketin P48'inkinden sonra başlamasını "arama da geri gelsin" diye istemişti;
+lider bunu P55 ile karara bağladı: M5'te çöken sayfa aramaya kendiliğinden dönmez, kişi banttan ya da bağlantıdan döner (kabuk
+ölen sayfanın arama kimliğini bilir, ama onu geri gelen sayfaya vermez; bunu vermek köprüyü ve sayfayı değiştirir). "Yanıt
+vermeyen işleyici" sorusu da M5'te kovalanmaz (P56). Sayfanın kendisi bu pakette değişmedi.
+
+| Senaryo        | Gösterdiği                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crash-reload` | Düğümsüz (medya senaryolarının iki kökeni). Sayfanın işleyicisi DevTools'un `Page.crash`'iyle çöker: kabuk hemen yeniden yükler, ölen sayfanın araması ve "elimde iş var"ı unutulmuştur (yoklama), geri gelen sayfada tek sabitleme, köprü 2, ana çerçeveye kamera ve mikrofon sorusuz ve kaydedilmeden, her çerçeveye ret, ekran yakalama ana çerçeveden sürer, çerçeveden iptal. İkinci çöküş 3 sn bekler, üçüncüsü durur: kabuğun sayfası `crashed` biçiminde, 8 sn boyunca hiçbir yükleme yok; dinlenirken ana süreç sonlandırılır, pencere aynı sayfayla `crashed` biçiminde yeniden kurulur; "Şimdi dene" uygulamayı getirir. Sonra WebView2'nin ana süreci sonlandırılır (yalnız `msedgewebview2.exe`, komut satırında senaryonun kendi profil klasörü `--user-data-dir` olarak, `--type=` yok): pencere yeniden kurulur, profil yanıtları önce silinir, aynı denetimler geçer; hiçbir pencere gösterilmez |
+| `call-crash`   | Gerçek medya (aşağıda): kabuğun yaptığı 1:1 aramada, sonra bağlantıyla girilen toplantıda kabuğun sayfası çöker; kabuk yeniden yükler, sayfa kendiliğinden katılmaz, bant ya da kart görünür; sunucunun ve Edge'in ne zaman ne yaptığı kaydedilir                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 ## Bilinen ve kabul edilenler
 
