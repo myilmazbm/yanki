@@ -52,6 +52,13 @@ async function cameraOn(side: Party, other: Party): Promise<void> {
     async () => (await camera.getAttribute('aria-pressed')) !== null,
     STEP_MS,
   );
+  // A control whose device is opening says so ("Opening", aria-disabled) and ignores presses by design
+  // (ui/call/CallControls.tsx): pressed only when it takes presses, as a person waits for the spinner.
+  await waitUntil(
+    `${side.label}: the camera button takes presses`,
+    async () => (await camera.getAttribute('aria-disabled')) !== 'true',
+    STEP_MS,
+  );
   if ((await camera.getAttribute('aria-pressed')) === 'false') await camera.click();
   await waitUntil(
     `${side.label}: the camera is on`,

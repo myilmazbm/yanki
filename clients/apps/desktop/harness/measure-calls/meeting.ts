@@ -72,6 +72,12 @@ async function toggleOn(window: Locator, name: string): Promise<void> {
     async () => (await button.getAttribute('aria-pressed')) !== null,
     STEP_MS,
   );
+  // A control whose device is opening ignores presses by design (aria-disabled, "Opening"): wait for it.
+  await waitUntil(
+    `${name} takes presses`,
+    async () => (await button.getAttribute('aria-disabled')) !== 'true',
+    STEP_MS,
+  );
   if ((await button.getAttribute('aria-pressed')) === 'false') await button.click();
   await waitUntil(
     `${name} on`,
