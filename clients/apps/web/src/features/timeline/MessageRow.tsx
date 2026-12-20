@@ -16,7 +16,7 @@ import { timelineMessages } from './messages.ts';
 import { dayOf, isKnownKind, rowFacts } from './rows.ts';
 import { deleteDialogPart, failureNotePart, messageActionsPart } from './parts.ts';
 import { MessageSlotsContext } from './slots.ts';
-import { useDayStart } from '../sidebar/day.ts';
+import { useDayStart } from '../../platform/day.ts';
 
 /**
  * A message's actions and its delete dialog load when a row is first hovered or focused, or on
@@ -717,7 +717,7 @@ function reasonKey(error: string | undefined): ReasonKey | 'errorOther' {
 function DaySeparator({ at }: { at: number }) {
   const t = useT(timelineMessages);
   const format = useFormatters();
-  // A subscription to the local day (the conversation list's midnight timer), not a read of the
+  // A subscription to the local day (platform/day.ts, the list's midnight timer), not a read of the
   // clock in render: the React Compiler keeps such a read's first answer for the separator's life,
   // and a conversation left open overnight showed yesterday's messages under "today" beside the
   // new day's own "today" (m5-web-test-compiler).
