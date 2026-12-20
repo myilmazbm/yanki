@@ -891,6 +891,24 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   bir kişi sınar; elle başlatılan yoklama iş akışı seçicinin listesini okur. (b) *Masaüstü iş akışının kapsamı*
   `deploy/livekit/` (sabit sürüm yükselince) ve `clients/apps/web/src/features/calls/` (gerçek arama adımının
   koşturduğu kod) ile genişler; sunucunun medya ve arama kodunu her gönderimde web'in medya işi korur.
+- **P55. Çöken sayfa aramaya kendiliğinden dönmez (2026-12-20).** `m5-shell-crash-reload` yazıldı ve incelendi:
+  sayfanın süreci çökünce kabuk sayfayı kendisi geri getiriyor (aşağıdaki durum kaydı). P51 d bu paketi "arama da geri
+  gelsin" diye P48'in paketinden sonraya koymuştu; yazıldığı hâliyle geri gelen sayfa koltuğunu almaz, çünkü P52 a'nın
+  yeniden katılması sayfanın düzenli giderken yazdığı işarete dayanır ve çöken süreç onu yazamaz. *Karar:* M5'te böyle
+  kalır. Sayfa yaklaşık bir saniyede geri gelir; 1:1 ve grup aramasında konuşmanın bandı aramayı buraya almayı sunar
+  (tek tıklama), bağlantıyla girilen toplantıda kişi bağlantıyı yeniden açar. *Gerekçe:* çöküş seyrektir; kabuğun ölen
+  sayfanın aramasını geri gelen sayfaya vermesi köprüyü ve sayfayı değiştirir ve yeni bir "kendiliğinden katılma" yolu
+  açar (mikrofonun ve kameranın hâli, 60 sn sınırı, iki kez katılmama yeniden düşünülür). P51 d'nin o cümlesi bu
+  kararla değişir. *Sonraki UX listesine:* pilot çöküş görürse, sayfa işaretini arama sürerken tutar ve kabuk çöken
+  sayfayı yenileme olarak yükler; köprü değişmeden P52 a'nın yolu çalışır. `call-crash`'in süreleri P48'in paketi
+  birleşince yeniden ölçülür ve iki belgedeki sayılar yenilenir.
+- **P56. "Yanıt vermeyen sayfa" yolu ölçülemedi ve M5'te kovalanmaz (2026-12-20).** Kabuk, sayfanın işleyicisi 40 sn
+  içinde iki kez "yanıt vermiyor" diye bildirilirse sayfayı yeniden yükler; bu yol yalnız birim sınamasıyla sabittir.
+  Düzeltme turu gerçek sayfada denedi: sayfa kilitlendi, 85 sn'de tek bildirim gelmedi. Chromium bu bildirimi sayfa
+  görünmüyorken ve bir DevTools istemcisi bağlıyken vermez; kabuk kendi sayfasına her açılışta DevTools protokolüyle
+  bağlanır. Bunun "bağlı" sayılıp sayılmadığı geliştirme makinesinde sınanamaz (işletim sisteminden girdi gönderilmez).
+  *Karar:* kod kalır, belgeler "ölçülmedi" der. **M7'nin izleme listesine:** donan sayfayı kabuk duyuyor mu (gerçek
+  masaüstü olan bir makinede bakılır); duymuyorsa kabuğun kendi nöbetçisi (süreli bir betik yoklaması).
 
 ## 4. İş paketleri
 
@@ -1957,6 +1975,31 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   mühendis devralıp bitiriyor (sonra inceleme ve düzeltme turu); iki paketin düzeltme turu, liderin P53 ve P54
   kararlarıyla yeniden koşuyor. `main` hâlâ `ebbcdb6e`'dir (2026-12-15'te doğrulandı) ve gönderilmedi; `origin`'in
   CI'ı aynı tek testte kırmızıdır.
+- **`m5-ci-media` ve `m5-shell-crash-reload` `main`'de (2026-12-20; `6807d485`, `ab4cf108`).** İkisi de
+  kesildikleri yerden bitirildi. *CI'da gerçek medya:* yeni bir iş, medya isteyen web akışlarını (65'in 17'si)
+  kurulum gibi yapılandırılmış bir düğüme ve arkasındaki sabit sürümlü LiveKit'e karşı koşturur; masaüstü iş akışının
+  gerçek arama adımı aynı ikiliyi indirip kabuğun gerçek arama senaryolarını koşturur. İkili resmî sürümden,
+  düzeneğin kendi betiğiyle gelir ve açılmadan önce özeti denetlenir. **İkisi de henüz sayılmaz:** koşucuda bir kez
+  yeşil görülene kadar hataları iş listesinde ve günlükte görünür, koşunun sonucunu değiştirmez; birer satır
+  silinince sayılırlar. Bütün akışların koştuğu iş, medya sunucusu yok diye atlanan bir sınama medya dosyalarının
+  dışındaysa düşer (hiçbir medya akışı iki işin de dışında kalamaz). Hatadan sonra medya günlüklerinin süzülmüş
+  son satırları yazdırılır (yüklenmez), adım süre sınırında öldürülse de. İnceleme: beş bulgu, hepsi düzeltildi
+  (ikisi P54 ile). Dalında bütün istemci zinciri, medyasız tam koşu (48 geçti, 17 atlandı) ve gerçek sunucuyla medya
+  akışları (17 akış, 9 dk) geçti. *Çöken sayfa:* sayfanın işleyicisi çıkınca kabuk sayfayı 0,1–0,2 sn'de yeniden
+  yükler; tarayıcı süreci çıkınca pencereyi açılıştaki gibi yeniden kurar (0,3–1,3 sn). Bir dakikada ikinci çöküşte
+  3 sn bekler, üçüncüde kendi sayfasında "yeniden dene" düğmesiyle durur. Çıkış sırasında yeniden yüklemez;
+  güncelleme devrinde bekler. Ölen sayfanın zili, araması ve "elimde iş var"ı unutulur. İki senaryo: `crash-reload`
+  (düğümsüz) ve `call-crash` (gerçek medya). İnceleme: beş bulgu, dördü düzeltildi, biri liderin (P55); düzeltme
+  turunun bulduğu açık soru P56. Birleştirmede lider: iş akışındaki çakışma; `crash-reload` koşucuda yeşil
+  görülene kadar sayılmayan kendi adımında. Birleşik ağaçta: Rust denetimleri iki kipte (96'şar sınama), biçim, tip,
+  lint ve `crash-reload` geçti. `call-update` dalında iki kez düştü: nedeni makinenin kullanılıyor olmasıdır
+  (görünür pencereyle güncelleme 10 dk girdisizlik bekler), kod değişmedi; koşucuda koşar.
+- **Geliştirme makinesinde üç düzeltme (2026-12-20).** (1) Oturum yükseltilmiş çıktı (ortak talimat tersini
+  söylüyordu): düzenek medya düğümünün anahtarını ilk kez ürünün kendi komutuyla koydu ve geçti. Kurallar değişmez;
+  talimat düzeltildi. (2) Ürünün varsayılan veri klasöründe M4'ten kalma iki küçük günlük dosyası bulundu (veri
+  klasörü verilmeden çalıştırılan iki geçiş komutu): silindi; talimat artık her `yanki.exe` çalıştırmasına kendi
+  veri klasörünü şart koşuyor. (3) M0'daki LiveKit denemesinden kalan altı eski güvenlik duvarı kuralı, sahibin
+  2026-12-14 izniyle, yedeklenip silindi ve sıfır kaldığı doğrulandı (oturum o gün yükseltilmiş değildi).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
