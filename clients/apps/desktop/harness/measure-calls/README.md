@@ -61,6 +61,14 @@ alt sınır olarak ham dosyadadır). İki okuma arasındaki en büyük boşluk h
 sayfa da bu makinededir (`performance.timeOrigin + performance.now()`). Sayı, iki yanın geç kalanıdır (`both`); her yan
 ayrıca yazılır.
 
+**İlk kareden sonra donan görüntü.** İki sayfa da ilk çözülen görüntü karesinden sonra 3 sn daha (`FROZEN_WINDOW_MS`) aynı
+50 ms'lik okumayı sürdürür; çözülen kare sayısının artmadığı en uzun aralık her aramada her yan için yazılır
+(`cycles.jsonl`, `frozen`; iki okuma arasının çözünürlüğüyle). Bu aralığı 500 ms (`FROZEN_MS`) ya da daha uzun olan arama,
+görüntüsü ilk karesinden sonra donmuş aramadır: `summary.json`'da yön başına `pictureFrozenAtCallee` ve
+`pictureFrozenAtCaller` (sayı ve aralığın p50 / p95 / en kötüsü; ilk beş arama da sayılır). Saniyelik medya penceresinin
+boş saniyesi (`callsWithMediaStall`) bu donmanın ancak bir kısmını görür: pencere iki yanın ilk sesi ve görüntüsünden sonra
+başlar, bir saniyelik donma çoğu kez onun öncesine düşer.
+
 **Kameranın yeri.** Çalan arama kamera kapalı bağlanır (P40 c). Arayanın kamerası çalarken açılır (yanıtlayanın
 kabulünden itibaren çözülecek görüntü vardır); yanıtlayanın kamerasını düzenek, arama penceresi gelir gelmez açar.
 Arayanın yanındaki "ilk görüntü" bu yüzden düzeneğin basışını ve kameranın açılışını içerir; kabulden yanıtlayanın kamera

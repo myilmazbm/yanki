@@ -15,10 +15,19 @@
 //   in which received audio has decoded samples that are not concealment (`totalSamplesReceived - concealedSamples >
 //   0`) and the first read in which received video has decoded frames (`framesDecoded > 0`). The time written is when
 //   that read finished (an upper bound); the read before it finished at `...Before` (a lower bound). The largest gap
-//   between two reads is kept, so a throttled page shows.
+//   between two reads is kept, so a throttled page shows;
+// - after the first decoded picture frame, for FROZEN_WINDOW_MS more: the longest stretch without a new decoded frame
+//   (`frozen`).
 
 /** The statistics are read this long after the previous read finished. */
 export const POLL_MS = 50;
+/**
+ * After the first decoded picture frame the statistics are read on for this long, and the longest stretch in which the
+ * decoded frame count did not grow is kept (`frozen`): a picture that froze right after its first frame.
+ */
+export const FROZEN_WINDOW_MS = 3000;
+/** A call whose `frozen` is at least this long counts as one whose picture froze after its first frame. */
+export const FROZEN_MS = 500;
 /** The page keeps this many device events (`__yankiFirst.devices()`): two calls' worth. */
 export const DEVICE_LOG = 60;
 
@@ -41,7 +50,8 @@ export const PROBE_SCRIPT = `(() => {
   }
   let s = null;
   const blank = () => ({ armedAt: now(), invite: null, inviteAnswered: null, accept: null, ring: null, camera: null, firstAudio: null,
-    firstAudioBefore: null, firstVideo: null, firstVideoBefore: null, reads: 0, maxGap: 0, lastRead: null });
+    firstAudioBefore: null, firstVideo: null, firstVideoBefore: null, reads: 0, maxGap: 0, lastRead: null, frozen: null,
+    grewAt: null, frames: 0 });
   const originalFetch = window.fetch.bind(window);
   window.fetch = (input, init) => {
     if (s !== null) {
@@ -120,10 +130,15 @@ export const PROBE_SCRIPT = `(() => {
     if (s !== mine) return;
     if (mine.lastRead !== null) mine.maxGap = Math.max(mine.maxGap, at - mine.lastRead);
     if (mine.firstAudio === null && t.audioSamples > 0 && t.audioPackets > 0) { mine.firstAudio = at; mine.firstAudioBefore = mine.lastRead; }
-    if (mine.firstVideo === null && t.videoFrames > 0) { mine.firstVideo = at; mine.firstVideoBefore = mine.lastRead; }
+    if (mine.firstVideo === null && t.videoFrames > 0) { mine.firstVideo = at; mine.firstVideoBefore = mine.lastRead; mine.frozen = 0; mine.grewAt = at; mine.frames = t.videoFrames; }
+    else if (mine.firstVideo !== null && at - mine.firstVideo <= ${String(FROZEN_WINDOW_MS)}) {
+      if (t.videoFrames > mine.frames) { mine.frozen = Math.max(mine.frozen, at - mine.grewAt); mine.grewAt = at; mine.frames = t.videoFrames; }
+      else mine.frozen = Math.max(mine.frozen, at - mine.grewAt);
+    }
     mine.lastRead = at;
     mine.reads += 1;
-    if (mine.firstAudio === null || mine.firstVideo === null) timer = setTimeout(poll, ${String(POLL_MS)});
+    const watching = mine.firstVideo !== null && at - mine.firstVideo < ${String(FROZEN_WINDOW_MS)};
+    if (mine.firstAudio === null || mine.firstVideo === null || watching) timer = setTimeout(poll, ${String(POLL_MS)});
   };
   // Per-stream statistics for the meeting (health of what a page sends, what it receives from whom).
   const streamStats = async () => {
@@ -184,6 +199,11 @@ export interface ProbeRead {
   readonly firstVideoBefore: number | null;
   readonly reads: number;
   readonly maxGap: number;
+  /**
+   * The longest stretch (ms, between reads) without a new decoded picture frame in the FROZEN_WINDOW_MS after the
+   * first one; it is final only once that window has passed. Null before the first frame.
+   */
+  readonly frozen: number | null;
 }
 
 /** One received stream as the page's statistics give it (`__yankiFirst.streams()`). */

@@ -13,7 +13,7 @@ import { liveKitParticipants } from './livekit.ts';
 import { disturbed, machineSampler, rigRoots } from './machine.ts';
 import type { MachineSample } from './machine.ts';
 import type { Party } from './parties.ts';
-import { decodedBoth, percentiles, PROBE, setupOf } from './probe.ts';
+import { decodedBoth, FROZEN_MS, percentiles, PROBE, setupOf } from './probe.ts';
 import type { ProbeRead, SetupTimes, StreamStats } from './probe.ts';
 
 /** A step of a call that does not come in this long fails the cycle (a real failure, not a slow one). */
@@ -229,6 +229,8 @@ export interface CycleRecord {
   readonly setup: SetupTimes;
   readonly reads: { readonly caller: ProbeRead; readonly callee: ProbeRead };
   readonly media: { a: Delta[]; b: Delta[]; secondsBeforeGoodRun: number };
+  /** Each side's longest stretch without a new picture frame after its first (probe.ts `frozen`). */
+  readonly frozen: { readonly caller: number | null; readonly callee: number | null };
   readonly hungUpBy: string;
   /** Hang-up press to: both windows gone, the server's call ended, no open call, no room in the media server. */
   readonly endMs: { windows: number; server: number; mediaServer: number };
@@ -301,6 +303,11 @@ export async function cycle(
   });
   if (setup === null) throw new Failure(`no set-up time: ${JSON.stringify(reads)}`);
   const media = await mediaBothWays(caller, callee);
+  // The media window outlasts the probe's FROZEN_WINDOW_MS: `frozen` is final now.
+  const frozen = {
+    caller: (await probe<ProbeRead>(caller, PROBE.read)).frozen,
+    callee: (await probe<ProbeRead>(callee, PROBE.read)).frozen,
+  };
 
   const [leaver, stays] = hangsUp === 'caller' ? [caller, callee] : [callee, caller];
   const pressed = Date.now();
@@ -363,6 +370,7 @@ export async function cycle(
     setup,
     reads,
     media,
+    frozen,
     hungUpBy: leaver.label,
     endMs: { windows, server, mediaServer },
     startedAt,
@@ -442,6 +450,12 @@ export async function runCycles(
   return result;
 }
 
+/** How many calls' picture froze after its first frame (FROZEN_MS), and the longest stretch's p50 / p95 / worst. */
+function frozenOf(values: readonly (number | null)[]): Record<string, unknown> {
+  const ms = values.flatMap((v) => (v === null ? [] : [Math.round(v)]));
+  return { calls: ms.filter((v) => v >= FROZEN_MS).length, ms: percentiles(ms) };
+}
+
 /** A counted call is near a disturbed machine sample when one lies within this of its accept (README, the valid run). */
 const NEAR_MS = 10_000;
 /** A run with more than this share of its counted calls near a disturbed sample is repeated. */
@@ -483,6 +497,9 @@ export function summarise(
       maxReadGap: Math.max(...counted.map((r) => r.setup.maxReadGap)),
       cleanMs: percentiles(counted.map((r) => r.endMs.mediaServer)),
       callsWithMediaStall: list.filter((r) => r.media.secondsBeforeGoodRun > 0).length,
+      // Every call, the first five too: a picture that stood still for FROZEN_MS or more after its first frame.
+      pictureFrozenAtCallee: frozenOf(list.map((r) => r.frozen.callee)),
+      pictureFrozenAtCaller: frozenOf(list.map((r) => r.frozen.caller)),
       disturbedCalls: counted.filter((r) =>
         bad.some((m) => Math.abs(m.at - (r.reads.callee.accept ?? 0)) <= NEAR_MS),
       ).length,
