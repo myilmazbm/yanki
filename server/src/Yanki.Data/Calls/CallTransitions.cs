@@ -219,7 +219,7 @@ public sealed class CallTransitions
             // learns the role at their page's next read of the call (the reconciliation does not repeat it).
             foreach (KeyValuePair<Guid, Core.Domain.CallParticipantRole> change in effects.SignalRole)
             {
-                await MediaAsync(after.CallId, "role", () => rooms.SetRoleSignalAsync(room, change.Key, change.Value, cancellationToken));
+                await MediaAsync(after.CallId, "role", () => rooms.SetRoleSignalAsync(room, change.Key, change.Value, after.Version, cancellationToken));
             }
 
             if (effects.MuteMicrophone is { } muted)

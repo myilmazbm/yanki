@@ -45,14 +45,15 @@ public interface IMediaRooms
     Task SetCanPublishAsync(MediaRoomRef room, Guid userId, bool canPublish, CancellationToken cancellationToken);
 
     /// <summary>
-    /// P50: tells the connected participant's own page that their role changed, without touching what they may do: the
-    /// participant's metadata becomes <paramref name="role"/>'s name (<see cref="MediaNames.RoleSignal"/>), which the media
-    /// library reports to the page; the page then reads the call (the role it shows comes from that read, never from the
+    /// P50, P53: tells the connected participant's own page that their role changed, without touching what they may do:
+    /// the participant's metadata becomes <paramref name="role"/>'s name and the call's <paramref name="version"/> at the
+    /// change (<see cref="MediaNames.RoleSignal"/>: always a different value), which the media library reports to the
+    /// page; the page then reads the person's list of calls (the role it shows comes from that read, never from the
     /// metadata). The metadata is visible to the room's participants, as the role is in the people list. A participant
-    /// that is not in the room is success and the signal is lost: a page whose media session had to join again reads the
-    /// call once for that; a page whose first media session has not joined yet reads nothing (open, P50).
+    /// that is not in the room is success and the signal is lost: the page also reads that list after every media session
+    /// of its own that connects (the first one of a window too), which covers a change made while it had none.
     /// </summary>
-    Task SetRoleSignalAsync(MediaRoomRef room, Guid userId, CallParticipantRole role, CancellationToken cancellationToken);
+    Task SetRoleSignalAsync(MediaRoomRef room, Guid userId, CallParticipantRole role, long version, CancellationToken cancellationToken);
 
     /// <summary>
     /// A removal (T5, P30: only a real removal revokes): disconnects the participant from the room and writes the

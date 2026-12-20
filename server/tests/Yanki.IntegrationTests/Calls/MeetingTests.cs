@@ -292,15 +292,26 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
             string identity = twoId.ToString("D");
             Assert.Equal(string.Empty, Node.Metadata(room, identity));
 
-            // P50: after the commit the person's own participant carries the role's name; what they may do is unchanged.
+            // P50: after the commit the person's own participant carries the role's name and the call's version at the change
+            // (P53); what they may do is unchanged.
             Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = true }, ct)).Status);
-            Assert.Equal("cohost", Node.Metadata(room, identity));
+            string madeSignal = Node.Metadata(room, identity)!;
+            Assert.Equal($"cohost:{(await Store.ReadAsync(callId, ct))!.Version}", madeSignal);
             Assert.True(Node.Participants(room).Single(p => p.Identity == identity).CanPublish);
             Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = false }, ct)).Status);
-            Assert.Equal("participant", Node.Metadata(room, identity));
+            Assert.Equal($"participant:{(await Store.ReadAsync(callId, ct))!.Version}", Node.Metadata(room, identity));
 
-            // A seated person who is not connected to the media server: the role changes all the same. The signal is lost; a
-            // page whose first media session has not joined yet does not learn the role from it (open, P50).
+            // P53: two changes that end at the same role still write two different values (the library reports only a change,
+            // and LiveKit may hold the same role from a write that arrived out of order).
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = true }, ct)).Status);
+            string madeAgain = Node.Metadata(room, identity)!;
+            Assert.StartsWith("cohost:", madeAgain, StringComparison.Ordinal);
+            Assert.NotEqual(madeSignal, madeAgain);
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = false }, ct)).Status);
+            string unmadeAgain = Node.Metadata(room, identity)!;
+
+            // A seated person who is not connected to the media server: the role changes all the same. The signal is lost; the
+            // page reads the person's list of calls when its media session connects, the first one too (P53).
             Assert.Null(Node.Metadata(room, oneId.ToString("D")));
             Answer made = await SendAsync(host, "PUT", $"{call}/participants/{oneId:D}/cohost", new { cohost = true }, ct);
             Assert.True(made.Status == HttpStatusCode.OK, made.Text);
@@ -315,7 +326,7 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
             Node.BeforeAnswer = null;
             Assert.True(unreachable.Status == HttpStatusCode.OK, unreachable.Text);
             Assert.Equal(CallParticipantRole.Cohost, (await Store.ReadAsync(callId, ct))!.SeatOf(twoId)!.Role);
-            Assert.Equal("participant", Node.Metadata(room, identity));
+            Assert.Equal(unmadeAgain, Node.Metadata(room, identity));
             Assert.Single(_logs.Lines, line => line.Contains("[5000]", StringComparison.Ordinal) && line.Contains("Effect=role", StringComparison.Ordinal));
         }
     }
