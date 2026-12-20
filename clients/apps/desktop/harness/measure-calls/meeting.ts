@@ -21,7 +21,7 @@ import { MEDIA_BROWSER_ARGS } from '../../../web/e2e/flows/fixtures.ts';
 import meetingTr from '../../../web/src/features/calls/meeting/i18n.tr.ts';
 import { processTree } from '../budgets.ts';
 import type { CallRig } from '../callrig.ts';
-import { attach, Failure, profileProcesses, waitUntil } from '../lib.ts';
+import { attach, expect, Failure, profileProcesses, waitUntil } from '../lib.ts';
 import { diagnose } from './calls.ts';
 import { liveKitParticipants } from './livekit.ts';
 import type { LiveKitParticipant } from './livekit.ts';
@@ -159,28 +159,45 @@ interface Shown {
   readonly visibility: string;
 }
 
-/** Video bytes and frames received from each participant sid over `ms`, and the largest frame size seen. */
+interface Received {
+  bytes: number;
+  frames: number;
+  width: number;
+  height: number;
+  audio: number;
+  /** Video streams that brought bytes in the window. */
+  videoStreams: number;
+}
+
+/**
+ * Video bytes and frames received from each participant sid over `ms`, and the largest frame size seen. Streams whose
+ * sender the probe could not name are under `''`.
+ */
 async function receivedOver(
   evaluate: (e: string) => Promise<unknown>,
   ms: number,
-): Promise<
-  Map<string, { bytes: number; frames: number; width: number; height: number; audio: number }>
-> {
+): Promise<Map<string, Received>> {
   const a = (await evaluate(PROBE.streams)) as StreamStats;
   await sleep(ms);
   const b = (await evaluate(PROBE.streams)) as StreamStats;
-  const out = new Map<
-    string,
-    { bytes: number; frames: number; width: number; height: number; audio: number }
-  >();
+  const out = new Map<string, Received>();
   // Per received stream: what it got in the window (a stream that started in it counts from zero; one that ended in
   // it is gone from the second reading and is not counted).
   const was = new Map(a.inbound.map((x) => [x.id, x]));
   for (const x of b.inbound) {
     const p = was.get(x.id);
-    const e = out.get(x.participant) ?? { bytes: 0, frames: 0, width: 0, height: 0, audio: 0 };
+    const e = out.get(x.participant) ?? {
+      bytes: 0,
+      frames: 0,
+      width: 0,
+      height: 0,
+      audio: 0,
+      videoStreams: 0,
+    };
     if (x.kind === 'video') {
-      e.bytes += x.bytes - (p?.bytes ?? 0);
+      const got = x.bytes - (p?.bytes ?? 0);
+      if (got > 0) e.videoStreams += 1;
+      e.bytes += got;
       e.frames += x.frames - (p?.frames ?? 0);
       e.width = Math.max(e.width, x.width);
       e.height = Math.max(e.height, x.height);
@@ -212,6 +229,13 @@ async function onlyShown(
   const bytes = (id: string) => got.get(sids.get(id) ?? '-')?.bytes ?? 0;
   const decodedShown = [...on].filter((id) => frames(id) > 0);
   const bytesFromHidden = everyone.filter((id) => !on.has(id) && bytes(id) > 0);
+  // Video whose sender the probe could not name (its track missing from the track-to-stream map) would pass the line
+  // above unseen: the check cannot see what it cannot attribute, so such bytes fail the view.
+  const unknown = got.get('');
+  expect(
+    (unknown?.bytes ?? 0) === 0,
+    `the shell received ${String(unknown?.videoStreams ?? 0)} video stream(s) (${String(unknown?.bytes ?? 0)} bytes) from a sender the probe could not name`,
+  );
   const heard = everyone.filter((id) => (got.get(sids.get(id) ?? '-')?.audio ?? 0) > 0).length;
   const sizes = [...on].map((id) => {
     const g = got.get(sids.get(id) ?? '-');
@@ -226,6 +250,7 @@ async function onlyShown(
     decodedShown: decodedShown.length,
     shownNotDecoded: [...on].filter((id) => frames(id) === 0).length,
     bytesFromHidden: bytesFromHidden.length,
+    unknownVideoStreams: unknown?.videoStreams ?? 0,
     heardOf: `${String(heard)}/${String(everyone.length)}`,
     videoKBps: Math.round([...got.values()].reduce((n, g) => n + g.bytes, 0) / 5 / 1024),
     sizes,
