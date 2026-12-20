@@ -76,6 +76,9 @@ async function openCall(
     /** How the seat was taken (a join from the band unless said). */
     readonly via?: CallEntry;
     readonly beganAt?: number;
+    /** Who started it (the caller by default is another person: this device answered). */
+    readonly startedBy?: string;
+    readonly startedByMe?: boolean;
   } = {},
 ): Promise<void> {
   const Providers = providers(chat);
@@ -96,7 +99,12 @@ async function openCall(
     await Promise.resolve();
     const view = calls.enter(
       options.id ?? CALL,
-      { conversationId: CONVERSATION, canEnd: true },
+      {
+        conversationId: CONVERSATION,
+        canEnd: true,
+        ...(options.startedBy === undefined ? {} : { startedBy: options.startedBy }),
+        ...(options.startedByMe === undefined ? {} : { startedByMe: options.startedByMe }),
+      },
       {
         ...(options.via === undefined ? {} : { via: options.via }),
         ...(options.beganAt === undefined ? {} : { beganAt: options.beganAt }),
@@ -305,9 +313,11 @@ describe('the call window', () => {
 
   test("a 1:1 call: the other person's connection drops, said in words, gone when they are back", async () => {
     window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
-    await openCall();
+    // The caller, waiting for the other person's media: nothing dropped yet.
+    await openCall({ startedByMe: true });
     await screen.findByRole('button', { name: 'Leave' });
     expect(document.querySelector('[data-call-dropped]')).toBeNull();
+    expect(screen.getByText('Waiting for the others…')).toBeTruthy();
     act(() => {
       library.room.addRemote(OTHER);
     });
@@ -321,6 +331,22 @@ describe('the call window', () => {
     expect(note?.textContent).toMatch(
       /connection dropped; waiting for them to come back\. You can hang up\./,
     );
+    expect(screen.queryByText('Waiting for the others…')).toBeNull();
+    act(() => {
+      library.room.addRemote(OTHER);
+    });
+    expect(document.querySelector('[data-call-dropped]')).toBeNull();
+  });
+
+  test("a 1:1 call answered after the caller's connection went: said at once that the caller's connection dropped", async () => {
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
+    await openCall({ via: 'answer', startedBy: OTHER });
+    await screen.findByRole('button', { name: 'Leave' });
+    await waitFor(() => {
+      expect(document.querySelector('[data-call-dropped]')?.textContent).toMatch(
+        /^Ayşe Yılmaz's connection dropped/,
+      );
+    });
     expect(screen.queryByText('Waiting for the others…')).toBeNull();
     act(() => {
       library.room.addRemote(OTHER);

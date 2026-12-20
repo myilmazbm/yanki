@@ -478,13 +478,20 @@ function InCall({
   }, [minimised]);
 
   // A 1:1 call (P48): the other person's connection went (the media server says so; their seat waits
-  // 45 s for them): said in words while this device is connected, gone when they are back.
+  // 45 s for them): said in words while this device is connected, gone when they are back. The
+  // other person is the one this page saw in the room, or, for the person who answered, the caller
+  // (whose connection may have gone while it still rang: the answer then finds nobody in the room).
   const other = snapshot.remotes.at(0)?.identity;
   const [seenOther, setSeenOther] = useState<string | undefined>(undefined);
   if (call.kind === 'direct' && other !== undefined && other !== seenOther) setSeenOther(other);
-  const otherName = useUserName(seenOther);
+  const otherId =
+    seenOther ??
+    (call.kind === 'direct' && !call.startedByMe && call.state === 'active'
+      ? call.startedBy
+      : undefined);
+  const otherName = useUserName(otherId);
   const dropped =
-    seenOther !== undefined && snapshot.phase === 'connected' && snapshot.remotes.length === 0
+    otherId !== undefined && snapshot.phase === 'connected' && snapshot.remotes.length === 0
       ? otherName
       : undefined;
 
