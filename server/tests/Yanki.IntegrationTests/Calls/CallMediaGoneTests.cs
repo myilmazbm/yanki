@@ -3,6 +3,7 @@ using Yanki.Core.Domain;
 using Yanki.Core.Media;
 using Yanki.IntegrationTests.Data;
 using Yanki.Media.Nodes;
+using Yanki.Server.CallJobs;
 using Yanki.Testing.Media;
 
 namespace Yanki.IntegrationTests.Calls;
@@ -99,6 +100,39 @@ public sealed class CallMediaGoneTests(YankiDatabaseFixture fixture) : IClassFix
         await kit.ActAsync(call, people[0], new CallLeaveEvent(people[0]), Ct);
         await kit.ActAsync(call, people[1], new CallLeaveEvent(people[1]), Ct);
         Assert.Equal(CallState.Ended, (await kit.Store.ReadAsync(call.CallId, Ct))!.State);
+    }
+
+    /// <summary>
+    /// P48 (the review's F2): a media node that passes the health probe but does not answer the listing cannot keep the
+    /// marked seats from being judged. Step 3 stops at its share of the pass, before the chain's budget would cancel the
+    /// whole pass, and step 4 still finds the seat left: the 1:1 call ends.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task A_listing_that_hangs_stops_at_its_share_and_the_marked_seat_is_still_judged()
+    {
+        await using var kit = new CallJobsKit(fixture);
+        (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(2, Ct);
+        CallSnapshot call = await kit.RingAsync(conversation, CallKind.Direct, people, sessions, Ct);
+        await kit.ActAsync(call, people[1], new CallAcceptEvent(people[1], Guid.NewGuid(), sessions[1]), Ct);
+        call = (await kit.Store.ReadAsync(call.CallId, Ct))!;
+        IMediaEvents events = kit.Get<IMediaEvents>();
+        var source = new MediaEventSource(call.MediaNode!, call.MediaRoomId!, call.CallId);
+        Assert.Equal(MediaEventOutcome.Applied, await events.ParticipantJoinedAsync(source, people[0], "PA_hang0", Ct));
+        Assert.Equal(MediaEventOutcome.Applied, await events.ParticipantJoinedAsync(source, people[1], "PA_hang1", Ct));
+        Assert.Equal(MediaEventOutcome.Applied, await events.ParticipantLeftAsync(source, people[1], "PA_hang1", Ct));
+        fixture.Clock.Advance(CallRules.MediaGoneGrace);
+
+        var began = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        kit.StandIn.HangListing = began;
+        Task<ReconcileResult> pass = kit.Reconcile.PassAsync(NoGhosts, Ct);
+        await began.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        Assert.False(pass.IsCompleted);
+        fixture.Clock.Advance(CallReconcilePass.NodesShare);
+        ReconcileResult result = await pass.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        Assert.Equal(0, result.NodesListed);
+        CallSnapshot ended = (await kit.Store.ReadAsync(call.CallId, Ct))!;
+        Assert.Equal((CallState.Ended, CallOutcome.Completed, CallParticipantState.Left), (ended.State, ended.Outcome, ended.SeatOf(people[1])!.State));
     }
 
     /// <summary>A call of <paramref name="people"/> in which everyone has answered, connected and been bound by a pass.</summary>

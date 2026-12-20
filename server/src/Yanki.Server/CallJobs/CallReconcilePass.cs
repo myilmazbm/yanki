@@ -68,7 +68,8 @@ namespace Yanki.Server.CallJobs;
 /// seat that step 1 read marked "media gone since" at least <see cref="CallRules.MediaGoneGrace"/> before the pass is found
 /// left (<see cref="CallMediaGoneTimeoutEvent"/>, guarded by the mark it was read with: a mark cleared or renewed since
 /// changes nothing). It is judged from SQL for every live call, whatever its media node is doing (unhealthy, not answering,
-/// no longer configured), so no mark is left without a judge; the chain runs while any call lives (P41) and is taken over
+/// answering slowly, no longer configured): step 3 stops once the pass has run <see cref="NodesShare"/> (5121), so slow
+/// nodes or many rooms cannot use up the budget before this step, and no mark is left without a judge; the chain runs while any call lives (P41) and is taken over
 /// when its node dies. A seat is found left no earlier than the grace after its mark and no later than the grace plus one
 /// pass interval (and the poll and the pass's own time) after it: the judge is this pass, every
 /// <see cref="IntervalSeconds"/> s, so no timer of its own and no index is needed.</para>
@@ -80,6 +81,7 @@ internal sealed class CallReconcilePass(
     CallCards cards,
     IServiceProvider services,
     CallJobsMetrics metrics,
+    TimeProvider time,
     ILogger<CallReconcilePass> logger) : CallJobPass
 {
     /// <summary>The job type and the chain's key.</summary>
@@ -106,6 +108,13 @@ internal sealed class CallReconcilePass(
     /// died between its row and its placement is ended here.
     /// </summary>
     public static readonly TimeSpan UnplacedLimit = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// How long after the pass's start step 3 (the media nodes) may run: the budget (25 s) less five seconds, so step 4, the
+    /// only judge of a seat marked "media gone" (P48: SQL statements, no media node), always runs before the chain cancels
+    /// the pass.
+    /// </summary>
+    public static readonly TimeSpan NodesShare = TimeSpan.FromSeconds(20);
 
     private readonly Lazy<IMediaRooms?> _rooms = new(() => services.GetService<IMediaRooms>());
     private readonly Lazy<MediaPlacements?> _placements = new(() => services.GetService<MediaPlacements>());
@@ -151,6 +160,7 @@ internal sealed class CallReconcilePass(
     public async Task<ReconcileResult> PassAsync(IReadOnlySet<string> ghosts, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(ghosts);
+        long started = time.GetTimestamp();
         DateTime now = transitions.Now();
         var result = new ReconcileResult();
 
@@ -205,33 +215,11 @@ internal sealed class CallReconcilePass(
         // P19's backstop: whoever still rings or sits in a call of a conversation they left (CallMembershipBackstop; its own share of the budget).
         result.Differences += services.GetService<CallMembershipBackstop>() is { } members ? await members.RunAsync(cancellationToken) : 0;
 
-        // (3) Each healthy node's rooms against our calls on it.
+        // (3) Each healthy node's rooms against our calls on it, within its share of the pass (NodesShare, from the pass's
+        // start): slow nodes or many rooms stop here, never step 4.
         if (_rooms.Value is { } rooms)
         {
-            foreach (MediaNodeHealth health in rooms.Health)
-            {
-                if (!health.Healthy)
-                {
-                    continue;
-                }
-
-                IReadOnlyList<MediaRoomListing> listing;
-                try
-                {
-                    listing = await rooms.ListRoomsAsync(health.NodeName, cancellationToken);
-                }
-                catch (MediaNodeUnavailableException ex)
-                {
-                    string node = health.NodeName;
-                    string error = ex.GetType().Name;
-                    CallJobsLog.ListingFailed(logger, node, error);
-                    continue;
-                }
-
-                result.NodesListed++;
-                IReadOnlyList<CallSnapshot> ours = byNode.TryGetValue(health.NodeName, out List<CallSnapshot>? found) ? found : [];
-                await CompareNodeAsync(rooms, health.NodeName, listing, ours, ghosts, now, result, cancellationToken);
-            }
+            await CompareNodesAsync(rooms, byNode, ghosts, now, started, result, cancellationToken);
         }
 
         // (4) P48: the seats whose media stayed gone for the whole grace, after step 3 bound whoever is back.
@@ -241,6 +229,72 @@ internal sealed class CallReconcilePass(
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Step 3 for every healthy node, stopped once the pass has run <see cref="NodesShare"/>: a node that passes the health
+    /// probe but answers slowly costs seconds per request (its listing, each room's participants, each repair), and two of
+    /// them or many rooms would otherwise use up the whole budget, the chain would cancel the pass, and step 4 (the only
+    /// judge of a marked seat, P48) would never run. What step 3 did not reach is the next pass's.
+    /// </summary>
+    private async Task CompareNodesAsync(
+        IMediaRooms rooms,
+        Dictionary<string, List<CallSnapshot>> byNode,
+        IReadOnlySet<string> ghosts,
+        DateTime now,
+        long started,
+        ReconcileResult result,
+        CancellationToken cancellationToken)
+    {
+        TimeSpan left = NodesShare - time.GetElapsedTime(started);
+        IReadOnlyList<MediaNodeHealth> nodes = rooms.Health;
+        int current = 0;
+        using var share = new CancellationTokenSource(left > TimeSpan.Zero ? left : TimeSpan.Zero, time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, share.Token);
+        try
+        {
+            for (; current < nodes.Count; current++)
+            {
+                linked.Token.ThrowIfCancellationRequested();
+                MediaNodeHealth health = nodes[current];
+                if (!health.Healthy)
+                {
+                    continue;
+                }
+
+                IReadOnlyList<MediaRoomListing> listing;
+                try
+                {
+                    listing = await rooms.ListRoomsAsync(health.NodeName, linked.Token);
+                }
+                catch (MediaNodeUnavailableException ex) when (!share.IsCancellationRequested)
+                {
+                    string node = health.NodeName;
+                    string error = ex.GetType().Name;
+                    CallJobsLog.ListingFailed(logger, node, error);
+                    continue;
+                }
+
+                result.NodesListed++;
+                IReadOnlyList<CallSnapshot> ours = byNode.TryGetValue(health.NodeName, out List<CallSnapshot>? found) ? found : [];
+                await CompareNodeAsync(rooms, health.NodeName, listing, ours, ghosts, now, result, linked.Token);
+            }
+
+            return;
+        }
+        catch (OperationCanceledException) when (share.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            // The share ran out.
+        }
+        catch (MediaNodeUnavailableException) when (share.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            // The share ran out while a request waited (a media client may report its cancelled request so).
+        }
+
+        long shareMs = (long)NodesShare.TotalMilliseconds;
+        int nodesLeft = nodes.Count - current;
+        metrics.Action("nodes_share_used");
+        CallJobsLog.NodesShareUsed(logger, shareMs, nodesLeft);
     }
 
     /// <summary>

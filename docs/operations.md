@@ -4191,10 +4191,11 @@ listeleri karşılaştırmaz, denetim operatördedir.
 | 5118 | Information | Medya düğümü yapılandırılmamış düğümde çalan ya da canlı bir arama var; arama işleri o arama bitene kadar koşuyor |
 | 5119 | Information | Medyası 45 saniye boyunca dönmeyen bir koltuk "ayrıldı" bulundu (P48; bire bir arama ve oturanı kalmayan grup araması biter) |
 | 5120 | Warning | Mutabakat, medyası dönmeyen bir koltuğu şimdi boşaltamadı; sonraki geçiş yeniden dener |
+| 5121 | Warning | Mutabakat medya düğümlerini karşılaştırmayı geçişin payı (20 saniye) dolunca kesti (yavaş yanıt veren düğüm ya da çok oda); medyası dönmeyen koltuklar yine yargılanır, karşılaştırılmayan düğümler sonraki geçişindir |
 
 **Ölçüler** (`Yanki.CallJobs` ölçeri): `yanki.calls.jobs.passes` (`job`: `ring`, `reconcile`; `result`: `ok`, `failed`,
 `overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `ring_failed`, `joined`, `absent`, `session_ended`,
-`room_recreated`, `room_deleted`, `foreign_room`, `viewer_publish_off`, `unplaced_ended`, `media_gone`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
+`room_recreated`, `room_deleted`, `foreign_room`, `viewer_publish_off`, `unplaced_ended`, `media_gone`, `nodes_share_used`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
 
 **Toplantılar ve konuşmadan çıkanlar** (`m5-meetings`; `Yanki.Server.Endpoints.Meetings`). Bir konuşmadan çıkan ya da çıkarılan
 kişi o konuşmanın süren aramasından çıkar (P19): koltuğu varsa ayrılmış sayılır, çalıyorsa çalması reddedilmiş gibi biter

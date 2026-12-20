@@ -92,6 +92,10 @@ internal static partial class CallJobsLog
     [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 20, Level = LogLevel.Warning,
         Message = "Call {CallId}: the reconciliation could not end a seat whose media had stayed gone ({Error}); the next pass tries again.")]
     public static partial void MediaGoneFailed(ILogger logger, Guid callId, string error);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 21, Level = LogLevel.Warning,
+        Message = "The reconciliation stopped comparing media nodes after its share of {ShareMs} ms ({NodesLeft} node(s) not compared); the seats whose media stayed gone are judged anyway, the next pass compares again.")]
+    public static partial void NodesShareUsed(ILogger logger, long shareMs, int nodesLeft);
 }
 
 /// <summary>

@@ -74,8 +74,19 @@ internal sealed class StandInMediaRooms : IMediaRooms
 
     public Task DeleteRoomAsync(MediaRoomRef room, CancellationToken cancellationToken) => Record("delete " + room.NodeName);
 
-    public Task<IReadOnlyList<MediaRoomListing>> ListRoomsAsync(string nodeName, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<MediaRoomListing>>([]);
+    /// <summary>When set, a listing waits until its request is cancelled (a node that passes the probe but answers slowly), and this completes when one began.</summary>
+    public TaskCompletionSource? HangListing { get; set; }
+
+    public async Task<IReadOnlyList<MediaRoomListing>> ListRoomsAsync(string nodeName, CancellationToken cancellationToken)
+    {
+        if (HangListing is { } hang)
+        {
+            hang.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+
+        return [];
+    }
 
     /// <summary>The stand-in keeps no rooms: every placed room is there, with the id it gave (P29's query finds nothing to repair).</summary>
     public Task<string?> RoomIdAsync(string nodeName, Guid callId, CancellationToken cancellationToken) =>
