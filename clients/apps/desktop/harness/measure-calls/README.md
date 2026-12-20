@@ -40,7 +40,11 @@ $env:MEASURE_DRAWING = 'software'; node harness/main.ts measure-meeting   # yaz�
 
 Ayarlar (yalnız deneme koşusu için değiştirilir; kayıt varsayılanlarladır): `MEASURE_CYCLES` (döngü sayısı),
 `MEASURE_VIEW_MINUTES` (görünüm başına süre, 10), `MEASURE_PUBLISHERS` (yayıncı sayısı, 24), `MEASURE_VIEWS`
-(`grid,speaker,share,small`). Her senaryo `DESKTOP_OUT\<senaryo>\` altına ham dosyalarını yazar: `conditions.json`
+(`grid,speaker,share,small`), yalnız tanı için `MEASURE_HANGUP` (`caller` | `callee`: her aramayı hep aynı taraf
+kapatır), `MEASURE_MEDIA_SECONDS` (medya penceresi, 5), `MEASURE_DEVICE_LOG=1` (her döngüden sonra iki sayfanın aygıt
+olayları `devices.jsonl`'a). Düşen bir döngünün dökümünde (`cycles.jsonl`'ın son satırı, `seen[].devices`) sayfanın son
+60 aygıt olayı vardır: `getUserMedia` istekleri ve tarayıcının kendi hata adı ve iletisi, her `MediaStreamTrack.stop`
+çağrısı (hangi koddan geldiğiyle), kendiliğinden biten (`track-ended`) ve kaynağınca susturulan izler. Her senaryo `DESKTOP_OUT\<senaryo>\` altına ham dosyalarını yazar: `conditions.json`
 (tarayıcı ve WebView2 sürümü, çizim, işlemci sayısı, LiveKit sürümü), `cycles.jsonl` (her döngü biter bitmez bir satır:
 iki sayfanın bütün okumaları, kurulum süreleri, beş saniyelik medya, kapanış), `summary.json`, `meeting.json`,
 `machine.json`; düzenek `DESKTOP_OUT\results\<senaryo>.json`'a sonucu yazar. Koşu bitince (ya da öldürülünce, düzeneğin

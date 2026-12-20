@@ -18,8 +18,18 @@ import type { ProbeRead, SetupTimes, StreamStats } from './probe.ts';
 
 /** A step of a call that does not come in this long fails the cycle (a real failure, not a slow one). */
 const STEP_MS = 30_000;
+/**
+ * Knobs for a diagnostic trial, never for the record (README, the valid run): MEASURE_HANGUP `caller` | `callee` (one
+ * side ends every call instead of taking turns), MEASURE_MEDIA_SECONDS (a shorter media window), MEASURE_DEVICE_LOG=1
+ * (both pages' device events after every cycle, `devices.jsonl`).
+ */
+const TRIAL = {
+  hangUp: ((v) => (v === 'caller' || v === 'callee' ? v : undefined))(process.env.MEASURE_HANGUP),
+  mediaSeconds: Number(process.env.MEASURE_MEDIA_SECONDS ?? '5'),
+  deviceLog: process.env.MEASURE_DEVICE_LOG === '1',
+} as const;
 /** Media both ways is checked over this many one-second windows (line 3: at least five seconds). */
-const MEDIA_SECONDS = 5;
+const MEDIA_SECONDS = TRIAL.mediaSeconds;
 
 const callWindow = (side: Party, other: Party) =>
   side.page.getByRole('region', {
@@ -70,7 +80,7 @@ async function cameraOn(side: Party, other: Party): Promise<void> {
 /**
  * What a page shows of its call when a cycle failed: its address (path only), the call windows and their state lines,
  * the control buttons' states, what it sends and receives. No console line (a media socket's address carries its
- * token), no name beyond the seeded ones.
+ * token), no name beyond the seeded ones; the page's last device events (probe.ts `DEVICE_LOG`).
  */
 export async function diagnose(side: Party): Promise<Record<string, unknown>> {
   try {
@@ -111,6 +121,7 @@ export async function diagnose(side: Party): Promise<Record<string, unknown>> {
         frames: i.frames,
         samples: i.samples,
       })),
+      devices: await probe<unknown[]>(side, PROBE.devices),
     };
   } catch (error) {
     return { side: side.label, error: String(error) };
@@ -379,6 +390,7 @@ export async function runCycles(
   const conversationId = await conversation(a, b);
   const file = join(options.out, 'cycles.jsonl');
   writeFileSync(file, '');
+  if (TRIAL.deviceLog) writeFileSync(join(options.out, 'devices.jsonl'), '');
   const sampler = machineSampler(rigRoots(rig.runDir));
   const records: CycleRecord[] = [];
   let error: string | null = null;
@@ -393,10 +405,15 @@ export async function runCycles(
           callee,
           conversationId,
           i + 1,
-          i % 2 === 0 ? 'caller' : 'callee',
+          TRIAL.hangUp ?? (i % 2 === 0 ? 'caller' : 'callee'),
         );
         records.push(r);
         appendFileSync(file, `${JSON.stringify(r)}\n`);
+        if (TRIAL.deviceLog)
+          appendFileSync(
+            join(options.out, 'devices.jsonl'),
+            `${JSON.stringify({ cycle: i + 1, caller: await probe(caller, PROBE.devices), callee: await probe(callee, PROBE.devices) })}\n`,
+          );
         options.log(
           `cycle ${String(i + 1)}: ${caller.label} -> ${callee.label}: audio ${String(r.setup.audio.both)} ms, video ${String(r.setup.video.both)} ms, ring ${String(r.setup.ring)} ms, clean ${String(r.endMs.mediaServer)} ms, stall ${String(r.media.secondsBeforeGoodRun)} s`,
         );

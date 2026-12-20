@@ -19,6 +19,8 @@
 
 /** The statistics are read this long after the previous read finished. */
 export const POLL_MS = 50;
+/** The page keeps this many device events (`__yankiFirst.devices()`): two calls' worth. */
+export const DEVICE_LOG = 60;
 
 /** The script, put into every document before the application's own script. Idempotent. */
 export const PROBE_SCRIPT = `(() => {
@@ -55,10 +57,39 @@ export const PROBE_SCRIPT = `(() => {
     }
     return originalFetch(input, init);
   };
+  // The page's devices, whether armed or not (the end of the previous call is in it): the last DEVICE_LOG events of
+  // getUserMedia (asked, given, refused with the browser's own error), and of every track it gave or a clone of one
+  // (stopped, by which code; ended; muted and unmuted by its source). Track ids are cut to 8 characters.
+  const devlog = [];
+  const note = (e) => { e.t = Math.round(now()); devlog.push(e); if (devlog.length > ${String(DEVICE_LOG)}) devlog.shift(); };
+  const short = (id) => String(id).slice(0, 8);
+  const caller = () => (new Error().stack || '').split('\\n').slice(3, 9).map((l) => l.trim().replace(/^at /, '')
+    .replace(/https?:\\/\\/[^/]+/, '')).join(' < ');
+  const watchTrack = (tr) => {
+    for (const ev of ['ended', 'mute', 'unmute'])
+      tr.addEventListener(ev, () => note({ ev: 'track-' + ev, kind: tr.kind, id: short(tr.id), state: tr.readyState }));
+  };
+  const T = MediaStreamTrack.prototype;
+  const originalStop = T.stop;
+  T.stop = function () { note({ ev: 'stop', kind: this.kind, id: short(this.id), state: this.readyState, by: caller() }); return originalStop.call(this); };
+  const originalClone = T.clone;
+  T.clone = function () { const c = originalClone.call(this); watchTrack(c); note({ ev: 'clone', kind: this.kind, id: short(this.id), to: short(c.id) }); return c; };
   const devices = navigator.mediaDevices;
   if (devices) {
     const gum = devices.getUserMedia.bind(devices);
-    devices.getUserMedia = (c) => { if (s !== null && c && c.video && s.camera === null) s.camera = now(); return gum(c); };
+    devices.getUserMedia = (c) => {
+      if (s !== null && c && c.video && s.camera === null) s.camera = now();
+      const kinds = (c && c.audio ? 'a' : '') + (c && c.video ? 'v' : '');
+      note({ ev: 'gum', kinds });
+      return gum(c).then((stream) => {
+        for (const tr of stream.getTracks()) watchTrack(tr);
+        note({ ev: 'gum-ok', kinds, tracks: stream.getTracks().map((tr) => tr.kind + ':' + short(tr.id) + ':' + tr.readyState).join(' ') });
+        return stream;
+      }, (e) => {
+        note({ ev: 'gum-error', kinds, name: e && e.name, message: String(e && e.message).slice(0, 200) });
+        throw e;
+      });
+    };
   }
   new MutationObserver(() => {
     if (s !== null && s.ring === null && document.querySelector('[data-incoming-call]')) s.ring = now();
@@ -134,6 +165,7 @@ export const PROBE_SCRIPT = `(() => {
     read() { return s === null ? null : { ...s }; },
     disarm() { if (timer !== null) clearTimeout(timer); timer = null; s = null; },
     streams: streamStats,
+    devices() { return devlog.slice(); },
   };
 })();`;
 
@@ -200,6 +232,7 @@ export const PROBE = {
   read: 'window.__yankiFirst.read()',
   disarm: 'window.__yankiFirst.disarm()',
   streams: 'window.__yankiFirst.streams()',
+  devices: 'window.__yankiFirst.devices()',
 } as const;
 
 /** Both media kinds were decoded (the probe stops reading then). */
