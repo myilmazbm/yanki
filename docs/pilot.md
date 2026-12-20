@@ -528,7 +528,8 @@ Aramalar ve toplantılar için aynı mailin ikinci yarısı:
 > - **Bağlantınız koparsa.** Yankı sizi 45 saniye bekler ve kendisi yeniden bağlanır; birebir aramada karşınızdaki
 >   "bağlantısı koptu, geri dönmesi bekleniyor" görür. Arama sırasında sayfayı yenilerseniz (F5) arama kendiliğinden geri
 >   gelir: mikrofonunuz yenilemeden önceki gibidir, kameranız kapalıdır (yeniden açın). Sekmeyi kapatmak aramadan
->   ayrılmak sayılır; aramadan çıkmak için yine de kapat düğmesini kullanın.
+>   çıkmak değildir: karşınız bağlantınızın koptuğunu görür ve arama (toplantıda sizin yeriniz) ancak yaklaşık bir dakika
+>   sonra biter. Aramadan çıkmak için kapat düğmesini kullanın.
 > - **Masaüstü uygulaması çökerse.** Pencere bir iki saniyede kendiliğinden geri gelir, ama aramaya kendiliğinden dönmez:
 >   konuşmanın üstündeki banttan ("Buraya taşı") yeniden katılın; bağlantıyla girdiğiniz bir toplantıya bağlantıyı yeniden
 >   açarak dönersiniz. Bunu <sorumlu kişi>'ye de söyleyin.
