@@ -37,7 +37,13 @@ internal sealed class FramePump : IAsyncDisposable
 
     /// <summary>
     /// Sends <paramref name="frame"/> under a fresh rid and returns the <c>Ack</c> or <c>Error</c> that answers it, skipping
-    /// every other frame on the way.
+    /// every other frame on the way; or the <c>ResyncRequired{full: true}</c> that came first. The server empties a
+    /// connection's whole outbound queue when it overflows and nothing of one conversation can be dropped instead, answers
+    /// included, and never sends a dropped answer again (docs/protocol.md "Sınırlar ve hız (T7)", the outbound queue's
+    /// overflow): the request then ends without its answer and the client sends it again, as after its response timeout
+    /// ("İstek/yanıt korelasyonu"). The full resync is that condition itself, so the caller decides at once instead of
+    /// waiting for the timeout. An answer that was queued after the drain may still come; its rid is then no longer
+    /// waited for.
     /// </summary>
     public async Task<ServerFrame> RequestAsync(ClientFrame frame, CancellationToken cancellationToken)
     {
@@ -48,7 +54,8 @@ internal sealed class FramePump : IAsyncDisposable
         {
             ServerFrame answer = await NextAsync(cancellationToken);
             if ((answer.BodyCase == ServerFrame.BodyOneofCase.Ack && answer.Ack.Rid == rid)
-                || (answer.BodyCase == ServerFrame.BodyOneofCase.Error && answer.Error.Rid == rid))
+                || (answer.BodyCase == ServerFrame.BodyOneofCase.Error && answer.Error.Rid == rid)
+                || (answer.BodyCase == ServerFrame.BodyOneofCase.ResyncRequired && answer.ResyncRequired.Full))
             {
                 return answer;
             }

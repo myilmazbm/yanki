@@ -32,7 +32,8 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
     private static readonly TimeSpan LiveQuiet = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// How many times an actor sends a request again after <c>UNAVAILABLE</c> before the answer fails the test. A statement
+    /// How many times an actor sends a request again after <c>UNAVAILABLE</c> or a lost answer (FramePump.RequestAsync)
+    /// before the answer fails the test. A statement
     /// that cannot finish within its time is answered UNAVAILABLE (a slow SQL Server: on a CI runner the conversation's row
     /// lock was waited on for seconds), and a client sends the same request again, a send with the same
     /// <c>clientMsgId</c> (docs/protocol.md "Outbox kuralları", "İşlem kuyruğu (T14)" rule 5). Bounded: five retries take
@@ -526,8 +527,11 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                     attempt?.Invoke(-1);
                 }
 
+                // UNAVAILABLE, or the answer lost to a full drain of the connection's outbound queue (FramePump.RequestAsync):
+                // the same request again, as a client does.
                 bool unavailable = answer.BodyCase == ServerFrame.BodyOneofCase.Error && answer.Error.Code == ErrorCode.Unavailable;
-                if (!unavailable || retry == MaxRetries)
+                bool lost = answer.BodyCase == ServerFrame.BodyOneofCase.ResyncRequired;
+                if (!(unavailable || lost) || retry == MaxRetries)
                 {
                     if (retry == 0)
                     {
@@ -562,7 +566,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
             string[] retried = [.. _retried];
             string text = string.Create(
                 CultureInfo.InvariantCulture,
-                $"retries after UNAVAILABLE: {Volatile.Read(ref _count)} for {retried.Length} requests (at most {MaxRetries} each)");
+                $"retries after UNAVAILABLE or a lost answer: {Volatile.Read(ref _count)} for {retried.Length} requests (at most {MaxRetries} each)");
             return retried.Length == 0 ? text : text + Environment.NewLine + string.Join(Environment.NewLine, retried.Order(StringComparer.Ordinal));
         }
 
