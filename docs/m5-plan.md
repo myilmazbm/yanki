@@ -940,6 +940,34 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   onarımdan sonra not hâlâ geç kalıyorsa kabul ile kendi sinyalimiz arasındaki seçim liderindir. (g) *Medya kitaplığı
   parçasının 150 kB'lik sınırı bir paketle yükseltilmez* (birleşik ağaçta 149,51): sığmayan onarım ölçümüyle ve
   parçadan neyin çıkabileceğiyle lidere gelir.
+- **P58. Yarım kalan paketlerin sonuncularının ve pilot kılavuzunun incelemesinden çıkan kararlar (2026-12-20).**
+  (a) *Pilotta kısıtlı ağ, tek sunucu:* yalnız TCP 443'e çıkabilen istemci Yankı'nın kendisine de oradan ulaşmalıdır
+  (web uygulaması ve aramanın sinyali ikilinin adresinden gelir). K10'un cümlesi (tek makinede kısıtlı ağ ikinci bir
+  adres ister) doğrudur; kılavuzun ilk yazımındaki "Yankı 8443'te kalırsa ikinci adres gerekmez" kısaltması yanlıştı
+  (inceleme buldu, düzeltildi). Kılavuz üç yolu sahibin kararı olarak koyar: kısıtlı ağ pilotun dışında; Yankı 443'te
+  ve TURN ikinci bir adreste (K10'un biçimi; laboratuvarda denenmedi); Yankı 8443'te kalır ve ağ ekibi kısıtlı ağdan
+  8443'ü de açar. *Liderin önerisi:* katılımcılar kurumun kendi ağındaysa ilki; kısıtlı ağdan da katılınacaksa
+  üçüncüsü, çünkü laboratuvarın 7. satırda ölçtüğü biçim odur (istemci ikilinin adresine ulaşır, medya düğümüne
+  yalnız 443'ten); ikincisi, sahibin vereceği ikinci adresle laboratuvarda denenmeden önerilmez. Seçim, pilotun yeri
+  konuşulurken sahibindir. (b) *Pilot haftasında bir masaüstü güncellemesi yayımlanır:* M4'ün adlı sapması standart
+  kullanıcının kurulumu **ve güncellemesidir**; kılavuz bunu planlı adım yapar. Hangi anahtarla imzalanacağı sahiple
+  açıktır (üretim anahtarı M7 adayından önce kararlaştırılır). (c) *İş parçacığı havuzu tükenince zamanlayıcılar
+  gecikir.* Çok düğümlü testlerin avında, havuzun bütün iş parçacıkları meşgulken (işlemciye bağlı yerel bir arama
+  gibi) arama süre sınırının ve küme bağlantısının zamanlayıcılarının 0,75–0,85 sn geç ateşlendiği ölçüldü; bir
+  turda "hiçbir düğüm yanıt vermiyor" testi makinede duraklama yokken sınırını 46 ms aştı. Kalıcı denetim artık
+  çalışma zamanına dört işlemci söyler (koşucunun sayısı) ve bu duyarlılığı kapsamaz. Arama sıcak yoldur ve ölçümsüz
+  değiştirilmez: **M7'nin izleme listesine** girer (iki ile dört işlemcili bir düğümde, işlemci sayısından çok
+  eşzamanlı yerel aramada arama süre sınırı ve küme kalp atışı). (d) *B13 açık madde olarak taşınır:* "geri dönüş"
+  akışı kısıtlı koşullarda yaklaşık yetmiş koşuda bir düştü, nedeni bulunamadı (tek başına yirmi, bütün olarak otuz
+  koşuda yinelenmedi); akış artık gördüğü her okumayı yazar. Yeniden düşerse o çıktıyla küçük bir pakete verilir;
+  CI'da düşerse lider işi bir kez yeniden koşturur. (e) *Arama ve medya ölçerleri dakikalık seride yoktur*; yönetim
+  ekranı onları göstermez ve pilot her sabah günlük olaylarını ve SQL'i okur. M7'nin "yönetimde arama kalitesi" işine
+  eklenir. (f) *12. satırın üç konusu işletim belgesinde yoktu* (Edge'in uyuyan sekmeleri, sesin tıklamasız
+  çalması, ses için DSCP): `m5-ops-line12` yazar ve satırın bütün konularını belgeye karşı denetler. (g) *Arama
+  yüzeylerinin React derleyicisinden muafiyeti M5'te kalır;* yerine konuşma başına bir seçici görüntüsü, arama
+  paketleri bittikten sonraki bir işin konusudur (sonraki liste). (h) *Test veritabanı artıklarını lider siler:*
+  paylaşılan LocalDB örneğindeki `yanki_test_` ve `yanki_hosttest_` adlı artıkların adı hangi paketin olduğunu
+  göstermez; paketler silmez, lider hiçbir paket takım koşturmuyorken siler.
 
 ## 4. İş paketleri
 
@@ -2077,6 +2105,56 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   17,64 / 20, toplantı görünümleri 12,34 / 14, ilk yükleme 243,76 / 250. *Açık:* E3'ün "çıkarıldınız" cümlesini
   sayfa genelinde arayan satırı duyurucunun yedi saniyelik kopyasıyla çakışıp ara sıra düşüyor (akışın kusuru;
   `m5-calls-peer-cut` onarır); kabuğun `call-crash` senaryosunun süreleri P48'den önce ölçülmüştü, yeniden ölçülür.
+- **`m5-web-test-compiler` `main`'de (2026-12-20; `5b38c583`): P52 f yapıldı.** Web uygulamasının ve kanca
+  paketinin bileşen testleri React derleyicisini derlemenin aldığı dosyadan alır; iki nöbetçi ikisinin ayrışmasını
+  yakalar (derleyici testlerde kapatılırsa biri, derleme yapılandırması ortak eklentiyi taşımıyorsa öteki düşer).
+  Derlenmiş uygulamada iki kusur bulundu ve onarıldı: yeni sohbet sayfasındaki "Toplantı başlat", sayfa bağlantının
+  karşılamasından önce açıldıysa hiç gelmiyordu; gece açık kalan konuşmada "Bugün" başlığı dünün mesajlarının üstünde
+  kalıyordu (ikisi de artık abonelikle izler; ikincisinin testi onarımsız düşer). Derleyicinin değişen bir durumu
+  düz okumayla önbelleğe aldığı öteki her yer derlenmiş çıktıdan okundu ve zararsız bulundu. Düzenekler kendi
+  ağaçlarının derlemesini sunar ve hangisini sunduklarını yazar (P52 f'nin tuzağı kapandı). Akışlar: A18 yuvayı
+  bekler, A16 derlemeyi değiştirmeden önce sekmelerini kapatır (yeniden deneme yok), "sağır" kişi düğümün HTTP
+  yanıtlarını da yitirir. Testlerin bedeli: web 18,9 → 27,1 sn, kancalar 4,5 → 6,3 sn. İnceleme: beş bulgu, dördü
+  düzeltildi, B13 liderin (P58 d). *Birleşik ağaçta:* sunucu uyarısız derlendi; istemci zinciri geçti; gerçek medya
+  sunucusuyla **67 web akışının 67'si** geçti (16,0 dk). İlk yükleme 243,69 / 250 kB. *Açık:* çekirdeğin yakınsama
+  özellik testi bütün zincirin yükü altında bir kez 30 sn'de zaman aşımına uğradı (tek başına 3,3 sn; çekirdek bu
+  pakette değişmedi).
+- **`m5-node-tests-race` `main`'de (2026-12-20; `76d7c553`): CI'ı kıran iki düğümlü test onarıldı.** Koşucuda
+  karşı tarafı çaldıran şey ürünün kusuru değildi: öteki düğümün kendi arama işlerinin çalma geçişi (yeniden duyuru),
+  küme bağlantısına gerek duymadan kendi bağlantılarına gönderir; test, ürünün söz vermediği bir sessizliği
+  bekliyordu. Yazar bunu taban ağaçta zorlayarak gösterdi (aynı ipucu, aynı an). Test artık o geçişi tutar ve iki
+  onarım geçişini bekler. Avın bulduğu öteki testler de nedeninde onarıldı (arama yedeklemesi testleri, yükleme test
+  düzeneği, küme testlerinin pencereleri, üç düğümlü ısınmanın üç bağlantıyı da beklemesi, yanıtı düşürülen isteğin
+  istemcinin yaptığı gibi yeniden gönderilmesi); hiçbir bekleme uzatılmadı, soğuk ilk isteğe beş saniyelik ayrı bir
+  sınır kondu. **Kalıcı denetim:** `server/tests/Repeat-MultiNodeTests.ps1` (57 test, en çok dört işçi, her tur tek
+  işlemcide ve en düşük öncelikte; çalışma zamanına koşucunun dört işlemcisi söylenir) dal ucunda 30 turda 1.710
+  koşuda sıfır hata verdi (51 dk); bağımsız okuyucunun 10 turu da temizdi. Liderin gönderim öncesi düzenine girer
+  (çok düğümlü testlere dokunan birleştirmelerden sonra). İnceleme: beş bulgu, ikisi düzeltildi, biri rapor
+  düzeltmesi, ikisi liderin (P58 c ve h). *Birleşik ağaçta:* sunucu uyarısız derlendi; birim testleri ve onarılan
+  test sınıfları geçti.
+- **`m5-pilot-guide` `main`'de (2026-12-20; `c0c04c36`).** `docs/pilot.md` M5'in kılavuzudur: medya düğümünün
+  kurulumu ve `doctor` satırları (3.7), TURN/TLS adımları (3.8), kişi başına masaüstü kurulumu (4.1), katılımcılara
+  gönderilecek arama metni (5), aramalar için sabah okuması ve kötü bir aramada toplanacaklar (6.5, 6.6), pilotun
+  göstermesi istenenlerin çizelgesi (6.7); yükseltme, yedek, kaldırma ve betikli biçim bölümleri aramaları kapsar.
+  0. bölüm bugünün açıklarını sayar (push kapalı; kısıtlı ağ; bir sunucunun kapasitesi bilinmiyor, pilot küçük kalır:
+  en çok yirmi kişi önerilir; kimsenin henüz görmediği davranışlar; sessiz kesintide geç gelen not; çöken sayfa
+  aramaya dönmez). 1. bölüm sahibe beş karar koyar. İşletim belgesinde iki düzeltme (dördüncü masaüstü ilkesi; çöken
+  sayfa paragrafı). Hiçbir şey koşturulmadı; kılavuzun adını andığı her komut betiğin kendi parametrelerine, her
+  işaret hedef bölümüne karşı denetlendi. İnceleme: yedi bulgu, altısı düzeltildi, kısıtlı ağın seçimi liderin
+  (P58 a: öneri kılavuza birleştirmede yazıldı). *Sahibe açık:* pilotun yeri, kişileri ve tarihi; medya düğümünün
+  yeri; kısıtlı ağ; kendi kuran katılımcılar; bakım penceresi; güncelleme anahtarı; BT'nin Edge ilkeleri.
+- **`m5-shell-crash-p48` `main`'de (2026-12-20; `9a2bcc4e`): çöken sayfa senaryosu P48'le ölçüldü.** `call-crash`
+  artık kuralın sonunu görür ve sınar: medya sunucusunun ölü oturumu kapattığı anı LiveKit'in kendi günlük
+  satırından alır (D10 gibi), koltuğun bildirimden 45 sn önce bitmediğini ve en geç 127 sn'de bittiğini (süre, bir
+  geçişin kaçırması, geçiş aralığı ve yargılayan geçiş), bire bir aramanın "tamamlandı" bittiğini, toplantının
+  sürdüğünü ve geri gelen sayfanın kendiliğinden katılmadığını (P55) doğrular. *Ölçülen (dört koşu, gerçek LiveKit
+  1.14.0):* sayfa 1,0–1,4 sn'de geri gelir, bant 1,1–1,5 sn'de "Buraya taşı"yı önerir; medya sunucusu ölü oturumu
+  20,5–22,3 sn'de kapatır ve **öteki kişi "bağlantısı koptu"yu bundan 0,2–0,5 sn sonra okur**; sunucu bire bir
+  aramayı bildirimden 61,0–64,2 sn sonra bitirir (çöküşten 83–85 sn); toplantıda koltuk bildirimden 65,8–66,2 sn
+  sonra "ayrıldı" olur ve toplantı sürer. Kabuğun README'si ve işletim belgesi bu sayıları taşır; "karar bekliyor"
+  kalktı. `m5-calls-peer-cut` için: çöken sayfada not geç kalmıyor (P57 f'nin 20–30 sn'si akışın kesme biçiminde
+  görülmüştü); ayrım o paketin işidir. Senaryo koşu başına yaklaşık yarım dakika uzadı; iş akışının 25 dakikalık
+  sınırı değişmedi. İnceleme: üç bulgu, üçü düzeltildi. *Birleşik ağaçta:* kabuk paketinin biçim, tip ve lint denetimleri geçti; `call-crash` gerçek medya sunucusuyla geçti (182,5 sn; düzenek web uygulamasını birleşik ağaçtan derlediğini yazdı).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
