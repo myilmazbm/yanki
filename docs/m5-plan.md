@@ -1031,6 +1031,14 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   6. satır kabuğu yargılar; 25 tam izleyiciye dağıtımı Spike A'nın sayıları ve pilot gösterir. (d) Web yanıtlayanda ilk
   kareden sonraki yaklaşık 1 sn'lik duraklama (yüz aramada 24–41): 2. satırın hükmü metniyle durur; küçük bir inceleme
   işi açılır (`m5-call-first-frames`), sahibe söylendi.
+- **P64. Arama kartının zamanı ve kamera koşusunun kuralı (2026-12-21).** (a) Arama kartı bitişi izler: bitiş
+  kaydedildikten sonra kart, isteğin iptaline bağlı kalmadan (düğümün kendi ömründe, kendi süre sınırıyla) ve medya
+  sunucusu çağrılarını beklemeden yazılır. Uzlaştırma geçişi ağ olarak kalır, protokol değişmez
+  (`m5-realtime-missed-message`). (b) Arayanın kamerasının başlamaması 708 deneme döngüsünde ve bizim kodumuz olmadan
+  2.900 tarayıcı döngüsünde yinelenmedi; neden açık. Kabuğun yanıtladığı koşu makine ayrılmışken bir kez daha alınır ve
+  kural koşudan önce konmuştur: kamera başlamazsa koşu düşer. Sonrasını dökümün adlandırdığı neden belirler: parçayı
+  bizim kodumuz durdurduysa ürün hatasıdır ve onarılır; tarayıcı sahte aygıtı kendisi reddettiyse test aracının
+  sınırıdır ve 3. satır o çiftte pilotta gerçek kamerayla gösterilir.
 
 ## 4. İş paketleri
 
@@ -2261,6 +2269,13 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   `docs/m5-measurements.md` bölüm 4–7. Ayrıca: masaüstünün gerçek arama adımı koşucuda bir yeşilden sonra bir kez
   düştü (arama kartı 60 sn'de görünmedi; yeniden koşuda geçti). Adım yeniden sayılmıyor; kural artık art arda üç yeşil
   koşudur; nedeni `m5-call-card-late` arar.
+- **İki ürün kusuru, iki araştırma (2026-12-21).** `ec2f9dee`'nin CI'ında medya akışları bir kez düştü:
+  `calls-group` akışı kartı bitişten hemen sonra tek kez okuyordu (yeniden koşuda yeşil; akış artık bekliyor,
+  `ad9afa2f`). `m5-call-card-late` iki ürün kusuru buldu: konuşması açık ve bağlı bir sayfaya kartın canlı mesajı hiç
+  ulaşmadı (yaklaşık 200 döngüde 1; 9–11 dk sonra göründü); adresle açılan konuşma, tam o anda gelen en yeni mesaj
+  olmadan çizildi (90'da 6). Onarım paketleri: `m5-realtime-missed-message`, `m5-timeline-open-race`. Kamera
+  araştırması nedeni bulamadı (P64 b); sürücü artık düşen döngünün aygıt olaylarını kaydediyor (`6eba026e`). Sonraki
+  UX listesine: karşı taraf kapattıktan sonra arama düğmesi 10 sn meşgul kalıyor.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
