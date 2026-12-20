@@ -456,10 +456,12 @@ function TimelineList({
       if (placingNow.current) {
         if (element.querySelector('[data-kept-size]') === null) return;
         placingNow.current = false;
-        moveTo(placedTop(element, feed, placeAt.current));
-        // Read before the rows are drawn (the layout is clean here): a row drawn taller than its
+        // Read before the move: the layout is clean here (`placedTop` reads the same value from
+        // it), and the move renders the new range at once, which would dirty it. The kept-size
+        // boxes give the content its height wherever the list stands; a row drawn taller than its
         // measured box is a growth the next callback sees.
         height = element.scrollHeight;
+        moveTo(placedTop(element, feed, placeAt.current));
         flushSync(() => {
           setPlacing(false);
         });
