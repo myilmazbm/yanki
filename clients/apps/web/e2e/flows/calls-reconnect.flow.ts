@@ -8,7 +8,10 @@
 //   back.
 // - Away for good: the call ends as completed for both after the rule's time (the person who stayed
 //   sees the end), and the page that comes back afterwards shows the call over.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { mediaSkipReason } from '../rig/media.ts';
+import { MEDIA_LIVEKIT_FOLDER } from '../rig/run-state.ts';
 import { openConversation, send, startDirectChat, textsOf } from './chat.ts';
 import type { Person, PersonOptions } from './fixtures.ts';
 import {
@@ -39,6 +42,31 @@ const GONE_FOUND_WAIT = 90_000;
 
 /** The seat's 45 s from the media server's finding (P48), a 30 s reconciliation pass, and room to spare. */
 const END_WAIT = 150_000;
+
+/** The rule's latest end after the mark: the grace, one reconciliation pass and the pass's own time. */
+const GRACE_MS = 45_000;
+const LATEST_AFTER_MARK_MS = GRACE_MS + 30_000 + 5_000;
+
+/**
+ * When the media server closed `identity`'s session as cut off, from its own log in the run's
+ * folder (the rig's LiveKit; only the line's time is read): it posts the departure to the product
+ * at that moment, and the seat's mark, from which P48's 45 s count, is that moment.
+ */
+function closedAt(runDir: string, identity: string): number | undefined {
+  const log = readFileSync(join(runDir, MEDIA_LIVEKIT_FOLDER, 'livekit.log'), 'utf8');
+  let found: number | undefined;
+  for (const line of log.split('\n')) {
+    if (
+      !line.includes('participant closing') ||
+      !line.includes(`"participant": "${identity}"`) ||
+      !line.includes('PEER_CONNECTION_DISCONNECTED')
+    )
+      continue;
+    const stamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)([+-]\d\d)(\d\d)/.exec(line);
+    if (stamp !== null) found = Date.parse(`${stamp[1] ?? ''}${stamp[2] ?? ''}:${stamp[3] ?? ''}`);
+  }
+  return found;
+}
 
 interface Cut {
   readonly ada: Person;
@@ -144,6 +172,7 @@ test('D10: a 1:1 call whose one side is cut off and returns within the time goes
 test('D10: a 1:1 call whose one side stays away ends as completed after the time, and the page that returns shows it over', async ({
   person,
   guest,
+  rig,
 }) => {
   test.setTimeout(420_000);
   const { ada, ben, t, callId, cutAt, toldAfter } = await callAndCut(
@@ -158,8 +187,15 @@ test('D10: a 1:1 call whose one side stays away ends as completed after the time
   expect(held.outcome).toBe('CALL_OUTCOME_COMPLETED');
   expect(seatOf(held, ben.userId)).toBe('CALL_PARTICIPANT_STATE_LEFT');
   // The seat is marked when the media server reports the session gone, which comes after the cut
-  // and before Ada's note (see GONE_FOUND_WAIT): the rule's floor is measured from the cut.
-  expect(endedAfter, 'not before the seat waited 45 s').toBeGreaterThanOrEqual(45_000);
+  // and before Ada's note (see GONE_FOUND_WAIT): the rule's floor and ceiling are measured from
+  // that report, and the end from the server's own record of it.
+  const marked = closedAt(rig.runDir, ben.userId);
+  expect(marked, 'the media server closed the cut session').toBeDefined();
+  const endedAfterMark = Date.parse(held.endedAt ?? '') - (marked ?? 0);
+  expect(endedAfterMark, 'not before the seat waited 45 s').toBeGreaterThanOrEqual(GRACE_MS);
+  expect(endedAfterMark, 'within one pass after the 45 s').toBeLessThanOrEqual(
+    LATEST_AFTER_MARK_MS,
+  );
 
   // Ben's connection returns: his page shows the call over and does not take a seat back.
   await ben.restore();
@@ -169,6 +205,6 @@ test('D10: a 1:1 call whose one side stays away ends as completed after the time
   expect(after.outcome).toBe('CALL_OUTCOME_COMPLETED');
   expect(seatOf(after, ben.userId)).toBe('CALL_PARTICIPANT_STATE_LEFT');
   note(
-    `D10 away: Ada told ${String(toldAfter)} ms after the cut; the call ended ${String(endedAfter)} ms after the cut (${String(endedAfter - toldAfter)} ms after Ada was told)`,
+    `D10 away: Ada told ${String(toldAfter)} ms after the cut; the server ended the call ${String(endedAfterMark)} ms after the media server reported the cut session gone (${String((marked ?? 0) - cutAt)} ms after the cut); Ada saw the end ${String(endedAfter)} ms after the cut`,
   );
 });
