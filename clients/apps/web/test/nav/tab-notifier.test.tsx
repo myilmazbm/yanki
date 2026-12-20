@@ -12,7 +12,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { TabNotifier } from '../../src/features/settings/TabNotifier.tsx';
 import { setNotifyPrefs } from '../../src/features/settings/notifyPrefs.ts';
 import { notificationsPart } from '../../src/features/settings/parts.ts';
@@ -33,6 +33,12 @@ class FakeNotification extends EventTarget {
 }
 
 const original = globalThis.Notification;
+beforeAll(async () => {
+  // The notifications part is a lazy part: its module is transformed (with the React Compiler) on
+  // first import, which on a slow runner can take longer than a wait's second. Loaded here first, so
+  // the waits below are for the part's behaviour, not the transform; the part still loads on idle.
+  await import('../../src/features/settings/notifications.tsx');
+});
 /** The page's idle periods, run by the test. */
 const idleCallbacks: (() => void)[] = [];
 beforeEach(() => {

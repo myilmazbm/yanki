@@ -5,7 +5,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { createFakeCallsClient } from '@yanki/core/testing/calls';
 import type { FakeCallsClient } from '@yanki/core/testing/calls';
 import { setLocalePreference } from '@yanki/i18n/web';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { CallsRoot } from '../../src/features/calls/root.tsx';
 import type { RingEnvironment } from '../../src/features/calls/ring/RingLayer.tsx';
 import { startCalls, stopCalls } from '../../src/features/calls/session.ts';
@@ -42,6 +42,13 @@ const environment: RingEnvironment = {
 
 let calls: FakeCallsClient;
 let chat: FakeChat;
+
+beforeAll(async () => {
+  // The links' chunk is transformed (with the React Compiler) on first import, which on a slow
+  // runner can take longer than the dialog's wait. The real module is loaded here first (not the
+  // mock, whose failure the first test controls), so the waits below are for the root's behaviour.
+  await vi.importActual('../../src/features/calls/meeting/link/link.tsx');
+});
 
 beforeEach(() => {
   setLocalePreference('en');

@@ -23,6 +23,10 @@ test('a question whose code cannot be loaded takes nothing and says to try again
   a.layer.setCallCheck(() => true);
   await signIn(a, ALICE);
   await signIn(b, ALICE);
+  // The question's module is transformed (with the React Compiler) on first import, which on a slow
+  // runner took longer than the dialog's wait (call-takeover.test.tsx has the same step). The real
+  // module is loaded here, past the mock that fails it, so the wait below is for the gate's answer.
+  await vi.importActual('../../src/data/takeover/CallQuestion.tsx');
   render(<DataGate layer={b.layer}>{null}</DataGate>);
 
   await userEvent.click(screen.getByRole('button', { name: 'Use here' }));

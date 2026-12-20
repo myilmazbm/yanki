@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { createTranslator } from '@yanki/i18n';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import { authMessages } from '../src/features/auth/messages.ts';
 import type { ClientErrorReport } from '@yanki/core';
 import { ErrorReporter } from '../src/data/reporter.ts';
@@ -35,6 +35,13 @@ import { fakeNode, renderApp, respond, SESSION } from './harness.tsx';
 const auth = createTranslator(authMessages, 'tr');
 const shell = createTranslator(shellMessages, 'tr');
 const cleanups: (() => void)[] = [];
+
+beforeAll(async () => {
+  // The first test opens `/admin`, a lazy route: the router renders nothing until its modules are
+  // transformed (with the React Compiler) on first import, which on a slow runner took longer than
+  // the gate heading's wait. Loaded here first, so the waits below are for the app, not the transform.
+  await import('../src/admin/admin.lazy.ts');
+});
 
 beforeEach(() => {
   window.scrollTo = () => undefined;
