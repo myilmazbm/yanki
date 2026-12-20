@@ -142,3 +142,234 @@ aramanın başından o ana kadarki toplamları:
 RED **görüşülüyor ve kullanılıyor**: kitaplık RED isteyince LiveKit yanıtta RED'i öne alır, tarayıcı da onu gönderir (yük ~2,0
 katı). İstatistiğin yük türü RED'in sarmaladığı birincil kodeki (Opus) gösterir; yalnız ona bakan önceki okuma ("kullanılmıyor")
 yanlıştı. T17'nin cümlesi değişmez.
+
+## 4. 1:1 kurulum süresi ve çalma (2. satır; 2026-12-20, `m5-measure-calls`)
+
+**Ne ölçüldü.** Planın 1.3'ünün 2. satırı ve §6'nın kuralı: yanıtlayanın kabul isteğinin tarayıcıdan çıkışından **iki yanda
+da** ilk çözülen ses ve ilk çözülen görüntü karesine kadar geçen süre; aynı koşularda davetin çıkışından karşı cihazda zilin
+görünmesine kadar geçen süre. Ölçüm sürücüsü masaüstü düzeneğinin `measure-*` senaryolarıdır
+(`clients/apps/desktop/harness/measure-calls/`, nasıl koşulacağı ve geçerli koşu kuralı oradaki README'de).
+
+- **Başlangıç**: yanıtlayan sayfanın `POST /api/v1/calls/{id}/accept` için `fetch`'i çağırdığı an (sayfaya uygulamanın
+  betiğinden önce konan bir kaydedici; istek sayfadan bu andan sonra çıkar, yani süre gerçeğinden kısa değildir).
+- **Bitiş**: iki sayfanın kendi `RTCPeerConnection` istatistiğinde sesin gizleme dışı ilk çözülen örneği
+  (`totalSamplesReceived − concealedSamples > 0`) ve görüntünün ilk çözülen karesi (`framesDecoded > 0`). İstatistik bir
+  önceki okuma bittikten **50 ms** sonra yeniden okunur; yazılan an koşulun ilk görüldüğü okumanın bitişidir (üst sınır).
+  İki okuma arasında görülen en büyük boşluk 82 ms'dir (sayılan bütün aramalarda; her aramanınki ham dosyadadır). Tek saat:
+  iki sayfa da bu makinededir. **Hüküm sayısı "ses ve görüntü, iki yan"dır**: dört andan (iki yanda ses, iki yanda görüntü)
+  en geç geleni.
+- **Kamera.** Çalan arama kamera kapalı bağlanır (P40 c): "iki yanda ilk görüntü" kişinin kamerayı açmasını ister.
+  Arayanın kamerası çalarken açılır (yanıtlayan kabulünden itibaren arayanın görüntüsünü çözebilir); yanıtlayanın kamerasını
+  düzenek arama penceresi gelir gelmez açar (düğme "açılıyor" demiyorsa; o sırada basışı ürün bilerek yok sayar). Arayanın
+  yanındaki ilk görüntü bu yüzden düzeneğin basışını, kameranın açılışını ve yayınını içerir; kabulden yanıtlayanın kamera
+  istemesine kadar geçen süre ayrıca yazılır (p50 78–87 ms).
+- **Çalma**: arayanın davet isteğinin (`POST /api/v1/conversations/{id}/calls`) `fetch`'inden karşı cihazda zilin görünmesine
+  kadar: web'de gelen arama kutusunun belgeye girdiği an; kabukta zil kabuğun bildirimidir (pencere hiç önde değildir, T14 a)
+  ve an kabuğun kaydettiği bildirimin anıdır.
+- Her arama 3. satırın tam döngüsüdür (bölüm 5): kurulum süreleri aynı koşulardan gelir. Her yönün ilk beş araması kayıt
+  dışıdır.
+
+**Koşullar** (bölüm 5–7 için de geçerli). Geliştirme makinesi, 32 mantıksal işlemci, 127 GB bellek; **makine bu pakete
+ayrılmıştı** (liderin `machine-reserved.flag`'i; başka paket koşmadı), sahibin kendi programları ve sahibin laboratuvar sanal
+makineleri aynı makinede açıktı. Başkalarının süreçleri birlikte ortanca 0,9–1,2 mantıksal işlemci kullandı (10 sn'lik
+örnekler). İşlemci maskesi yok. Sunucu `Release` (`yanki.exe`, tek `api,worker,search` düğümü ve medya düğümü, web akış
+düzeneğinin medya bölümü: LocalDB, 135 tohumlanmış kullanıcı), LiveKit 1.14.0 (sabitlenen sürüm, özeti denetlenmiş, düz alt
+süreç, bütün dinleyicileri 127.0.0.1'de; sinyal düğümün vekilinden, medya UDP). Tarayıcı kurulu Edge 159.0.4402.72, başsız,
+**donanım çizimi** (GPU birleştirme açık, WebGL Direct3D11); kabuk sınama derlemesi (`--features test-run`), WebView2
+159.0.4402.72, **donanım çizimi**, pencere ekranların dışında etkinleştirmeden gösterili (sayfa `visible`). Aygıtlar sahte
+(`--use-fake-device-for-media-stream`; sahte kamera saniyede 20 kare verir), ses kapalı (`--mute-audio`). Her kişi kendi Edge
+sürecindedir. Sayılar bu makinede tanıdır; laboratuvar ayağı (iki makine) `m5-lab`'dadır.
+
+**Geçerlilik.** 10 sn'de bir makine örneği; başkalarının süreçleri birlikte **4 mantıksal işlemciye** ya da fazlasına
+varınca örnek bozulmuştur, sayılan aramaların %5'inden fazlası bozulmuş bir örneğin 10 sn yakınındaysa koşu yinelenir. İlk
+yazılan sınır 1 işlemciydi; ilk koşunun örneklerinin %45'ini bozulmuş saydı, çünkü sahibin sanal makineleri ve sistemin
+hizmetleri sürekli 1–2 işlemci kullanıyor: sınır ilk koşudan sonra, sayılara bakmadan önce değil, bu gerekçeyle değiştirildi.
+Aşağıdaki üç koşu yeni kuralla geçerlidir (bozulmuş örnek 3/99, 0/96, 1/55; yakınındaki sayılan arama 4/95, 0/95, 1/50).
+
+| Çift (koşu) | Sayılan | **Ses ve görüntü, iki yan** p50 / **p95** / en kötü | Ses, iki yan p50 / p95 / en kötü | Görüntü, iki yan p50 / p95 / en kötü | Çalma p50 / p95 / en kötü |
+| --- | --- | --- | --- | --- | --- |
+| Web → web (`web1`, 100 arama) | 95 | 302 / **502** / 1.808 | 285 / 383 / 417 | 288 / 502 / 1.808 | 6 / 7 / 152 |
+| Web → kabuk, kabuk yanıtlar (`shellans2`, 100) | 95 | 496 / **565** / 614 | 285 / 380 / 421 | 496 / 565 / 614 | 7 / 8 / 9 |
+| Kabuk → web, kabuk arar (`shellcalls1`, 55) | 50 | 295 / **467** / 490 | 277 / 313 / 390 | 294 / 467 / 490 | 9 / 11 / 12 |
+
+Süreler milisaniyedir. Yan yan (p50 / p95): web–web'de arayanda ses 280 / 302, yanıtlayanda 273 / 383; arayanda görüntü 288 /
+502, yanıtlayanda 169 / 221. Kabuk yanıtlayınca arayanın (Edge) gördüğü görüntü 496 / 565 (kabuğun kamerasının açılışı ve
+yayını), kabuğun gördüğü 175 / 223. Kayıt dışı ilk aramalar 1,2–2,1 sn'dir (ilk arama: medya bağlantısının ve kodlayıcının ilk
+açılışı; okuma boşluğu o aramada ~1,1 sn).
+
+**Okuma.**
+
+- **Ölçülen p95 (ses ve görüntü, iki yan): web–web 502 ms, kabuk yanıtlarken 565 ms, kabuk ararken 467 ms.** Hüküm liderindir.
+  Yalnız ses: p95 313–383 ms.
+- Kabuk yanıtlarken ve ararken iki yön 100 ms'den fazla ayrılır (p50 496'ya 295): fark kabuğun kendi kamerasının açılıp
+  yayınlanmasıdır (kabuk yanıtlayınca arayanın son beklediği şey kabuğun görüntüsüdür); ses iki yönde aynıdır.
+- Web–web'in en kötüsü (1.808 ms, sayılan tek aşım) arayanın, yanıtlayanın görüntüsünü geç çözmesidir; yanıtlayanın kamera
+  istemesi 85 ms'deydi, sesi 279 ms'de iki yanda çözülmüştü. Nedeni incelenmedi.
+- **İlk kareden hemen sonraki duraklama:** web yanıtlayanda aramaların 41/100'ünde (web–web) ve 16/55'inde (kabuk arayınca)
+  ilk çözülen kareden sonraki ilk tam saniyede arayandan hiç yeni görüntü karesi çözülmedi; sonraki saniyelerde saniyede
+  ~20 kare. Kabuk yanıtlarken hiç görülmedi (0/100). Ses hiçbir aramada durmadı. Kişi bunu açılışta bir saniyelik donmuş
+  ilk kare olarak görür. Nedeni incelenmedi (alınan katmanın ilk kareden sonra değişmesi akla gelen açıklamadır; ölçülmedi).
+- Çalma: davetten zile p95 7–11 ms; davetin yanıtı arayana zil karşıda görünürken ya da ondan sonra ulaşır (sunucu ipucunu
+  HTTP yanıtından önce yollar).
+
+**Göstermedikleri.** İki makine ve gerçek ağ (laboratuvar, `m5-lab`); gerçek kamera ve mikrofon (sahte aygıtın ilk karesi
+hemen hazırdır; gerçek kameranın açılışı yüzlerce milisaniye ekleyebilir ve P40 c ile kişinin basışından sonra gelir);
+kabukta sayfanın kendi zili (pencere hiç önde değil); yazılım çizimiyle kurulum (yalnız toplantıda ölçüldü, bölüm 7).
+
+**Komut.** `clients/apps/desktop`'tan, README'deki ortamla: `node harness/main.ts measure-calls-web`,
+`measure-calls-shell-answers`, `measure-calls-shell-calls` (`MEASURE_CYCLES=55`, varsayılanı da 55). Özet ham dosyalardan
+yeniden: `node harness/measure-calls/summary.ts <koşunun klasörü>`. Düzenek: `web1` `655a6d9e`'de, öteki ikisi `1941c229`'da.
+
+## 5. Art arda yüz arama (3. satır; 2026-12-20, `m5-measure-calls`)
+
+**Ne ölçüldü.** Tek koşu yüz tam döngüdür: arayan arar; karşıda çalar; yanıtlanır; iki yan kamerasını açar; **art arda beş
+saniyenin her birinde iki yan da ötekinden görüntü karesi ve ses örneği çözer** (sayfaların kendi istatistiğinden; bu beş
+saniyeden önceki boş saniyeler sayılır ve yazılır, 20 sn içinde beş iyi saniye gelmezse hata); bir yan kapatır (döngüden
+döngüye sırayla arayan ve yanıtlayan); iki pencere kapanır. Her bitişten sonra okunur: sunucu aramayı `CALL_STATE_ENDED` /
+`CALL_OUTCOME_COMPLETED` tutar, iki kişinin `GET /api/v1/calls`'u boştur, düğümün veritabanında açık arama (`calls.state <
+2`) yoktur, LiveKit'in oda listesinde odası ve `ListParticipants`'ında katılımcısı yoktur, iki sayfada zil ve arama penceresi
+kalmamıştır. Her adımın sınırı 30 sn; bir hata koşuyu durdurur. Koşullar bölüm 4'tekilerdir (koşular aynıdır).
+
+| Koşu | Döngü | Hata | Kapatmadan "hiçbir şey kalmadı"ya p50 / p95 / en kötü | Sonuç |
+| --- | --- | --- | --- | --- |
+| Web–web (`web1`) | 100 / 100 | 0 | 107 / 120 / 129 ms | geçti |
+| Kabuk–web, kabuk yanıtlar (`shellans1`) | 86 / 100 | 1 | 103 / 113 / 140 ms | **düştü (87. döngü), neden aşağıda** |
+| Kabuk–web, kabuk yanıtlar (`shellans2`) | 100 / 100 | 0 | 104 / 115 / 116 ms | geçti |
+| Kabuk–web, kabuk arar (`shellcalls1`, 2. satırın koşusu) | 55 / 55 | 0 | 102 / 114 / 122 ms | geçti |
+
+**Düşen koşunun nedeni (`shellans1`): bulunamadı.** 87. döngüde arayanın (Edge) kamerası çalarken açılmadı: düzenek kamera
+düğmesine bastı, düğme 30 sn "kapalı" kaldı; kabuk çalıyordu, düzenek yanıtı kameradan sonra verdiği için yanıt verilmedi. Düzenek o sırada
+sayfanın durumunu yazmıyordu. İki olası yol koddan okunur, hiçbiri kanıtlanmadı: (a) aygıtı açılmakta olan bir denetim
+"Açılıyor" der (`aria-disabled`) ve basışı **bilerek** yok sayar (`clients/apps/web/src/ui/call/CallControls.tsx`); basış o
+ana denk geldiyse kaybolur; (b) kameranın açılışı başarısız olduysa pencere bir sorun cümlesi gösterir ve düğme kapalı
+kalır. 85. döngüde kabuğun kamera istemesi kabulden 3,5 sn sonra gelmişti (öteki döngülerde ~80 ms) ve o anın örneğinde
+başkalarının süreçleri 7,7 mantıksal işlemci kullanıyordu: makinenin kısa bir yoğunluğu sayfanın hazırlığını uzatmıştı.
+Ardından düzeneğe iki şey eklendi: düşen döngü iki sayfanın arama pencerelerini, sorun cümlelerini, düğme durumlarını ve
+gönderilen ve alınan akışları yazar (`56d13291`), ve düğmeye ancak basış alırken basılır (`40b481db`; (a)'yı kapatır, (b)'yi
+kapatmaz, döküm (b)'yi gösterir). İkinci koşu (`shellans2`) bunlarla koştu ve düşmedi. **Planın kuralı (neden bulunmadan
+yineleme yok) tam karşılanmadı:** yineleme nedeni yakalayacak dökümle yapıldı, ama neden yakalanmadı; karar liderindir.
+`web1` bu eklerden önce koştu ve düşmedi.
+
+**Okuma.** Web–web ve kabuk–web koşularında yüz döngünün yüzü hatasız; asılı kalan zil, kapanmayan oda, yetim katılımcı yok:
+her bitişte sunucu, veritabanı ve LiveKit ~0,1 sn içinde boştu. Geçen 255 döngünün (iki yüzlük koşu ve kabuğun aradığı 55)
+hiçbirinde hata yok; düşen koşunun 86 döngüsü de hatasızdı, 87.'nin nedeni yukarıda açık kaldı.
+
+**Göstermedikleri.** İki makine; uzun süren aramalar (her döngüde medya ~5–6 sn); kabuğun bildirimle değil sayfasıyla
+yanıtlaması; ağ kesintisi (4. satırın tatbikatı `m5-measure-load`'da).
+
+**Komut.** `node harness/main.ts measure-calls-web` ve `measure-calls-shell-answers` (bölüm 4'teki gibi; `cycles.jsonl`'in son
+satırı düşen döngüyü ve tanı dökümünü taşır).
+
+## 6. 25 kişilik toplantı (5. satır; 2026-12-20, `m5-measure-calls`)
+
+**Ne ölçüldü.** Masaüstü kabuğu (sınama derlemesi) toplantıyı başlatır ve sahibidir; **24 kişi web düzeneğinin gerçek Edge
+sayfalarıdır** (P57 b), sahte aygıtlarla, bağlantıyla katılır, her biri kamerasını (üç katman: 320×180, 640×360, 1280×720) ve
+mikrofonunu açar, sonra kendi arama penceresini küçültür. Küçültülmüş pencere görüntüye abone olmaz: yayıncılar yalnız
+yayınlar ve ses alır (bu tek makinede 24 sayfanın kod çözmesi kabuğun ve kodlayıcıların işlemcisini paylaşırdı). Bir
+yayıncı paylaşım için kendi Edge'indedir (`--auto-accept-this-tab-capture`, yalnız kendi sekmesi); öteki 23'ü sekizer
+bağlamlık üç Edge sürecindedir: **bir Edge süreci en çok 16 mikrofon akışı açıyor** (ilk denemede aynı tarayıcının 16.
+bağlamı mikrofonunu "başka bir program kullanıyor" sorunuyla alamadı; Chromium'un ses yöneticisinin sınırı olarak okundu,
+belgesine bakılmadı). Kabuğun penceresi 1920×1080, ekranların dışında (1200×800 ızgarada 12 karo tutuyordu, T9'un 16'sını
+değil). Ölçüm, medya sunucusu 25 kişiyi, üç katmanlı 24 kamerayı ve 24 mikrofonu tutunca başlar. Koşullar bölüm 4'tekilerdir;
+kabuğun çizimi bu bölümde donanımdır (yazılım çizimi bölüm 7'de).
+
+Kabuğun her görünümünde, görünüm yerleştikten 3 sn sonra, beş saniye boyunca kabuğun kendi istatistiğinden: ekranda karosu
+olan her kişiden (kamera ya da paylaşım; sayım kişi başınadır) kare gelir ve çözülür; **ekranda olmayan hiç kimseden görüntü baytı gelmez** (P43); herkesin sesi gelir.
+
+| Görünüm (25 kişi) | Ekranda | Çözülen / ekranda | Ekranda olmayandan bayt gelen | Duyulan | Çözülen boyutlar |
+| --- | --- | --- | --- | --- | --- |
+| Izgara | 15 kamera + kendisi (16 karo) | 15 / 15 kişi | 0 / 9 | 24 / 24 | hepsi 320×180 |
+| Konuşmacı | 7 kamera + kendisi | 7 / 7 kişi | 0 / 17 | 24 / 24 | büyük karo 1280×720 (yerleşince; ilk okumada 320×180), şerit 320×180 |
+| Tarayıcıdan paylaşım | paylaşım büyük karoda + 6 kamera (biri paylaşanın kendi kamerası) | 6 / 6 kişi | 0 / 18 | 24 / 24 | paylaşım 840×525 (paylaşan sekmenin boyu), şerit 320×180 |
+
+Paylaşım başlayınca kabuk kendiliğinden konuşmacı görünümüne geçer ve paylaşımı büyük gösterir. **Sahip denetimleri, 25 kişi
+varken, kabuğun katılımcı listesinden:** biri susturuldu (LiveKit o kişinin mikrofonunu `muted` tuttu; sonraki okumalarda
+duyulan 23/24), aynı kişi ortak sahip yapıldı ve geri alındı (sunucu rolü `cohost`, sonra `participant` tuttu; kişinin kendi
+sayfası iki değişikliği de cümlesiyle söyledi), en sonda (bellek okumalarından sonra) biri çıkarıldı (sunucu koltuğu
+`CALL_PARTICIPANT_STATE_REMOVED` tuttu, LiveKit kişiyi bıraktı, kalan 24). Hepsi iki koşuda da (donanım ve yazılım çizimi)
+aynı sonuçla.
+
+**Kabuktan ekran paylaşımı:** M5'te otomatik denetimi yoktur (P54); WebView2'nin seçicisinden geçer ve bu makinede seçici
+hiç açılmaz. Satırın bu parçası **kişinin denetimidir** (laboratuvar günü `m5-lab`, pilot). **Webinar izleyicisinin reddedilen
+yayını** ve **çıkarılanın geri dönüşü** gerçek medya sunucusuna karşı akışlardır (`clients/apps/web/e2e/flows.md`, E3 ve E4):
+burada yinelenmedi.
+
+**Yayıncıların sağlığı.** Kural (README, "Geçerli koşu"): her görünümün bekleyişi sonunda 10 sn boyunca her yayıncının kendi
+gönderim istatistiğinden: üç kamera katmanı vardır; etkin her katman hedefinin en az %80'iyle gönderir (hedef katmanın ön
+ayarı, kameranın kendi hızıyla sınırlı: sahte kamera 19–21 kare/sn verdi); hiçbir katmanın sınırlama nedeni işlemci değildir
+ve işlemci sınırlaması süresi artmaz; ses gönderilir. Bir bekleyiş ancak 24'ü de sağlıklıyken sayılır. Sonuç (H: kabuğun donanım
+çizimiyle koşu, Y: yazılım çizimiyle koşu; yayıncılar ikisinde de aynıdır):
+
+| An | Sağlıklı H / Y | Etkin katmanı olan yayıncı H / Y | Etkin katmanların kare hızı | İşlemciyle sınırlanan | Saniyede ses paketi |
+| --- | --- | --- | --- | --- | --- |
+| Katılım (bilgi için; sayılmaz) | 24 / 23 | 15 / 17 | 19,8–20,1 (Y'de birinin yeni açılan üst katmanı 10,9) | 0 | — |
+| Izgara bekleyişi sonu | 24 / 24 | 15 / 17 | 19,9–20,1 | 0 | 4,8–50,2 |
+| Konuşmacı bekleyişi sonu | 24 / 24 | 8 / 9 (biri ya da üçü üç katmanıyla) | 19,9–20,1 | 0 | 4,6–50,1 |
+| Paylaşım bekleyişi sonu | 24 / 24 | 7 / 8 | 19,9–20,0 | 0 | 4,7–50,2 |
+| Küçültülmüş bekleyişi sonu | 24 / 24 | 1 / 2 | 19,9–20,0 | 0 | 4,8–50,2 |
+
+Ses paketinin alt ucu (~5/sn) sessizlikte az paket yollayan Opus DTX'tir; sahte mikrofon aralıklı bip verir.
+
+**Önemli sınır:** kimsenin almadığı katmanı LiveKit durdurur (dynacast, ürünün ayarı) ve bu düzenekte görüntüyü alan tek kişi
+kabuktur. Yani 24 yayıncının hepsi her an kodlamıyordu: ızgarada 15'i yalnız düşük katmanını, ötekiler hiçbir katmanı
+kodlamıyordu. Etkin olmayan katman sağlıksızlık sayılmadı (nedeni işlemci değil, alıcı yokluğu; hiçbir katmanda işlemci
+sınırlaması görülmedi, görülen sınırlama yalnız `bandwidth`). Gerçek bir toplantıda öteki katılımcıların ızgaraları da abone
+olacağından yayıncıların kodlaması daha çoktur; **kabuğun aldığı ve çözdüğü, yani bellek ve 5. satır için ölçülen yük bundan
+etkilenmez**. Bu makine 24 sayfanın üçer katmanı birden kodladığı durumu bu koşuda taşımadı, taşıyamadığı da gösterilmedi.
+Düzeneğin kendi süreçleri bekleyişlerde 5,6–13,5 mantıksal işlemci kullandı (katılım sırasında en çok 29); başkalarının
+süreçleri ortanca 1,2–1,3, en çok 6,6 (bozulmuş örnek bekleyişlerde H 1/212, Y 1/211).
+
+**Okuma.** 25 kişi varken ızgara 16 karo gösterir ve yalnız gösterdiğini çözer, konuşmacı görünümü 7 kamera ve büyük karoyu
+720p'de çözer, tarayıcıdan paylaşım kabukta büyük gösterilir ve çözülür, sahip denetimleri (susturma, ortak sahip yapma ve
+geri alma, çıkarma) sunucuda ve medya sunucusunda görülür. Ekranda olmayan kişilerden bayt gelmedi (her görünümde 0).
+
+**Göstermedikleri.** Kabuktan paylaşım (kişinin denetimi); her yayıncının üç katmanı birden kodladığı yük; yayıncıların
+birbirini görmesi; iki ya da daha çok makine; gerçek kamera.
+
+**Komut.** `clients/apps/desktop`'tan: `node harness/main.ts measure-meeting` (README'deki ortamla; `TEMP` koşunun klasörü
+dışında bir klasör). Düzenek `1941c229`.
+
+## 7. Masaüstü belleği ve ızgaranın sınırı (6. satır, T9; 2026-12-20, `m5-measure-calls`)
+
+**Ne ölçüldü.** Bölüm 6'nın toplantısında kabuğun her görünümü (ızgara, konuşmacı, ekranda tarayıcıdan paylaşım, küçültülmüş
+pencere: aramanın şeridi) **10 dakika** tutuldu; sonunda kabuğun bellek sayısı **M4'ün yöntemiyle** okundu: kabuğun süreç
+ağacının (kabuk ve WebView2 süreçleri) özel çalışma kümelerinin toplamı (`budgets.ts` `processTree`). Okurken kabuğa hiçbir
+DevTools istemcisi bağlı değildi (Playwright bekleyiş boyunca ayrılır; pencere ekranların dışında gösterili, sayfa `visible`
+kalır: her bekleyişten sonra okundu). Profilin bütün WebView2 süreçleri ağaçtaydı (8 / 8). Çalışma kümesi toplamı ve özel
+baytlar yanında yazılıdır. Donanım ve yazılım çizimi (WebView2'ye `--disable-gpu`) ayrı koşulardır. Sınır 600 MB.
+
+| Görünüm (10 dk sonunda) | Özel çalışma kümesi, **H** | Özel çalışma kümesi, **Y** | Çalışma kümesi toplamı H / Y | Özel baytlar H / Y | Ekranda çözülen (sonra) | Ekranda olmayandan bayt |
+| --- | --- | --- | --- | --- | --- | --- |
+| Izgara (16 karo: 15 kamera + kendisi) | **234,8** | **192,4** | 621,7 / 641,4 | 427,0 / 245,9 | 15 / 15 | 0 |
+| Konuşmacı (büyük karo 1280×720 + 6) | **229,8** | **193,2** | 619,6 / 636,6 | 415,7 / 246,7 | 7 / 7 | 0 |
+| Tarayıcıdan paylaşım ekranda (840×525 + 6) | **224,2** | **182,0** | 619,3 / 618,1 | 407,3 / 235,3 | 6 / 6 kişi | 0 |
+| Küçültülmüş pencere (şerit; görüntü yok) | **206,4** | **160,0** | 601,6 / 563,7 | 352,6 / 211,2 | 0 / 0 | 0 |
+
+MB (1.048.576 bayt). Süreç ağacı her okumada kabuk ve sekiz WebView2 süreci (9 süreç). Çizim kipi kabuğun kendi DevTools
+okumasından: H'de GPU birleştirme açık (WebGL Direct3D11, makinenin ekran kartı), Y'de `disabled_software` (WebGL "Microsoft
+Basic Render Driver"). Her bekleyiş 10,03 dk; sayfa her okumada `visible`, toplantıda 25 kişi (çıkarma en sondadır).
+
+**Okuma.**
+
+- **Ölçülen en büyük değer (M4'ün yöntemi): donanım çizimiyle ızgarada 234,8 MB, yazılım çizimiyle konuşmacı görünümünde
+  193,2 MB; sınır 600 MB.** Hüküm liderindir.
+- **T9: ızgaranın sınırı 16'da kalır.** 16 karo (15 uzak görüntü) her görünümde ve iki çizim kipinde 600 MB'ın altındadır; en
+  kötü görünümde (ızgara, donanım) kalan pay ~365 MB'tır. Sabit (`MAX_TILES`, `clients/apps/web/src/features/calls/meeting/Meeting.tsx`)
+  değişmedi. Ekrana sığan karo sayısı pencereye bağlıdır: 1920×1080'de 16, 1200×800'de 12 (karonun en dar eni 10 rem).
+- **Çalışma kümesi toplamı 600 MB'ı geçer** (donanımda 601,6–621,7, yazılımda 563,7–641,4): bu toplam süreçlerin paylaştığı
+  sayfaları (kitaplıklar, paylaşılan bellek) her süreçte yeniden sayar. Satırın ve M4'ün sayısı özel çalışma kümesidir (Görev
+  Yöneticisi'nin "Bellek" sütunu); çalışma kümesi toplamıyla okuyan biri farklı bir sonuç bulur. Sahibe söylenmesi
+  liderindir.
+- Yazılım çiziminde özel baytlar donanımdakinin ~%58'idir (GPU sürecinin kendi belleği yok); özel çalışma kümesi de 35–46 MB
+  azdır.
+- Görünümler arasında fark küçüktür (en çok 28 MB ve 33 MB): küçük karolar 320×180 çözülür ve kabuk ekranda olmayan kimseyi
+  almaz (P43, her okumada 0). Küçültülmüş pencerede görüntü alınmaz; kalan bellek uygulamanın ve sesin (23 kişi) kendisidir.
+
+**Göstermedikleri.** Daha uzun toplantı (bellekte yavaş büyüme: dört bekleyiş peş peşe 40 dk sürdü ve sıra ızgara → konuşmacı
+→ paylaşım → küçültülmüş idi; okunan değerler bu sırayla azaldı, büyüme görülmedi, ama her görünüm tek kez okundu); kabuktan
+paylaşım (kişinin denetimi, P54); dar bir uygulama penceresinde görünümler (daha az karo; daha az bellek beklenir, ölçülmedi);
+gerçek kamera ve gerçek kişiler; laboratuvarın sunucu işletim sistemi.
+
+**Komut.** `clients/apps/desktop`'tan: `node harness/main.ts measure-meeting` (donanım) ve `MEASURE_DRAWING=software` ile
+aynı komut (README'deki ortamla). Düzenek `1941c229`. Ham dosyalar: `meeting.json` (her bekleyişin bellek okuması süreç
+süreç, görünüm denetimi, 24 yayıncının sağlığı tek tek, makine özeti), `machine.json`.

@@ -11,7 +11,7 @@ kullanır. Hiçbir şey indirmez, CI'da koşmaz.
 | Dosya        | Ne yapar                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `probe.ts`   | Sayfanın kendi söyledikleri ve "ilk çözülen ses / görüntü karesi" kararı. **Tarayıcı başlatmaz**: betik (`PROBE_SCRIPT`) sayfaya hangi bağlantı varsa onunla konur (burada Playwright; laboratuvarda DevTools kapısından `Page.addScriptToEvaluateOnNewDocument` ve `Runtime.evaluate`), okumalar düz JSON döner. `setupOf` iki sayfanın okumasından kurulum sürelerini çıkarır (iki makinede saat farkı `calleeOffset` ile verilir) |
-| `parties.ts` | Kişiler: kurulu Edge'de (başsız, sahte aygıt, sessiz; kişi başına kendi süreci ya da toplantının ortak tarayıcısında bir bağlam) ya da kabuğun sınama derlemesinde (gizli başlar, ekranların dışında etkinleştirmeden gösterilir; kamerayı ve mikrofonu kabuğun kendi işleyicisi verir). Çizim kipini okur                                                                                                                           |
+| `parties.ts` | Kişiler: kurulu Edge'de (başsız, sahte aygıt, sessiz; kişi başına kendi süreci ya da toplantıda sekiz kişilik bir tarayıcının bir bağlamı) ya da kabuğun sınama derlemesinde (gizli başlar, ekranların dışında etkinleştirmeden gösterilir; kamerayı ve mikrofonu kabuğun kendi işleyicisi verir). Çizim kipini okur                                                                                                                 |
 | `calls.ts`   | 2. ve 3. satır: art arda tam döngüler                                                                                                                                                                                                                                                                                                                                                                                                |
 | `meeting.ts` | 5. ve 6. satır: 25 kişilik toplantı                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `machine.ts` | Koşu boyunca makine örnekleri (10 sn'de bir: işlemci, boş bellek, bizim ve başkalarının süreçleri)                                                                                                                                                                                                                                                                                                                                   |
@@ -78,7 +78,9 @@ bırakır.
 **Toplantı (5. satır).** Kabuk toplantıyı başlatır (sahibi), 24 kişi bağlantıyla katılır; her biri kamerasını (üç katman)
 ve mikrofonunu açar, sonra kendi arama penceresini küçültür: küçük pencere görüntüye abone olmaz, yani yayıncılar yalnız
 yayınlar ve ses alır (bu tek makinede 24 sayfanın kod çözmesi kabuğun ve kodlayıcıların işlemcisini paylaşırdı). Medya
-sunucusu 25 kişiyi, 24 üç katmanlı kamerayı ve 24 mikrofonu tutmadan ölçüm başlamaz. Kabukta ızgara, sonra konuşmacı
+sunucusu 25 kişiyi, 24 üç katmanlı kamerayı ve 24 mikrofonu tutmadan ölçüm başlamaz. Paylaşan yayıncı kendi Edge'indedir,
+ötekiler sekizer bağlamlık Edge süreçlerinde: bir Edge süreci en çok 16 mikrofon akışı açar (16. bağlam mikrofonunu
+alamadı). Kabuğun penceresi 1920×1080'dir, ekranların dışında (1200×800'de ızgaraya 16 değil 12 karo sığar). Kabukta ızgara, sonra konuşmacı
 görünümü: beş saniyede ekrandaki her kamera kare gönderir ve çözülür, ekranda olmayan hiç kimseden görüntü baytı gelmez
 (P43), herkesin sesi gelir. Bir yayıncı kendi sekmesini paylaşır (kendi Edge'inde, `--auto-accept-this-tab-capture`):
 kabuk paylaşımı büyük gösterir ve çözer. Sahip denetimleri kabuğun katılımcı listesinden: biri susturulur (LiveKit
@@ -94,13 +96,18 @@ görünüm yeniden denetlenir ve yayıncıların sağlığı okunur. Donanım ve
 ## Geçerli koşu
 
 - **Yayıncıların sağlığı** (toplantı): her bekleme sonunda 10 sn boyunca her yayıncının kendi gönderim istatistiğinden:
-  üç görüntü katmanı vardır; etkin her katman hedef kare hızının en az %80'iyle gönderir (q ve h 20, f 30 kare/sn:
-  livekit-client'ın ön ayarları); hiçbir katmanın sınırlama nedeni işlemci değildir ve işlemci sınırlaması süresi
+  üç kamera katmanı vardır; etkin her katman hedef kare hızının en az %80'iyle gönderir (q ve h 20, f 30 kare/sn:
+  livekit-client'ın ön ayarları; kameranın kendi hızıyla sınırlı, sahte kamera 20 kare/sn verir; paylaşılan ekranın
+  katmanları yargılanmaz); hiçbir katmanın sınırlama nedeni işlemci değildir ve işlemci sınırlaması süresi
   artmaz; ses gönderilir. Kimsenin almadığı katmanı LiveKit durdurur (dynacast): etkin olmayan katman sağlıksızlık
   değildir, sayısı yazılır. Bir görünümün bekleyişi ancak 24 yayıncının hepsi sağlıklıyken sayılır; değilse makine bu
   sayıyı taşıyamıyordur ve kayıt bunu sayılarla söyler.
-- **Makine**: 10 sn'lik her örnekte başkalarının süreçleri birlikte bir mantıksal işlemciye ya da fazlasına vardıysa
-  örnek "bozulmuş"tur. Kurulum süresi koşusu, sayılan aramaların %5'inden fazlası bozulmuş bir örneğin 10 sn
+- **Makine**: 10 sn'lik her örnekte başkalarının süreçleri birlikte dört mantıksal işlemciye (bu makinenin sekizde biri) ya
+  da fazlasına vardıysa örnek "bozulmuş"tur (`machine.ts`, `DISTURBED_PROCESSORS`; ilk sınır bir işlemciydi ve ilk koşunun
+  örneklerinin %45'ini bozulmuş saydı: sahibin sanal makineleri ve sistemin hizmetleri sürekli bir iki işlemci kullanır). Kurulum süresi koşusu, sayılan aramaların %5'inden fazlası bozulmuş bir örneğin 10 sn
   yakınındaysa yinelenir; bellek bekleyişi, örneklerinin %10'undan fazlası bozulmuşsa yinelenir. Bozulmuş örnekler ve
   süreç adları ham dosyadadır; kayıt ad vermez.
-- Hata alan koşu yinelenmeden önce nedeni bulunur ve kayda yazılır.
+- Hata alan koşu yinelenmeden önce nedeni bulunur ve kayda yazılır. Düşen döngü `cycles.jsonl`'e iki sayfanın arama
+  pencerelerini, sorun cümlelerini, düğme durumlarını ve gönderilen ve alınan akışları yazar (konsol yazılmaz: bir medya
+  soketinin adresi belirtecini taşır); `YANKIE2E_MEDIA_TAIL` bir klasörse düzenek LiveKit'in ve medya düğümünün logunun
+  süzülmüş son satırlarını oraya bırakır (`clients/apps/web/e2e/README.md`, "CI'da").
