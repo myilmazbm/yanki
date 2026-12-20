@@ -618,13 +618,19 @@ LiveKit `livekit.yaml`'ı yalnız başlarken okur. Bir düğümün anahtarını 
 1. Yeni çifti o düğümün `keys` bölümüne eskisinin yanına ekleyin ve servisi yeniden başlatın (LiveKit iki anahtarla
    imzalanmış belirteci de kabul eder).
 2. Yeni çifti Yankı'da o düğüm için ayarlayın ve **bir dakika** bekleyin (her `api` düğümü anahtarı en çok 60 sn
-   bellekte tutar; bu sürede bazı düğümler eskiyle, bazıları yeniyle belirteç üretir, ikisi de kabul edilir).
+   bellekte tutar; bu sürede bazı `api` düğümleri eskiyle, bazıları yeniyle belirteç üretir). LiveKit iki anahtarı da kabul
+   eder; Yankı'nın sinyal vekili ise yalnız kendi `api` düğümünün o anda tuttuğu anahtarı (bölüm 18, "Anahtar değişimi").
+   Birden çok `api` düğümü olan kümede bu dakika içinde bir `api` düğümünün verdiği belirteç, sinyal bağlantısı öteki
+   anahtarı tutan bir `api` düğümüne düşerse vekilden 401 alır ve kitaplık bunu yeniden denemez: o düğümde bu dakikada
+   başlayan bir aramaya katılım kurulamayabilir.
 3. `webhook.api_key`'i yeni anahtar adına çevirip servisi yeniden başlatın.
 4. Eski çifti `keys`'ten silip servisi yeniden başlatın.
 İkinci adım `yanki media-node set-key` komutudur. İkinci adımdan üçüncü adımın yeniden başlatmasına kadar düğüm webhook'ları hâlâ eski anahtarla imzalar ve Yankı onları
 reddeder; reddedilen olay yaklaşık 15 sn denenip kaybolur (aşağıda "Webhook"). Her yeniden başlatma da o düğümdeki
 aramaları keser (aşağıda "Dolu bir düğümü durdurmak") ve bellekteki belirteç iptal listesini siler. Değişimi bu yüzden
-düğümde arama yokken yapın; o zaman 2. ve 3. adım arasında gönderilecek olay da yoktur. Arama sürerken yapılırsa
+düğümde arama yokken ve sakin bir saatte yapın; o zaman 2. ve 3. adım arasında gönderilecek olay da yoktur. Aramayı bir
+düğümden uzak tutmanın bir yolu bugün yoktur: 2. adımdan sonraki dakikada o düğümde yeni bir arama başlayabilir (yukarıda,
+2. adım). Arama sürerken yapılırsa
 kaybolan olayları Yankı yalnız oda hizmetiyle mutabakatında görür. Bağlı bir istemcinin belirtecini LiveKit kendisi
 yeniler ve yenisini katılımın anahtarıyla imzalar (LiveKit #5088; laboratuvarda 300 sn'de bir yeniledi): süren bir arama eski anahtarı kendiliğinden bırakmaz, eski
 çift ancak 4. adımın yeniden başlatmasıyla, o düğümdeki bağlantılarla birlikte biter.
@@ -3838,10 +3844,18 @@ Belirteç biçiminde olmayan bir değer anahtar hiç okunmadan 401 alır. İzinl
 anahtar dosyası ise birkaç anahtar tutabilir. Anahtar önce depoda değiştirildiği için, değişimden sonra eski anahtarla
 imzalanmış her belirteç (görüşmedeki katılımcıya LiveKit'in verdiği yenileme belirteci de) vekilden 401 alır ve kitaplık
 bunu yeniden denemez: görüşmedeki bir istemcinin sinyal bağlantısı bir sonraki yeniden bağlanmada kurulamaz. M5'in
-kuralı: bir düğümün anahtarı o düğümde arama yokken değiştirilir (sıra bölüm 4.2, "Anahtarlar ve değişimi"); o zaman
-yenilenecek belirteç de yoktur. Kural, değişimin webhook imzasında açtığı aralık için verilen kararla aynıdır
-(`docs/m5-plan.md` §4, `m5-livekit-qualify`'ın kaydı, liderin 2. kararı); eski anahtarın bir süre kabul edildiği aralıksız
-değişim M7'nin izleme listesindedir.
+kuralı: bir düğümün anahtarı o düğümde arama yokken ve sakin bir saatte değiştirilir (sıra bölüm 4.2, "Anahtarlar ve
+değişimi"); o zaman yenilenecek belirteç de yoktur. Kural değişimden sonraki dakikayı kapatmaz: her `api` düğümü anahtarı en çok 60 sn
+bellekte tutar (`yanki media-node set-key` kendi sürecinde yazar, çalışan düğümlerin belleğini yenilemez), bu yüzden
+birden çok `api` düğümü olan kümede değişimden sonraki dakikada düğümler farklı anahtar tutar. Bir `api` düğümünün eski
+(ya da yeni) anahtarla verdiği katılım belirteci, sinyal bağlantısı öteki anahtarı tutan bir `api` düğümünün vekiline
+düşerse 401 alır ve kitaplık yeniden denemez: o medya düğümünde o dakikada başlayan bir aramaya katılım, düğümde değişim
+başlarken hiç arama olmasa da kurulamayabilir. Yeni aramaları bir medya düğümünden uzak tutmanın yolu bugün yoktur; bu
+yüzden değişim sakin bir saatte yapılır. Tek `api` düğümünde belirteci üreten ve denetleyen aynı bellektir; orada yalnız
+belleğin yenilendiği anda, belirteci o andan hemen önce almış ve bağlantısını hemen sonra açan bir katılım düşer.
+Kural `docs/m5-plan.md` §4'te iki kayıtta verildi: `m5-media-proxy`'nin kaydında liderin 1. kararı (anahtar arama yokken
+değiştirilir) ve `m5-livekit-qualify`'ın kaydında liderin 2. kararı (webhook imzasının aralığı); değişimden sonraki bu
+dakika o kayıtlarda anılmaz. Eski anahtarın bir süre kabul edildiği aralıksız değişim M7'nin izleme listesindedir.
 
 **Başlıklar.** Medya düğümüne yalnız WebSocket el sıkışmasının başlıkları, `User-Agent` ve `Accept` gider; çerez,
 `Authorization` ve istemcinin bütün iletim başlıkları (`X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `CF-Connecting-IP`)
