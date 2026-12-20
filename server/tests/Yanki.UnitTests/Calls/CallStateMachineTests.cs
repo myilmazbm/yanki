@@ -536,6 +536,21 @@ public sealed class CallStateMachineTests
     }
 
     /// <summary>
+    /// P48 (and P46 before it): the grace is bounded on both sides, so a mark written by an api node whose clock runs ahead
+    /// keeps a seat no longer than the grace allows (the window P46's own test pinned for a placement stamp).
+    /// </summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(-44, false)]
+    [InlineData(-45, true)]
+    [InlineData(-600, true)]
+    [InlineData(44, false)]
+    [InlineData(45, true)]
+    [InlineData(600, true)]
+    public void A_mark_has_waited_the_grace_only_once_it_is_the_grace_away_on_either_side(int markSecondsFromNow, bool longEnough) =>
+        Assert.Equal(longEnough, CallRules.MediaGoneLongEnough(Start.AddSeconds(markSecondsFromNow), Start));
+
+    /// <summary>
     /// P48 with P52 (c): the room the media server closes after everyone's media went, while the seats still wait, ends the
     /// call as completed (nobody was lost), and only a seat whose media is there makes it failed.
     /// </summary>

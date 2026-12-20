@@ -112,6 +112,8 @@ interface Row {
   seat?: string;
   /** The session (token) the seat was taken from (P1). */
   session?: string;
+  /** P48: the seat's media session left and no new one came yet (the seat still waits). */
+  mediaGone?: boolean;
 }
 
 interface Call {
@@ -429,6 +431,7 @@ export class ReferenceCalls {
       this.requireNode(call);
       row.seat = requestId;
       row.session = token;
+      delete row.mediaGone;
       this.transition(call, [userId]);
       return this.seated(call, userId);
     }
@@ -439,6 +442,7 @@ export class ReferenceCalls {
     next.state = 'joined';
     next.seat = requestId;
     next.session = token;
+    delete next.mediaGone;
     call.rows.set(userId, next);
     if (wasRinging) {
       call.state = 'active';
@@ -510,6 +514,7 @@ export class ReferenceCalls {
     row.state = 'left';
     delete row.seat;
     delete row.session;
+    delete row.mediaGone;
     const seated = this.seats(call) > 0;
     if (call.state === 'active' && (call.kind === 'direct' || !seated)) {
       this.finish(call, 'completed');
@@ -614,16 +619,24 @@ export class ReferenceCalls {
   }
 
   /** `media-event` ("M5 ekleri"): the call's media node reports an event. */
-  mediaEvent(event: FlowMediaEvent, callId: string, _userId?: string): void {
+  mediaEvent(event: FlowMediaEvent, callId: string, userId?: string): void {
     const call = this.calls.get(callId.toLowerCase());
     if (call === undefined) return;
     this.expireIfDue(call);
     if (call.state === 'ended') return;
-    if (event === 'room-finished')
-      this.finish(call, this.seats(call) === 0 ? 'completed' : 'failed');
-    // `participant-joined` and `participant-left` change no row: a media departure is not a leave
-    // (P48: the seat waits 45 s for a new session of the same seat, and the real server's
-    // reconciliation, which this server does not run, finds it left after that).
+    if (event === 'room-finished') {
+      // Only a seat whose media is there was lost; a seat whose media had gone was waited for.
+      const lost = [...call.rows.values()].some(
+        (r) => r.state === 'joined' && r.mediaGone !== true,
+      );
+      this.finish(call, lost ? 'failed' : 'completed');
+      return;
+    }
+    // A media departure is not a leave (P48): the seat stays joined and waits 45 s for a new session
+    // of the same seat (the real server's reconciliation, which this server does not run, finds it
+    // left after that); no client-visible state changes.
+    const row = userId === undefined ? undefined : call.rows.get(userId);
+    if (row?.state === 'joined') row.mediaGone = event === 'participant-left';
   }
 
   /** P1: the session behind seats ended (sign-out, revocation): the server takes them out. */
