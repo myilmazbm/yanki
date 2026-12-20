@@ -333,6 +333,16 @@ export async function cycle(
     );
     await probe(side, PROBE.disarm);
   }
+  // The shell rings in its own notification, never in the page: a ring it raised is left only if the page never ended
+  // it. Answered, the page ends the ring and the shell withdraws the notification (ring.rs `end`); the test build
+  // records the withdrawal (seams.rs `RecordedRinger`).
+  if (callee.shell !== undefined && answered.ringOwner === 'shell') {
+    const shell = callee.shell;
+    const withdrawn = shell
+      .entries()
+      .some((e) => e.kind === 'seam.ring-withdraw' && e.tag === callId);
+    expect(withdrawn, `${callee.label}: the ring's notification of ${callId} was not withdrawn`);
+  }
   return {
     cycle: index,
     callId,
