@@ -144,6 +144,23 @@ interface CallRequest {
   failed?: string;
 }
 
+/**
+ * What the page's realtime connection to the node did, as Playwright saw it (`watchFrames`): its opening and closing,
+ * and each frame it received, by kind; a message frame also by conversation, seq, message kind and the card's call. No
+ * address, no body, no token.
+ */
+interface FrameNote {
+  readonly at: number;
+  readonly what: string;
+  readonly conversationId?: string;
+  readonly seq?: string;
+  readonly kind?: string;
+  readonly callId?: string;
+}
+
+/** How many frame notes a side keeps (the latest). */
+const FRAME_NOTES = 80;
+
 interface Side {
   readonly label: string;
   readonly who: Who;
@@ -152,6 +169,7 @@ interface Side {
   readonly t: Texts;
   readonly guards: Guard[];
   readonly requests: CallRequest[];
+  readonly frames: FrameNote[];
 }
 
 /**
@@ -202,6 +220,7 @@ async function reattach(side: ShellSide): Promise<void> {
   side.guards.push(await guard(context));
   await context.addInitScript(MEDIA_STATS);
   watchCalls(page, side.requests);
+  watchFrames(page, side.frames);
 }
 
 function need(ctx: Ctx): CallRig {
@@ -272,6 +291,51 @@ function watchCalls(page: Page, seen: CallRequest[] = []): CallRequest[] {
   return seen;
 }
 
+/** A received frame of the node's realtime connection, by kind (and, for a message, where it goes). */
+function frameNote(payload: string): Omit<FrameNote, 'at'> {
+  try {
+    const frame = JSON.parse(payload) as Record<string, unknown>;
+    const what = Object.keys(frame).find((k) => typeof frame[k] === 'object') ?? 'unknown';
+    const body = frame[what] as { message?: Record<string, unknown> | null } | null;
+    const m = body?.message;
+    if (m === undefined || m === null) return { what };
+    const call = m.call as { callId?: unknown } | undefined;
+    return {
+      what,
+      conversationId: String(m.conversationId),
+      seq: String(m.seq),
+      kind: typeof m.kind === 'string' ? m.kind : 'MESSAGE_KIND_TEXT',
+      ...(typeof call?.callId === 'string' ? { callId: call.callId.toLowerCase() } : {}),
+    };
+  } catch {
+    return { what: 'unreadable' };
+  }
+}
+
+/**
+ * Records what the page's realtime connection to the node (its `/ws`) does from now on: a connection opened before is
+ * not seen (the shell's page after `reattach`). The media server's connection is left out.
+ */
+function watchFrames(page: Page, notes: FrameNote[]): void {
+  const note = (n: Omit<FrameNote, 'at'>) => {
+    notes.push({ at: Date.now(), ...n });
+    if (notes.length > FRAME_NOTES) notes.splice(0, notes.length - FRAME_NOTES);
+  };
+  page.on('websocket', (ws) => {
+    if (new URL(ws.url()).pathname !== '/ws') return;
+    note({ what: 'open' });
+    ws.on('framereceived', ({ payload }) => {
+      if (typeof payload === 'string') note(frameNote(payload));
+    });
+    ws.on('socketerror', () => {
+      note({ what: 'socket error' });
+    });
+    ws.on('close', () => {
+      note({ what: 'close' });
+    });
+  });
+}
+
 async function pageTexts(page: Page): Promise<Texts> {
   const lang = await page.evaluate(() => document.documentElement.lang);
   return texts(lang.startsWith('en') ? 'en' : 'tr');
@@ -311,6 +375,8 @@ async function inShell(
     await context.addInitScript(MEDIA_STATS);
     await signIn(context, rig, ordinal);
     const requests = watchCalls(page);
+    const frames: FrameNote[] = [];
+    watchFrames(page, frames);
     const mark = Date.now();
     await page.goto(`${rig.nodeUrl}/`);
     await shell.waitFor('bridge.hello', (e) => e.t >= mark, 30_000);
@@ -321,6 +387,7 @@ async function inShell(
       t: await pageTexts(page),
       guards: [g],
       requests,
+      frames,
       shell,
       rig,
       port,
@@ -350,6 +417,8 @@ async function inEdge(rig: CallRig, ordinal: number, profile: string): Promise<E
     await signIn(context, rig, ordinal);
     const page = context.pages()[0] ?? (await context.newPage());
     const requests = watchCalls(page);
+    const frames: FrameNote[] = [];
+    watchFrames(page, frames);
     await page.goto(`${rig.nodeUrl}/`);
     return {
       label: 'edge',
@@ -358,6 +427,7 @@ async function inEdge(rig: CallRig, ordinal: number, profile: string): Promise<E
       t: texts('tr'),
       guards: [g],
       requests,
+      frames,
       context,
     };
   } catch (error) {
@@ -800,6 +870,103 @@ async function callOnServer(
   return (r.body as CallJson).call;
 }
 
+/**
+ * What a page showed of the open conversation's timeline: its address, whether it is visible and online, the feed's
+ * last rows (row key, seq, the call card's id), whether the list is at its end, and whether the card is anywhere in the
+ * document. No message body.
+ */
+function timelineState(side: Side, callId: string): Promise<unknown> {
+  const label = JSON.stringify(side.t.timeline('timelineLabel'));
+  const card = JSON.stringify(`[data-call-card="${callId}"]`);
+  return inPage(
+    side,
+    `(() => {
+      const feeds = [...document.querySelectorAll('[role="feed"]')];
+      const feed = feeds.find((f) => f.getAttribute('aria-label') === ${label}) || null;
+      const box = (e) => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) }; };
+      const rows = feed === null ? [] : [...feed.querySelectorAll('[data-row]')];
+      const scroller = feed === null ? null : feed.closest('[data-virtuoso-scroller]');
+      const found = document.querySelector(${card});
+      return {
+        path: location.pathname,
+        visibility: document.visibilityState,
+        online: navigator.onLine,
+        feeds: feeds.length,
+        feed: feed === null ? null : box(feed),
+        rowsDrawn: rows.length,
+        lastRows: rows.slice(-8).map((r) => {
+          const c = r.querySelector('[data-call-card]');
+          return { row: r.getAttribute('data-row'), seq: r.getAttribute('data-seq'), card: c === null ? null : c.getAttribute('data-call-card'), ...box(r) };
+        }),
+        list: scroller === null ? null : {
+          scrollTop: Math.round(scroller.scrollTop),
+          height: scroller.clientHeight,
+          scrollHeight: scroller.scrollHeight,
+          atEnd: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 4,
+        },
+        cardInDocument: found === null ? null : { inFeed: feed !== null && feed.contains(found), ...box(found) },
+      };
+    })()`,
+  ).catch((error: unknown) => ({ unreadable: String(error).slice(0, 200) }));
+}
+
+/** The conversation's last messages as the server holds them (id, seq, kind, the card's call, when): no body. */
+async function serverTail(rig: CallRig, side: Side, conversationId: string): Promise<unknown> {
+  const r = await rig
+    .api(side.who.ordinal, `/api/v1/conversations/${conversationId}/messages?limit=5`)
+    .catch((error: unknown) => ({ status: 0, body: String(error).slice(0, 200) }));
+  const messages = (r.body as { messages?: Record<string, unknown>[] } | null)?.messages;
+  if (r.status !== 200 || !Array.isArray(messages)) return { status: r.status };
+  return messages.map((m) => ({
+    id: m.id,
+    seq: m.seq,
+    kind: m.kind ?? 'MESSAGE_KIND_TEXT',
+    callId: (m.call as { callId?: string } | undefined)?.callId,
+    createdAt: m.createdAt,
+  }));
+}
+
+/**
+ * Waits for the call's card in the side's timeline; when it does not come, the failure says what the page held (its
+ * timeline, its realtime connection's frames since the call began), what the server holds for the conversation, and
+ * the side's requests about calls.
+ */
+async function cardShown(
+  rig: CallRig,
+  side: Side,
+  callId: string,
+  conversationId: string,
+  since: number,
+): Promise<void> {
+  const started = Date.now();
+  try {
+    await timeline(side.page, side.t)
+      .locator(`[data-call-card="${callId}"]`)
+      .waitFor({ timeout: MEDIA_WAIT });
+  } catch (error) {
+    const evidence = {
+      page: await timelineState(side, callId),
+      server: await serverTail(rig, side, conversationId),
+      // Times in ms from the wait's start (negative: before it).
+      frames: side.frames
+        .filter((n) => n.at >= since)
+        .map(({ at, ...n }) => ({ atMs: at - started, ...n })),
+      callRequests: side.requests
+        .filter((q) => q.at >= since)
+        .map((q) => ({
+          atMs: q.at - started,
+          method: q.method,
+          path: q.path,
+          status: q.status,
+          failed: q.failed,
+        })),
+    };
+    throw new Failure(
+      `${side.label}: the card of call ${callId} was not shown in ${String(MEDIA_WAIT / 1000)} s: ${JSON.stringify(evidence)} (${String(error).split('\n')[0] ?? ''})`,
+    );
+  }
+}
+
 /** One hangs up; both see the end; the card is in both timelines; the server holds it completed; LiveKit lets go. */
 async function hangUp(
   rig: CallRig,
@@ -808,6 +975,7 @@ async function hangUp(
   callId: string,
   conversationId: string,
 ): Promise<Record<string, unknown>> {
+  const since = Date.now();
   const window = callWindow(leaver, other);
   await window.getByRole('button', { name: leaver.t.callKit('leave'), exact: true }).click();
   await window.waitFor({ state: 'hidden', timeout: MEDIA_WAIT });
@@ -816,9 +984,7 @@ async function hangUp(
     // A person answered from the notification without opening the conversation: opened now to see the card.
     if (!side.page.url().includes(`/chat/${conversationId}`))
       await openChat(side, rig, conversationId);
-    await timeline(side.page, side.t)
-      .locator(`[data-call-card="${callId}"]`)
-      .waitFor({ timeout: MEDIA_WAIT });
+    await cardShown(rig, side, callId, conversationId, since);
   }
   const held = await callOnServer(rig, leaver.who.ordinal, callId);
   expect(
