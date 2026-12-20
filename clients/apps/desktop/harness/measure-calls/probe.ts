@@ -221,9 +221,10 @@ export interface SetupTimes {
 
 /**
  * The set-up times of one call from the two pages' readings. `ringShownAt` replaces the callee page's own ring time
- * when the ring is not the page's (the desktop shell's notification, from its own log). `calleeOffset` is added to every
- * time of the callee (the callee's clock minus the caller's, measured by the caller; 0 on one machine). Null when the
- * accept or a first frame is missing.
+ * when the ring is not the page's (the desktop shell's notification, from its own log); it is in the callee's clock,
+ * like every other callee time. `calleeOffset` is the callee's clock minus the caller's (measured by the caller; 0 on
+ * one machine): it is subtracted from every callee time, `ringShownAt` included, to put it on the caller's clock. Null
+ * when the accept or a first frame is missing.
  */
 export function setupOf(
   caller: ProbeRead,
@@ -239,7 +240,7 @@ export function setupOf(
   const ev = at(callee.firstVideo);
   if (accept === null || ca === null || cv === null || ea === null || ev === null) return null;
   const ms = (v: number) => Math.round(v);
-  const ring = options.ringShownAt ?? at(callee.ring);
+  const ring = options.ringShownAt !== undefined ? options.ringShownAt - off : at(callee.ring);
   const camera = at(callee.camera);
   return {
     audio: {
