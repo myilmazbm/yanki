@@ -905,8 +905,9 @@ toplantı Edge için sürer. Senaryo P48'in kuralını sınar, fazlasını deği
 (1:1'de sunucunun kendi bitiş zamanıyla, toplantıda onu ilk gören yoklamayla) ve en geç bildirimden 127 sn sonra olur (45 sn,
 mutabakatın iki geçiş arasındaki 30 sn'si ve 2 sn'lik yoklaması, iki geçişin 25'er sn'lik bütçesi: yüklü bir koşucuda doğru
 kural bunu aşamaz; dar sınırı web akışı D10 sabitler); 1:1 arama sonra "tamamlandı" biter ve Edge bitişi görür, toplantı
-sürer; geri gelen sayfa katılma isteği göndermez. Bildirimin zamanı LiveKit'in kendi günlüğündeki "participant closing"
-satırından okunur (D10 gibi). P51 d bu paketin P48'inkinden sonra başlamasını "arama da geri gelsin" diye istemişti; lider bunu
+sürer; geri gelen sayfa katılma isteği göndermez. Bildirimin zamanı LiveKit'in kendi günlüğündeki, gerekçesi
+`PEER_CONNECTION_DISCONNECTED` olan "participant closing" satırından okunur (D10 gibi; başka gerekçeli bir kapanış satırı
+daha erken bir başlangıç verip alt sınırı gevşeteceği için atlanır). P51 d bu paketin P48'inkinden sonra başlamasını "arama da geri gelsin" diye istemişti; lider bunu
 P55 ile karara bağladı: M5'te çöken sayfa aramaya kendiliğinden dönmez, kişi banttan ya da bağlantıdan döner (kabuk ölen
 sayfanın arama kimliğini bilir, ama onu geri gelen sayfaya vermez; bunu vermek köprüyü ve sayfayı değiştirir). "Yanıt
 vermeyen işleyici" sorusu da M5'te kovalanmaz (P56). Sayfanın kendisi bu pakette değişmedi.

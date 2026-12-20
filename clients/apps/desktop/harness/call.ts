@@ -1042,7 +1042,9 @@ const SEEN_MARGIN_MS = 15_000;
 
 /**
  * When the media server closed `identity`'s session in room `room` (a call's room is named by its id), from its own
- * log in the rig's folder (only the line's time and its reason are read): the first such line at or after `since`.
+ * log in the rig's folder (only the line's time and its reason are read): the first such line at or after `since`
+ * whose reason is the silent peer's timeout, as D10 reads it. A closing line of another reason (a signal close, a
+ * resume) would be an earlier reference point and would loosen the floor and tighten the ceiling, so it is skipped.
  */
 function sessionClosed(
   rig: CallRig,
@@ -1060,7 +1062,8 @@ function sessionClosed(
     if (
       !line.includes('participant closing') ||
       !line.includes(`"participant": "${identity}"`) ||
-      !line.includes(`"room": "${room}"`)
+      !line.includes(`"room": "${room}"`) ||
+      !line.includes('PEER_CONNECTION_DISCONNECTED')
     )
       continue;
     const stamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)([+-]\d\d)(\d\d)/.exec(line);
