@@ -52,6 +52,9 @@ export default defineCatalog({
   hostGone: '{name} artık toplantıda değil.',
   hostBusy: 'Çok fazla deneme. Biraz bekleyip yeniden deneyin.',
   hostFailed: 'Olmadı. Yeniden deneyin.',
+  madeCohost:
+    'Artık ortak sahipsiniz: katılımcıları sessize alabilir ve toplantıdan çıkarabilirsiniz.',
+  unmadeCohost: 'Artık ortak sahip değilsiniz.',
 
   // The webinar.
   promoted: 'Artık konuşabilirsiniz: hazır olduğunuzda mikrofonunuzu ya da kameranızı açın.',

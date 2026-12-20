@@ -273,6 +273,26 @@ public sealed class LiveKitRoomService
         answer.Dispose();
     }
 
+    /// <summary>
+    /// P50: <c>UpdateParticipant</c> with <c>metadata</c> only (no <c>permission</c>): what the participant may do is left as
+    /// it is and no token is revoked (LiveKit 1.14.0 revokes only for a request that carries a permission,
+    /// pkg/service/roomservice.go, UpdateParticipant). LiveKit sends the participant's new info to everyone in the room,
+    /// the participant included (pkg/rtc/room.go, broadcastParticipantState; also again when a session resumes,
+    /// ResumeParticipant), and a refreshed token that carries the metadata (pkg/rtc/participant.go, SetMetadata, then
+    /// pkg/service/roommanager.go, refreshToken). A participant that is not in the room is success. <paramref name="metadata"/>
+    /// must not be empty (an empty value leaves LiveKit's as it is).
+    /// </summary>
+    public async Task UpdateParticipantMetadataAsync(string node, string roomName, string identity, string metadata, CancellationToken cancellationToken)
+    {
+        LiveKitAnswer answer = await CallAsync(node, "UpdateParticipant", LiveKitServiceGrant.RoomAdmin, roomName, writer =>
+        {
+            writer.WriteString("room", roomName);
+            writer.WriteString("identity", identity);
+            writer.WriteString("metadata", metadata);
+        }, cancellationToken).ConfigureAwait(false);
+        answer.Dispose();
+    }
+
     /// <summary><c>UpdateRoomMetadata</c> (the doctor's webhook round trip only).</summary>
     internal async Task UpdateRoomMetadataAsync(string node, string roomName, string metadata, CancellationToken cancellationToken)
     {

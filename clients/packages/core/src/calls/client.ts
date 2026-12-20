@@ -63,6 +63,12 @@ export interface CallsClient extends EventSubscriber<CallsClientEvents> {
   join(callId: string, options?: { secret?: string }): Promise<CallResult>;
   /** Read one call with its participants (`GET /api/v1/calls/{id}`). */
   read(callId: string): Promise<CallResult & { participants?: CallParticipant[] }>;
+  /**
+   * Read the person's list of calls now (`GET /api/v1/calls`, applied as after a `Welcome`): each
+   * call with the person's own seat and role, no participants (P53: a meeting's page after its
+   * media session connected or the media server signalled a role change). Never throws.
+   */
+  refresh(): Promise<void>;
   /** Host controls (meetings). */
   mute(callId: string, userId: string): Promise<CallResult>;
   remove(callId: string, userId: string): Promise<CallResult>;
@@ -1300,6 +1306,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       return act('POST', callPath(id, 'end'));
     },
     read,
+    refresh,
     mute(callId, user) {
       return act(
         'POST',

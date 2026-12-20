@@ -3,11 +3,13 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Yanki.Core.Calls;
 using Yanki.Core.Domain;
 using Yanki.Core.Media;
 using Yanki.Data.Calls;
 using Yanki.IntegrationTests.Data;
+using Yanki.IntegrationTests.Identity.SignIn;
 using Yanki.IntegrationTests.Integration;
 using Yanki.IntegrationTests.Media;
 using Yanki.Media;
@@ -34,6 +36,7 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
     private readonly FakeLiveKit _livekit = new();
     private readonly SemaphoreSlim _start = new(1, 1);
     private readonly Dictionary<HttpClient, Guid> _users = [];
+    private readonly CapturingLoggerProvider _logs = new();
     private FakeLiveKitNode? _node;
     private SeamCluster? _cluster;
 
@@ -57,6 +60,7 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
     {
         _livekit.Dispose();
         _start.Dispose();
+        _logs.Dispose();
     }
 
     [Fact]
@@ -272,6 +276,62 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
     }
 
     [RequiresSqlServerFact]
+    public async Task A_cohost_made_and_unmade_is_told_through_their_own_media_connection()
+    {
+        using var cts = new CancellationTokenSource(Deadline);
+        CancellationToken ct = cts.Token;
+        (HttpClient host, HttpClient one, HttpClient two) = await ClientsAsync(ct);
+        using (host)
+        using (one)
+        using (two)
+        {
+            (Guid callId, _, Guid oneId, Guid twoId, string twoToken) = await MeetingOfThreeAsync(host, one, two, webinar: false, ct);
+            Assert.True((await Node.JoinAsync(twoToken, publishMicrophone: true)).Joined);
+            string call = $"/api/v1/calls/{callId:D}";
+            string room = MediaNames.RoomName(callId);
+            string identity = twoId.ToString("D");
+            Assert.Equal(string.Empty, Node.Metadata(room, identity));
+
+            // P50: after the commit the person's own participant carries the role's name and the call's version at the change
+            // (P53); what they may do is unchanged.
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = true }, ct)).Status);
+            string madeSignal = Node.Metadata(room, identity)!;
+            Assert.Equal($"cohost:{(await Store.ReadAsync(callId, ct))!.Version}", madeSignal);
+            Assert.True(Node.Participants(room).Single(p => p.Identity == identity).CanPublish);
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = false }, ct)).Status);
+            Assert.Equal($"participant:{(await Store.ReadAsync(callId, ct))!.Version}", Node.Metadata(room, identity));
+
+            // P53: two changes that end at the same role still write two different values (the library reports only a change,
+            // and LiveKit may hold the same role from a write that arrived out of order).
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = true }, ct)).Status);
+            string madeAgain = Node.Metadata(room, identity)!;
+            Assert.StartsWith("cohost:", madeAgain, StringComparison.Ordinal);
+            Assert.NotEqual(madeSignal, madeAgain);
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = false }, ct)).Status);
+            string unmadeAgain = Node.Metadata(room, identity)!;
+
+            // A seated person who is not connected to the media server: the role changes all the same. The signal is lost; the
+            // page reads the person's list of calls when its media session connects, the first one too (P53).
+            Assert.Null(Node.Metadata(room, oneId.ToString("D")));
+            Answer made = await SendAsync(host, "PUT", $"{call}/participants/{oneId:D}/cohost", new { cohost = true }, ct);
+            Assert.True(made.Status == HttpStatusCode.OK, made.Text);
+            Assert.Equal(CallParticipantRole.Cohost, (await Store.ReadAsync(callId, ct))!.SeatOf(oneId)!.Role);
+
+            // The media server cannot be told: the host's request still succeeds, the role is changed, and the failure is
+            // logged once with the seam's event (5000, effect "role"); LiveKit keeps what it had.
+            Node.BeforeAnswer = (method, _) => method == "UpdateParticipant"
+                ? throw new HttpRequestException(HttpRequestError.ConnectionError, "Connection refused (test).")
+                : Task.CompletedTask;
+            Answer unreachable = await SendAsync(host, "PUT", $"{call}/participants/{twoId:D}/cohost", new { cohost = true }, ct);
+            Node.BeforeAnswer = null;
+            Assert.True(unreachable.Status == HttpStatusCode.OK, unreachable.Text);
+            Assert.Equal(CallParticipantRole.Cohost, (await Store.ReadAsync(callId, ct))!.SeatOf(twoId)!.Role);
+            Assert.Equal(unmadeAgain, Node.Metadata(room, identity));
+            Assert.Single(_logs.Lines, line => line.Contains("[5000]", StringComparison.Ordinal) && line.Contains("Effect=role", StringComparison.Ordinal));
+        }
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_webinar_viewer_cannot_publish_a_promotion_takes_effect_live_and_a_demoted_cohost_comes_back_as_a_viewer()
     {
         using var cts = new CancellationTokenSource(Deadline);
@@ -300,6 +360,7 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
             // Promoted: the live connection may publish now, without a rejoin.
             Assert.Equal(HttpStatusCode.OK, (await SendAsync(host, "PUT", $"/api/v1/calls/{callId:D}/participants/{viewerId:D}/cohost", new { cohost = true }, ct)).Status);
             Assert.True(Node.Participants(room).Single(p => p.Identity == viewerId.ToString("D")).CanPublish);
+            Assert.Equal(string.Empty, Node.Metadata(room, viewerId.ToString("D"))); // the permission tells the page (P50)
 
             // Demoted (P28): dropped from the room with the revocation, the seat kept for the same request; the dropped
             // connection's leave closes nothing.
@@ -433,6 +494,9 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
                     services.AddSingleton<IMediaNodeKeyStore>(keys);
                     services.AddYankiCalls();
                     services.AddYankiMedia();
+                    // The node logs through Serilog to files; the call transitions' lines are also kept here (5000).
+                    services.AddSingleton<ILogger<CallTransitions>>(provider => new TeeLogger<CallTransitions>(
+                        new Logger<CallTransitions>(provider.GetRequiredService<ILoggerFactory>()), _logs.CreateLogger(nameof(CallTransitions))));
                 },
                 settings:
                 [
@@ -503,5 +567,20 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
         public JsonElement Media => Root.GetProperty("media");
 
         public string? Code => Root.ValueKind == JsonValueKind.Object && Root.TryGetProperty("code", out JsonElement code) ? code.GetString() : null;
+    }
+
+    /// <summary>Writes to the node's own logger and to a test's capture.</summary>
+    private sealed class TeeLogger<T>(ILogger node, ILogger capture) : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => node.BeginScope(state);
+
+        public bool IsEnabled(LogLevel logLevel) => node.IsEnabled(logLevel) || capture.IsEnabled(logLevel);
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            node.Log(logLevel, eventId, state, exception, formatter);
+            capture.Log(logLevel, eventId, state, exception, formatter);
+        }
     }
 }

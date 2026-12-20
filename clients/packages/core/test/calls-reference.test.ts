@@ -28,6 +28,11 @@ interface Device {
   paths: string[];
   /** Cut the next request whose path ends with this after the server applied it. */
   cutAfter(pathEnd: string): void;
+  /**
+   * The mesh's link repair (protocol "Arama ipucu", server rule (ii)): this device's own hint of
+   * `callId`, the last it got, sent again at `version` (the call's version now).
+   */
+  repair(callId: string, version: string): void;
 }
 
 interface World {
@@ -71,6 +76,9 @@ function createWorld(): World {
       const token = server.reference.issueToken(userId);
       let cut: string | undefined;
       const paths: string[] = [];
+      /** The device's sockets, and the call hints delivered to them (as sent). */
+      const sockets: { deliver(text: string): void }[] = [];
+      const hints: string[] = [];
       const fetch: HttpFetch = (url, init) => {
         const path = new URL(url).pathname;
         paths.push(path);
@@ -89,7 +97,18 @@ function createWorld(): World {
         userId,
         client: { platform: 'web', appVersion: '0.1.0', os: 'test', locale: 'tr-TR' },
         storage: new MemoryStorage(),
-        webSocketFactory: server.webSocketFactory,
+        webSocketFactory: (url) => {
+          const socket = server.webSocketFactory(url) as ReturnType<
+            typeof server.webSocketFactory
+          > & { deliver(text: string): void };
+          const deliver = socket.deliver.bind(socket);
+          socket.deliver = (text) => {
+            if (text.includes('"callHint"')) hints.push(text);
+            deliver(text);
+          };
+          sockets.push(socket);
+          return socket;
+        },
         timers: clock,
         supportedFeatureLevel,
       });
@@ -116,6 +135,18 @@ function createWorld(): World {
         paths,
         cutAfter(pathEnd) {
           cut = pathEnd;
+        },
+        repair(callId, version) {
+          const last = [...hints].reverse().find((text: string) => {
+            const hint = (JSON.parse(text) as { callHint?: { callId?: string; ownState?: string } })
+              .callHint;
+            return hint?.callId === callId && hint.ownState !== undefined;
+          });
+          if (last === undefined) throw new Error('no own hint to repair');
+          const frame = JSON.parse(last) as { id?: string; callHint: { version: string } };
+          delete frame.id;
+          frame.callHint.version = version;
+          sockets.at(-1)?.deliver(JSON.stringify(frame));
         },
       };
     },
@@ -163,6 +194,57 @@ describe('calls against the reference server', () => {
     expect(laptop.port.connects).toHaveLength(1);
     expect(phone.port.connects).toHaveLength(0);
     expect(caller.calls.getState().calls[0]).toMatchObject({ state: 'active', canCancel: false });
+  });
+
+  it('a meeting where people come and go, a co-host is made and unmade, and the mesh repairs: no device reads the call (P50)', async () => {
+    const w = createWorld();
+    const others = ['carol', 'dave', 'erin'].map((name) => w.server.addUser(name));
+    const group = w.server.createGroup(w.alice, [w.bob, ...others]);
+    const host = await w.device(w.alice);
+    const bob = await w.device(w.bob);
+    const carol = await w.device(others[0] ?? '');
+    const started = await host.calls.start(group, 'meeting');
+    const id = started.ok ? started.call.id : '';
+    expect((await bob.calls.join(id)).ok).toBe(true);
+    expect((await carol.calls.join(id)).ok).toBe(true);
+    await w.advance(1_000);
+    const devices = [host, bob, carol];
+    const readsOf = (d: Device): number =>
+      d.paths.filter((p) => p === `/api/v1/calls/${id}`).length;
+    const joinAs = (user: string): void => {
+      w.server.httpOk(user, 'POST', `/api/v1/calls/${id}/join`, {
+        requestId: w.server.reference.newId(),
+      });
+    };
+    for (let round = 0; round < 2; round += 1)
+      for (const user of others.slice(1)) {
+        joinAs(user);
+        await w.settle();
+        await w.advance(500);
+        w.server.httpOk(user, 'POST', `/api/v1/calls/${id}/leave`);
+        await w.settle();
+        await w.advance(500);
+      }
+    // Bob is made co-host and unmade: his own hints at newer versions, nothing new in them.
+    for (const cohost of [true, false]) {
+      w.server.httpOk(w.alice, 'PUT', `/api/v1/calls/${id}/participants/${w.bob}/cohost`, {
+        cohost,
+      });
+      await w.settle();
+      await w.advance(1_000);
+    }
+    // A mesh link comes back: every seated person's own hint again, at the call's version now
+    // (newer than any of them holds, since others came and went).
+    const version = (
+      w.server.httpOk(w.alice, 'GET', `/api/v1/calls/${id}`).call as {
+        version: string;
+      }
+    ).version;
+    for (const d of devices) d.repair(id, version);
+    await w.settle();
+    await w.advance(60_000);
+    expect(devices.map(readsOf)).toEqual([0, 0, 0]);
+    expect(devices.map((d) => d.calls.getState().current?.call.id)).toEqual([id, id, id]);
   });
 
   it('two devices answering in the same instant get one seat', async () => {

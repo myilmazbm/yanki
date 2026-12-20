@@ -118,6 +118,7 @@ export const ROOM_EVENTS: Readonly<Record<RoomEventName, RoomEvent>> = {
   connectionQualityChanged: RoomEvent.ConnectionQualityChanged,
   audioPlaybackChanged: RoomEvent.AudioPlaybackStatusChanged,
   participantPermissionsChanged: RoomEvent.ParticipantPermissionsChanged,
+  participantMetadataChanged: RoomEvent.ParticipantMetadataChanged,
 };
 
 /** The library's room seen through the wrapper's seam. */

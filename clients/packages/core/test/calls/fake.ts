@@ -278,6 +278,10 @@ export class FakeCallsClient implements CallsClient {
     const participants = this.participants.get(callId);
     return result.ok && participants !== undefined ? { ...result, participants } : result;
   }
+  refresh(): Promise<void> {
+    this.requests.push({ method: 'refresh', args: [] });
+    return Promise.resolve();
+  }
   mute(callId: string, userId: string) {
     return this.request('mute', [callId, userId], () => this.staged(callId));
   }

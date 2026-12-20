@@ -68,6 +68,8 @@ internal sealed class StandInMediaRooms : IMediaRooms
 
     public Task SetCanPublishAsync(MediaRoomRef room, Guid userId, bool canPublish, CancellationToken cancellationToken) => Record("publish");
 
+    public Task SetRoleSignalAsync(MediaRoomRef room, Guid userId, CallParticipantRole role, long version, CancellationToken cancellationToken) => Record("role " + MediaNames.RoleSignal(role, version));
+
     public Task RemoveParticipantAsync(MediaRoomRef room, Guid userId, CancellationToken cancellationToken) => Record("remove " + room.NodeName);
 
     public Task DisconnectParticipantAsync(MediaRoomRef room, Guid userId, CancellationToken cancellationToken) => Record("disconnect " + room.NodeName);

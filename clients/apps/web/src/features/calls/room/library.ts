@@ -106,7 +106,13 @@ export type RoomEventName =
   | 'activeSpeakersChanged'
   | 'connectionQualityChanged'
   | 'audioPlaybackChanged'
-  | 'participantPermissionsChanged';
+  | 'participantPermissionsChanged'
+  /**
+   * A participant's metadata changed: `(previous: string | undefined, participant: { identity })`,
+   * `previous` undefined for the first value a session learns. The wrapper follows only this
+   * device's own (P50: the server's signal that the person's role changed).
+   */
+  | 'participantMetadataChanged';
 
 /** What the wrapper asks of the library. */
 export interface MediaLibrary {

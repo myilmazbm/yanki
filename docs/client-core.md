@@ -981,6 +981,22 @@ okuma kuralı M4'ünkidir. Web uygulaması girişin parçasını yalnız aramala
   Çalma bitişini geçip onu kapatan ipucu beş saniye içinde gelmeyen arama (arayanınki dahil) bir kez okunur; bitmiş
   arama listeden düşer. Tanınmayan tür ya da durum
   çalmaz, arama bir kez okunur.
+- **Rol ve ipucu (P50).** İpucu rol taşımaz ve giriş ipucu yüzünden aramayı okumaz: ipucundaki sürüm bütün aramanındır
+  (başkasının her katılışı ve ayrılışı onu yükseltir, kişiye ipucu gitmez), bu yüzden "sürümü yeni, gösterdiği bir şey
+  değişmemiş" kendi ipucu kişinin satırının değiştiğini söylemez; mesh onarımı her `JOINED` satırın sahibine ipucunu
+  güncel sürümle yeniden gönderir. `current.call.role` (ve ona bağlı `canEnd`) aramayı taşıyan HTTP yanıtlarından gelir:
+  koltuk alan istek, `locate` (T6: medya yeniden bağlanırken sorulur, yanıtı koltuğun rolünü taşır), `read`, `refresh` ve
+  denetimlerin yanıtları. Toplantıda rolü değişen kişi bunu medya sunucusundan öğrenir: sunucu katılımcının üst verisine
+  rolün adını ve aramanın o yazmadaki sürümünü yazar (`cohost:41`; her yazma bir değişikliktir), web'in medya
+  sarmalayıcısı değeri okumadan değişikliği sayar ve toplantı görünümü kişinin arama listesini `refresh` ile bir kez
+  okur (P53). Kendi her medya oturumu bağlandığında da (pencerenin ilki, kütüphanenin tam yeniden bağlanması, yeni çift)
+  bir kez okur, çünkü oturum yokken yazılan üst veri ona ulaşmaz. Bu okuma `GET /api/v1/calls`'dur (kural 6'nın listesi:
+  her arama kişinin koltuğu ve rolüyle, katılımcı listesi yok), toplantının büyüklüğü ne olursa olsun aynı boydadır;
+  ortak sahibin denetimleri için kişileri toplantı görünümü kendisi `read` ile okur. Bir medya düğümünün yeniden
+  başlaması bu yüzden o düğümdeki her katılımcıya bir liste okuması yaptırır (T6'nın `locate`'ine ek olarak). Gösterilen
+  rol hep okumanındır, üst verinin değil.
+- **`refresh()`** (P53) kişinin arama listesini hemen okur (`GET /api/v1/calls`, `Welcome`'dan sonraki okumanın aynısı:
+  listede olmayan tutulan arama biter, geçici hatada aynı geri çekilmeyle yinelenir); hiç atmaz.
 - **İstekler** (`start`, `createMeeting`, `accept`, `decline`, `cancel`, `leave`, `end`, `join`, `read`, `mute`,
   `remove`, `setCohost`) hiç atmaz: `CallResult` döner; ret `CallProblem`'dır (`answered-elsewhere`, `ended`,
   `removed`, `full`, `media-unavailable`, `rate-limited`, `ring-not-allowed`, `not-found`, `forbidden`, `network`,
