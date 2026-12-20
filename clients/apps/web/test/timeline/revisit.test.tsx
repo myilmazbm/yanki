@@ -282,3 +282,45 @@ test('a list at its end stays there when its rows grow under it; a reader above 
   });
   expect(scroller.scrollTop).toBe(600);
 });
+
+test('a list placed at its first unread message near the end follows a growth only as far as that row stays on screen', async () => {
+  // Read up to seq 26: the first unread row (seq 27) and the three below it are shorter than the
+  // list, so the placement stands at the list's end with that row on screen, below its top.
+  // jsdom has no layout to clamp the placement with: the content is made to end where jsdom
+  // places that row (456 px, the rows above it), and the row's box is put below the list's top
+  // at the growth, where a placement clamped at the end leaves it.
+  stubLayout();
+  const content = stubContent();
+  content.height = 456 + 400;
+  const chat = new FakeChat();
+  chat.add(...Array.from({ length: 30 }, (_, index) => message(index + 1)));
+  chat.patch({ lastReadSeq: 26n, unread: 4n });
+  render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  await waitFor(() => {
+    expect(keptBoxes()).toBeGreaterThan(0);
+  });
+  const scroller = document.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+  if (scroller === null) throw new Error('no list');
+  act(() => {
+    HandDrivenResizeObserver.reportScroller();
+  });
+  const placed = scroller.scrollTop;
+  expect(placed).toBe(456);
+  expect(document.querySelector('[data-seq="27"]')).not.toBeNull();
+
+  // The rows grew by 300 px; the first unread row stands 120 px below the list's top. The list
+  // goes down by those 120 px, not to its new end: the row stays at the top of the screen.
+  const rowTop = 120;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.matches('[data-seq="27"]')
+      ? DOMRect.fromRect({ x: 0, y: rowTop, width: 800, height: 50 })
+      : DOMRect.fromRect({ x: 0, y: 0, width: 800, height: 0 });
+  });
+  content.height = 856 + 300;
+  act(() => {
+    HandDrivenResizeObserver.reportRows();
+  });
+  expect(scroller.scrollTop).toBe(placed + rowTop);
+});

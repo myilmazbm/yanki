@@ -375,7 +375,8 @@ function TimelineList({
   // state are there, adds a line to every card). The list keeps its scroll position on a growth
   // and follows only a new row, so the end it was placed at would move below the screen with the
   // newest message on it. The rows' box is observed for good: a callback comes only when the
-  // content's height changes, and reads what the step's layout already holds.
+  // content's height changes, and reads what the step's layout already holds. A list placed at
+  // its first unread message or a jump's target follows only as far as that row stays on screen.
   const fromKept = restoring !== undefined;
   const [placing, setPlacing] = useState(fromKept);
   const placingNow = useRef(placing);
@@ -426,8 +427,11 @@ function TimelineList({
   // Read by the observer below: a window that does not reach the newest message is not followed
   // to its end (as `followOutput`).
   const followsEnd = useRef(!hasNewer);
+  // The row a placement not at the end put on screen (the first unread message, a jump's target).
+  const placedKey = useRef<string>(undefined);
   useLayoutEffect(() => {
     followsEnd.current = !hasNewer;
+    placedKey.current = placedIndex >= 0 ? placement.key : undefined;
   });
   useLayoutEffect(() => {
     // A list mounted from sizes is placed by its first observation. A list that measures itself
@@ -445,6 +449,22 @@ function TimelineList({
     const moveTo = (top: number): void => {
       element.scrollTop = top;
       element.dispatchEvent(new Event('scroll'));
+    };
+    // To the new end, but not past the top of the row the list was placed at while that row is
+    // still on screen: where the person landed (the first unread message, a jump's target) stays
+    // in view (M3's rule). The list then stands above its end and says so; the rows it holds are
+    // below. Read only on a growth, from the layout the callback's step already holds.
+    const follow = (end: number): void => {
+      const key = placedKey.current;
+      // Row keys are message ids and client ids: nothing in them needs escaping.
+      const row = key === undefined ? null : (feed?.querySelector(`[data-row="${key}"]`) ?? null);
+      let top = end;
+      if (row !== null) {
+        const rowTop =
+          row.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
+        if (rowTop >= element.scrollTop) top = Math.min(end, rowTop);
+      }
+      if (top > element.scrollTop) moveTo(top);
     };
     const observer = new ResizeObserver((observed) => {
       // The box: only when the list's box or its header changed (the rows' box changes while
@@ -477,7 +497,7 @@ function TimelineList({
         followsEnd.current &&
         element.scrollTop + element.clientHeight >= before - AT_BOTTOM_THRESHOLD
       )
-        moveTo(height - element.clientHeight);
+        follow(height - element.clientHeight);
     });
     observer.observe(element);
     const header = element.querySelector('[data-history-header]');
