@@ -1013,6 +1013,14 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   bağlamı neden duraklattığı saptanmadı (tarayıcının işi; bildirilmedi); gerçekten duraklayan bir ağda kitaplığın
   15 sn'lik pazarlık süresi aynı ayrılıp yeniden katılmayı yapar (kitaplığın davranışı; dokunulmadı). Pilot
   kılavuzunun A9 maddesi ve 6.6'nın dördüncü adımı birleştirmede lider tarafından düzeltildi.
+- **P62. Daha az kota, aynı kalite (2026-12-20; sahibin kararı).** Sahip: "kaliteden ödün verilmeyecek ve kota
+  tüketimi azaltacak maddelerin varsa onları onaylıyorum." Uygulanan: (1) commit mesajları ve plan kayıtları kısadır;
+  (2) paketler yalnız dokunduklarını doğrular, bütün takımlar birleşik ağaçta lider tarafından bir kez koşar;
+  (3) ajanlar uzun koşuları az adımla bekler ve yarıda kalırsa devralınsın diye kısa bir ilerleme notu tutar;
+  (4) çok küçük iş (tek test, birkaç satır) tek ajandır, farkı lider okur; (5) aynı anda en çok iki ağır paket;
+  (6) paketler tek oturumda bitecek boydadır. Değişmeyen: ürün kodunun ve komut içeren belgelerin bağımsız
+  incelemesi, gerçek medya sunucusuyla akışlar, gönderim öncesi tam doğrulama ve tarama. Denenecek, ölçülmeden
+  söz verilmeyen: düzeltme turunu üçüncü ajan yerine yazanın yapması.
 
 ## 4. İş paketleri
 
