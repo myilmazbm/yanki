@@ -25,7 +25,7 @@ import { attach, Failure, profileProcesses, waitUntil } from '../lib.ts';
 import { diagnose } from './calls.ts';
 import { liveKitParticipants } from './livekit.ts';
 import type { LiveKitParticipant } from './livekit.ts';
-import { disturbed, logicalProcessors, machineSampler } from './machine.ts';
+import { disturbed, logicalProcessors, machineSampler, rigRoots } from './machine.ts';
 import { contextParty, drawing, edgeParty, fresh, shellParty } from './parties.ts';
 import type { Party } from './parties.ts';
 import { PROBE } from './probe.ts';
@@ -396,7 +396,7 @@ export async function meeting(
   const save = () => {
     writeFileSync(join(ctx.out, 'meeting.json'), JSON.stringify(record, null, 2));
   };
-  const sampler = machineSampler();
+  const sampler = machineSampler(rigRoots(rig.runDir));
   const data = fresh('mm');
   let shell = await shellParty(rig, first, 'measure-meeting', data, { software, bounds: BOUNDS });
   const shellPid = shell.shell?.child.pid ?? 0;

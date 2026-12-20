@@ -10,7 +10,7 @@ import { sql } from '../../../web/e2e/rig/server.ts';
 import type { CallRig } from '../callrig.ts';
 import { expect, Failure, waitUntil } from '../lib.ts';
 import { liveKitParticipants } from './livekit.ts';
-import { disturbed, machineSampler } from './machine.ts';
+import { disturbed, machineSampler, rigRoots } from './machine.ts';
 import type { MachineSample } from './machine.ts';
 import type { Party } from './parties.ts';
 import { decodedBoth, percentiles, PROBE, setupOf } from './probe.ts';
@@ -369,7 +369,7 @@ export async function runCycles(
   const conversationId = await conversation(a, b);
   const file = join(options.out, 'cycles.jsonl');
   writeFileSync(file, '');
-  const sampler = machineSampler();
+  const sampler = machineSampler(rigRoots(rig.runDir));
   const records: CycleRecord[] = [];
   let error: string | null = null;
   const began = Date.now();

@@ -104,7 +104,13 @@ görünüm yeniden denetlenir ve yayıncıların sağlığı okunur. Donanım ve
   sayıyı taşıyamıyordur ve kayıt bunu sayılarla söyler.
 - **Makine**: 10 sn'lik her örnekte başkalarının süreçleri birlikte dört mantıksal işlemciye (bu makinenin sekizde biri) ya
   da fazlasına vardıysa örnek "bozulmuş"tur (`machine.ts`, `DISTURBED_PROCESSORS`; ilk sınır bir işlemciydi ve ilk koşunun
-  örneklerinin %45'ini bozulmuş saydı: sahibin sanal makineleri ve sistemin hizmetleri sürekli bir iki işlemci kullanır). Kurulum süresi koşusu, sayılan aramaların %5'inden fazlası bozulmuş bir örneğin 10 sn
+  örneklerinin %45'ini bozulmuş saydı: sahibin sanal makineleri ve sistemin hizmetleri sürekli bir iki işlemci kullanır).
+  "Bizim" süreçler **süreç kimliğiyle** ayrılır: düzeneğin kendisi ve altındaki her süreç (tarayıcılar, kabuk ve
+  WebView2'si, PowerShell sorguları), koşunun durum dosyasının tuttuğu düğüm, medya düğümü ve LiveKit ile başlattıkları,
+  ve komut satırı koşunun kendi LocalDB örneğinin klasörünü anan `sqlservr`. Başkasının Edge'i, node'u, PowerShell'i ya da
+  SQL Server'ı başkasınındır. Ada göre bizim sayılan tek süreç `WmiPrvSE`'dir (örnekleyicinin kendi sorgularına o yanıt
+  verir; başkasının WMI sorgularına da yanıt verdiğinden dış yükün bir parçası orada hâlâ bizim sayılabilir). 2026-12-20'nin
+  kayıtlı koşuları ayrımı süreç adıyla yapıyordu (kayıt, bölüm 4, bunun neyi gizleyebileceğini söyler). Kurulum süresi koşusu, sayılan aramaların %5'inden fazlası bozulmuş bir örneğin 10 sn
   yakınındaysa yinelenir; bellek bekleyişi, örneklerinin %10'undan fazlası bozulmuşsa yinelenir. Bozulmuş örnekler ve
   süreç adları ham dosyadadır; kayıt ad vermez.
 - Hata alan koşu yinelenmeden önce nedeni bulunur ve kayda yazılır. Düşen döngü `cycles.jsonl`'e iki sayfanın arama
