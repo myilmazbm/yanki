@@ -259,10 +259,7 @@ jobs:
       # after its browser process failed. It needs no node. A step of its own, set apart by the lead in the merge:
       - name: The shell after its page's process failed
         if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
-        # NOT COUNTED YET (m5-shell-crash-reload): until this step has been seen green on a runner, its failure shows
-        # in the step and in the log, and the job's conclusion stays what the other steps make it. Once it has been
-        # green the lead removes the next line, and from then on a failure fails the job.
-        continue-on-error: true
+        # Counts since 2026-12-20: seen green on a runner twice (19.5 s).
         timeout-minutes: 10
         working-directory: clients/apps/desktop
         env:
