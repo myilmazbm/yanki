@@ -243,19 +243,21 @@ jobs:
       # The shell around a call (M5, bridge 2): who rings is decided once per ring (the shell's notification, recorded
       # by a seam, or the page), a notification that cannot be raised hands the ring to the page, the tray's Quit asks
       # once during a call, and an update waits for a call. They need no node; ring-front needs a real foreground and
-      # runs only here. (Seen green on a runner on 2026-12-14; since then a failure fails the job.)
+      # runs only here. (Seen green on a runner on 2026-12-14; since then a failure fails the job.) crash-reload: the
+      # page's process fails and the shell loads it again, stops after three failures in a minute, builds the window
+      # again after its browser process failed (m5-shell-crash-reload; README, "Sayfa süreci çökerse").
       - name: The shell around a call
         if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
         working-directory: clients/apps/desktop
         env:
           DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
-        run: node harness/main.ts ring ring-fail ring-front quit-call ring-update
+        run: node harness/main.ts ring ring-fail ring-front quit-call ring-update crash-reload
 
       # The shell as one side of a real call (M5, m5-shell-scenarios; README, "Gerçek arama"): against the node with real
       # media, LiveKit behind it on loopback only. The runner has no media server binary until m5-ci-media brings one
       # (YANKIE2E_LIVEKIT, verified against its digest); nothing is downloaded here, so until then the step says so in
       # one line and passes. call-front (the page's own ring answered in WebView2) runs only here, on the runner's own
-      # desktop.
+      # desktop. call-crash: the shell's page process fails in a 1:1 call and in a meeting.
       - name: The shell in a real call
         if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
         working-directory: clients/apps/desktop
@@ -263,7 +265,7 @@ jobs:
           DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
         run: |
           if (-not $env:YANKIE2E_LIVEKIT) { Write-Output 'Skipped: no media server binary on this runner (YANKIE2E_LIVEKIT is not set; m5-ci-media brings it).'; exit 0 }
-          node harness/main.ts call-real call-tray call-quit call-update call-second call-front
+          node harness/main.ts call-real call-tray call-quit call-update call-second call-front call-crash
 
       # The product binary (no test feature), packaged unsigned, then checked without installing: the database read
       # only, ICE validation, the payload (the binary is the product build, the Rust standard library's notices are in

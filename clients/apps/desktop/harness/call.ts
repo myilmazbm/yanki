@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import type { Browser, BrowserContext, Page, Request } from 'playwright-core';
@@ -73,6 +73,7 @@ const PEOPLE = {
   update: [76, 77],
   second: [78, 79],
   front: [80, 81],
+  crash: [82, 83],
 } as const;
 
 /**
@@ -885,6 +886,7 @@ async function withPair<T>(
     'call-update': 'k4',
     'call-second': 'k5',
     'call-front': 'k6',
+    'call-crash': 'k7',
   }[name];
   const edge = await inEdge(rig, pair[1], fresh(`${short ?? name}e`));
   try {
@@ -1057,6 +1059,138 @@ async function reloadDuringCall(
   result.lapsedAfterMs = seen.lapsedAfterMs;
   result.call = { state: after.state, outcome: after.outcome };
   return result;
+}
+
+/** How long the harness watches after the shell's page process failed in a call (P48's grace and some). */
+const AFTER_CRASH_MS = P48_GRACE_MS + 25_000;
+
+/**
+ * The shell's page process fails during a call (m5-shell-crash-reload; DevTools' `Page.crash` on the shell's page, over
+ * a connection of our own: Playwright is off for it). The shell loads the page again by itself (crash.rs); the page
+ * that comes back does not take the seat back by itself (it writes what it needs for that only when it leaves in
+ * order). What the person then sees (the conversation's band or the call's card; `expectShown`: one of them must come),
+ * the page's path, whether the shell's page asked to join again (it must not), and what the server and the other side
+ * do, with times from the failure, are recorded; nothing of the product's call rule is asserted beyond that.
+ */
+async function crashInCall(
+  rig: CallRig,
+  shell: ShellSide,
+  other: Side,
+  callId: string,
+  stillThere: () => Promise<boolean>,
+  expectShown: boolean,
+): Promise<Record<string, unknown>> {
+  await detach(shell);
+  const observer = shell.observer;
+  if (observer === null) throw new Failure('no connection to the shell page');
+  const crashAt = Date.now();
+  void observer.send('Page.crash').catch(() => undefined);
+  const failed = await shell.shell.waitFor(
+    'webview.process-failed',
+    (e) => e.t >= crashAt && e.page === 'renderer',
+    15_000,
+  );
+  observer.close();
+  shell.observer = null;
+  const hello = await shell.shell.waitFor('bridge.hello', (e) => e.t >= crashAt, 30_000);
+  shell.observer = await Observer.open(shell.port, rig.nodeUrl);
+  await reattach(shell);
+  const since = (t: number) => Math.round(t - crashAt);
+  const seat = (call: CallJson['call']) =>
+    call.participants?.find((p) => p.userId === shell.who.userId)?.state;
+  const seen: Record<string, number | string | null> = {
+    pageBackMs: since(hello.t),
+    seatLeftMs: null,
+    callEndedMs: null,
+    otherLeftCallMs: null,
+    shownFirst: null,
+    shownFirstMs: null,
+  };
+  const shown = async (): Promise<string | null> => {
+    if (await shell.page.locator(`[data-call-card="${callId}"]`).isVisible()) return 'card';
+    if (await shell.page.locator('[data-call-window="check"]').isVisible())
+      return 'check before joining';
+    const band = shell.page.locator('[data-call-band]');
+    if (await band.isVisible()) return `band: ${(await band.innerText()).replace(/\s+/g, ' ')}`;
+    return null;
+  };
+  let last: CallJson['call'] | null = null;
+  while (Date.now() - crashAt < AFTER_CRASH_MS) {
+    const call = await callOnServer(rig, other.who.ordinal, callId);
+    last = call;
+    const now = Date.now();
+    if (seen.seatLeftMs === null && seat(call) === 'CALL_PARTICIPANT_STATE_LEFT')
+      seen.seatLeftMs = since(now);
+    if (seen.callEndedMs === null && call.state === 'CALL_STATE_ENDED')
+      seen.callEndedMs = since(now);
+    if (seen.otherLeftCallMs === null && !(await stillThere())) seen.otherLeftCallMs = since(now);
+    if (seen.shownFirst === null) {
+      const what = await shown();
+      if (what !== null) {
+        seen.shownFirst = what;
+        seen.shownFirstMs = since(now);
+      }
+    }
+    if (
+      seen.seatLeftMs !== null &&
+      (seen.shownFirst !== null || !expectShown) &&
+      Date.now() - crashAt > 20_000
+    )
+      break;
+    await sleep(500);
+  }
+  const joins = shell.requests.filter(
+    (q) => q.at >= crashAt && q.method === 'POST' && q.path.endsWith(`/calls/${callId}/join`),
+  );
+  expect(
+    joins.length === 0,
+    `the page that came back joined the call by itself: ${JSON.stringify(joins)}`,
+  );
+  expect(
+    seen.shownFirst !== null || !expectShown,
+    'the page that came back shows neither the band nor the card',
+  );
+  return {
+    crashAt,
+    ...seen,
+    pagePath: new URL(shell.page.url()).pathname,
+    reason: failed.reason,
+    shownAtEnd: await shown(),
+    seats: last?.participants?.map((p) =>
+      p.userId === shell.who.userId ? `shell ${p.state}` : p.state,
+    ),
+    callState: last?.state,
+    outcome: last?.outcome,
+  };
+}
+
+/** A meeting by link, created over the API by `ordinal` (its host); its id and link. */
+async function createMeeting(
+  rig: CallRig,
+  ordinal: number,
+  title: string,
+): Promise<{ id: string; link: string }> {
+  const r = await fetch(`${rig.nodeUrl}/api/v1/meetings`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${rig.token(ordinal)}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ requestId: randomUUID(), title, webinar: false }),
+  });
+  expect(r.status < 300, `creating the meeting: ${String(r.status)}`);
+  const { call } = (await r.json()) as { call: { id: string; secret?: string } };
+  if (call.secret === undefined) throw new Failure('the meeting carries no secret');
+  return { id: call.id, link: `${rig.nodeUrl}/meet/${call.id}#${call.secret}` };
+}
+
+/** Opens the meeting's link and joins past the check before joining. */
+async function joinMeeting(side: Side, link: string, title: string): Promise<void> {
+  await side.page.goto(link);
+  const check = side.page.locator('[data-call-window="check"]');
+  await check.waitFor({ timeout: MEDIA_WAIT });
+  await check.getByRole('button', { name: side.t.callRoom('checkJoin'), exact: true }).click();
+  await side.page
+    .getByRole('region', { name: side.t.callRoom('windowLabel', { name: title }) })
+    .locator('[data-meeting]')
+    .waitFor({ timeout: MEDIA_WAIT });
 }
 
 export const callScenarios: Record<string, Scenario> = {
@@ -1544,6 +1678,63 @@ export const callScenarios: Record<string, Scenario> = {
       r.reload = reload;
       // A pinned known defect is carried to the result's top, where main.ts and summary.ts name it.
       if ('knownDefect' in reload) r.knownDefect = reload.knownDefect;
+      expectNothingShown(shell.shell);
+      return r;
+    });
+  },
+
+  /**
+   * The shell's page process fails during a call (m5-shell-crash-reload, crashInCall): first a 1:1 call the shell made
+   * (Edge answered, both cameras on), then a meeting by link both joined. Each time the shell loads the page again by
+   * itself and the page does not join again; the times of what follows are recorded. Edge then leaves what is left.
+   */
+  async 'call-crash'(ctx) {
+    const rig = need(ctx);
+    return withPair(rig, 'call-crash', PEOPLE.crash, [], async (shell, edge, conversationId) => {
+      const r: Record<string, unknown> = {};
+      // 1. A 1:1 call.
+      const callId = await shellCalls(rig, shell, edge, conversationId);
+      await decodes(edge, shell, 'before the failure');
+      const oneToOne = await crashInCall(
+        rig,
+        shell,
+        edge,
+        callId,
+        () => callWindow(edge, shell).isVisible(),
+        true,
+      );
+      r.oneToOne = oneToOne;
+      if (await callWindow(edge, shell).isVisible()) {
+        await callWindow(edge, shell)
+          .getByRole('button', { name: edge.t.callKit('leave'), exact: true })
+          .click();
+        await callWindow(edge, shell).waitFor({ state: 'hidden', timeout: MEDIA_WAIT });
+      }
+      // 2. A meeting by link.
+      const title = 'Kabuk çökme toplantısı';
+      const meeting = await createMeeting(rig, shell.who.ordinal, title);
+      await joinMeeting(shell, meeting.link, title);
+      await joinMeeting(edge, meeting.link, title);
+      const edgeMeeting = edge.page.getByRole('region', {
+        name: edge.t.callRoom('windowLabel', { name: title }),
+      });
+      // A failure of its own: the first in the shell's minute (crash.rs), so it is loaded again at once.
+      await sleep(Math.max(0, (oneToOne.crashAt as number) + 61_000 - Date.now()));
+      r.meeting = await crashInCall(
+        rig,
+        shell,
+        edge,
+        meeting.id,
+        () => edgeMeeting.isVisible(),
+        false,
+      );
+      expect(
+        await edgeMeeting.isVisible(),
+        'Edge was put out of the meeting by the shell page process failing',
+      );
+      await edgeMeeting.getByRole('button', { name: edge.t.callKit('leave'), exact: true }).click();
+      await edgeMeeting.waitFor({ state: 'hidden', timeout: MEDIA_WAIT });
+      r.permissions = expectGranted(shell.shell, rig.nodeUrl);
       expectNothingShown(shell.shell);
       return r;
     });

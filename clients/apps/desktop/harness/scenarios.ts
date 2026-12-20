@@ -41,6 +41,7 @@ import { quitScenario } from './quit.ts';
 import { MEDIA_NO_NODE, mediaScenarios } from './media.ts';
 import { RING_NO_NODE, ringScenarios } from './ring.ts';
 import { CALL_NODE, callScenarios } from './call.ts';
+import { CRASH_NO_NODE, crashScenarios } from './crash.ts';
 import type { CallRig } from './callrig.ts';
 
 export interface Context {
@@ -247,6 +248,7 @@ function relaunchedByUpdater(shell: Shell): void {
 export const NO_NODE: ReadonlySet<string> = new Set([
   ...MEDIA_NO_NODE,
   ...RING_NO_NODE,
+  ...CRASH_NO_NODE,
   ...CALL_NODE,
 ]);
 
@@ -294,6 +296,8 @@ export const scenarios: Record<string, Scenario> = {
   ...ringScenarios,
   /** The shell as one side of a real call, against the node with real media (call.ts). */
   ...callScenarios,
+  /** The page's process fails: reloaded, the loop guard, the window built again (crash.ts). */
+  ...crashScenarios,
   /** The pin happens only after the shell's own confirmation; until then every command is refused. */
   async pin(ctx) {
     const { rig } = ctx;
