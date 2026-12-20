@@ -8,6 +8,9 @@
 //   back.
 // - Away for good: the call ends as completed for both after the rule's time (the person who stayed
 //   sees the end), and the page that comes back afterwards shows the call over.
+// In both, the person who stays is told within a second or two of the media server closing the cut
+// session (rule 4 of P48) and keeps one media session from the call's start to its end
+// (m5-calls-peer-cut: the cut person's page is in a browser process of its own, `meetings.ts`).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mediaSkipReason } from '../rig/media.ts';
@@ -33,12 +36,19 @@ test.skip(skip !== null, skip ?? '');
 
 /**
  * How long until Ada is told that a connection cut this way dropped (no leave can be sent): the
- * media server closes the cut session after about 20 s (its ICE timeout) and posts its departure
- * to the product at once, which marks the seat then; it tells the other people in the room only
- * about 20 s later (measured about 41 s after the cut, LiveKit 1.14.0). The seat's 45 s count from
- * the media server's report, not from Ada's note.
+ * media server closes the cut session after about 20 s (its ICE timeout: 20.3 to 21.3 s measured,
+ * LiveKit 1.14.0), posts its departure to the product, which marks the seat, and tells the other
+ * people in the room in the same moment. The seat's 45 s count from that close.
  */
-const GONE_FOUND_WAIT = 90_000;
+const GONE_FOUND_WAIT = 60_000;
+
+/**
+ * Rule 4 of P48: Ada is told within a second or two of the media server closing Ben's session.
+ * Measured with the cut in a browser process of its own: the departure reaches her page 3 ms after
+ * the media server's log line and the note is on screen within about 0.2 s; 2 s leaves the shared
+ * machine room without letting a delay of the old kind (20 to 30 s) through.
+ */
+const TOLD_AFTER_CLOSE_MS = 2_000;
 
 /** The seat's 45 s from the media server's finding (P48), a 30 s reconciliation pass, and room to spare. */
 const END_WAIT = 150_000;
@@ -47,13 +57,18 @@ const END_WAIT = 150_000;
 const GRACE_MS = 45_000;
 const LATEST_AFTER_MARK_MS = GRACE_MS + 30_000 + 5_000;
 
+/** The run's LiveKit log (the rig's own media server, in the run's folder). */
+function liveKitLog(runDir: string): string {
+  return readFileSync(join(runDir, MEDIA_LIVEKIT_FOLDER, 'livekit.log'), 'utf8');
+}
+
 /**
- * When the media server closed `identity`'s session as cut off, from its own log in the run's
- * folder (the rig's LiveKit; only the line's time is read): it posts the departure to the product
- * at that moment, and the seat's mark, from which P48's 45 s count, is that moment.
+ * When the media server closed `identity`'s session as cut off, from its own log (only the line's
+ * time is read): it posts the departure to the product at that moment, and the seat's mark, from
+ * which P48's 45 s count, is that moment.
  */
 function closedAt(runDir: string, identity: string): number | undefined {
-  const log = readFileSync(join(runDir, MEDIA_LIVEKIT_FOLDER, 'livekit.log'), 'utf8');
+  const log = liveKitLog(runDir);
   let found: number | undefined;
   for (const line of log.split('\n')) {
     if (
@@ -68,6 +83,21 @@ function closedAt(runDir: string, identity: string): number | undefined {
   return found;
 }
 
+/**
+ * How many media sessions `identity` started in room `room` (the call), from the media server's own
+ * log: a join, a full reconnect and a replaced room each start one; a resume does not.
+ */
+function sessionsOf(runDir: string, room: string, identity: string): number {
+  return liveKitLog(runDir)
+    .split('\n')
+    .filter(
+      (line) =>
+        line.includes('starting RTC session') &&
+        line.includes(`"room": "${room}"`) &&
+        line.includes(`"participant": "${identity}"`),
+    ).length;
+}
+
 interface Cut {
   readonly ada: Person;
   readonly ben: Guest;
@@ -77,6 +107,10 @@ interface Cut {
   readonly cutAt: number;
   /** How long after the cut Ada was told that Ben's connection dropped. */
   readonly toldAfter: number;
+  /** When the media server closed Ben's cut session (its own log). */
+  readonly closed: number;
+  /** How long after that close Ada was told. */
+  readonly toldAfterClose: number;
 }
 
 function note(line: string): void {
@@ -93,6 +127,7 @@ async function callAndCut(
   person: (ordinal: number, options?: PersonOptions) => Promise<Person>,
   guest: (ordinal: number, options?: GuestOptions) => Promise<Guest>,
   ordinals: readonly [number, number],
+  runDir: string,
 ): Promise<Cut> {
   const ada = await person(ordinals[0], { node: 'media' });
   await watchMedia(ada.context);
@@ -117,27 +152,60 @@ async function callAndCut(
 
   const cutAt = Date.now();
   await ben.cut();
+  // Looked at every 0.1 s: the moment of the note is compared with the media server's close.
   const dropped = callWindow(ada.page, t, ben.displayName).locator('[data-call-dropped]');
-  await expect(dropped).toHaveText(t.callRoom('otherDropped', { name: ben.displayName }), {
-    timeout: GONE_FOUND_WAIT,
-  });
-  const toldAfter = Date.now() - cutAt;
+  await expect
+    .poll(async () => (await dropped.allTextContents()).join(''), {
+      timeout: GONE_FOUND_WAIT,
+      intervals: [100],
+      message: "Ada is told that Ben's connection dropped",
+    })
+    .toBe(t.callRoom('otherDropped', { name: ben.displayName }));
+  const toldAt = Date.now();
+  let closed: number | undefined;
+  await expect
+    .poll(
+      () => {
+        closed = closedAt(runDir, ben.userId);
+        return closed;
+      },
+      {
+        timeout: 5_000,
+        message: 'the media server closed the cut session',
+      },
+    )
+    .toBeDefined();
+  const toldAfterClose = toldAt - (closed ?? 0);
+  expect(toldAfterClose, "Ada is told within 2 s of the media server's close").toBeLessThanOrEqual(
+    TOLD_AFTER_CLOSE_MS,
+  );
   // The seat waits: still Ben's, the call goes on.
   const held = (await serverCall(ada, callId)).call;
   expect(held.state).toBe('CALL_STATE_ACTIVE');
   expect(seatOf(held, ben.userId)).toBe('CALL_PARTICIPANT_STATE_JOINED');
-  return { ada, ben, t, callId, cutAt, toldAfter };
+  return {
+    ada,
+    ben,
+    t,
+    callId,
+    cutAt,
+    toldAfter: toldAt - cutAt,
+    closed: closed ?? 0,
+    toldAfterClose,
+  };
 }
 
 test('D10: a 1:1 call whose one side is cut off and returns within the time goes on for both', async ({
   person,
   guest,
+  rig,
 }) => {
   test.setTimeout(300_000);
-  const { ada, ben, t, callId, cutAt, toldAfter } = await callAndCut(
+  const { ada, ben, t, callId, cutAt, toldAfter, toldAfterClose } = await callAndCut(
     person,
     guest,
     PEOPLE_CALLS_REAL.reconnect,
+    rig.runDir,
   );
   // Ben's connection returns: he presses nothing; his media comes back from a new session that
   // holds the same seat, both ways, and Ada's note goes.
@@ -152,7 +220,7 @@ test('D10: a 1:1 call whose one side is cut off and returns within the time goes
   );
   await expect(callWindow(ben.page, t, ada.displayName)).toBeVisible();
   note(
-    `D10 back: Ada told ${String(toldAfter)} ms after the cut; cut for ${String(restored - cutAt)} ms; media both ways ${String(back)} ms after the connection returned`,
+    `D10 back: Ada told ${String(toldAfter)} ms after the cut, ${String(toldAfterClose)} ms after the media server closed the cut session; cut for ${String(restored - cutAt)} ms; media both ways ${String(back)} ms after the connection returned`,
   );
   // Past the seat's time since the cut and a pass more: still the same call, both seated.
   await ada.page.waitForTimeout(Math.max(0, cutAt + 80_000 - Date.now()));
@@ -161,6 +229,8 @@ test('D10: a 1:1 call whose one side is cut off and returns within the time goes
   expect(seatOf(held, ada.userId)).toBe('CALL_PARTICIPANT_STATE_JOINED');
   expect(seatOf(held, ben.userId)).toBe('CALL_PARTICIPANT_STATE_JOINED');
   await decodesVideo(ada.page, callId, ben.userId, { message: 'Ada still decodes Ben' });
+  // The person who stayed kept her one media session through the cut and the return.
+  expect(sessionsOf(rig.runDir, callId, ada.userId), "Ada's media sessions in the call").toBe(1);
   await callWindow(ada.page, t, ben.displayName)
     .getByRole('button', { name: t.callKit('leave'), exact: true })
     .click();
@@ -175,10 +245,11 @@ test('D10: a 1:1 call whose one side stays away ends as completed after the time
   rig,
 }) => {
   test.setTimeout(420_000);
-  const { ada, ben, t, callId, cutAt, toldAfter } = await callAndCut(
+  const { ada, ben, t, callId, cutAt, toldAfter, closed, toldAfterClose } = await callAndCut(
     person,
     guest,
     PEOPLE_CALLS_REAL.reconnectGone,
+    rig.runDir,
   );
   // Ben stays away: after the seat's time the call ends for Ada (she sees the end) as completed.
   await expect(callNote(ada.page, t, t.calls('outEnded'))).toBeVisible({ timeout: END_WAIT });
@@ -186,16 +257,16 @@ test('D10: a 1:1 call whose one side stays away ends as completed after the time
   const held = (await serverCall(ada, callId)).call;
   expect(held.outcome).toBe('CALL_OUTCOME_COMPLETED');
   expect(seatOf(held, ben.userId)).toBe('CALL_PARTICIPANT_STATE_LEFT');
-  // The seat is marked when the media server reports the session gone, which comes after the cut
-  // and before Ada's note (see GONE_FOUND_WAIT): the rule's floor and ceiling are measured from
-  // that report, and the end from the server's own record of it.
-  const marked = closedAt(rig.runDir, ben.userId);
-  expect(marked, 'the media server closed the cut session').toBeDefined();
-  const endedAfterMark = Date.parse(held.endedAt ?? '') - (marked ?? 0);
+  // The seat is marked when the media server reports the session gone, the moment Ada is told:
+  // the rule's floor and ceiling are measured from that report, and the end from the server's own
+  // record of it.
+  const endedAfterMark = Date.parse(held.endedAt ?? '') - closed;
   expect(endedAfterMark, 'not before the seat waited 45 s').toBeGreaterThanOrEqual(GRACE_MS);
   expect(endedAfterMark, 'within one pass after the 45 s').toBeLessThanOrEqual(
     LATEST_AFTER_MARK_MS,
   );
+  // The person who stayed kept her one media session until the call ended.
+  expect(sessionsOf(rig.runDir, callId, ada.userId), "Ada's media sessions in the call").toBe(1);
 
   // Ben's connection returns: his page shows the call over and does not take a seat back.
   await ben.restore();
@@ -205,6 +276,6 @@ test('D10: a 1:1 call whose one side stays away ends as completed after the time
   expect(after.outcome).toBe('CALL_OUTCOME_COMPLETED');
   expect(seatOf(after, ben.userId)).toBe('CALL_PARTICIPANT_STATE_LEFT');
   note(
-    `D10 away: Ada told ${String(toldAfter)} ms after the cut; the server ended the call ${String(endedAfterMark)} ms after the media server reported the cut session gone (${String((marked ?? 0) - cutAt)} ms after the cut); Ada saw the end ${String(endedAfter)} ms after the cut`,
+    `D10 away: Ada told ${String(toldAfter)} ms after the cut, ${String(toldAfterClose)} ms after the media server closed the cut session (${String(closed - cutAt)} ms after the cut); the server ended the call ${String(endedAfterMark)} ms after that close; Ada saw the end ${String(endedAfter)} ms after the cut`,
   );
 });
