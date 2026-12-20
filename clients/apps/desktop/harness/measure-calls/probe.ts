@@ -101,17 +101,25 @@ export const PROBE_SCRIPT = `(() => {
       if (pc.connectionState === 'closed') { pcs.delete(pc); continue; }
       let report;
       try { report = await pc.getStats(); } catch { continue; }
+      // A sent track is a screen when its settings name a display surface; a camera otherwise.
+      const screens = new Set(pc.getSenders().filter((x) => x.track && x.track.getSettings().displaySurface)
+        .map((x) => x.track.id));
+      const sourceOf = (x) => {
+        const m = x.mediaSourceId ? report.get(x.mediaSourceId) : undefined;
+        return m && screens.has(m.trackIdentifier) ? 'screen' : 'camera';
+      };
       report.forEach((x) => {
         if (x.type === 'inbound-rtp') {
           const stream = streams[x.trackIdentifier] || '';
-          out.inbound.push({ kind: x.kind, participant: stream.split('|')[0] || '', bytes: x.bytesReceived || 0,
+          out.inbound.push({ id: x.id, kind: x.kind, participant: stream.split('|')[0] || '', bytes: x.bytesReceived || 0,
             frames: x.framesDecoded || 0, width: x.frameWidth || 0, height: x.frameHeight || 0,
             samples: (x.totalSamplesReceived || 0) - (x.concealedSamples || 0) });
         }
-        if (x.type === 'media-source' && x.kind === 'video') out.sourceFps = Math.max(out.sourceFps, x.framesPerSecond || 0);
+        if (x.type === 'media-source' && x.kind === 'video' && !screens.has(x.trackIdentifier))
+          out.sourceFps = Math.max(out.sourceFps, x.framesPerSecond || 0);
         if (x.type === 'outbound-rtp') {
           const d = x.qualityLimitationDurations || {};
-          out.outbound.push({ kind: x.kind, rid: x.rid || '', active: x.active !== false, ssrc: x.ssrc,
+          out.outbound.push({ kind: x.kind, source: x.kind === 'video' ? sourceOf(x) : 'microphone', rid: x.rid || '', active: x.active !== false, ssrc: x.ssrc,
             frames: x.framesEncoded || 0, packets: x.packetsSent || 0, bytes: x.bytesSent || 0,
             width: x.frameWidth || 0, height: x.frameHeight || 0, fps: x.framesPerSecond || 0,
             limitation: x.qualityLimitationReason || 'none', cpuSeconds: d.cpu || 0 });
@@ -148,6 +156,8 @@ export interface ProbeRead {
 
 /** One received stream as the page's statistics give it (`__yankiFirst.streams()`). */
 export interface InboundStream {
+  /** The statistic's id (one per received stream). */
+  readonly id: string;
   readonly kind: 'audio' | 'video';
   /** LiveKit's participant sid of the sender (`''` when unknown). */
   readonly participant: string;
@@ -161,6 +171,8 @@ export interface InboundStream {
 /** One sent stream (a simulcast layer is one stream with its `rid`). */
 export interface OutboundStream {
   readonly kind: 'audio' | 'video';
+  /** What the stream carries: the camera, a shared screen, or the microphone. */
+  readonly source: 'camera' | 'screen' | 'microphone';
   readonly rid: string;
   readonly active: boolean;
   readonly ssrc: number;
@@ -176,7 +188,7 @@ export interface OutboundStream {
 
 export interface StreamStats {
   readonly at: number;
-  /** The frame rate of the camera the page sends (its \`media-source\` statistic; 0 when it sends none). */
+  /** The frame rate of the camera the page sends (its camera's \`media-source\` statistic; 0 when it sends none). */
   readonly sourceFps: number;
   readonly inbound: readonly InboundStream[];
   readonly outbound: readonly OutboundStream[];

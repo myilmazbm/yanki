@@ -22,6 +22,7 @@ import meetingTr from '../../../web/src/features/calls/meeting/i18n.tr.ts';
 import { processTree } from '../budgets.ts';
 import type { CallRig } from '../callrig.ts';
 import { attach, Failure, profileProcesses, waitUntil } from '../lib.ts';
+import { diagnose } from './calls.ts';
 import { liveKitParticipants } from './livekit.ts';
 import type { LiveKitParticipant } from './livekit.ts';
 import { disturbed, logicalProcessors, machineSampler } from './machine.ts';
@@ -38,6 +39,10 @@ const SHARE_THIS_TAB_KEY = 'yanki.call.shareThisTab';
 const LIMIT_MB = 600;
 /** Target frame rate of each simulcast layer (livekit-client 2.26 presets: h180 and h360 at 20, h720 at 30). */
 const LAYER_FPS: Record<string, number> = { q: 20, h: 20, f: 30 };
+/** The shell's window: a full-HD monitor's size, off every screen (1200 x 800 held 12 tiles, not T9's 16). */
+const BOUNDS = '20000,20000,1920,1080';
+/** Publishers per shared Edge process (below Chromium's 16 microphone streams per browser). */
+const PER_BROWSER = 8;
 /**
  * A layer is healthy at this share of its target frame rate or more, the target capped by the camera's own rate (the
  * fake camera gives 20 frames a second, so the 30 of h720 cannot be reached by any sender here).
@@ -98,8 +103,12 @@ async function joinMeeting(p: Party, link: string): Promise<void> {
 /** A publisher: joined, camera and microphone on, its window minimised (it subscribes to no video then). */
 async function publish(p: Party, link: string): Promise<void> {
   await joinMeeting(p, link);
-  await toggleOn(windowOf(p), p.t.callKit('camera'));
-  await toggleOn(windowOf(p), p.t.callKit('microphone'));
+  try {
+    await toggleOn(windowOf(p), p.t.callKit('camera'));
+    await toggleOn(windowOf(p), p.t.callKit('microphone'));
+  } catch (error) {
+    throw new Failure(`${p.label}: ${String(error)}: ${JSON.stringify(await diagnose(p))}`);
+  }
   await windowOf(p)
     .getByRole('button', { name: p.t.callRoom('minimise'), exact: true })
     .click();
@@ -164,22 +173,20 @@ async function receivedOver(
     string,
     { bytes: number; frames: number; width: number; height: number; audio: number }
   >();
-  const add = (s: StreamStats, sign: number) => {
-    for (const x of s.inbound) {
-      const e = out.get(x.participant) ?? { bytes: 0, frames: 0, width: 0, height: 0, audio: 0 };
-      if (x.kind === 'video') {
-        e.bytes += sign * x.bytes;
-        e.frames += sign * x.frames;
-        if (sign > 0) {
-          e.width = Math.max(e.width, x.width);
-          e.height = Math.max(e.height, x.height);
-        }
-      } else e.audio += sign * x.samples;
-      out.set(x.participant, e);
-    }
-  };
-  add(b, 1);
-  add(a, -1);
+  // Per received stream: what it got in the window (a stream that started in it counts from zero; one that ended in
+  // it is gone from the second reading and is not counted).
+  const was = new Map(a.inbound.map((x) => [x.id, x]));
+  for (const x of b.inbound) {
+    const p = was.get(x.id);
+    const e = out.get(x.participant) ?? { bytes: 0, frames: 0, width: 0, height: 0, audio: 0 };
+    if (x.kind === 'video') {
+      e.bytes += x.bytes - (p?.bytes ?? 0);
+      e.frames += x.frames - (p?.frames ?? 0);
+      e.width = Math.max(e.width, x.width);
+      e.height = Math.max(e.height, x.height);
+    } else e.audio += x.samples - (p?.samples ?? 0);
+    out.set(x.participant, e);
+  }
   return out;
 }
 
@@ -193,6 +200,8 @@ async function onlyShown(
   evaluate: (e: string) => Promise<unknown>,
   everyone: readonly string[],
 ): Promise<Record<string, unknown>> {
+  // The view settles first (subscriptions follow the tiles on screen).
+  await sleep(3000);
   const shown = (await evaluate(SHOWN)) as Shown;
   const sids = new Map(
     (await liveKitParticipants(rig.runDir, room)).map((p) => [p.identity, p.sid]),
@@ -247,7 +256,8 @@ async function healthOf(p: Party, ms: number): Promise<Health> {
   const s = (b.at - a.at) / 1000;
   const key = (x: OutboundStream) => `${x.kind}:${String(x.ssrc)}`;
   const before = new Map(a.outbound.map((x) => [key(x), x]));
-  const video = b.outbound.filter((x) => x.kind === 'video');
+  // The camera's layers (a sharer's screen is judged by nothing here: its rate follows the screen's changes).
+  const video = b.outbound.filter((x) => x.source === 'camera');
   const layers = video.map((x) => {
     const was = before.get(key(x));
     return {
@@ -388,10 +398,10 @@ export async function meeting(
   };
   const sampler = machineSampler();
   const data = fresh('mm');
-  let shell = await shellParty(rig, first, 'measure-meeting', data, { software });
+  let shell = await shellParty(rig, first, 'measure-meeting', data, { software, bounds: BOUNDS });
   const shellPid = shell.shell?.child.pid ?? 0;
   const publishers: Party[] = [];
-  let browser: Browser | null = null;
+  const browsers: Browser[] = [];
   try {
     record.shell = await drawing(shell.context, shell.page, shell.browser);
     const created = (await post(rig, first, '/api/v1/meetings', {
@@ -404,19 +414,28 @@ export async function meeting(
     await joinMeeting(shell, link);
     ctx.log('the shell (host) joined');
 
-    // The sharer in a browser of its own (it accepts a capture of its own tab only); the others in one browser.
+    // The sharer in a browser of its own (it accepts a capture of its own tab only); the others in browsers of
+    // PER_BROWSER contexts each: one browser process opens at most 16 microphone streams (Chromium's audio manager;
+    // the 16th context of one browser was refused its microphone, "in use", on the first trial).
     const sharer = await edgeParty(rig, first + 1, fresh('mp'), {
       args: ['--auto-accept-this-tab-capture'],
       viewport: { width: 960, height: 600 },
     });
     publishers.push(sharer);
-    browser = await chromium.launch({
-      channel: 'msedge',
-      headless: true,
-      args: [...MEDIA_BROWSER_ARGS],
-    });
-    for (let i = 2; i <= count; i++)
-      publishers.push(await contextParty(browser, rig, first + i, { width: 800, height: 500 }));
+    for (let i = 2; i <= count; i++) {
+      if ((i - 2) % PER_BROWSER === 0) {
+        const launched = await chromium.launch({
+          channel: 'msedge',
+          headless: true,
+          args: [...MEDIA_BROWSER_ARGS],
+        });
+        browsers.push(launched);
+      }
+      const current = browsers.at(-1);
+      if (current === undefined) throw new Failure('no browser');
+      publishers.push(await contextParty(current, rig, first + i, { width: 800, height: 500 }));
+    }
+    record.publisherBrowsers = browsers.length + 1;
     record.publisherBrowser = await drawing(sharer.context, sharer.page);
     const joinedAt = Date.now();
     for (let i = 0; i < publishers.length; i += 4)
@@ -497,14 +516,17 @@ export async function meeting(
           ?.tracks.some((t) => t.source === 'MICROPHONE' && t.muted) === true,
       STEP_MS,
     );
+    // The target's own window is restored for the change: the notice of it is drawn in the meeting's views.
+    await target.page
+      .getByRole('button', { name: target.t.callKit('returnToCall'), exact: true })
+      .click();
     await hostAction(shell, target, mt('makeCohost'));
     await waitUntil(
       'the server holds the co-host',
-      async () =>
-        (await seatOf(rig, first, callId, target.who.userId))?.role?.includes('COHOST') === true,
+      async () => (await seatOf(rig, first, callId, target.who.userId))?.role === 'cohost',
       STEP_MS,
     );
-    const madeSeen = await target.page
+    const toldMade = await target.page
       .getByText(mt('madeCohost'))
       .first()
       .waitFor({ timeout: STEP_MS })
@@ -513,15 +535,23 @@ export async function meeting(
     await hostAction(shell, target, mt('unmakeCohost'));
     await waitUntil(
       'the server holds the co-host undone',
-      async () =>
-        (await seatOf(rig, first, callId, target.who.userId))?.role?.includes('COHOST') === false,
+      async () => (await seatOf(rig, first, callId, target.who.userId))?.role === 'participant',
       STEP_MS,
     );
+    const toldUnmade = await target.page
+      .getByText(mt('unmadeCohost'))
+      .first()
+      .waitFor({ timeout: STEP_MS })
+      .then(() => true)
+      .catch(() => false);
+    await windowOf(target)
+      .getByRole('button', { name: target.t.callRoom('minimise'), exact: true })
+      .click();
     await closePeople(shell);
     line5.hostControls = {
       muted: 'the media server holds the target microphone muted',
       cohost: 'made and unmade; the server held each',
-      targetToldMadeCohost: madeSeen,
+      targetTold: { made: toldMade, unmade: toldUnmade },
       presentDuring: (await liveKitParticipants(rig.runDir, callId)).length,
     };
     record.line5 = line5;
@@ -617,7 +647,7 @@ export async function meeting(
     await sampler.stop();
     writeFileSync(join(ctx.out, 'machine.json'), JSON.stringify(sampler.samples));
     for (const p of publishers) await p.close();
-    await browser?.close().catch(() => undefined);
+    for (const b of browsers) await b.close().catch(() => undefined);
     await shell.close();
   }
 }
