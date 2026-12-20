@@ -886,27 +886,35 @@ yeniden kurulan pencerede de geçerli), izin işleyicisi, çerçeve korumaları 
 ilk sayfadakinin aynısıdır: yeniden kurulan web görünümü bütün işleyicilerini açılıştaki yoldan yeniden kaydeder ve profildeki
 kamera ve mikrofon yanıtlarını ilk sayfadan önce yeniden siler.
 
-**Aramadaki kişi.** Geri gelen sayfa koltuğunu kendiliğinden geri almaz: P52 a'nın yeniden katılması sayfanın düzenli
-ayrılırken yazdığı işarete dayanır ve çöken süreç onu yazamaz (sayfa değişmedi). Kişi uygulamayı ve aramanın bandını ya da
-kartını görür, isterse banttan yeniden katılır. `call-crash`'in ölçtüğü (tanı amaçlı; bu makine, başka paketlerin koşularıyla
-paylaşılan, LiveKit 1.14.0, WebView2 ve Edge 158 ile 159, iki koşu; süreler çöküş olayından): **1:1 aramada** sayfa 1,3–1,5 sn
-sonra geri gelir (merhaba), 1,4–1,5 sn'de konuşmanın bandı görünür: "Bu aramadasınız, başka bir cihazınızda. Burada
-katılırsanız arama bu cihaza taşınır" ve "Buraya taşı" (sayfa ölen sayfanın koltuğunu başka bir cihaz sanar); kişi basmazsa
-medya sunucusu kişiyi 22,4–22,6 sn'de gitmiş bulur, koltuk "ayrıldı" olur ve 1:1 arama iki yan için "tamamlandı" biter (Edge
-bitişi aynı anda görür), kabukta bandın yerine aramanın kartı gelir. **Toplantıda** (bağlantıyla girilmiş) sayfa 1,0–1,3 sn'de
-geri gelir, ama `/chat`'e: toplantı sayfası bağlantının sırrını okuduktan sonra adresini değiştirmiştir; bağlantıyla girilen
-toplantının konuşması olmadığı için bant da yoktur, kişi toplantıya ancak bağlantıyı yeniden açarak döner. Koltuğu
-21,5–21,6 sn'de "ayrıldı" olur, toplantı Edge için sürer.
-Bu süreler P48'in paketi (`m5-calls-media-gone`, 45 sn) birleşmeden önce ölçüldü; o paket birleşince `call-crash` yeniden
-ölçülür ve buradaki sayılar yenilenir. P51 d bu paketin P48'inkinden sonra başlamasını "arama da geri gelsin" diye istemişti;
-lider bunu P55 ile karara bağladı: M5'te çöken sayfa aramaya kendiliğinden dönmez, kişi banttan ya da bağlantıdan döner (kabuk
-ölen sayfanın arama kimliğini bilir, ama onu geri gelen sayfaya vermez; bunu vermek köprüyü ve sayfayı değiştirir). "Yanıt
+**Aramadaki kişi.** Geri gelen sayfa koltuğunu kendiliğinden geri almaz (P55): P52 a'nın yeniden katılması sayfanın düzenli
+ayrılırken yazdığı işarete dayanır ve çöken süreç onu yazamaz (sayfa değişmedi). Ölen sayfanın medya oturumu bir medya
+ayrılışıdır, ayrılış değildir (P48): medya sunucusu oturumu kapatıp bildirince koltuk işaretlenir, 45 sn içinde aynı koltuğun
+yeni bir medya oturumu gelmezse sunucu koltuğu "ayrıldı" bulur. Bekleme boyunca kişi uygulamayı ve konuşmanın bandını görür,
+isterse banttan aramayı yeniden alır; 1:1 aramada öteki taraf aramada kalır ve karşısındakinin bağlantısının koptuğunu okur.
+`call-crash`'in ölçtüğü (tanı amaçlı; bu makine, başka paketlerin koşularıyla paylaşılan, LiveKit 1.14.0, WebView2 ve Edge
+159, art arda üç koşu; süreler çöküş olayından): **1:1 aramada** sayfa 1,0–1,4 sn sonra geri gelir (merhaba), 1,1–1,5 sn'de
+konuşmanın bandı görünür: "Bu aramadasınız, başka bir cihazınızda. Burada katılırsanız arama bu cihaza taşınır" ve "Buraya
+taşı" (sayfa ölen sayfanın koltuğunu başka bir cihaz sanar). Medya sunucusu ölen oturumu 20,5–22,3 sn'de kapatır
+(`PEER_CONNECTION_DISCONNECTED`); Edge "bağlantısı koptu" cümlesini 20,7–22,8 sn'de okur. Kişi basmazsa koltuk "ayrıldı"
+olur ve 1:1 arama iki yan için "tamamlandı" biter: sunucunun bitiş zamanı bildirimden 61,3–64,2 sn sonradır, Edge bitişi
+çöküşten 84,0–85,1 sn sonra görür, kabukta bandın yerine aramanın kartı gelir. **Toplantıda** (bağlantıyla girilmiş) sayfa
+1,0–1,1 sn'de geri gelir, ama `/chat`'e: toplantı sayfası bağlantının sırrını okuduktan sonra adresini değiştirmiştir;
+bağlantıyla girilen toplantının konuşması olmadığı için bant da yoktur, kişi toplantıya ancak bağlantıyı yeniden açarak döner.
+Medya sunucusu oturumu 21,9 sn'de kapatır; koltuk bildirimden 65,8–66,2 sn sonra (çöküşten 87,7–88,1 sn) "ayrıldı" görülür,
+toplantı Edge için sürer. Senaryo P48'in kuralını sınar, fazlasını değil: koltuk bildirimden 45 sn geçmeden "ayrıldı" olmaz
+(1:1'de sunucunun kendi bitiş zamanıyla, toplantıda onu ilk gören yoklamayla) ve en geç bildirimden 127 sn sonra olur (45 sn,
+mutabakatın iki geçiş arasındaki 30 sn'si ve 2 sn'lik yoklaması, iki geçişin 25'er sn'lik bütçesi: yüklü bir koşucuda doğru
+kural bunu aşamaz; dar sınırı web akışı D10 sabitler); 1:1 arama sonra "tamamlandı" biter ve Edge bitişi görür, toplantı
+sürer; geri gelen sayfa katılma isteği göndermez. Bildirimin zamanı LiveKit'in kendi günlüğündeki "participant closing"
+satırından okunur (D10 gibi). P51 d bu paketin P48'inkinden sonra başlamasını "arama da geri gelsin" diye istemişti; lider bunu
+P55 ile karara bağladı: M5'te çöken sayfa aramaya kendiliğinden dönmez, kişi banttan ya da bağlantıdan döner (kabuk ölen
+sayfanın arama kimliğini bilir, ama onu geri gelen sayfaya vermez; bunu vermek köprüyü ve sayfayı değiştirir). "Yanıt
 vermeyen işleyici" sorusu da M5'te kovalanmaz (P56). Sayfanın kendisi bu pakette değişmedi.
 
 | Senaryo        | Gösterdiği                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `crash-reload` | Düğümsüz (medya senaryolarının iki kökeni). Sayfanın işleyicisi DevTools'un `Page.crash`'iyle çöker: kabuk hemen yeniden yükler, ölen sayfanın araması ve "elimde iş var"ı unutulmuştur (yoklama), geri gelen sayfada tek sabitleme, köprü 2, ana çerçeveye kamera ve mikrofon sorusuz ve kaydedilmeden, her çerçeveye ret, ekran yakalama ana çerçeveden sürer, çerçeveden iptal. İkinci çöküş 3 sn bekler, üçüncüsü durur: kabuğun sayfası `crashed` biçiminde, 8 sn boyunca hiçbir yükleme yok; dinlenirken ana süreç sonlandırılır, pencere aynı sayfayla `crashed` biçiminde yeniden kurulur; "Şimdi dene" uygulamayı getirir. Sonra WebView2'nin ana süreci sonlandırılır (yalnız `msedgewebview2.exe`, komut satırında senaryonun kendi profil klasörü `--user-data-dir` olarak, `--type=` yok): pencere yeniden kurulur, profil yanıtları önce silinir, aynı denetimler geçer; hiçbir pencere gösterilmez |
-| `call-crash`   | Gerçek medya (aşağıda): kabuğun yaptığı 1:1 aramada, sonra bağlantıyla girilen toplantıda kabuğun sayfası çöker; kabuk yeniden yükler, sayfa kendiliğinden katılmaz, bant ya da kart görünür; sunucunun ve Edge'in ne zaman ne yaptığı kaydedilir                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `call-crash`   | Gerçek medya (aşağıda): kabuğun yaptığı 1:1 aramada, sonra bağlantıyla girilen toplantıda kabuğun sayfası çöker; kabuk yeniden yükler, sayfa kendiliğinden katılmaz (P55), 1:1'de bant ya da kart görünür; koltuk medya sunucusunun bildiriminden 45 sn geçmeden "ayrıldı" olmaz ve en geç 127 sn'de olur (P48), 1:1 arama sonra "tamamlandı" biter ve Edge bitişi görür, toplantı Edge için sürer; bildirimin, koltuğun, bitişin ve Edge'in "bağlantısı koptu"sunun zamanları kaydedilir                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ## Bilinen ve kabul edilenler
 
