@@ -3351,13 +3351,16 @@ yeniden yükler; kişi boş ya da donmuş bir pencereyle kalmaz, uygulamayı tep
 kendi belgesindeki ("Handling process-related events in WebView2") ayrıma göre: sayfanın işleyici süreci bittiyse sayfa
 hemen yeniden yüklenir (kişi uygulamada nerede idiyse oraya; ölçülen: süreç bittikten ~0,1 sn sonra sayfa yüklenmiş);
 işleyici yanıt vermiyorsa (WebView2 bunu sürdükçe ~15 sn'de bir bildirir) ikinci bildirim 40 sn içinde gelirse yeniden
-yüklenir (tek bildirim meşgul bir makine de olabilir, yeniden yükleme de süren aramadan çıkarır); WebView2'nin ana süreci
+yüklenir (tek bildirim meşgul bir makine de olabilir, yeniden yükleme de süren aramadan çıkarır; bu yol ölçülmedi ve
+WebView2 bildirimi uygulama sayfaya DevTools ile bağlıyken vermeyebilir, masaüstü README'si "Sayfa süreci çökerse");
+WebView2'nin ana süreci
 bittiyse pencere açılıştaki gibi yeniden kurulur (aynı profil, oturum yerinde; ölçülen 0,4–1,3 sn). Sayfanın atlattığı
 süreçler (bir çerçevenin işleyicisi, GPU, yardımcı süreçler) yalnız loga yazılır; WebView2 onları kendisi yeniden başlatır.
 **Döngü koruması:** bir dakika içindeki çöküşler sayılır; birincisi hemen, ikincisi 3 sn sonra yeniden yükler, üçüncüsünde
 uygulama durur ve kendi "Uygulama gösterilemiyor" sayfasını bir "Şimdi dene" düğmesiyle gösterir; kişi basana (ya da
 uygulamanın başka bir gezinmesine) dek kendiliğinden hiçbir şey yüklemez. Her açılışta çöken bir sayfa böylece üç
-yüklemeden sonra durur. Uygulama çıkarken ya da güncellemeye devrederken yeniden yükleme yapılmaz. Ölen sayfanın söyledikleri
+yüklemeden sonra durur; o sırada WebView2'nin ana süreci de biterse pencere aynı sayfayla yeniden kurulur. Uygulama çıkarken
+yeniden yükleme yapılmaz; güncellemeye devrederken bekler, devir geri dönerse (kurucu meşgul ya da başarısız) yapılır. Ölen sayfanın söyledikleri
 onunla gider: süren arama (tepsideki "Çık" artık sormaz) ve "elimde iş var" (güncelleme ölen bir sayfa yüzünden
 beklemez); geri gelen sayfa kendininkini söyler. Köken, köprü, kamera ve mikrofon kuralları geri gelen sayfa için ilk
 sayfadakiyle aynıdır. **Aramadaki kişi:** geri gelen sayfa aramaya kendiliğinden geri katılmaz (bunun için gerekeni sayfa
@@ -3365,12 +3368,13 @@ yalnız düzenli ayrılırken yazar, çöken süreç yazamaz); kişi uygulamayı
 banttan yeniden katılır. Bugün (ölçülen, iki koşu): 1:1 aramada sayfa 1,3–1,5 sn'de geri gelir ve bant "aramayı bu cihaza
 taşı"yı önerir; kişi katılmazsa arama ~22 sn sonra iki taraf için biter. Bağlantıyla girilen toplantıda sayfa 1,0–1,3 sn'de
 geri gelir ama toplantı ekranında değil, sohbet listesinde (toplantının bandı yoktur; kişi bağlantıyı yeniden açar);
-kişinin koltuğu ~21 sn sonra "ayrıldı" olur, toplantı ötekiler için sürer.
+kişinin koltuğu ~21 sn sonra "ayrıldı" olur, toplantı ötekiler için sürer. Bu süreler aramalardaki 45 sn'lik bekleme kuralı
+gelmeden önce ölçüldü ve o kural gelince yenilenecek; çöken sayfanın aramaya kendiliğinden dönüp dönmeyeceği de karar bekliyor.
 Logda (`shell.jsonl`): `webview.process-failed` (her biten süreç; `page`: `renderer`, `unresponsive`, `browser` ya da
 `survived`), `page.recovery` (karar: `reload`, `wait`, `give-up`, `resting`; kaçıncı çöküş, bekleme), `page.gone`,
 `page.reload`, `page.gave-up` (bir dakikadaki çöküş sayısı), `page.crashed-shown`, `page.retry` (kişinin düğmesi),
-`page.reload-skipped` (`leaving`, `update`, `navigated`), `webview.recreate`, `webview.recreated` (süre),
-`webview.recreate-retry`, `webview.recreate-skipped`. Yeniden kurulamayan pencere açılıştaki gibi `webview.create-failed`
+`page.reload-skipped` (`leaving`, `navigated`), `page.reload-held` ve `webview.recreate-held` (güncelleme devri sürerken),
+`webview.recreate`, `webview.recreated` (süre), `webview.recreate-retry`, `webview.recreate-skipped`, `proxy-resolver.rearmed`. Yeniden kurulamayan pencere açılıştaki gibi `webview.create-failed`
 ve çıkış kodu 3 ile biter.
 
 **Pencere, tepsi, indirme.** Pencereyi kapatmak uygulamayı tepside bırakır; tepsi menüsündeki "Çık" uygulamayı bitirir.
