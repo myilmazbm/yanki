@@ -4506,7 +4506,9 @@ dondurmaktır (`SleepingTabsEnabled` ilkesinin sayfası).
 **Ürünün yaptığı (koddan).** Web uygulamasının uyuyan sekme için ayrı bir davranışı yoktur. Donmuş sayfa kod çalıştırmaz:
 uyurken gelen aramada o sekme zil kutusunu göstermez, ses çalmaz, bildirim çıkarmaz ve sekmenin başlığını değiştirmez.
 Kişi sekmeye dönünce sayfa uyanır; bağlantısı kopmuşsa yeniden kurar ve her bağlantı açılışından sonra aramaları
-sunucudan gecikmesiz okur (`docs/protocol.md`, aramalar, "Okuma"): zil hâlâ sürüyorsa sekme o anda çalar, bittiyse
+sunucudan gecikmesiz okur (`docs/protocol.md`, aramalar, "Okuma"): zil hâlâ sürüyorsa zil kutusu ve başlıktaki işaret o
+anda görünür, ses ise 22.2'deki kurala bağlıdır (sekmeye sekme şeridinden ya da görev çubuğundan dönmek sayfaya tıklamak
+sayılmaz); bittiyse
 cevapsız arama konuşmada kart olarak kalır. Push pilotta ve kurulumda kapalıdır (bölüm 19); push açılsa bile uyuyan
 sekmenin bağlantısı sunucuya açık görünüyorsa o cihaza push gitmez (bölüm 19, "Kim, ne zaman, ne alır").
 **Süren bir arama:** aramadaki sekme ses çalar ve mikrofonu kullanır; Edge'in belgesi ses çalan sekmeyi uyutmamayı yazar,
@@ -4523,8 +4525,9 @@ sekmenin gerçekten uyanık kaldığı pilotta görülür.
 |---|---|---|
 | `SleepingTabsBlockedForUrls` ("Block sleeping tabs on specific sites"; Edge 88 ve sonrası) | Yönetim Şablonları > Microsoft Edge > Sleeping tabs settings (`MSEdge.admx`); kayıt defterinde `SOFTWARE\Policies\Microsoft\Edge\SleepingTabsBlockedForUrls` altında `1`, `2`, ... (REG_SZ) | Listedeki siteler uyutulmaz; Microsoft'a göre enerji tasarrufu ve sekme atma gibi öteki iyileştirmelerin de dışında kalır. `SleepingTabsEnabled` ne olursa olsun geçerlidir |
 
-Chrome'da uyuyan sekme yoktur; bellek tasarrufu sekmeyi atar. Google'ın listesindeki karşılığı `TabDiscardingExceptions`
-ilkesidir (denenmedi). Masaüstü uygulaması bir tarayıcı sekmesi değildir, uyutulmaz: pencere küçültülmüş ya da tepsideyken
+Chrome'da Edge'in uyuyan sekme ilkesi yoktur; Chrome arka sekmeyi atabilir ya da dondurabilir. Google'ın listesindeki
+karşılık `TabDiscardingExceptions` ilkesidir (denenmedi; dondurmayı da kapsayıp kapsamadığı okunmadı).
+Masaüstü uygulaması bir tarayıcı sekmesi değildir, uyutulmaz: pencere küçültülmüş ya da tepsideyken
 bağlantı açık kalır ve gelen aramayı Windows'un arama bildirimi çalar (bölüm 16, "Gelen arama", "Pencere görülüyor mu").
 Aramaların her zaman ulaşması isteniyorsa güvenilir istemci masaüstü uygulamasıdır (K5).
 
