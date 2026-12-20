@@ -10,6 +10,7 @@ import { liveKitRooms, mediaSkipReason, nonLoopbackSockets } from '../rig/media.
 import { expect, test } from './fixtures.ts';
 import type { Person } from './fixtures.ts';
 import { openConversation, send, startDirectChat, textsOf, timeline } from './chat.ts';
+import { callNote } from './calls-real.ts';
 import { PEOPLE_MEDIA } from './people.ts';
 import type { Texts } from './text.ts';
 
@@ -155,7 +156,7 @@ test('the first real call: ring, answer, video both ways, length, hang up, card 
   // Ada hangs up; both see the end.
   await adaWindow.getByRole('button', { name: t.callKit('leave'), exact: true }).click();
   await expect(adaWindow).toBeHidden({ timeout: MEDIA_WAIT });
-  await expect(can.page.getByText(t.calls('outEnded'))).toBeVisible({ timeout: MEDIA_WAIT });
+  await expect(callNote(can.page, t, t.calls('outEnded'))).toBeVisible({ timeout: MEDIA_WAIT });
 
   // The card is in both timelines.
   for (const someone of [ada, can])
