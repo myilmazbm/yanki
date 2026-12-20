@@ -482,12 +482,17 @@ const callWindow = (side: Side, other: Side) =>
     name: side.t.callRoom('windowLabel', { name: other.who.displayName }),
   });
 
+/**
+ * The conversation header's "call" button. Matched exactly: a role's name is matched as a substring otherwise, and in
+ * English "Call" is also the start of a call card's "Call back" in the same page.
+ */
+const callButton = (side: Side) =>
+  side.page.getByRole('button', { name: side.t.calls('startCall'), exact: true });
+
 /** Opens a conversation by its address and waits until its "call" button is there. */
 async function openChat(side: Side, rig: CallRig, conversationId: string): Promise<void> {
   await side.page.goto(`${rig.nodeUrl}/chat/${conversationId}`);
-  await side.page
-    .getByRole('button', { name: side.t.calls('startCall') })
-    .waitFor({ timeout: 30_000 });
+  await callButton(side).waitFor({ timeout: 30_000 });
 }
 
 /** Starts a call from the open conversation and returns its id (the server's answer). */
@@ -498,7 +503,7 @@ async function startCall(caller: Side, conversationId: string): Promise<string> 
       new URL(response.url()).pathname === `/api/v1/conversations/${conversationId}/calls`,
     { timeout: 30_000 },
   );
-  await caller.page.getByRole('button', { name: caller.t.calls('startCall') }).click();
+  await callButton(caller).click();
   const response = await started;
   expect(
     response.status() < 300,

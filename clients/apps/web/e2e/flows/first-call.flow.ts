@@ -111,7 +111,7 @@ test('the first real call: ring, answer, video both ways, length, hang up, card 
       response.request().method() === 'POST' &&
       new URL(response.url()).pathname === `/api/v1/conversations/${conversationId}/calls`,
   );
-  await ada.page.getByRole('button', { name: t.calls('startCall') }).click();
+  await ada.page.getByRole('button', { name: t.calls('startCall'), exact: true }).click();
   const startResponse = await started;
   expect(startResponse.status()).toBeLessThan(300);
   const callId = ((await startResponse.json()) as CallJson).call.id;
