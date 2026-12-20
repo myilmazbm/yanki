@@ -3369,7 +3369,9 @@ banttan yeniden katılır. Bugün (ölçülen, iki koşu): 1:1 aramada sayfa 1,3
 taşı"yı önerir; kişi katılmazsa arama ~22 sn sonra iki taraf için biter. Bağlantıyla girilen toplantıda sayfa 1,0–1,3 sn'de
 geri gelir ama toplantı ekranında değil, sohbet listesinde (toplantının bandı yoktur; kişi bağlantıyı yeniden açar);
 kişinin koltuğu ~21 sn sonra "ayrıldı" olur, toplantı ötekiler için sürer. Bu süreler aramalardaki 45 sn'lik bekleme kuralı
-gelmeden önce ölçüldü ve o kural gelince yenilenecek; çöken sayfanın aramaya kendiliğinden dönüp dönmeyeceği de karar bekliyor.
+gelmeden önce ölçüldü ve yenilenecek: o kuraldan beri kişi dönmezse koltuk medyanın gidişinden 45–75 sn sonra "ayrıldı" olur
+(bölüm 20, "Medyanın gitmesi ayrılış değildir"). Çöken sayfa M5'te aramaya kendiliğinden dönmez (`docs/m5-plan.md` P55):
+kişi banttan ya da bağlantıdan döner.
 Logda (`shell.jsonl`): `webview.process-failed` (her biten süreç; `page`: `renderer`, `unresponsive`, `browser` ya da
 `survived`), `page.recovery` (karar: `reload`, `wait`, `give-up`, `resting`; kaçıncı çöküş, bekleme), `page.gone`,
 `page.reload`, `page.gave-up` (bir dakikadaki çöküş sayısı), `page.crashed-shown`, `page.retry` (kişinin düğmesi),
@@ -3509,14 +3511,17 @@ Edge Update'in işidir (bölüm 16).
 
 `deploy/desktop/policy`: `Yanki.admx` ile `en-US\Yanki.adml` ve `tr-TR\Yanki.adml`. Merkezi depoya
 (`\\<alan>\SYSVOL\<alan>\Policies\PolicyDefinitions`) ya da `%SystemRoot%\PolicyDefinitions`'a kopyalanır; Grup İlkesi
-Düzenleyicisi'nde "Bilgisayar Yapılandırması → Yönetim Şablonları → Yankı → Masaüstü uygulaması" altında görünür. Üç ilke,
-hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama açılırken okur:
+Düzenleyicisi'nde "Bilgisayar Yapılandırması → Yönetim Şablonları → Yankı → Masaüstü uygulaması" altında görünür. Dört ilke,
+`SOFTWARE\Policies\Yanki\Desktop` altında; ilk üçü yalnız makine ilkesidir (`HKLM`), dördüncüsü (M5) bilgisayar ya da
+kullanıcı için verilebilir (önce `HKLM`, sonra `HKCU`) ve bu yüzden "Kullanıcı Yapılandırması → Yönetim Şablonları → Yankı →
+Masaüstü uygulaması" altında da görünür; uygulama açılırken okur:
 
 | İlke | Değer | Ne yapar |
 |---|---|---|
 | Sunucu adresi | `ServerUrl` (REG_SZ) | Kurulumun ve kullanıcının adresinden önce gelir; kullanıcı değiştiremez (bölüm 16) |
 | Windows ile oturum açmaya izin verilen sunucular | `AuthServerAllowlist` (REG_SZ) | Yerel intranet bölgesi kullanılmayan kurumlarda sessiz oturum açma (bölüm 16) |
 | Proxy'yi Windows (WinHTTP) ile çözümle | `UseSystemProxyResolver` (REG_DWORD; Etkin 1, Devre dışı 0) | Yapılandırılmamış: WinHTTP, arızada geri çekilme ve kaydı; Etkin: aynı, ama kayıt yok sayılır (her açılış yeniden dener); Devre dışı: WebView2'nin kendi çözümleyicisi, geri çekilme yok (bölüm 16) |
+| Kamera ve mikrofonu Yankı sunucusuna sormadan ver | `AutoGrantCameraMicrophone` (REG_DWORD; Etkin 1, Devre dışı 0) | Yapılandırılmamış ya da Etkin: kamera ve mikrofon yalnız sabitlenen kökene sorusuz verilir; Devre dışı: WebView2'nin kendi sorusu (bölüm 16, "Kamera, mikrofon ve ekran paylaşımı") |
 
 ### 17.5 Güncelleme, sürüm düşürme, onarım
 
