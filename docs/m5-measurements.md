@@ -155,7 +155,7 @@ görünmesine kadar geçen süre. Ölçüm sürücüsü masaüstü düzeneğinin
 - **Bitiş**: iki sayfanın kendi `RTCPeerConnection` istatistiğinde sesin gizleme dışı ilk çözülen örneği
   (`totalSamplesReceived − concealedSamples > 0`) ve görüntünün ilk çözülen karesi (`framesDecoded > 0`). İstatistik bir
   önceki okuma bittikten **50 ms** sonra yeniden okunur; yazılan an koşulun ilk görüldüğü okumanın bitişidir (üst sınır).
-  İki okuma arasında görülen en büyük boşluk 82 ms'dir (sayılan bütün aramalarda; her aramanınki ham dosyadadır). Tek saat:
+  İki okuma arasında görülen en büyük boşluk 83 ms'dir (sayılan bütün aramalarda; her aramanınki ham dosyadadır). Tek saat:
   iki sayfa da bu makinededir. **Hüküm sayısı "ses ve görüntü, iki yan"dır**: dört andan (iki yanda ses, iki yanda görüntü)
   en geç geleni.
 - **Kamera.** Çalan arama kamera kapalı bağlanır (P40 c): "iki yanda ilk görüntü" kişinin kamerayı açmasını ister.
