@@ -25,9 +25,13 @@ internal sealed class RecordingChatEvents : IChatEventSink
 {
     public ConcurrentQueue<ChatEvent> Published { get; } = new();
 
+    /// <summary>Told of every event as it is published.</summary>
+    public Action<ChatEvent>? OnPublished { get; set; }
+
     public ValueTask PublishAsync(ChatEvent chatEvent, CancellationToken cancellationToken)
     {
         Published.Enqueue(chatEvent);
+        OnPublished?.Invoke(chatEvent);
         return ValueTask.CompletedTask;
     }
 }

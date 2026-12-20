@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Calls;
@@ -21,15 +22,24 @@ namespace Yanki.Data.Calls;
 /// packages that change calls after this one: m5-calls-jobs (the ring deadline with <see cref="CallRingTimeoutEvent"/>,
 /// the reconciliation's absences and session ends) and m5-meetings (the host controls, joins). A caller that has no
 /// snapshot yet uses <see cref="RunAsync(Guid, Func{CallSnapshot, CallEvent}, CancellationToken)"/>.</para>
-/// <para><b>Effects</b> run in the order: hints, then the media side (remove with the revocation, disconnect without it,
-/// publish permission, the role's signal (P50), mute, room deletion: each as the decision says, never read from the row),
-/// then the card's trigger (<see cref="ICallEndedObserver"/>, m5-calls-jobs) when the call ended in a conversation (also
-/// one never placed: the observer decides that it leaves no card, P20). A failing media call is logged and left to the reconciliation (T4); it never fails the request that committed.</para>
+/// <para><b>Effects</b> run in the order: hints, then the card's trigger (<see cref="ICallEndedObserver"/>, m5-calls-jobs)
+/// when the call ended in a conversation (also one never placed: the observer decides that it leaves no card, P20), started
+/// beside the media side (remove with the revocation, disconnect without it, publish permission, the role's signal (P50),
+/// mute, room deletion: each as the decision says, never read from the row), which does not delay it. All of it runs on the
+/// node's lifetime with its own time limit, not on the request's token: a request that ends after the commit ends only its
+/// own wait. A failing media call is logged and left to the reconciliation (T4); it never fails the request that
+/// committed.</para>
 /// </remarks>
 public sealed class CallTransitions
 {
     /// <summary>Rounds of "lost, decide again" before the request is answered as a transient failure.</summary>
     internal const int MaxRounds = 8;
+
+    /// <summary>
+    /// The time limit of what follows one commit (hints, card, media effects). The media calls bound themselves (one attempt
+    /// and one retry each); this only keeps a node that never answers from holding the work for ever.
+    /// </summary>
+    internal static readonly TimeSpan FollowUpLimit = TimeSpan.FromSeconds(30);
 
     private readonly ICallStore _store;
     private readonly ICallAccessStore _access;
@@ -39,6 +49,7 @@ public sealed class CallTransitions
     private readonly ILogger _logger;
     private readonly Lazy<IMediaRooms?> _rooms;
     private readonly Lazy<ICallEndedObserver?> _ended;
+    private readonly Lazy<CancellationToken> _stopping;
 
     /// <summary>Creates the runner.</summary>
     public CallTransitions(
@@ -60,6 +71,7 @@ public sealed class CallTransitions
         Rules = new CallRules(options.Value.ParticipantLimit, CallRules.Default.SeatConnectGrace);
         _rooms = new Lazy<IMediaRooms?>(() => _services.GetService<IMediaRooms>());
         _ended = new Lazy<ICallEndedObserver?>(() => _services.GetService<ICallEndedObserver>());
+        _stopping = new Lazy<CancellationToken>(() => _services.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None);
     }
 
     /// <summary>The state machine's settings (the participant limit of <c>Yanki:Media</c>).</summary>
@@ -178,19 +190,96 @@ public sealed class CallTransitions
         return _hints.PublishAsync(created, changes, cancellationToken);
     }
 
-    /// <summary>What follows a commit: hints, media effects, the card's trigger. Never throws for a delivery or media failure.</summary>
-    private async Task AfterCommitAsync(CallSnapshot before, CallSnapshot after, CallDecision decision, IReadOnlyList<CallSeatChange> changes, CancellationToken cancellationToken)
+    /// <summary>
+    /// What follows a commit: hints, then the card's trigger beside the media effects. Never throws for a delivery or media
+    /// failure.
+    /// </summary>
+    /// <remarks>
+    /// The request's token only ends the request's own wait (<see cref="FollowUpAsync"/>): the work itself runs on the node's
+    /// lifetime and the time limit <see cref="FollowUpLimit"/>. A page that navigates away while it leaves aborts its
+    /// request; before, that cancelled the card's batch, and a cancel that landed after the batch's commit left a card that
+    /// was written and never announced, which a connected page then missed until its next event or periodic sync.
+    /// </remarks>
+    private Task AfterCommitAsync(CallSnapshot before, CallSnapshot after, CallDecision decision, IReadOnlyList<CallSeatChange> changes, CancellationToken cancellationToken) =>
+        FollowUpAsync(after.CallId, async token =>
+        {
+            await _hints.PublishAsync(after, changes, token);
+            await EffectsCoreAsync(before, after, decision, token);
+        }, cancellationToken);
+
+    /// <summary>The decision's media effects (and the card's trigger) for a decision that wrote nothing.</summary>
+    private Task EffectsAsync(CallSnapshot before, CallSnapshot after, CallDecision decision, CancellationToken cancellationToken) =>
+        FollowUpAsync(after.CallId, token => EffectsCoreAsync(before, after, decision, token), cancellationToken);
+
+    /// <summary>
+    /// Runs the work that follows a commit on the node's lifetime (<see cref="IHostApplicationLifetime.ApplicationStopping"/>)
+    /// and its own time limit, never on the request's token. The caller still waits for it, so the callers' order (hints and
+    /// card before the answer) holds; a caller whose request ends meanwhile gives up its wait only, not the work.
+    /// </summary>
+    private Task FollowUpAsync(Guid callId, Func<CancellationToken, Task> work, CancellationToken requestToken) =>
+        RunFollowUpAsync(callId, work).WaitAsync(requestToken);
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Runs detached from the request: a failure is logged and left to the reconciliation and the card's recovery.")]
+    private async Task RunFollowUpAsync(Guid callId, Func<CancellationToken, Task> work)
     {
-        await _hints.PublishAsync(after, changes, cancellationToken);
-        await EffectsAsync(before, after, decision, cancellationToken);
+        using var limit = new CancellationTokenSource(FollowUpLimit, _time);
+        using CancellationTokenRegistration stopping = _stopping.Value.Register(static state => ((CancellationTokenSource)state!).Cancel(), limit);
+        try
+        {
+            await work(limit.Token);
+        }
+        catch (Exception ex)
+        {
+            string error = ex.GetType().Name;
+            CallLog.FollowUpStopped(_logger, callId, error);
+        }
     }
 
-    /// <summary>The decision's media effects, then the card's trigger. Never throws for a media failure.</summary>
+    /// <summary>The decision's media effects and, beside them, the card's trigger. Never throws for a media failure.</summary>
+    /// <remarks>
+    /// The card needs nothing from the media side (it is made from the committed row), so its batch and announcement start
+    /// before the media calls, which may take seconds against a node that answers slowly (T4), and are awaited after them.
+    /// </remarks>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "After the commit nothing may fail the request: the card's recovery read finds the call again.")]
-    private async Task EffectsAsync(CallSnapshot before, CallSnapshot after, CallDecision decision, CancellationToken cancellationToken)
+    private async Task EffectsCoreAsync(CallSnapshot before, CallSnapshot after, CallDecision decision, CancellationToken cancellationToken)
     {
         CallEffects effects = decision.Effects;
+
+        // Also a call that never had a placement (P20: announced to nobody): the observer sees MediaNode null, writes no card
+        // and records that none is due, so the card's recovery does not read the call again.
+        Task card = effects.WriteCard && _ended.Value is { } observer
+            ? CardAsync(observer, after, cancellationToken)
+            : Task.CompletedTask;
+        try
+        {
+            await MediaEffectsAsync(before, after, effects, cancellationToken);
+        }
+        finally
+        {
+            await card;
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "The card's own recovery (ICallStore.ReadUncardedAsync) finds the call again.")]
+    private async Task CardAsync(ICallEndedObserver observer, CallSnapshot after, CancellationToken cancellationToken)
+    {
+        // Off the caller's stack first, so the media calls start without waiting for the card's batch to be sent.
+        await Task.Yield();
+        try
+        {
+            await observer.CallEndedAsync(after, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            CallLog.CardTriggerFailed(_logger, after.CallId, ex);
+        }
+    }
+
+    private async Task MediaEffectsAsync(CallSnapshot before, CallSnapshot after, CallEffects effects, CancellationToken cancellationToken)
+    {
         IMediaRooms? rooms = Rooms;
         string? node = after.MediaNode ?? before.MediaNode;
         string? roomId = after.MediaRoomId ?? before.MediaRoomId;
@@ -230,21 +319,6 @@ public sealed class CallTransitions
             if (effects.DeleteRoom)
             {
                 await MediaAsync(after.CallId, "delete", () => rooms.DeleteRoomAsync(room, cancellationToken));
-            }
-        }
-
-        // Also a call that never had a placement (P20: announced to nobody): the observer sees MediaNode null, writes no card
-        // and records that none is due, so the card's recovery does not read the call again.
-        if (effects.WriteCard && _ended.Value is { } observer)
-        {
-            try
-            {
-                await observer.CallEndedAsync(after, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // The card's own recovery (ICallStore.ReadUncardedAsync) finds the call again.
-                CallLog.CardTriggerFailed(_logger, after.CallId, ex);
             }
         }
     }
@@ -316,4 +390,8 @@ internal static partial class CallLog
     [LoggerMessage(EventId = 5003, Level = LogLevel.Information,
         Message = "Call {CallId}: a media event from another placement or a stale session was ignored ({Event}).")]
     public static partial void MediaEventIgnored(ILogger logger, Guid callId, string @event);
+
+    [LoggerMessage(EventId = 5004, Level = LogLevel.Warning,
+        Message = "Call {CallId}: what follows the commit stopped ({Error}: its time limit or the node's stop); the reconciliation and the card's recovery repair it.")]
+    public static partial void FollowUpStopped(ILogger logger, Guid callId, string error);
 }

@@ -74,7 +74,17 @@ internal sealed class StandInMediaRooms : IMediaRooms
 
     public Task DisconnectParticipantAsync(MediaRoomRef room, Guid userId, CancellationToken cancellationToken) => Record("disconnect " + room.NodeName);
 
-    public Task DeleteRoomAsync(MediaRoomRef room, CancellationToken cancellationToken) => Record("delete " + room.NodeName);
+    public async Task DeleteRoomAsync(MediaRoomRef room, CancellationToken cancellationToken)
+    {
+        await Record("delete " + room.NodeName);
+        if (OnDeleteRoom is { } hook)
+        {
+            await hook(cancellationToken);
+        }
+    }
+
+    /// <summary>When set, a room deletion runs it after recording (a media node that answers slowly).</summary>
+    public Func<CancellationToken, Task>? OnDeleteRoom { get; set; }
 
     /// <summary>When set, a listing waits until its request is cancelled (a node that passes the probe but answers slowly), and this completes when one began.</summary>
     public TaskCompletionSource? HangListing { get; set; }

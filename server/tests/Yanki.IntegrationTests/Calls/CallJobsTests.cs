@@ -195,6 +195,45 @@ public sealed class CallJobsTests(YankiDatabaseFixture fixture) : IClassFixture<
     }
 
     [RequiresSqlServerFact]
+    public async Task The_card_is_announced_beside_slow_media_calls_and_outlives_the_request_that_ended_the_call()
+    {
+        await using var kit = new CallJobsKit(fixture);
+        (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(2, Ct);
+        CallSnapshot call = await kit.RingAsync(conversation, CallKind.Direct, people, sessions, Ct);
+        await kit.ActAsync(call, people[1], new CallAcceptEvent(people[1], Guid.NewGuid(), sessions[1]), Ct);
+
+        // The leaver's page navigates away as it leaves, so its request is aborted while the media node is still asked to
+        // delete the room; that node answers only once the card is out, or after ten seconds.
+        var announced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        kit.Events.OnPublished = e =>
+        {
+            if (e is MessageAppendedEvent { Message.Kind: MessageKind.Call })
+            {
+                announced.TrySetResult();
+            }
+        };
+        using var request = new CancellationTokenSource();
+        var mediaAnswered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        kit.StandIn.OnDeleteRoom = async _ =>
+        {
+            await request.CancelAsync();
+            Task first = await Task.WhenAny(announced.Task, Task.Delay(TimeSpan.FromSeconds(10), TimeProvider.System, CancellationToken.None));
+            mediaAnswered.TrySetResult(first == announced.Task);
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => kit.Transitions.RunAsync(call.CallId, _ => new CallEndEvent(people[0]), request.Token));
+
+        // The card went out while the media call was still running, and the aborted request did not take it along.
+        Assert.True(await mediaAnswered.Task.WaitAsync(TimeSpan.FromSeconds(30), TimeProvider.System), "the card waited for the media calls");
+        await announced.Task.WaitAsync(TimeSpan.FromSeconds(30), TimeProvider.System);
+        CallSnapshot ended = (await kit.Store.ReadAsync(call.CallId, Ct))!;
+        MessageAppendedEvent live = Assert.Single(kit.Events.Published.OfType<MessageAppendedEvent>());
+        Assert.Equal((CallState.Ended, ended.CardMessageId), (ended.State, (Guid?)live.Message.Id));
+        Assert.Single(await kit.MessagesAsync(conversation, Ct));
+        Assert.Contains("delete media-1", kit.StandIn.Calls);
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_key_the_starters_client_took_first_does_not_keep_the_card_out()
     {
         await using var kit = new CallJobsKit(fixture);
