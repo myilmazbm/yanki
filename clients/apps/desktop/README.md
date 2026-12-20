@@ -889,8 +889,9 @@ kamera ve mikrofon yanıtlarını ilk sayfadan önce yeniden siler.
 **Aramadaki kişi.** Geri gelen sayfa koltuğunu kendiliğinden geri almaz (P55): P52 a'nın yeniden katılması sayfanın düzenli
 ayrılırken yazdığı işarete dayanır ve çöken süreç onu yazamaz (sayfa değişmedi). Ölen sayfanın medya oturumu bir medya
 ayrılışıdır, ayrılış değildir (P48): medya sunucusu oturumu kapatıp bildirince koltuk işaretlenir, 45 sn içinde aynı koltuğun
-yeni bir medya oturumu gelmezse sunucu koltuğu "ayrıldı" bulur. Bekleme boyunca kişi uygulamayı ve konuşmanın bandını görür,
-isterse banttan aramayı yeniden alır; 1:1 aramada öteki taraf aramada kalır ve karşısındakinin bağlantısının koptuğunu okur.
+yeni bir medya oturumu gelmezse sunucu koltuğu "ayrıldı" bulur. Bekleme boyunca kişi uygulamayı görür; 1:1 ve grup aramasında
+konuşmanın bandını da görür ve isterse banttan aramayı yeniden alır, bağlantıyla girilen toplantıda bant yoktur ve kişi
+bağlantıyı yeniden açar; 1:1 aramada öteki taraf aramada kalır ve karşısındakinin bağlantısının koptuğunu okur.
 `call-crash`'in ölçtüğü (tanı amaçlı; bu makine, başka paketlerin koşularıyla paylaşılan, LiveKit 1.14.0, WebView2 ve Edge
 159, art arda üç koşu; süreler çöküş olayından): **1:1 aramada** sayfa 1,0–1,4 sn sonra geri gelir (merhaba), 1,1–1,5 sn'de
 konuşmanın bandı görünür: "Bu aramadasınız, başka bir cihazınızda. Burada katılırsanız arama bu cihaza taşınır" ve "Buraya

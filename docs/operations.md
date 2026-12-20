@@ -3366,8 +3366,9 @@ beklemez); geri gelen sayfa kendininkini söyler. Köken, köprü, kamera ve mik
 sayfadakiyle aynıdır. **Aramadaki kişi:** geri gelen sayfa aramaya kendiliğinden geri katılmaz (P55: bunun için gerekeni sayfa
 yalnız düzenli ayrılırken yazar, çöken süreç yazamaz; M5'te sayfa aramaya kendiliğinden dönmez, bant ya da bağlantı döndürür).
 Ölen sayfanın medya oturumu bir medya ayrılışıdır, ayrılış değildir (P48): koltuk medya sunucusu oturumu kapatıp bildirince
-işaretlenir ve 45 sn içinde aynı koltuğun yeni medya oturumu gelmezse "ayrıldı" olur. Bekleme boyunca kişi uygulamayı ve
-konuşmanın bandını görür ("Buraya taşı"; isterse aramayı banttan yeniden alır); 1:1 aramada öteki taraf aramada kalır ve
+işaretlenir ve 45 sn içinde aynı koltuğun yeni medya oturumu gelmezse "ayrıldı" olur. Bekleme boyunca kişi uygulamayı görür;
+1:1 ve grup aramasında konuşmanın bandını da görür ("Buraya taşı"; isterse aramayı banttan yeniden alır), bağlantıyla girilen
+toplantıda bant yoktur ve kişi bağlantıyı yeniden açar; 1:1 aramada öteki taraf aramada kalır ve
 karşısındakinin bağlantısının koptuğunu okur. Ölçülen (tanı amaçlı, üç koşu, süreler çöküşten): 1:1 aramada sayfa 1,0–1,4
 sn'de geri gelir ve bant 1,1–1,5 sn'de görünür; medya sunucusu ölen oturumu 20,5–22,3 sn'de kapatır ve öteki taraf "bağlantısı
 koptu"yu hemen ardından (20,7–22,8 sn) okur; kişi banda basmazsa arama bildirimden 61–64 sn sonra iki taraf için "tamamlandı"
