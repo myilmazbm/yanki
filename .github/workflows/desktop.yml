@@ -263,14 +263,15 @@ jobs:
       # notification cannot be raised on a runner, so the ring scenarios keep the shell's recorded notification seam.
       # Its own output folder: nothing of it is in the scenarios' upload, and nothing of it is uploaded at all. The
       # media rig logs the binary, its digest, the version line, LiveKit's ports and which path set the media node's
-      # key (here: the product's own `yanki media-node set-key`, the runner is elevated); after a failure the step
+      # key (here: the product's own `yanki media-node set-key`, the runner is elevated); after a failure the next step
       # prints the filtered tails of LiveKit's and the media node's logs the rig kept (YANKIE2E_MEDIA_TAIL).
       - name: The shell in a real call
         id: calls
         if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
         # NOT COUNTED YET (m5-ci-media): until this step has been seen green on a runner, its failure shows in the
         # step, in the annotations, in the log and in its summary, and the job's conclusion stays what the other steps
-        # make it. Once it has been green the lead removes the next line, and from then on a failure fails the job.
+        # make it. Once it has been green the lead removes the next line, and from then on a failure fails the job;
+        # nothing else changes (the step's annotation and summary do not say whether it counts).
         continue-on-error: true
         timeout-minutes: 25
         working-directory: clients/apps/desktop
@@ -284,19 +285,31 @@ jobs:
           $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           Write-Output "Edge (the other side): $(if ($edge) { (Get-Item -LiteralPath $edge).VersionInfo.ProductVersion } else { 'not found' })"
           node harness/main.ts call-real call-tray call-quit call-update call-second call-front
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            Write-Output '::error title=The shell in a real call (not counted yet)::A call scenario or the media rig failed; the job is not failed by this step until the lead has seen it green (m5-ci-media).'
-            if (Test-Path -LiteralPath $env:YANKIE2E_MEDIA_TAIL) {
-              foreach ($file in Get-ChildItem -LiteralPath $env:YANKIE2E_MEDIA_TAIL -Filter '*.txt' | Sort-Object Name) {
-                Write-Output "::group::$($file.Name)"
-                Get-Content -LiteralPath $file.FullName
-                Write-Output '::endgroup::'
-              }
-            }
-            else { Write-Output 'No media log tail was kept (the media part never started or the run did not reach its teardown).' }
+          exit $LASTEXITCODE
+
+      # After a failure of the step above, a hang stopped at its limit included (that kills the harness before its
+      # teardown; the run folder it left is read then, rig/keep-media-tails.ts, with the same filter): the filtered
+      # tails of LiveKit's and the media node's logs. Printed, never uploaded.
+      - name: The media logs' tails of the shell in a real call
+        if: ${{ !cancelled() && steps.calls.outcome == 'failure' }}
+        working-directory: clients/apps/desktop
+        env:
+          # The harness's work root under its output folder (harness/main.ts: <DESKTOP_OUT>/e2e-work).
+          YANKIE2E_WORK: ${{ runner.temp }}/desktop-call-scenarios/e2e-work
+          YANKIE2E_MEDIA_TAIL: ${{ runner.temp }}/desktop-call-media-tails
+        run: |
+          Write-Output '::error title=The shell in a real call::A call scenario or the media rig failed: the media logs'' tails follow.'
+          $tails = $env:YANKIE2E_MEDIA_TAIL
+          if (-not (Test-Path -LiteralPath $tails) -or -not (Get-ChildItem -LiteralPath $tails -Filter '*.txt')) {
+            Write-Output 'No tail was kept at the run''s teardown: reading the run folders left in the work root.'
+            node ../web/e2e/rig/keep-media-tails.ts
           }
-          exit $code
+          if (-not (Test-Path -LiteralPath $tails)) { Write-Output 'No tail could be kept (the media part never started).'; exit 0 }
+          foreach ($file in Get-ChildItem -LiteralPath $tails -Filter '*.txt' | Sort-Object Name) {
+            Write-Output "::group::$($file.Name)"
+            Get-Content -LiteralPath $file.FullName
+            Write-Output '::endgroup::'
+          }
 
       # The real-call scenarios' own summary (they write to their own folder): the step's outcome and each scenario.
       - name: Summary of the shell in a real call
@@ -305,7 +318,7 @@ jobs:
         env:
           DESKTOP_OUT: ${{ runner.temp }}/desktop-call-scenarios
           DESKTOP_SUMMARY_STEPS: |
-            The shell in a real call (not counted yet)=${{ steps.calls.outcome }}
+            The shell in a real call=${{ steps.calls.outcome }}
         run: node harness/summary.ts "Desktop shell in a real call (test build, real media server)"
 
       # The product binary (no test feature), packaged unsigned, then checked without installing: the database read

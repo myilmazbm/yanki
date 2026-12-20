@@ -278,6 +278,28 @@ function keepMediaTails(runDir: string): void {
   }
 }
 
+/**
+ * The media logs' tails of every run still in the work root that started a media part, into
+ * `YANKIE2E_MEDIA_TAIL` (keepMediaTails, the same filter). For a run that never reached its
+ * teardown: a hang ended by the CI step's limit kills the runner before `stopMedia`, and Playwright's
+ * own global timeout does not help (its teardown is raced against the same, already passed
+ * deadline). The CI jobs call it through rig/keep-media-tails.ts when no tail was kept. Touches
+ * nothing but the tails folder. Returns the run folders it read.
+ */
+export function keepLeftMediaTails(): string[] {
+  const root = runsRoot();
+  if (!existsSync(root)) return [];
+  const read: string[] = [];
+  for (const name of readdirSync(root)) {
+    if (!RUN_NAME.test(name)) continue;
+    const dir = join(root, name);
+    if (readState(dir)?.media !== true) continue;
+    keepMediaTails(dir);
+    read.push(dir);
+  }
+  return read;
+}
+
 /** `text` with the run's keys, JWT-shaped strings, token queries and bearer values redacted. */
 function filtered(text: string, keys: readonly string[]): { text: string; redacted: number } {
   let redacted = 0;

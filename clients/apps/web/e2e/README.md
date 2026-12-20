@@ -160,8 +160,11 @@ dışında kalamaz; tek istisna, değişkene bakıp onu anmayan bir metinle atla
   `<redacted>` olur ve ilk satır kaç değerin değiştirildiğini söyler. İşler bunları yalnız bir hatadan sonra basar,
   **yüklemez**: LiveKit'in logu info düzeyinde katılımcı kimliklerini, oda adlarını ve oda hizmeti çağrılarında koşunun API
   anahtarının adını yazar (bu makinede bir C1 koşusunun son 80 satırında 11 kez, hepsi bir `apiKey` alanı: dokuzu oda
-  hizmeti çağrılarında, ikisi katılımcının bağlantı satırında); sırrı ve belirteçleri yazmaz. Bir hatada `e2e-media` işi `results/flows`, `results/node-logs` ve
-  `results/node-logs-media`'yı yükler; iz kaydı kapalıdır. Masaüstünden hiçbir şey yüklenmez.
+  hizmeti çağrılarında, ikisi katılımcının bağlantı satırında); sırrı ve belirteçleri yazmaz. Adımın süre sınırında öldürülen (asılan) bir koşu kapanışa varmaz: o zaman işler aynı süzgeçle
+  iş kökünde kalan koşu klasörlerini okur (`rig/keep-media-tails.ts`; Playwright'ın `globalTimeout`'u yardım etmez, kapanışı
+  aynı, geçmiş süreye karşı yarışır), bekçi de temizlerken aynı kuyrukları bırakır. Bir hatada `e2e-media` işi
+  `results/flows`, `results/node-logs` ve `results/node-logs-media`'yı, kapanışa varmamış bir koşununsa klasöründeki
+  `logs*` klasörlerini yükler; iz kaydı kapalıdır. Masaüstünden hiçbir şey yüklenmez.
 
 **Süre:** bu makinede (paylaşılan, sıcak derleme) medyayı başlatmak ~7 sn (veritabanı ve tohum ~3 sn, anahtar ~2 sn,
 LiveKit ve düğüm ~2 sn), C1'in kendisi ~7 sn: medyalı bir koşu ~14 sn uzar.

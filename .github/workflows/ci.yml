@@ -300,7 +300,8 @@ jobs:
     timeout-minutes: 45
     # NOT COUNTED YET (m5-ci-media): until this job has been seen green on a runner, a failure shows in the job list,
     # in its annotations and in the log, and the run's conclusion stays what the other jobs make it. Once it has been
-    # green the lead removes the next line, and from then on a failure fails the run.
+    # green the lead removes the next line, and from then on a failure fails the run; nothing else changes (the job's
+    # annotations and logs do not say whether it counts).
     continue-on-error: true
     defaults:
       run:
@@ -354,7 +355,9 @@ jobs:
       # listens on and which path set the media node's key (on this elevated runner: the product's own
       # `yanki media-node set-key`). A failed flow prints its reason in the list reporter's output. When the run
       # stops, the rig keeps the last lines of LiveKit's and of the media node's log, filtered (rig/run-state.ts),
-      # in YANKIE2E_MEDIA_TAIL for the next step. A hang ends at the step's limit.
+      # in YANKIE2E_MEDIA_TAIL for the next step. A hang ends at the step's limit, which kills the runner before its
+      # teardown (Playwright's globalTimeout would not help: its teardown races the same, already passed deadline);
+      # the next steps then read what the run left in the work root.
       - name: Web media flows against a real node and a real media server
         working-directory: clients
         timeout-minutes: 30
@@ -365,13 +368,21 @@ jobs:
         run: pnpm --filter @yanki/web e2e
 
       # LiveKit's log names participants, rooms and the run's API key (not its secret, not a token): it is printed
-      # filtered, never uploaded.
+      # filtered, never uploaded. When the run kept no tail (it never reached its teardown), the same filter reads
+      # the run folders left in the work root (rig/keep-media-tails.ts).
       - name: The media logs' tails (after a failure)
         if: failure()
+        env:
+          YANKIE2E_WORK: ${{ runner.temp }}/yanki-web-e2e
+          YANKIE2E_MEDIA_TAIL: ${{ runner.temp }}/media-tails
         run: |
-          Write-Output '::error title=e2e media flows (not counted yet)::A media flow or the media rig failed; the run is not failed by this job until the lead has seen it green (m5-ci-media).'
-          $tails = Join-Path $env:RUNNER_TEMP 'media-tails'
-          if (-not (Test-Path -LiteralPath $tails)) { Write-Output 'No tail was kept (the media part never started or the run did not reach its teardown).'; exit 0 }
+          Write-Output '::error title=e2e media flows::A media flow or the media rig failed: the media logs'' tails follow, the results and node logs are uploaded.'
+          $tails = $env:YANKIE2E_MEDIA_TAIL
+          if (-not (Test-Path -LiteralPath $tails) -or -not (Get-ChildItem -LiteralPath $tails -Filter '*.txt')) {
+            Write-Output 'No tail was kept at the run''s teardown: reading the run folders left in the work root.'
+            node --experimental-strip-types clients/apps/web/e2e/rig/keep-media-tails.ts
+          }
+          if (-not (Test-Path -LiteralPath $tails)) { Write-Output 'No tail could be kept (the media part never started).'; exit 0 }
           foreach ($file in Get-ChildItem -LiteralPath $tails -Filter '*.txt' | Sort-Object Name) {
             Write-Output "::group::$($file.Name)"
             Get-Content -LiteralPath $file.FullName
@@ -379,7 +390,9 @@ jobs:
           }
 
       # As the e2e job: the flows' results (screenshots of the seed's made-up users) and the nodes' logs, the media
-      # node's included (no token, no message body, no personal data). Not LiveKit's log, not a trace.
+      # node's included (no token, no message body, no personal data). Not LiveKit's log, not a trace. The last path
+      # is the same node logs where a run that never reached its teardown left them (its folder's logs, logs-test
+      # and logs-media; nothing else of the run folder).
       - name: Upload the media flows' results
         if: failure()
         uses: actions/upload-artifact@v7
@@ -389,6 +402,7 @@ jobs:
             ${{ runner.temp }}/yanki-web-e2e/results/flows
             ${{ runner.temp }}/yanki-web-e2e/results/node-logs
             ${{ runner.temp }}/yanki-web-e2e/results/node-logs-media
+            ${{ runner.temp }}/yanki-web-e2e/runs/*/logs*/**
           if-no-files-found: ignore
 
   msi:
