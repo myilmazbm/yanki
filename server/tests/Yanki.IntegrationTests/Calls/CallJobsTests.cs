@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Calls;
@@ -192,6 +193,96 @@ public sealed class CallJobsTests(YankiDatabaseFixture fixture) : IClassFixture<
         string[] raced = await Task.WhenAll(kit.Cards.WriteAsync(cancelled, Ct), kit.Cards.WriteAsync(cancelled, Ct), kit.Cards.WriteAsync(cancelled, Ct));
         Assert.Equal(["repeated", "repeated", "written"], raced.Order());
         Assert.Equal(2, (await kit.MessagesAsync(conversation, Ct)).Count);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task The_card_is_announced_beside_slow_media_calls_and_outlives_the_request_that_ended_the_call()
+    {
+        await using var kit = new CallJobsKit(fixture);
+        (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(2, Ct);
+        CallSnapshot call = await kit.RingAsync(conversation, CallKind.Direct, people, sessions, Ct);
+        await kit.ActAsync(call, people[1], new CallAcceptEvent(people[1], Guid.NewGuid(), sessions[1]), Ct);
+
+        // The leaver's page navigates away as it leaves, so its request is aborted while the media node is still asked to
+        // delete the room; that node answers only once the card is out, or after ten seconds.
+        var announced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        kit.Events.OnPublished = e =>
+        {
+            if (e is MessageAppendedEvent { Message.Kind: MessageKind.Call })
+            {
+                announced.TrySetResult();
+            }
+        };
+        using var request = new CancellationTokenSource();
+        var mediaAnswered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        kit.StandIn.OnDeleteRoom = async _ =>
+        {
+            await request.CancelAsync();
+            Task first = await Task.WhenAny(announced.Task, Task.Delay(TimeSpan.FromSeconds(10), TimeProvider.System, CancellationToken.None));
+            mediaAnswered.TrySetResult(first == announced.Task);
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => kit.Transitions.RunAsync(call.CallId, _ => new CallEndEvent(people[0]), request.Token));
+
+        // The card went out while the media call was still running, and the aborted request did not take it along.
+        Assert.True(await mediaAnswered.Task.WaitAsync(TimeSpan.FromSeconds(30), TimeProvider.System), "the card waited for the media calls");
+        await announced.Task.WaitAsync(TimeSpan.FromSeconds(30), TimeProvider.System);
+        CallSnapshot ended = (await kit.Store.ReadAsync(call.CallId, Ct))!;
+        MessageAppendedEvent live = Assert.Single(kit.Events.Published.OfType<MessageAppendedEvent>());
+        Assert.Equal((CallState.Ended, ended.CardMessageId), (ended.State, (Guid?)live.Message.Id));
+        Assert.Single(await kit.MessagesAsync(conversation, Ct));
+        Assert.Contains("delete media-1", kit.StandIn.Calls);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task An_end_committed_while_the_node_drains_still_sends_its_hints_card_and_room_deletion()
+    {
+        // The host signals ApplicationStopping before the drain, while Kestrel still serves requests and webhooks.
+        using var lifetime = new DrainingLifetime();
+        await using var kit = new CallJobsKit(fixture, lifetime: lifetime);
+        (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(2, Ct);
+        CallSnapshot call = await kit.RingAsync(conversation, CallKind.Direct, people, sessions, Ct);
+        await kit.ActAsync(call, people[1], new CallAcceptEvent(people[1], Guid.NewGuid(), sessions[1]), Ct);
+        bool deletedLive = false;
+        kit.StandIn.OnDeleteRoom = ct =>
+        {
+            deletedLive = !ct.IsCancellationRequested;
+            return Task.CompletedTask;
+        };
+
+        Assert.True((await kit.Transitions.RunAsync(call.CallId, _ => new CallEndEvent(people[0]), Ct)).Applied);
+
+        CallSnapshot ended = (await kit.Store.ReadAsync(call.CallId, Ct))!;
+        Assert.Contains(kit.Hints.Published, h => h.Call.CallId == call.CallId && h.Call.State == CallState.Ended);
+        MessageAppendedEvent live = Assert.Single(kit.Events.Published.OfType<MessageAppendedEvent>());
+        Assert.Equal(ended.CardMessageId, (Guid?)live.Message.Id);
+        Assert.Single(await kit.MessagesAsync(conversation, Ct));
+        Assert.True(deletedLive, "the room deletion ran on a cancelled token");
+    }
+
+    /// <summary>A host that is draining: stopping is signalled, stopped is not yet.</summary>
+    private sealed class DrainingLifetime : IHostApplicationLifetime, IDisposable
+    {
+        private readonly CancellationTokenSource _stopping = new();
+        private readonly CancellationTokenSource _stopped = new();
+
+        public DrainingLifetime() => _stopping.Cancel();
+
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+
+        public CancellationToken ApplicationStopping => _stopping.Token;
+
+        public CancellationToken ApplicationStopped => _stopped.Token;
+
+        public void StopApplication()
+        {
+        }
+
+        public void Dispose()
+        {
+            _stopping.Dispose();
+            _stopped.Dispose();
+        }
     }
 
     [RequiresSqlServerFact]
