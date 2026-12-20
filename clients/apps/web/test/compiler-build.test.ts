@@ -11,8 +11,7 @@ import buildConfig from '../vite.config.ts';
 async function pluginNames(option: unknown): Promise<string[]> {
   const value: unknown = await option;
   if (Array.isArray(value)) return (await Promise.all(value.map(pluginNames))).flat();
-  if (typeof value === 'object' && value !== null && 'name' in value)
-    return [String((value as { name: unknown }).name)];
+  if (typeof value === 'object' && value !== null && 'name' in value) return [String(value.name)];
   return [];
 }
 
