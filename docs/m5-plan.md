@@ -2235,6 +2235,15 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   bulgu, ikisi düzeltildi (kesilebilen kişiler de kendi sürecinde; kurulumu yarıda kalan tarayıcı kapanır), pilot
   kılavuzunun düzeltmesi liderin. *Birleşik ağaçta:* sunucu uyarısız derlendi; istemci zinciri geçti; gerçek medya sunucusuyla 67 web akışının hepsi geçti (15,1 dk).
 - **`main` doğrulandı (2026-12-20).** Bütün .NET takımları tek koşuda geçti (4bd6b9be üzerinde: sözleşme 173, bütünleştirme 1.061, arama 103, birim 988, yük araçları 84; 2.409 test, sıfır hata). İstemci zinciri ve gerçek medya sunucusuyla 67 web akışı son birleştirmenin ağacında geçti (1b20b351). Kabuğun Rust denetimleri geçti (biçim, clippy, test özelliğiyle ve onsuz 96 test). Gönderim öncesi tarama temiz. İlk tam doğrulama koşusu yukarıdaki birim testinde durmuştu; onarımdan sonra kalan takımlar ayrı koşularla tamamlandı.
+- **Gönderildi ve koşucular dört test kusuru gösterdi (2026-12-20; `00a550d9`, onarım `806b8841`).** Ürün kusuru
+  yok. CI'ı kıran: yavaş koşucuda tembel yüklenen parçanın ilk derlemesini bir saniye bekleyen bir web birim testi
+  (aynı türden beş test daha bulundu; hepsi parçayı önce yükler). Masaüstünün ilk senaryosu bir kez açılışı 30 sn'de
+  göremedi, yeniden koşuda geçti; nedeni gösterilemedi, bekleme uzatılmadı, zaman aşımına uğrayan her kabuk beklemesi
+  artık kabuğun son günlük satırlarını yazar. Sayılmayan adımlarda: UTC koşucuda LiveKit günlük saatini `Z` ile
+  yazar ve iki okuyucu onu tanımıyordu (D10, `call-crash`; tek ortak okuyucu, testiyle); İngilizce arayüzde "Call"
+  düğmesi "Call back"le karışıyordu (tam adla eşleme). Çöken sayfa adımı koşucuda iki kez yeşil görüldü ve artık
+  sayılır. İki bağımlılık uyarısı (vite, semver) bizi etkilemiyordu; yine de yamalı sürümlere geçildi
+  (`m5-deps-alerts`). Tek Opus ajanı yazdı, farkı lider okudu (P62).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
