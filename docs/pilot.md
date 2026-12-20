@@ -587,11 +587,10 @@ güvenilir çalan istemci masaüstü uygulamasıdır (K5). Push'u açmak sahibin
 (`docs/operations.md` §19, aktarıcı §21).
 
 **BT'nin tarayıcı için yapabilecekleri** (isteğe bağlı; sahibin ve BT'nin kararı): Edge'de Yankı'nın adresini uyuyan
-sekmelerden çıkarmak (`SleepingTabsBlockedForUrls` ilkesi) ve o adreste zil sesine kendiliğinden izin vermek
-(`AutoplayAllowlist` ilkesi; `docs/m5-plan.md` T13, `docs/spike-media.md`). İkisi de Microsoft'un Edge ilke listesindedir
-("Microsoft Edge Browser Policy Documentation"); pilotta hiçbiri doğrulanmadı: açılırsa §6.7'deki ses maddesi bununla ve
-onsuz ayrı yazılır. Chrome için aynı ilkelerin karşılığına Google'ın kendi ilke listesinde bakılır. Ses için ağda DSCP
-işaretlemesi (`docs/plan-v1.md` §3.9: "DSCP AF41 GPO ile") pilotta gerekmez ve ölçülmedi.
+sekmelerden çıkarmak (`SleepingTabsBlockedForUrls`) ve o adreste zil sesine kendiliğinden izin vermek
+(`AutoplayAllowlist`). İlkelerin yeri, değeri, Chrome karşılıkları ve ürünün uyuyan sekmede ve sesi reddedilen sekmede ne
+yaptığı `docs/operations.md` §22.1 ve §22.2'dedir. Hiçbiri doğrulanmadı: açılırsa §6.7'deki ses maddesi bununla ve onsuz
+ayrı yazılır. Ses için ağda DSCP işaretlemesi (`docs/operations.md` §22.4) pilotta gerekmez ve ölçülmedi.
 
 ## 6. Haftanın günlük işi
 

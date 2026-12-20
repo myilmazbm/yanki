@@ -15,6 +15,8 @@ kez çalıştırmadan önce her zaman `-WhatIf` ile çalıştırın. İstisnalar
 > paneli, dosya payı ve arama aşağıda **planlı** olarak, kilometre taşıyla işaretlidir; takvim
 > `docs/plan-v1.md` bölüm 9.
 
+Aramalar ve toplantılar (M5): hangi konunun hangi bölümde anlatıldığı bölüm 22'nin başındaki tablodadır.
+
 ---
 
 ## 1. Ön koşullar
@@ -488,6 +490,11 @@ makinede ayrı bir NVMe diske taşındığında günlük yazması 0,05 ms'de kal
 dosyasının diski yavaşladığında geriye veri sayfası bekleyen (`PAGEIOLATCH`) gönderim partileri kaldı (150–730 ms).
 Aynı ölçüt veri dosyasının diski için de geçerlidir.
 
+**Aramalar (M5).** Tek sunuculu kurulumda da aramalar bir medya düğümü (LiveKit) ister; kurulumu bölüm 4.2'nin "Medya
+düğümü" kısmındadır. Medya düğümü Yankı ile aynı sunucuda kurulursa ve Yankı (ya da IIS) 443'ü tutuyorsa medya düğümü ikinci
+bir adres ister (aynı yerde, "Medya düğümü Yankı ile aynı sunucudaysa"). Aramaların bütün işletim konularının listesi bölüm
+22'nin başındadır.
+
 ### 4.2 Üç düğümlü küme (M2)
 
 Rol, düğümün hangi uçları açtığını ve hangi arka plan işlerini başlattığını belirler
@@ -843,7 +850,8 @@ Yankı'ya: webhook isteği, `livekit.yaml`'daki `webhook.urls` adresine (Yankı'
 yük dengeleyiciden geçebilir; TLS ise medya düğümü o sertifikaya güvenmelidir). LiveKit TURN/TLS için istemcilere
 her zaman `turns:<turn.domain>:443` adresini verir: `tls_port` 443 değilse (ve önünde 443'ü ona ileten bir yük
 dengeleyici yoksa) bu yol hiç çalışmaz. 5349'u açan eski kural (`LiveKit - TURN over TLS (TCP 5349)`)
-`Install-LiveKitService.ps1`'in her çalıştırmasında kaldırılır.
+`Install-LiveKitService.ps1`'in her çalıştırmasında kaldırılır. Bu trafiğin ağda DSCP ile işaretlenmesi Windows'un ilke
+tabanlı QoS'unun işidir, Yankı işaretlemez (bölüm 22.4).
 
 **Dinleme portlarını seçerken (M4).** Yankı düğümünün dinlediği portlar istemci adresleri (`Yanki:Server:Urls`, komut
 satırında `--urls`; her rolde açılır, `/healthz` ve `/readyz` de oradadır) ve `api`/`search` düğümünde mesh portudur
@@ -3826,12 +3834,14 @@ uygulamasının sayfasını ya da `PublicUrl` yönlendirmesini almaz. Üst akı�
 anahtarı okunamıyorsa (anahtar girilmemiş, bu düğümde sır koruması yok, veritabanı yok) istekler 503 alır ve 5403 yazılır.
 Belirteç biçiminde olmayan bir değer anahtar hiç okunmadan 401 alır. İzinlerin anlamına medya düğümü karar verir.
 
-**Anahtar değişimi (açık konu).** Vekil her düğüm için yalnız anahtar deposunun o anda verdiği anahtarı tanır; LiveKit'in
+**Anahtar değişimi.** Vekil her düğüm için yalnız anahtar deposunun o anda verdiği anahtarı tanır; LiveKit'in
 anahtar dosyası ise birkaç anahtar tutabilir. Anahtar önce depoda değiştirildiği için, değişimden sonra eski anahtarla
 imzalanmış her belirteç (görüşmedeki katılımcıya LiveKit'in verdiği yenileme belirteci de) vekilden 401 alır ve kitaplık
-bunu yeniden denemez: görüşmedeki bir istemcinin sinyal bağlantısı bir sonraki yeniden bağlanmada kurulamaz. Değişimin
-nasıl yapılacağı (eski anahtarın bir süre kabul edilmesi ya da değişimin görüşme yokken yapılması) henüz kararlaştırılmadı;
-o zamana kadar anahtar görüşme sürerken değiştirilmez.
+bunu yeniden denemez: görüşmedeki bir istemcinin sinyal bağlantısı bir sonraki yeniden bağlanmada kurulamaz. M5'in
+kuralı: bir düğümün anahtarı o düğümde arama yokken değiştirilir (sıra bölüm 4.2, "Anahtarlar ve değişimi"); o zaman
+yenilenecek belirteç de yoktur. Kural, değişimin webhook imzasında açtığı aralık için verilen kararla aynıdır
+(`docs/m5-plan.md` §4, `m5-livekit-qualify`'ın kaydı, liderin 2. kararı); eski anahtarın bir süre kabul edildiği aralıksız
+değişim M7'nin izleme listesindedir.
 
 **Başlıklar.** Medya düğümüne yalnız WebSocket el sıkışmasının başlıkları, `User-Agent` ve `Accept` gider; çerez,
 `Authorization` ve istemcinin bütün iletim başlıkları (`X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `CF-Connecting-IP`)
@@ -4440,3 +4450,146 @@ Bakılacaklar: aktarıcıda `yanki doctor`'ın `push-relay` satırı (hangi son 
 güvenlik duvarının yukarıdaki adlara 443'ü açıp açmadığı, DMZ'nin DNS'i, TLS'i açan bir çıkış vekili (güvenilmeyen
 zincir). İç düğümde `RelayUnreachable` ise yol aktarıcıya kadar kopuktur: `push-relay-link` satırı, 9445'in iç düğümden
 açık olduğu, iki yanın parmak izleri (5641 / 5661) ve aktarıcı hizmetinin çalıştığı.
+
+## 22. Aramalar için tarayıcı, Windows ve ağ ayarları (M5)
+
+Bu bölüm BT'nin istemci bilgisayarlarında ve ağda aramalar için ayarlayabileceklerini anlatır: Edge'in uyuyan sekmeleri,
+zil sesi ve tarayıcının kendiliğinden çalma kuralı, kamera ve mikrofon izni, ses için DSCP. Hiçbiri zorunlu değildir;
+Yankı hiçbirini kendisi ayarlamaz.
+
+**Aramaların işletimi: nerede ne anlatılır.**
+
+| Konu | Bölüm |
+|---|---|
+| Medya düğümünün (LiveKit) kurulumu, doldurulacak yer tutucular, kabul testi | 4.2 "Medya düğümü" |
+| Medya düğümünün anahtarları ve değişimi | 4.2 "Anahtarlar ve değişimi"; vekilin tarafı 18 "Anahtar değişimi" |
+| TURN/TLS sertifikası: ad, yetkili, dosya, yenileme | 3 "TURN/TLS sertifikası (M5)" |
+| Kapılar ve medya düğümünün trafiği | 4.3 |
+| Tek sunucuda Yankı ile medya düğümü: ikinci adres | 4.2 "Medya düğümü Yankı ile aynı sunucudaysa"; 10 (sorun giderme tablosu) |
+| İkinci medya düğümü: eklemek, hizmetten çıkarmak | 20 "Medya düğümü eklemek", "Medya düğümünü hizmetten çıkarmak" |
+| Sağlık, hazır olma, webhook, `yanki doctor`'ın `media-nodes` satırı | 20 |
+| Push aktarıcısının DMZ kurulumu ve çıkış adresleri | 21.2, 21.3 (push'u açmak 19) |
+| Windows'un kamera ve mikrofon gizlilik ayarı | Masaüstü uygulaması: 16 "Kamera, mikrofon ve ekran paylaşımı"; tarayıcı: 22.3 |
+| Zil bildirimi ve "Rahatsız etmeyin" | Masaüstü uygulaması: 16 "Gelen arama"; tarayıcı: 22.2 |
+| BT'nin ittiği güncellemenin aramayı kesmesi | 16 "Çıkış ve güncelleme" |
+| Edge'in uyuyan sekmeleri | 22.1 |
+| Zil sesi ve kendiliğinden çalma | 22.2 |
+| Ses için DSCP | 22.4 |
+
+İlke adları üreticilerin kendi listelerinden alındı: Microsoft Learn, "Microsoft Edge Browser Policy Documentation" (her
+ilkenin kendi sayfası) ve Google'ın "Chrome Enterprise policy list"i. Değer olarak Yankı'nın istemcilere açık kökeni yazılır
+(şema, ad ve port; ör. `https://yanki.corp.example:8443`). **Bu bölümdeki ilkelerin hiçbiri laboratuvarda ya da pilotta
+henüz denenmedi**; tarayıcıda zilin davranışı pilotun gösterecekleri arasındadır (`docs/pilot.md` §6.7, "Tarayıcıda zilin
+sesi").
+
+### 22.1 Edge'in uyuyan sekmeleri
+
+Tarayıcıda arama yalnız açık bir Yankı sekmesi varken çalar ve o sekmede yaşar (`docs/m5-plan.md` K5). Edge kullanılmayan
+arka plan sekmelerini bir süre sonra uyutur (varsayılan olarak açıktır); Microsoft'un belgesine göre arka planda iş yapan
+sekmeleri (bildirim gösteren, ses çalan, görüntü akıtan) uyutmamak için sezgiler kullanır ve uyutmak sekmeyi
+dondurmaktır (`SleepingTabsEnabled` ilkesinin sayfası).
+
+**Ürünün yaptığı (koddan).** Web uygulamasının uyuyan sekme için ayrı bir davranışı yoktur. Donmuş sayfa kod çalıştırmaz:
+uyurken gelen aramada o sekme zil kutusunu göstermez, ses çalmaz, bildirim çıkarmaz ve sekmenin başlığını değiştirmez.
+Kişi sekmeye dönünce sayfa uyanır; bağlantısı kopmuşsa yeniden kurar ve her bağlantı açılışından sonra aramaları
+sunucudan gecikmesiz okur (`docs/protocol.md`, aramalar, "Okuma"): zil hâlâ sürüyorsa sekme o anda çalar, bittiyse
+cevapsız arama konuşmada kart olarak kalır. Push pilotta ve kurulumda kapalıdır (bölüm 19); push açılsa bile uyuyan
+sekmenin bağlantısı sunucuya açık görünüyorsa o cihaza push gitmez (bölüm 19, "Kim, ne zaman, ne alır").
+**Süren bir arama:** aramadaki sekme ses çalar ve mikrofonu kullanır; Edge'in belgesi ses çalan sekmeyi uyutmamayı yazar,
+ama sessiz bir toplantıda (kimse konuşmuyorken) aramadaki sekmenin uyanık tutulduğu belgede yazmıyor.
+
+**Kimsenin görmediği.** Uyuyan sekmede ve arka sekmede zil, bağlantı ve süren arama hiç görülmedi: ön çalışmanın
+sürücüsü sayfayı her zaman önde ve görünür gösterdi (`docs/spike-media.md` §5), plan bunları pilota bıraktı
+(`docs/m5-plan.md` T13). Uyurken WebSocket'in açık kalıp kalmadığı, uyanınca zilin ne kadar sürede göründüğü ve aramadaki
+sekmenin gerçekten uyanık kaldığı pilotta görülür.
+
+**İlke.** BT Yankı'nın adresini uyutulmayacak siteler listesine koyar:
+
+| İlke | Grup İlkesi'nde | Ne yapar |
+|---|---|---|
+| `SleepingTabsBlockedForUrls` ("Block sleeping tabs on specific sites"; Edge 88 ve sonrası) | Yönetim Şablonları > Microsoft Edge > Sleeping tabs settings (`MSEdge.admx`); kayıt defterinde `SOFTWARE\Policies\Microsoft\Edge\SleepingTabsBlockedForUrls` altında `1`, `2`, ... (REG_SZ) | Listedeki siteler uyutulmaz; Microsoft'a göre enerji tasarrufu ve sekme atma gibi öteki iyileştirmelerin de dışında kalır. `SleepingTabsEnabled` ne olursa olsun geçerlidir |
+
+Chrome'da uyuyan sekme yoktur; bellek tasarrufu sekmeyi atar. Google'ın listesindeki karşılığı `TabDiscardingExceptions`
+ilkesidir (denenmedi). Masaüstü uygulaması bir tarayıcı sekmesi değildir, uyutulmaz: pencere küçültülmüş ya da tepsideyken
+bağlantı açık kalır ve gelen aramayı Windows'un arama bildirimi çalar (bölüm 16, "Gelen arama", "Pencere görülüyor mu").
+Aramaların her zaman ulaşması isteniyorsa güvenilir istemci masaüstü uygulamasıdır (K5).
+
+### 22.2 Zil sesi ve tarayıcının kendiliğinden çalma kuralı (T13)
+
+**Tarayıcının kuralı.** Edge, sayfa yüklendiğinden beri kişinin hiç tıklamadığı (ya da tuşa basmadığı) bir sekmede ses
+çalınmasını her yoldan reddeder, sekme önde olsa da; kişi sekmeye bir kez tıkladıysa ses çalar. Ön çalışma bunu yeni ve
+sessiz bir profille ölçtü; önceki oturumda zil duymuş bir profil sonucu değiştirmedi, ama gerçek kullanıcının uzun süre
+kullanılmış profili ölçülemedi (`docs/spike-media.md` §5, "Zil ve kendiliğinden çalma").
+
+**Ürünün yaptığı (koddan).** Sayfanın zil sesi Web Audio ile yapılır (dosya yok). Zil başlarken sayfa sesi dener; tarayıcı
+reddederse hata göstermez, yazmaz ve zil sesiz sürer: zil kutusu (arayan, Yanıtla, Reddet; Ctrl+Shift+Boşluk odağı kutuya taşır),
+sekmenin başlığının önündeki "X arıyor" işareti ve sayfa görülmüyorsa (sekme arkada ya da pencere odakta değil) tarayıcının
+"X arıyor" bildirimi, bu son yalnız kişi Yankı'nın bildirimlerini açtıysa ve tarayıcı bildirim izni verildiyse. Zil
+sürdükçe sayfa kişinin sayfadaki ilk tıklamasını ya da tuşunu bekler ve sesi o anda başlatır; kutunun içindeki tıklama
+ve tuş (yanıtlamak ya da reddetmek) ve odağı kutuya taşıyan Ctrl+Shift+Boşluk sesi başlatmaz. Zil bitince ses durur. Kişi başka bir aramadayken gelen sessiz zilde (K8) ses hiç
+denenmez. Bildirimin
+kendi sesi tarayıcının ve Windows'un bildirim ayarlarına bağlıdır. Tarayıcının bildirimi Windows'un bildirimi olarak
+gösterildiği için "Rahatsız etmeyin" açıkken onun da ekrana gelmeyip bildirim merkezine gitmesi beklenir; bu görülmedi ve
+tarayıcı bildiriminin bir arama bildirimi gibi "Aramalar ve anımsatıcılar" önceliğinden yararlandığı da görülmedi
+(masaüstü uygulamasının arama bildirimi için bölüm 16, "Gelen arama"). Sekme önde ve kullanılıyorsa bildirim zaten çıkmaz;
+zil kutusu ve (izin verilmişse) ses "Rahatsız etmeyin"den bağımsız olarak sayfadadır.
+
+**İlke.** BT Yankı'nın adresinde kendiliğinden çalmaya izin verebilir:
+
+| İlke | Grup İlkesi'nde | Ne yapar |
+|---|---|---|
+| `AutoplayAllowlist` ("Allow media autoplay on specific sites"; Edge 93 ve sonrası) | Yönetim Şablonları > Microsoft Edge (`MSEdge.admx`; yalnız zorunlu); kayıt defterinde `SOFTWARE\Policies\Microsoft\Edge\AutoplayAllowlist` altında `1`, `2`, ... (REG_SZ) | Listedeki sitelerde ortam kendiliğinden çalar. `*` kabul edilmez. Yapılandırılmamışsa `AutoplayAllowed` ilkesinin genel değeri ya da kişinin kendi ayarı geçerlidir |
+
+`AutoplayAllowed` bütün sitelere izin verdiği için önerilmez. Chrome'da aynı adlı `AutoplayAllowlist` ilkesi Google'ın
+listesindedir. **Doğrulanmadı:** ilkenin Yankı'nın zilinde (Web Audio) sesi tıklamasız açtığı görülmedi; plan bunu
+laboratuvara ya da pilota bırakır (T13). İlke açılırsa pilotun ses maddesi ilkeyle ve ilkesiz ayrı yazılır.
+
+**Masaüstü uygulaması ilkeye ihtiyaç duymaz.** Uygulamanın sayfası, uygulamanın kendi sayfaya yaptığı çağrılar yüzünden
+kullanıcı etkileşimi almış sayılır ve zil sesi pencere gizliyken de çalar (`docs/spike-shell-media.md` §4; WebView2'nin
+belgelenmiş bir arayüzü değil, bir yan etkisidir). Pencere görülmüyorken zili zaten Windows'un arama bildirimi kendi
+yinelenen sesiyle çalar; pencere önde ve kullanılıyorsa sesi sayfa çalar (bölüm 16, "Gelen arama"). WebView2'de bir kökene
+kendiliğinden çalma izni verecek bir yol da yoktur (aynı belge).
+
+### 22.3 Tarayıcıda kamera ve mikrofon izni, Windows'un gizlilik ayarı
+
+Tarayıcı ilk aramada kamera ve mikrofon için kişiye sorar. BT soruyu Yankı'nın adresi için kaldırabilir:
+`VideoCaptureAllowedUrls` ("Sites that can access video capture devices without requesting permission") ve
+`AudioCaptureAllowedUrls` ("Sites that can access audio capture devices without requesting permission"); ikisi de Edge 77 ve
+sonrası, Yönetim Şablonları > Microsoft Edge, yalnız zorunlu, `*` kabul edilmez (denenmedi). Windows'un kendi gizlilik ayarı
+(Ayarlar > Gizlilik ve güvenlik > Kamera ve Mikrofon; erişim ve "masaüstü uygulamalarının erişmesine izin ver") tarayıcıya
+da uygulanır: kapalıysa tarayıcının izni ne olursa olsun aygıt açılmaz. Web uygulaması bu durumu tarayıcının "sistem
+reddetti" yanıtından tanır ve kişiye Windows'un mikrofona (ya da kameraya) erişimi engellediğini ve bu ayarın yolunu
+söyler; aygıt başka bir program tarafından tutuluyorsa o programı kapatmasını ya da aynı ayara bakmasını söyler. Masaüstü
+uygulamasının kuralı ve ilkesi bölüm 16'dadır.
+
+### 22.4 Ses için DSCP
+
+**Öneri.** Aramaların medyası ağda öncelikli bir sınıfla işaretlenecekse bunu Windows'un **ilke tabanlı QoS**'u yapar:
+Grup İlkesi'nde Bilgisayar Yapılandırması > İlkeler > Windows Ayarları > İlke Tabanlı QoS (Microsoft Learn, "Quality of
+Service (QoS) Policy"). İlke giden trafiğe, gönderen programa, kaynak ve hedef adrese, protokole ve porta göre bir DSCP değeri
+yazar; her yön kendi gönderdiğini işaretler, bu yüzden iki yanda da ilke gerekir:
+
+- **İstemcilerde** (tarayıcı ve masaüstü uygulaması): hedef medya düğümünün adresi, UDP 7882–7897 (`rtc.udp_port`), UDP 3478 ve
+  UDP 30000–40000 (TURN), TCP 7881 ve medya düğümünün TCP 443'ü (TURN/TLS). Programa göre değil hedefe göre eşlemek
+  önerilir: medya soketini tarayıcının ve WebView2'nin hangi sürecinin açtığı burada doğrulanmadı, hedef ise bellidir.
+  Yankı'nın kendi adresine (8443, sinyal) giden trafik medya değildir, işaretlenmez.
+- **Medya düğümünde**: `livekit-server.exe`'nin aynı kaynak portlarından giden trafiği.
+
+**Hangi değer.** Sesin olağan sınıfı EF'dir (DSCP 46; Microsoft'un aynı sayfası sesli görüşme uygulaması için 46'yı örnek
+verir). Ama Yankı'da ses ve görüntü aynı medya düğümünün aynı portlarına ve aynı programlardan gider: porta ya da programa
+göre eşleyen bir ilke sesi görüntüden ayıramaz, işaret bütün medya akışına konur. `docs/plan-v1.md` §3.9'un önerisi de
+bütün medya için tek bir işarettir: **AF41** (DSCP 34; "DSCP AF41 GPO ile"). Bütün akışı EF'ye koymak (görüntü de düşük gecikme kuyruğuna
+girer) ağ ekibinin kuyruk tasarımına bağlı bir karardır. İşaretin bir işe yaraması için anahtarların ve yönlendiricilerin onu
+koruması ve ona göre kuyruklaması gerekir; bu da ağ ekibinin işidir. TURN/TLS yolunda (TCP 443) ses ve görüntü tek bir TCP
+bağlantısındadır; işaret konabilir ama TCP'nin kendi yeniden gönderimi gecikmeyi yine belirler.
+
+**Ürünün ve medya sunucusunun yaptığı.** Yankı paketleri kendisi işaretlemez ve ses için hiçbir öncelik istemez: web
+uygulamasının kodunda `networkPriority` ya da `priority` yoktur ve kullandığı LiveKit istemci kitaplığı (2.26.3) bu
+alanları yalnız hazır ayarı bir öncelik taşıyan gönderime yazar; ses ve kamera hazır ayarları taşımaz, uygulamanın ekran
+paylaşımı için kullandığı hazır ayar (`ScreenSharePresets.h1080fps15`) `medium` taşır (kitaplığın kaynağı, `options.ts` ve
+`publishUtils.ts`). Tarayıcının bu öncelikten ya da kendiliğinden bir DSCP işareti koyup koymadığı denenmedi. LiveKit
+1.14.0'ın örnek yapılandırmasında (`config-sample.yaml`) ve depodaki şablonda (`deploy/livekit/livekit.yaml`)
+işaretlemeyle ilgili bir ayar yoktur.
+
+**Ölçülmedi.** İşaretleme laboratuvarda da pilotta da kurulmadı ve ölçülmedi; pilotta gerekmez (`docs/pilot.md` §5). Bir
+ilkenin paketleri gerçekten işaretlediği, kurulumda bir ağ yakalamasıyla (medya düğümünde ya da istemcide) görülür.
