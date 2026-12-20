@@ -245,7 +245,7 @@ declarations (`@types/*`) are compile-time only and not listed. The packages:
 | `react-style-singleton` | 2.2.3 | MIT |
 | `react-virtuoso` | 4.18.24 | MIT |
 | `react` | 19.3.1 | MIT |
-| `rolldown` | 1.2.7 | MIT |
+| `rolldown` | 1.2.19 | MIT |
 | `rxjs` | 7.8.2 | Apache-2.0 |
 | `scheduler` | 0.28.0 | MIT |
 | `sdp-transform` | 2.15.0 | MIT |
@@ -258,7 +258,7 @@ declarations (`@types/*`) are compile-time only and not listed. The packages:
 | `use-callback-ref` | 1.3.3 | MIT |
 | `use-sidecar` | 1.1.3 | MIT |
 | `use-sync-external-store` | 1.7.0 | MIT |
-| `vite` | 8.2.4 | MIT |
+| `vite` | 8.2.6 | MIT |
 | `webrtc-adapter` | 9.0.6 | BSD-3-Clause |
 | `zustand` | 5.1.0 | MIT |
 
@@ -10206,7 +10206,7 @@ SOFTWARE.
 
 ### Licence: MIT
 
-Applies to: `rolldown` 1.2.7.
+Applies to: `rolldown` 1.2.19.
 
 ```text
 MIT License
@@ -11097,7 +11097,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### Licence: MIT
 
-Applies to: `vite` 8.2.4.
+Applies to: `vite` 8.2.6.
 
 ```text
 # Vite core license
