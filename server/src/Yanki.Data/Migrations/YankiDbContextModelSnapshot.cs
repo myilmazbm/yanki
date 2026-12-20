@@ -441,6 +441,10 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("datetime2(3)")
                         .HasColumnName("left_at");
 
+                    b.Property<DateTime?>("MediaGoneAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("media_gone_at");
+
                     b.Property<string>("MediaSessionId")
                         .HasMaxLength(64)
                         .IsUnicode(false)

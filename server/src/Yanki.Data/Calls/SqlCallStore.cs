@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Data;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
@@ -30,11 +31,11 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
     // SQL
     // ---------------------------------------------------------------------------------------------------------------
 
-    /// <summary>The columns of a snapshot row: the call (0–16), then one participant (17–24; NULL when the call has none).</summary>
+    /// <summary>The columns of a snapshot row: the call (0–16), then one participant (17–25; NULL when the call has none).</summary>
     private const string SnapshotColumns =
         "c.id, c.conversation_id, c.kind, c.state, c.outcome, c.version, c.started_by, c.started_at, c.answered_at, c.ended_at, " +
         "c.ring_deadline, c.webinar, c.title, c.link_secret, c.media_node, c.media_room_id, c.card_message_id, " +
-        "p.user_id, p.state, p.role, p.seat_request_id, p.seat_session_id, p.media_session_id, p.joined_at, p.removed_by";
+        "p.user_id, p.state, p.role, p.seat_request_id, p.seat_session_id, p.media_session_id, p.joined_at, p.removed_by, p.media_gone_at";
 
     /// <summary>Who may see call <c>c</c>: a member of its conversation, or a person with a row in a link meeting (<c>@actor</c>).</summary>
     private const string VisibleToActor =
@@ -140,10 +141,11 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
                                         THEN ISNULL(p.duration_seconds, 0) + DATEDIFF(second, p.joined_at, @now)
                                         ELSE p.duration_seconds END,
                 removed_by = CASE WHEN j.t = 6 THEN j.b ELSE p.removed_by END,
-                removed_at = CASE WHEN j.t = 6 AND p.state <> 6 THEN @now ELSE p.removed_at END
+                removed_at = CASE WHEN j.t = 6 AND p.state <> 6 THEN @now ELSE p.removed_at END,
+                media_gone_at = j.g
             FROM dbo.call_participants AS p
             JOIN OPENJSON(@changes) WITH (u uniqueidentifier, f tinyint, t tinyint, r tinyint, q uniqueidentifier,
-                                          s uniqueidentifier, m varchar(64), k bit, b uniqueidentifier) AS j
+                                          s uniqueidentifier, m varchar(64), k bit, b uniqueidentifier, g datetime2(3)) AS j
               ON p.call_id = @id AND p.user_id = j.u
             WHERE j.f IS NOT NULL;
 
@@ -163,17 +165,30 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
 
     /// <summary>
     /// The guarded placement (T6): only while the call lives and its node is the expected one; then the placement in force.
-    /// A change of a placement that existed (the room made again, P29, or moved, T6) stamps <c>media_moved_at</c> (P46: the
-    /// reconciliation finds no seat absent for a while after it); the first placement and the same placement written again
-    /// keep the stamp as it is. The column is in no index and no other statement of the hot reads.
+    /// A change of a placement that existed (the room made again, P29, or moved, T6) marks every seat of the call "media gone
+    /// since" now (P46 as the special case of P48: everyone has to come to the new room, each gets the whole grace from the
+    /// change, a second change starts it again) and stamps <c>calls.media_moved_at</c> (the last change, for the record); the
+    /// first placement and the same placement written again change neither. One short transaction, <c>calls</c> then
+    /// <c>call_participants</c>; the version is not raised (the participants' marks are invisible on the wire, and every
+    /// guarded transition decided on the placement before loses on the placement and decides again).
     /// </summary>
     internal const string SetPlacementSql =
         """
+        SET XACT_ABORT ON;
         SET NOCOUNT ON;
+        DECLARE @moved bit = 0;
+        BEGIN TRANSACTION;
+
         UPDATE dbo.calls
-        SET media_moved_at = CASE WHEN media_node IS NULL OR (media_node = @node AND media_room_id = @room) THEN media_moved_at ELSE @now END,
+        SET @moved = CASE WHEN media_node IS NULL OR (media_node = @node AND media_room_id = @room) THEN 0 ELSE 1 END,
+            media_moved_at = CASE WHEN media_node IS NULL OR (media_node = @node AND media_room_id = @room) THEN media_moved_at ELSE @now END,
             media_node = @node, media_room_id = @room
         WHERE id = @id AND state < 2 AND media_node IS NOT DISTINCT FROM @expected;
+
+        IF @moved = 1
+            UPDATE dbo.call_participants SET media_gone_at = @now WHERE call_id = @id AND state = 2;
+
+        COMMIT;
         SELECT state, media_node, media_room_id FROM dbo.calls WHERE id = @id;
         """;
 
@@ -224,8 +239,7 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
         """
                CASE WHEN p.state = 2 AND NOT EXISTS (
                    SELECT 1 FROM dbo.sessions AS s
-                   WHERE s.id = p.seat_session_id AND s.revoked_at IS NULL AND s.expires_at > @now) THEN 1 ELSE 0 END,
-               c.media_moved_at
+                   WHERE s.id = p.seat_session_id AND s.revoked_at IS NULL AND s.expires_at > @now) THEN 1 ELSE 0 END
         FROM (SELECT TOP (@max) id, state FROM dbo.calls
               WHERE state < 2 AND (state > @after_state OR (state = @after_state AND id > @after_id))
               ORDER BY state, id) AS k
@@ -479,23 +493,17 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
                 await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
                 var builder = new SnapshotBuilder();
                 var ended = new List<CallSeatSessionEndedEvent>();
-                DateTime? moved = null;
                 while (await reader.ReadAsync(ct))
                 {
                     if (builder.HasCall && reader.GetGuid(0) != builder.CallId)
                     {
-                        calls.Add(new LiveCallRead(builder.Build(), [.. ended], moved));
+                        calls.Add(new LiveCallRead(builder.Build(), [.. ended]));
                         builder = new SnapshotBuilder();
                         ended.Clear();
                     }
 
-                    if (!builder.HasCall)
-                    {
-                        moved = ChatSql.ReadUtcOrNull(reader, 26);
-                    }
-
                     builder.Add(reader);
-                    if (reader.GetInt32(25) == 1 && !ChatSql.IsNull(reader, 17) && !ChatSql.IsNull(reader, 21))
+                    if (reader.GetInt32(26) == 1 && !ChatSql.IsNull(reader, 17) && !ChatSql.IsNull(reader, 21))
                     {
                         ended.Add(new CallSeatSessionEndedEvent(reader.GetGuid(17), reader.GetGuid(21)));
                     }
@@ -503,7 +511,7 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
 
                 if (builder.HasCall)
                 {
-                    calls.Add(new LiveCallRead(builder.Build(), [.. ended], moved));
+                    calls.Add(new LiveCallRead(builder.Build(), [.. ended]));
                 }
 
                 return (IReadOnlyList<LiveCallRead>)calls;
@@ -848,6 +856,15 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
 
                 json.WriteBoolean("k", change.SeatTaken);
                 WriteGuidOrNull(json, "b", change.RemovedBy);
+                if (change.MediaGoneAt is { } gone)
+                {
+                    // ISO 8601 with milliseconds: OPENJSON reads it as datetime2(3) whatever the session's date format.
+                    json.WriteString("g", gone.ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture));
+                }
+                else
+                {
+                    json.WriteNull("g");
+                }
                 json.WriteEndObject();
             }
 
@@ -954,7 +971,8 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
                     ChatSql.GetGuidOrNull(reader, 21),
                     ChatSql.GetStringOrNull(reader, 22),
                     ChatSql.ReadUtcOrNull(reader, 23),
-                    ChatSql.GetGuidOrNull(reader, 24)));
+                    ChatSql.GetGuidOrNull(reader, 24),
+                    ChatSql.ReadUtcOrNull(reader, 25)));
             }
         }
 

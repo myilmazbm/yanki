@@ -64,7 +64,9 @@ public interface ICallStore
     /// Records where the room lives (T6), guarded: only while the call lives and its node is still
     /// <paramref name="expectedNode"/> (null: not placed yet). The first client that asks for a move wins; the others find
     /// the new placement and use it. Does not raise the version (no client-visible state changes); a decision made on the
-    /// old placement still loses at <see cref="ApplyAsync"/>, whose guard compares the placement too.
+    /// old placement still loses at <see cref="ApplyAsync"/>, whose guard compares the placement too. A change of a
+    /// placement that existed marks every seat of the call "media gone since" now (<see cref="CallSeat.MediaGoneAt"/>; P46
+    /// as P48's special case): everyone has to come to the new room.
     /// </summary>
     /// <returns>The placement in force after the call: the new one when this call won, the one found otherwise; null when the call ended or does not exist.</returns>
     Task<CallPlacement?> SetPlacementAsync(Guid callId, string? expectedNode, CallPlacement placement, CancellationToken cancellationToken);
@@ -245,11 +247,11 @@ public sealed record LiveCallCursor(CallState State, Guid CallId)
 /// The seated people whose seat's session no longer lives (gone, revoked, or expired at the read's <c>now</c>), as the
 /// event the jobs apply for each (P1; the same test as <see cref="LiveSeat.SeatSessionLive"/>). Empty for most calls.
 /// </param>
-/// <param name="MediaMovedAt">
-/// When the call's placement last changed after its first one (the room made again, P29, or moved, T6): the
-/// reconciliation finds none of its seats absent for a while after it (P46). Null when it never changed.
-/// </param>
-public sealed record LiveCallRead(CallSnapshot Call, IReadOnlyList<CallSeatSessionEndedEvent> EndedSeatSessions, DateTime? MediaMovedAt = null);
+/// <remarks>
+/// P46's placement stamp is no longer read here: a placement change marks the call's seats "media gone since" itself
+/// (<see cref="CallSeat.MediaGoneAt"/>, P48), and the seats' marks are in <paramref name="Call"/>.
+/// </remarks>
+public sealed record LiveCallRead(CallSnapshot Call, IReadOnlyList<CallSeatSessionEndedEvent> EndedSeatSessions);
 
 /// <summary>One call with a ringing row (T4): ringing, or active with other members still ringing.</summary>
 /// <param name="CallId">The call.</param>

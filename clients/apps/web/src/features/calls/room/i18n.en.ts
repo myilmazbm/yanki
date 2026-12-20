@@ -9,6 +9,7 @@ export default {
   reconnecting: 'Reconnecting…',
   connectionLost: 'The audio and video connection dropped. Finding the call again…',
   waiting: 'Waiting for the others…',
+  otherDropped: "{name}'s connection dropped; waiting for them to come back. You can hang up.",
   audioBlocked: 'The browser did not start the call’s sound.',
   audioStart: 'Turn on sound',
   devices: 'Devices',

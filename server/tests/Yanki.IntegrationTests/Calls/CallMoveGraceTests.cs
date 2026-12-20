@@ -11,9 +11,9 @@ namespace Yanki.IntegrationTests.Calls;
 
 /// <summary>
 /// M5 (m5-calls-move-grace; P29, P46, T6): after a call's placement changes (its room made again, or moved to another
-/// node), its people come back one by one, each when its own connection notices. No seat is found absent for
-/// forty-five seconds after the change; then the ordinary rule applies. The fake LiveKit's
-/// webhooks reach nobody: every difference is the reconciliation's to find.
+/// node), its people come back one by one, each when its own connection notices. The change marks every seat "media gone
+/// since" (P48, whose special case P46 is): no seat is found left for forty-five seconds after the change, and a seat whose
+/// person is back loses its mark. The fake LiveKit's webhooks reach nobody: every difference is the reconciliation's to find.
 /// </summary>
 public sealed class CallMoveGraceTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
 {

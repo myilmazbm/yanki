@@ -9,6 +9,8 @@ export default defineCatalog({
   reconnecting: 'Yeniden bağlanıyor…',
   connectionLost: 'Ses ve görüntü bağlantısı koptu. Arama yeniden aranıyor…',
   waiting: 'Diğer kişiler bekleniyor…',
+  otherDropped:
+    '{name} adlı kişinin bağlantısı koptu, geri dönmesi bekleniyor. İsterseniz aramayı kapatabilirsiniz.',
   audioBlocked: 'Tarayıcı aramanın sesini başlatmadı.',
   audioStart: 'Sesi aç',
   devices: 'Aygıtlar',

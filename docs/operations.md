@@ -1349,7 +1349,7 @@ olmaz; eski düğüm arama ipucu yayımlamaz. Yük dengeleyicinin eski düğüme
 **M5'ten M4'e dönüş.** Önceki yayına bütün düğümlerde aynı pencerede dönülür (yukarıdaki "Geri alma"). Şema M5'te kalabilir:
 M4 kodu M5'in tablolarını ve sütunlarını okumaz. Sürmekte olan aramalar dönüşle kesilir, ama SQL'de canlı kalır: M4'te
 onları bitirecek arama işleri yoktur. Yeniden M5'e yükseltilince bir M5 düğümünün mutabakatı onları bulur, odası kaybolmuşsa
-yeniden kurar (`docs/m5-plan.md` P29) ve ondan sonra 45 saniye bekler (P46); geri gelmeyen koltukları ancak sonra "ayrıldı"
+yeniden kurar (`docs/m5-plan.md` P29) ve ondan sonra 45 saniye bekler (P46, P48); geri gelmeyen koltukları ancak sonra "ayrıldı"
 bulup aramayı bitirir. Yani yükseltmeden sonraki bir iki dakika konuşmada eski arama "sürüyor, katıl" diye görünür ve
 kartı o anda, yeniden yükseltmenin tarihiyle yazılır. Medya düğümü artık yapılandırmada değilse mutabakat böyle bir aramaya hiç
 dokunmaz (P45). Bunu istemeyen, dönüş penceresinden önce sürmekte olan aramaların bitmesini bekler. Arama kartları M4 sekmesinde
@@ -4112,17 +4112,24 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
   bu yüzden bitmez (taşıma ve sağlık yoklamasının işidir). Aynı geçiş, düğümüyle kaybolmuş arama kartlarını da yazar.
   Kaybolan odayı istemcinin "aramam nerede" isteği de fark eder: arama başına üç saniyede bir medya düğümüne tek bir oda sorgusu,
   oda yoksa aynı korumalı yoldan yeniden kurulur (hangisi önce gelirse; 5115).
-  Yeri değişen (odası yeniden kurulan ya da başka düğüme taşınan) bir aramanın kişileri yeni yere birer birer, her biri kendi
-  bağlantısı kopunca döner; bu yüzden yerleşim değiştikten sonra **45 saniye boyunca** mutabakat o aramanın hiçbir koltuğunu
-  "odada yok" diye boşaltmaz. Sonra her zamanki kural geçerlidir: dönmeyen kişi ayrılmış sayılır, bire bir arama ve oturanı
-  kalmayan grup araması biter. Ayrılış (kapatma ya da LiveKit'in ayrılış olayı), çıkarma ve oturumun bitişi bu sürede de koltuğu
-  hemen boşaltır; süre yalnız "odada görünmüyor" içindir. Yer bu sürede yeniden değişirse süre baştan başlar; aynı yerin yeniden
-  yazılması (aynı odayı bulan ikinci istek) süreyi uzatmaz. Yankı kurduğu her odaya kendi sürelerini verir: kimse
+  **Medyanın gitmesi ayrılış değildir** (P48): LiveKit bir koltuğun medya oturumunun ayrıldığını bildirince (sekme kapandı ya da
+  yenilendi, kitaplık tam yeniden bağlanıyor, ağ uzunca koptu) ya da mutabakat koltuğu odada bulamayınca koltuk sürer ve
+  "medyası şu andan beri yok" diye işaretlenir; aynı koltuğun yeni medya oturumu işareti kaldırır. **45 saniye** sonra hâlâ
+  işaretli olan koltuğu mutabakat "ayrıldı" bulur (işaretten 45 ile 45 + 30 saniye arasında, geçişin kendi süresiyle; 5119):
+  bire bir arama ve oturanı kalmayan grup araması biter. Yargı SQL'den verilir, aramanın medya düğümü sağlıksız, yanıtsız ya da
+  yapılandırmadan çıkmış olsa da; zincir canlı arama oldukça koşar ve düğümü ölürse başka `api` düğümüne geçer. Yeri değişen
+  (odası yeniden kurulan ya da başka düğüme taşınan) bir aramanın kişileri yeni yere birer birer, her biri kendi bağlantısı
+  kopunca döner; bu yüzden yer değişince bütün koltuklar o anda işaretlenir ve her biri değişiklikten itibaren aynı 45 saniyeyi
+  alır (P46 bu kuralın özel hâlidir). Kişinin kendi ayrılışı (kapatma), çıkarma ve oturumun bitişi koltuğu her zaman hemen
+  boşaltır. Yer bu sürede yeniden değişirse süre baştan başlar; aynı yerin yeniden yazılması (aynı odayı bulan ikinci istek)
+  süreyi uzatmaz. Sekmesini kapatan kişinin bire bir aramadaki karşısı o süre boyunca "bağlantısı koptu, bekleniyor" görür ve
+  isterse kapatır (P52 b). Yankı kurduğu her odaya kendi sürelerini verir: kimse
   katılmadıysa kuruluşundan, son kişi ayrıldıysa ayrılışından **120 saniye** sonra kapanır (`deploy/livekit/livekit.yaml`'daki
   `empty_timeout` 60 ve `departure_timeout` 15 saniye yalnız başka yoldan açılan odalar içindir). 120 saniye, 45 saniyenin ve
   bir mutabakat geçişinin (30 saniye) toplamından uzundur: dönmeyen koltuğu oda kapanmadan Yankı'nın kendisi "ayrıldı" bulur,
   arama olağan kuralla biter (dönenlerin hepsi kapattıysa ya da kimse dönmediyse "tamamlandı") ve odayı Yankı siler. Düğümün
-  kendi süreleri bu odalarda geçerli olsaydı oda yargıdan önce kapanır, arama `room_finished` kuralıyla "başarısız" biterdi;
+  kendi süreleri bu odalarda geçerli olsaydı oda yargıdan önce kapanır, arama `room_finished` kuralıyla "başarısız" biterdi
+  (oturanların hepsinin medyası gitmişse artık "tamamlandı" biter: bekleniyorlardı, kaybolmadılar);
   gerçek medya sunucusuyla ölçüldü (`docs/m5-measurements.md`). Biten aramanın odasını Yankı hemen sildiği için 120 saniye
   ancak Yankı'nın silemediği bir odada (silme isteği düğüme ulaşmadı) görünür.
 
@@ -4180,7 +4187,8 @@ Günlükte görülenler: hizmet durunca her `api` düğümünde 5301 (`unreachab
 düğüm aramayı alamazsa 5306. İstemcinin "aramam nerede" isteğiyle yapılan taşıma 5020 ile (taşımayı yazan istek başına bir
 satır) ve `yanki.media.placements`'ta `moved` olarak görünür; mutabakatın kurduğu oda 5106 ile görünür. Düğüm ayardan çıktıktan sonra ona gelen sinyal istekleri yalnız Debug düzeyinde (5400) ve
 `yanki.media.proxy.refused` ölçüsünde (`unknown_node`) görünür; mutabakat tanımadığı düğümdeki aramalar için satır yazmaz. Dönmeyen
-koltuklar `yanki.calls.jobs.actions`'ta `absent` olarak sayılır.
+koltuklar `yanki.calls.jobs.actions`'ta 45 saniye sonra `media_gone` olarak sayılır (5119); odada bulunmayıp işaretlenen
+koltuk `absent` olarak sayılır.
 
 **Medya düğümü eklemek.** LiveKit'i bölüm 4'teki gibi kurun ve anahtarını girin, sonra düğümü bütün `api` düğümlerinin
 `Yanki:Media:Nodes`'una ekleyip onları birer birer yeniden başlatın. Süren aramalara dokunulmaz: hepsi her `api` düğümünün
@@ -4212,10 +4220,13 @@ listeleri karşılaştırmaz, denetim operatördedir.
 | 5116 | Warning | Mutabakat hiç yerleşmemiş bir aramayı şimdi bitiremedi; sonraki geçiş yeniden dener |
 | 5117 | Information | Arama işleri bu düğümde dinleniyor: medya düğümü yapılandırılmamış, çalan ya da canlı arama yok (dakikada bir yeniden bakılır) |
 | 5118 | Information | Medya düğümü yapılandırılmamış düğümde çalan ya da canlı bir arama var; arama işleri o arama bitene kadar koşuyor |
+| 5119 | Information | Medyası 45 saniye boyunca dönmeyen bir koltuk "ayrıldı" bulundu (P48; bire bir arama ve oturanı kalmayan grup araması biter) |
+| 5120 | Warning | Mutabakat, medyası dönmeyen bir koltuğu şimdi boşaltamadı; sonraki geçiş yeniden dener |
+| 5121 | Warning | Mutabakat medya düğümlerini karşılaştırmayı geçişin payı (20 saniye) dolunca kesti (yavaş yanıt veren düğüm ya da çok oda); medyası dönmeyen koltuklar yine yargılanır, karşılaştırılmayan düğümler sonraki geçişindir |
 
 **Ölçüler** (`Yanki.CallJobs` ölçeri): `yanki.calls.jobs.passes` (`job`: `ring`, `reconcile`; `result`: `ok`, `failed`,
 `overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `ring_failed`, `joined`, `absent`, `session_ended`,
-`room_recreated`, `room_deleted`, `foreign_room`, `viewer_publish_off`, `unplaced_ended`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
+`room_recreated`, `room_deleted`, `foreign_room`, `viewer_publish_off`, `unplaced_ended`, `media_gone`, `nodes_share_used`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
 
 **Toplantılar ve konuşmadan çıkanlar** (`m5-meetings`; `Yanki.Server.Endpoints.Meetings`). Bir konuşmadan çıkan ya da çıkarılan
 kişi o konuşmanın süren aramasından çıkar (P19): koltuğu varsa ayrılmış sayılır, çalıyorsa çalması reddedilmiş gibi biter

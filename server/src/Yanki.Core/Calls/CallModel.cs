@@ -77,6 +77,12 @@ public sealed record CallSnapshot(
 /// <param name="MediaSessionId">LiveKit's session id of the connection holding the seat, once it reported.</param>
 /// <param name="JoinedAt">The last time the person took the seat.</param>
 /// <param name="RemovedBy">The host or co-host who removed the person (state removed; only a host's removal removes).</param>
+/// <param name="MediaGoneAt">
+/// P48: while joined, since when the seat has had no media session (the media server reported its session left, the
+/// reconciliation found it absent, or the call's placement changed and everyone has to come to the new room); null while
+/// its media is there. A new media session of the seat clears it; a seat still marked <see cref="CallRules.MediaGoneGrace"/>
+/// after it is found left (<see cref="CallMediaGoneTimeoutEvent"/>).
+/// </param>
 public sealed record CallSeat(
     Guid UserId,
     CallParticipantState State,
@@ -85,7 +91,8 @@ public sealed record CallSeat(
     Guid? SeatSessionId,
     string? MediaSessionId,
     DateTime? JoinedAt,
-    Guid? RemovedBy);
+    Guid? RemovedBy,
+    DateTime? MediaGoneAt = null);
 
 /// <summary>The settings the state machine needs (from <c>Yanki:Media</c>).</summary>
 /// <param name="ParticipantLimit">The most people joined at once (T9).</param>
@@ -97,6 +104,23 @@ public sealed record CallRules(int ParticipantLimit, TimeSpan SeatConnectGrace)
 {
     /// <summary>The defaults: the vocabulary's participant limit and a 30-second grace.</summary>
     public static CallRules Default { get; } = new(CallContract.DefaultMaxParticipants, TimeSpan.FromSeconds(30));
+
+    /// <summary>
+    /// P48 (and P46, its special case): how long a seat whose media went stays joined, waiting for a new media session of
+    /// the same seat, before it is found left. The media library's full reconnect, a reload and a call whose room was made
+    /// again or moved all come back within it (P52 c: measured at most 27.9 s after the media server returned); a closed
+    /// tab costs the person who stays this long. The one number of both rules.
+    /// </summary>
+    public static TimeSpan MediaGoneGrace { get; } = TimeSpan.FromSeconds(45);
+
+    /// <summary>
+    /// Whether a seat marked "media gone since" <paramref name="goneAt"/> has waited the whole grace at
+    /// <paramref name="now"/>. The mark is the writing api node's clock and <paramref name="now"/> the judging node's: a
+    /// mark from a clock that runs ahead waits that much longer, and one a whole grace or more ahead of this clock (no clock
+    /// within the cluster's skew writes it) is judged at once rather than kept for the whole skew.
+    /// </summary>
+    public static bool MediaGoneLongEnough(DateTime goneAt, DateTime now) =>
+        now - goneAt >= MediaGoneGrace || goneAt - now >= MediaGoneGrace;
 }
 
 /// <summary>What happens to the call, base of every event the state machine takes.</summary>
@@ -158,16 +182,29 @@ public sealed record CallMediaJoinedEvent(CallPlacement Source, Guid UserId, str
     public bool OutsideConversation { get; init; }
 }
 
-/// <summary>LiveKit: the connection with this LiveKit session id ended.</summary>
+/// <summary>
+/// LiveKit: the connection with this LiveKit session id ended. P48: not a leave; the seat is marked "media gone since"
+/// (<see cref="CallSeat.MediaGoneAt"/>) and waits for a new media session of the same seat.
+/// </summary>
 public sealed record CallMediaLeftEvent(CallPlacement Source, Guid UserId, string MediaSessionId) : CallMediaEvent(Source);
 
 /// <summary>
 /// The reconciliation (T4): the node's listing does not have the person whom SQL seats.
 /// <paramref name="ExpectedMediaSessionId"/> is the seat's LiveKit session id in the SQL row the listing was compared with
 /// (<see cref="LiveSeat.MediaSessionId"/>, null when none was reported): when the seat's session id is another one now (a
-/// join reported meanwhile, or the seat moved), the listing is stale for this seat and the event is ignored.
+/// join reported meanwhile, or the seat moved), the listing is stale for this seat and the event is ignored. P48: like a
+/// left session, it marks the seat and ends nothing.
 /// </summary>
 public sealed record CallMediaAbsentEvent(CallPlacement Source, Guid UserId, string? ExpectedMediaSessionId) : CallMediaEvent(Source);
+
+/// <summary>
+/// P48 (the reconciliation): the seat of <paramref name="UserId"/> has been marked "media gone since"
+/// <paramref name="GoneAt"/> for <see cref="CallRules.MediaGoneGrace"/> or longer and is found left, by the same
+/// transition a leave makes. Ignored when the seat's mark is another one now (a new media session cleared it, or the
+/// seat was taken again) or not that old yet. Not a media event: it is judged from SQL whatever the call's media node
+/// is doing, so a seat cannot stay joined for ever behind a node that went away.
+/// </summary>
+public sealed record CallMediaGoneTimeoutEvent(Guid UserId, DateTime GoneAt) : CallEvent;
 
 /// <summary>
 /// LiveKit: the room is gone (<c>room_finished</c>, or missing from a reachable node's listing). The outcome is SQL's: the
@@ -263,6 +300,7 @@ public enum CallAnswer
 /// <param name="MediaSessionId">LiveKit's session id after (null when not joined or not reported yet).</param>
 /// <param name="SeatTaken">The person took the seat now (the store writes <c>joined_at</c>).</param>
 /// <param name="RemovedBy">Set when <paramref name="To"/> is removed.</param>
+/// <param name="MediaGoneAt">The seat's "media gone since" mark after (P48; null when not joined or its media is there).</param>
 public sealed record CallSeatChange(
     Guid UserId,
     CallParticipantState? From,
@@ -272,7 +310,8 @@ public sealed record CallSeatChange(
     Guid? SeatSessionId,
     string? MediaSessionId,
     bool SeatTaken,
-    Guid? RemovedBy);
+    Guid? RemovedBy,
+    DateTime? MediaGoneAt = null);
 
 /// <summary>What the caller does after the commit, outside any SQL transaction.</summary>
 /// <remarks>

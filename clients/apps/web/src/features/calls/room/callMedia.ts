@@ -182,13 +182,15 @@ export interface CallMediaSession {
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => MediaSnapshot;
   /**
-   * Opens the microphone (always) and the camera (when `cameraOn`) on the chosen devices: the
-   * check's previews, and what `join` publishes. A failure is told in the picture, never thrown.
+   * Opens the microphone (unless `microphoneOn` is false: a reloaded page whose microphone was off,
+   * docs/m5-plan.md P52 a) and the camera (when `cameraOn`) on the chosen devices: the check's
+   * previews, and what `join` publishes. A failure is told in the picture, never thrown.
    */
   prepare(choice: {
     readonly microphone?: string | undefined;
     readonly camera?: string | undefined;
     readonly cameraOn: boolean;
+    readonly microphoneOn?: boolean;
   }): Promise<void>;
   /** Past the check: publish this device's tracks and play the others. */
   join(): void;
@@ -771,11 +773,14 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     readonly microphone?: string | undefined;
     readonly camera?: string | undefined;
     readonly cameraOn: boolean;
+    readonly microphoneOn?: boolean;
   }): Promise<void> {
     if (choice.microphone !== undefined) chosen.microphone = choice.microphone;
     if (choice.camera !== undefined) chosen.camera = choice.camera;
     const opening: Promise<void>[] = [];
-    if (microphone === null) opening.push(openAndAdopt('microphone'));
+    // Off: nothing is captured until the person turns it on (`setMicrophone` opens it then).
+    if (microphone === null && choice.microphoneOn !== false)
+      opening.push(openAndAdopt('microphone'));
     if (choice.cameraOn && camera === null) opening.push(openAndAdopt('camera'));
     await Promise.all(opening);
   }

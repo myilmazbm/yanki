@@ -65,7 +65,8 @@ public sealed class Call
 
     /// <summary>
     /// M5 (P46): when the placement last changed after the first one (the room made again, P29, or moved, T6); null when it
-    /// never changed. Written only by the guarded placement; read only by the reconciliation.
+    /// never changed. Written only by the guarded placement, for the record: since P48 the change marks the seats
+    /// (<see cref="CallParticipant.MediaGoneAt"/>) and nothing reads this column.
     /// </summary>
     public DateTime? MediaMovedAt { get; set; }
 
@@ -132,4 +133,11 @@ public sealed class CallParticipant
 
     /// <summary>M5 (T5): when the person was removed.</summary>
     public DateTime? RemovedAt { get; set; }
+
+    /// <summary>
+    /// M5 (P48): while seated, since when the seat has had no media session (its session left, the reconciliation found it
+    /// absent, or the call's placement changed); null while its media is there and whenever the row is not seated. In no
+    /// index: written by the call's guarded writes, read with the call.
+    /// </summary>
+    public DateTime? MediaGoneAt { get; set; }
 }

@@ -61,6 +61,14 @@ namespace Yanki.Core.Calls;
 /// writes the revocation (a host's removal, a demotion, the end of membership, the connection of a removed person or of
 /// one no longer a member of the call's conversation) or not (a seat whose session ended, any other connection without a
 /// seat), P28, P30 and P36; the caller obeys it.</para>
+/// <para><b>A media departure is not a leave</b> (P48). A seat ends at once only by the person's leave, a removal, the end of
+/// the membership or of the seat's session, another device taking the seat, and the call's end. When the media server
+/// reports that the seat's session left, or the reconciliation finds the seat absent from the room, the seat stays joined
+/// and is marked "media gone since" (<see cref="CallSeat.MediaGoneAt"/>); a new media session of the seat clears the mark
+/// (the library's full reconnect, a reloaded page, the new room after a move). A seat still marked after
+/// <see cref="CallRules.MediaGoneGrace"/> is found left (<see cref="CallMediaGoneTimeoutEvent"/>, the reconciliation's), by
+/// the same transition a leave makes. A placement change marks every seat at once (the store's guarded placement: P46,
+/// this rule's special case).</para>
 /// <para><b>What ending does.</b> Every ringing row becomes missed and every seated row left (seat cleared); the room is
 /// to be deleted (unless the media side already finished it) and the card written when the call has a conversation.</para>
 /// </remarks>
@@ -118,8 +126,9 @@ public static class CallStateMachine
             CallEndEvent e => EndForEveryone(draft, e.UserId),
             CallRingTimeoutEvent => RingTimeout(draft),
             CallMediaJoinedEvent e => MediaJoined(draft, e),
-            CallMediaLeftEvent e => MediaLeft(draft, e),
+            CallMediaLeftEvent e => MediaLeft(draft, e, now),
             CallMediaAbsentEvent e => MediaAbsent(draft, e, now, rules),
+            CallMediaGoneTimeoutEvent e => MediaGoneTimeout(draft, e, now),
             CallRoomFinishedEvent => RoomFinished(draft),
             CallPlacementFailedEvent => PlacementFailed(draft),
             CallRemoveEvent e => Remove(draft, e),
@@ -194,8 +203,9 @@ public static class CallStateMachine
             }
 
             // Another device of the same person takes the seat over (T5); LiveKit drops the earlier connection when the
-            // new one arrives, and the earlier connection's leave no longer matches the seat's media session.
-            draft.Put(seat with { SeatRequestId = e.RequestId, SeatSessionId = e.SessionId, MediaSessionId = null }, seatTaken: true);
+            // new one arrives, and the earlier connection's leave no longer matches the seat's media session. A fresh seat:
+            // no media yet, no mark (the connect grace covers its start).
+            draft.Put(seat with { SeatRequestId = e.RequestId, SeatSessionId = e.SessionId, MediaSessionId = null, MediaGoneAt = null }, seatTaken: true);
             return draft.Finish(CallAnswer.Ok);
         }
 
@@ -333,26 +343,37 @@ public static class CallStateMachine
 
         if (string.Equals(seat.MediaSessionId, e.MediaSessionId, StringComparison.Ordinal))
         {
-            return draft.Finish(CallAnswer.Ignored);
+            // The same session again; it clears a mark a stale listing left (P48), and is otherwise a repeat.
+            if (seat.MediaGoneAt is null)
+            {
+                return draft.Finish(CallAnswer.Ignored);
+            }
+
+            draft.Put(seat with { MediaGoneAt = null }, seatTaken: false);
+            return draft.Finish(CallAnswer.Ok);
         }
 
-        draft.Put(seat with { MediaSessionId = e.MediaSessionId }, seatTaken: false);
+        // A new media session of the seat (the first one, the library's full reconnect, a reloaded page, the new room
+        // after a move): its media is back (P48).
+        draft.Put(seat with { MediaSessionId = e.MediaSessionId, MediaGoneAt = null }, seatTaken: false);
         return draft.Finish(CallAnswer.Ok);
     }
 
-    private static CallDecision MediaLeft(Draft draft, CallMediaLeftEvent e)
+    // P48: a media departure is not a leave. The seat stays joined and is marked "media gone since" now; a new media session
+    // of the seat clears the mark, and a seat still marked after CallRules.MediaGoneGrace is found left by the
+    // reconciliation (MediaGoneTimeout). A mark already there keeps its moment.
+    private static CallDecision MediaLeft(Draft draft, CallMediaLeftEvent e, DateTime now)
     {
         CallSeat? seat = draft.Seat(e.UserId);
         if (seat?.State != CallParticipantState.Joined ||
             !string.Equals(seat.MediaSessionId, e.MediaSessionId, StringComparison.Ordinal))
         {
-            // An earlier connection's leave (the seat moved, or the leave came late): it closes nothing.
+            // An earlier connection's leave (the seat moved, a new session was reported, or the leave came late): it
+            // marks nothing.
             return draft.Finish(CallAnswer.Ignored);
         }
 
-        draft.Vacate(seat, CallParticipantState.Left);
-        draft.EndIfEmpty();
-        return draft.Finish(CallAnswer.Ok);
+        return MarkGone(draft, seat, now);
     }
 
     private static CallDecision MediaAbsent(Draft draft, CallMediaAbsentEvent e, DateTime now, CallRules rules)
@@ -367,6 +388,32 @@ public static class CallStateMachine
             return draft.Finish(CallAnswer.Ignored);
         }
 
+        // A seat that never reported a media session has had none since it was taken: its mark is that moment.
+        return MarkGone(draft, seat, seat.MediaSessionId is null && seat.JoinedAt is { } taken && taken < now ? taken : now);
+    }
+
+    private static CallDecision MarkGone(Draft draft, CallSeat seat, DateTime since)
+    {
+        if (seat.MediaGoneAt is not null)
+        {
+            return draft.Finish(CallAnswer.Ignored);
+        }
+
+        draft.Put(seat with { MediaGoneAt = since }, seatTaken: false);
+        return draft.Finish(CallAnswer.Ok);
+    }
+
+    // P48: the seat's media has been gone for the whole grace: it is found left, as a leave leaves it (a 1:1 call ends, a
+    // group call or meeting when nobody is seated). Nobody is dropped from the room: the media is gone, and a connection
+    // that comes after all is one without a seat (MediaJoined: dropped, may come back by joining, P30).
+    private static CallDecision MediaGoneTimeout(Draft draft, CallMediaGoneTimeoutEvent e, DateTime now)
+    {
+        CallSeat? seat = draft.Seat(e.UserId);
+        if (seat?.State != CallParticipantState.Joined || seat.MediaGoneAt != e.GoneAt || !CallRules.MediaGoneLongEnough(e.GoneAt, now))
+        {
+            return draft.Finish(CallAnswer.Ignored);
+        }
+
         draft.Vacate(seat, CallParticipantState.Left);
         draft.EndIfEmpty();
         return draft.Finish(CallAnswer.Ok);
@@ -374,8 +421,11 @@ public static class CallStateMachine
 
     private static CallDecision RoomFinished(Draft draft)
     {
-        // The protocol's rule, from SQL: people still seated (or a call still ringing) means the media side lost it.
-        bool lost = draft.State == CallState.Ringing || draft.CountIn(CallParticipantState.Joined) > 0;
+        // The protocol's rule, from SQL: people still seated with their media (or a call still ringing) means the media side
+        // lost it. A seat whose media had gone (P48) was waited for, not lost: when nobody else is seated the call ended as an
+        // ordinary call that everyone's media left.
+        bool lost = draft.State == CallState.Ringing ||
+            draft.Seats().Any(static s => s.State == CallParticipantState.Joined && s.MediaGoneAt is null);
         draft.EndAll(lost ? CallOutcome.Failed : CallOutcome.Completed, roomGone: true);
         return draft.Finish(CallAnswer.Ok);
     }
@@ -479,7 +529,7 @@ public static class CallStateMachine
             // my call" with a viewer's token. A demoted person who is not seated is dropped too: the revocation also voids
             // a co-host token they may still hold.
             draft.Put(
-                target.State == CallParticipantState.Joined ? target with { Role = role, MediaSessionId = null } : target with { Role = role },
+                target.State == CallParticipantState.Joined ? target with { Role = role, MediaSessionId = null, MediaGoneAt = null } : target with { Role = role },
                 seatTaken: target.State == CallParticipantState.Joined);
             draft.RemoveFromRoom(e.TargetUserId);
         }
@@ -620,7 +670,7 @@ public static class CallStateMachine
         }
 
         public void Vacate(CallSeat seat, CallParticipantState to, Guid? removedBy = null) =>
-            Put(seat with { State = to, SeatRequestId = null, SeatSessionId = null, MediaSessionId = null, RemovedBy = removedBy ?? seat.RemovedBy }, seatTaken: false);
+            Put(seat with { State = to, SeatRequestId = null, SeatSessionId = null, MediaSessionId = null, RemovedBy = removedBy ?? seat.RemovedBy, MediaGoneAt = null }, seatTaken: false);
 
         /// <summary>Drops the person with the revocation written (also when a drop without it was asked before).</summary>
         public void RemoveFromRoom(Guid userId)
@@ -723,7 +773,8 @@ public static class CallStateMachine
                     after.SeatSessionId,
                     after.MediaSessionId,
                     seatTaken,
-                    after.State == CallParticipantState.Removed ? after.RemovedBy : null));
+                    after.State == CallParticipantState.Removed ? after.RemovedBy : null,
+                    after.State == CallParticipantState.Joined ? after.MediaGoneAt : null));
             }
 
             // The deadline is kept exactly while a row rings (D1): the write that leaves no row ringing clears it.

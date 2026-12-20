@@ -13,7 +13,8 @@ hiçbir satır yazılmaz, hiçbir indekse dokunulmaz); `Migrations/2026120519073
 (aşağıda "M4Files göçü"); `Migrations/20261214074722_M5Calls` M5'in arama, cihaz ve push şemasını ekler (aşağıda "Aramalar
 (M5)" ve "M5Calls göçü"; yalnız ekleme, değişen tablolar o güne dek hiç yazılmamış iki arama tablosudur);
 `Migrations/20261215001617_M5CallsMovedAt` `calls`'a yerleşimin son değiştiği anı ekler (aşağıda "M5CallsMovedAt göçü"; P46,
-tek boş bırakılabilir sütun).
+tek boş bırakılabilir sütun); `Migrations/20261215103000_M5CallsMediaGone` `call_participants`'a koltuğun medyasının gittiği anı
+ekler (aşağıda "M5CallsMediaGone göçü"; P48, tek boş bırakılabilir sütun).
 
 Hedef: **SQL Server 2025** (üretimde Always On AG, geliştirmede `(localdb)\MSSQLLocalDB` 17.0).
 10.000–50.000 kullanıcı, tek `yanki.exe`, ayrı bir kuyruk/önbellek ürünü yok: iş kuyruğu da küme
@@ -570,8 +571,9 @@ satırlardır (T1): her geçiş aramanın `version`'ına ve yerine bağlı tek b
 = @id AND version = @version AND media_node IS NOT DISTINCT FROM @node AND media_room_id IS NOT DISTINCT FROM @room`), ya kazanır
 ve sürümü bir artırır ya da hiçbir şey değiştirmeden bulduğu durumu döner. Yerleştirme (`SetPlacementAsync`) sürümü artırmaz;
 taşımadan (T6) önce verilmiş bir karar korumadaki yer yüzünden kaybeder ve taşınmış arama üzerinde yeniden verilince eski düğümün
-olayı yok sayılır. Var olan bir yeri değiştiren yerleştirme (oda yeniden kuruldu, P29, ya da taşındı, T6) aynı ifadede
-`media_moved_at`'i yazar (`CASE`; ilk yerleşim ve aynı yerin yeniden yazılması damgayı değiştirmez). Hangi olayın
+olayı yok sayılır. Var olan bir yeri değiştiren yerleştirme (oda yeniden kuruldu, P29, ya da taşındı, T6) aynı kısa işlemde
+`media_moved_at`'i yazar ve aramanın oturan bütün satırlarının `media_gone_at`'ini o ana getirir (P46, P48'in özel hâli; `CASE`
+ile: ilk yerleşim ve aynı yerin yeniden yazılması ikisini de değiştirmez). Hangi olayın
 hangi durumda neye yol açtığı ve yarışların kararı saf `CallStateMachine`'dedir (`Yanki.Core/Calls`). Depo yalnız arama
 tablolarına dokunur (önce `calls`, sonra `call_participants`): kilit sırasında aramalar sondadır ve arama işlemi hiçbir zaman
 LiveKit'e ya da aktarıcıya yapılan bir çağrıyı kapsamaz. FK yoktur (geçmiş tablolarının kuralı). "Canlı" her yerde
@@ -589,8 +591,8 @@ LiveKit'e ya da aktarıcıya yapılan bir çağrıyı kapsamaz. FK yoktur (geçm
   yerleşene kadar NULL; ikili harmanlama), `webinar bit` (toplantı dışında 0), `link_secret binary(32)` (bağlantılı toplantının
   sırrı; olduğu gibi saklanır, sabit zamanlı karşılaştırılır, günlüğe yazılmaz, yalnız toplantının içindekilere döner; bağlantı
   aramanın kimliğini ve sırrı taşır, sırra indeks yoktur), `media_moved_at datetime2(3)` (göç `M5CallsMovedAt`, P46: yerleşimin
-ilkinden sonra son değiştiği an; hiç değişmediyse NULL; yalnız korumalı yerleştirme yazar, yalnız mutabakatın canlı aramalar
-sayfası okur: o an 45 saniyeden yeniyse geçiş aramanın hiçbir koltuğunu "yok" bulmaz; hiçbir indekste değildir), `title nvarchar(2000)` (grup adı gibi sınırlı), `card_message_id
+ilkinden sonra son değiştiği an; hiç değişmediyse NULL; yalnız korumalı yerleştirme yazar; P48'den beri kayıt içindir, hiçbir
+ifade okumaz: yerleşimin değişmesi koltukları `call_participants.media_gone_at` ile işaretler; hiçbir indekste değildir), `title nvarchar(2000)` (grup adı gibi sınırlı), `card_message_id
   binary(16)` (arama kartının mesaj kimliği, mesaj kimliği gösteriminde; yazılana dek NULL; kart bırakmayan konuşma araması,
   yani odası hiç yerleşmeden biten arama (P20) ya da konuşması artık olmayan arama, burada sıfırlardan oluşan kimliği taşır:
   hiçbir mesajın kimliği değildir ve aramayı `IX_calls_uncarded`'dan çıkarır, kurtarma onu yeniden okumaz). Sütunlar boş bırakılabilir çünkü
@@ -616,6 +618,10 @@ sayfası okur: o an 45 saniyeden yeniyse geçiş aramanın hiçbir koltuğunu "y
 - M5: `role tinyint` (`CallParticipantRole`), `seat_request_id uniqueidentifier` (koltuğu tutan kabul ya da katılım isteği;
   oturmuyorken NULL), `seat_session_id uniqueidentifier` (o isteğin geldiği oturum; bitince sunucu kişiyi çıkarır, P1),
   `media_session_id varchar(64)` (koltuğu tutan bağlantının LiveKit oturum kimliği; eski bağlantının webhook'u yenisini kapatamaz),
+  `media_gone_at datetime2(3)` (göç `M5CallsMediaGone`, P48: oturan koltuğun medyasının şu andan beri olmadığı; LiveKit'in ayrılış
+  olayı, mutabakatın "odada yok" bulması ya da aramanın yerinin değişmesi yazar, aynı koltuğun yeni medya oturumu ve satırın
+  oturmaktan çıkması NULL yapar; 45 saniyeden eskiyse mutabakat koltuğu ayrılmış bulur; aramanın okumasıyla okunur, hiçbir
+  indekste değildir),
   `removed_by uniqueidentifier`, `removed_at datetime2(3)` (çıkarılan: durum 6; çıkarılanların listesi budur ve o kişiye bu
   arama için hiçbir cihazdan belirteç verilmez). `removed_by`'ı yöneticinin süren aramalar listesi çıkarılan satırda
   çıkaran olarak gösterir (P47 b; kişilerin kendi arama yanıtlarında yoktur).
@@ -1564,6 +1570,16 @@ hiçbir satır yazılmaz, başka tablo adlandırılmaz. Göç `LargeTableMigrati
 süren aramalarım", aramanın okuması ve geçişin yazması sütunu okumaz; mutabakatın sayfa okuması aynı satırdan bir sütun fazla okur.
 `Down()` sütunu düşürür (önceki kod onu okumaz). `M5CallsMigrationTests` sütunun boş bırakılabilir ve varsayılansız olduğunu ve iki
 yöndeki SQL'in yalnız `calls`'u adlandırdığını da denetler.
+
+### `M5CallsMediaGone` göçü
+
+`m5-calls-media-gone` (P48). Yalnız `call_participants.media_gone_at datetime2(3) NULL` eklenir: varsayılansız, indekssiz; yalnız
+meta veri, hiçbir satır yazılmaz, başka tablo adlandırılmaz. Göç `LargeTableMigrations`'ta değildir. Geçişin yazması değişen satırda
+bir sütun daha yazar (değişiklik dizisinin `g` alanı), aramanın okuması ve mutabakatın sayfa okuması aynı satırdan bir sütun fazla
+okur; yerleştirme ifadesi yer değiştiğinde aynı kısa işlemde aramanın oturan satırlarını günceller (kümelenmiş anahtarın
+`call_id` aralığı). "Çalan ve süren aramalarım" ve indeksleri sütunu okumaz. `Down()` sütunu düşürür (önceki kod onu okumaz).
+`M5CallsMigrationTests` sütunun boş bırakılabilir ve varsayılansız olduğunu ve iki yöndeki SQL'in `calls`'u adlandırmadığını
+denetler.
 
 ### Göçlerin uygulanması (çalışma zamanı)
 

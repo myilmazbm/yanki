@@ -84,6 +84,18 @@ internal static partial class CallJobsLog
     [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 18, Level = LogLevel.Information,
         Message = "The call jobs run on this node without a media node configured: a call is ringing or live and is brought to its end.")]
     public static partial void RunningForLiveCalls(ILogger logger);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 19, Level = LogLevel.Information,
+        Message = "Call {CallId}: a seat whose media had been gone for {GraceSeconds} s or more was found left (P48).")]
+    public static partial void MediaGoneEnded(ILogger logger, Guid callId, long graceSeconds);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 20, Level = LogLevel.Warning,
+        Message = "Call {CallId}: the reconciliation could not end a seat whose media had stayed gone ({Error}); the next pass tries again.")]
+    public static partial void MediaGoneFailed(ILogger logger, Guid callId, string error);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 21, Level = LogLevel.Warning,
+        Message = "The reconciliation stopped comparing media nodes after its share of {ShareMs} ms ({NodesLeft} node(s) not compared); the seats whose media stayed gone are judged anyway, the next pass compares again.")]
+    public static partial void NodesShareUsed(ILogger logger, long shareMs, int nodesLeft);
 }
 
 /// <summary>
@@ -101,7 +113,7 @@ public sealed class CallJobsMetrics : IDisposable
     /// <summary>
     /// Counter, <c>{action}</c>: what the passes did, by <c>action</c> (<c>ring_expired</c>, <c>reannounced</c>,
     /// <c>ring_failed</c>, <c>joined</c>, <c>absent</c>, <c>session_ended</c>, <c>room_recreated</c>, <c>room_deleted</c>,
-    /// <c>foreign_room</c>, <c>viewer_publish_off</c>, <c>unplaced_ended</c>).
+    /// <c>foreign_room</c>, <c>viewer_publish_off</c>, <c>unplaced_ended</c>, <c>media_gone</c>).
     /// </summary>
     public const string Actions = "yanki.calls.jobs.actions";
 
