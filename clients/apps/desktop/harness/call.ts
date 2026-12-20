@@ -26,6 +26,7 @@ import { MEDIA_BROWSER_ARGS } from '../../web/e2e/flows/fixtures.ts';
 import { texts } from '../../web/e2e/flows/text.ts';
 import type { Texts } from '../../web/e2e/flows/text.ts';
 import { SESSION_COOKIE } from '../../web/e2e/rig/rig-info.ts';
+import { liveKitLineTime } from '../../web/e2e/rig/livekit-log.ts';
 import { MEDIA_LIVEKIT_FOLDER } from '../../web/e2e/rig/run-state.ts';
 import { freePort } from '../../web/e2e/rig/server.ts';
 import {
@@ -481,12 +482,17 @@ const callWindow = (side: Side, other: Side) =>
     name: side.t.callRoom('windowLabel', { name: other.who.displayName }),
   });
 
+/**
+ * The conversation header's "call" button. Matched exactly: a role's name is matched as a substring otherwise, and in
+ * English "Call" is also the start of a call card's "Call back" in the same page.
+ */
+const callButton = (side: Side) =>
+  side.page.getByRole('button', { name: side.t.calls('startCall'), exact: true });
+
 /** Opens a conversation by its address and waits until its "call" button is there. */
 async function openChat(side: Side, rig: CallRig, conversationId: string): Promise<void> {
   await side.page.goto(`${rig.nodeUrl}/chat/${conversationId}`);
-  await side.page
-    .getByRole('button', { name: side.t.calls('startCall') })
-    .waitFor({ timeout: 30_000 });
+  await callButton(side).waitFor({ timeout: 30_000 });
 }
 
 /** Starts a call from the open conversation and returns its id (the server's answer). */
@@ -497,7 +503,7 @@ async function startCall(caller: Side, conversationId: string): Promise<string> 
       new URL(response.url()).pathname === `/api/v1/conversations/${conversationId}/calls`,
     { timeout: 30_000 },
   );
-  await caller.page.getByRole('button', { name: caller.t.calls('startCall') }).click();
+  await callButton(caller).click();
   const response = await started;
   expect(
     response.status() < 300,
@@ -1066,10 +1072,9 @@ function sessionClosed(
       !line.includes('PEER_CONNECTION_DISCONNECTED')
     )
       continue;
-    const stamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)([+-]\d\d)(\d\d)/.exec(line);
-    if (stamp === null) continue;
-    const at = Date.parse(`${stamp[1] ?? ''}${stamp[2] ?? ''}:${stamp[3] ?? ''}`);
-    if (at < since) continue;
+    // `Z` on a runner set to UTC, a numeric offset elsewhere: the web rig's reader (shared with D10) takes both.
+    const at = liveKitLineTime(line);
+    if (at === undefined || at < since) continue;
     return { at, reason: /"reason": "([A-Z_]+)"/.exec(line)?.[1] ?? 'unknown' };
   }
   return null;

@@ -1,7 +1,7 @@
 // The desktop module (src/platform/desktop.ts and its lazy desktopBridge.ts): nothing happens in a browser; inside the shell it waits for the
 // shell's grant, then sends notifications, the counter and external links over the bridge, and opens only the
 // application paths the shell names.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as DesktopModule from '../src/platform/desktop.ts';
 
 type Desktop = typeof DesktopModule;
@@ -49,6 +49,12 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('desktop bridge module', () => {
   let desktop: Desktop;
+
+  beforeAll(async () => {
+    // The bridge is a lazy chunk, imported again after each `vi.resetModules()`: transformed here
+    // first, so the waits below are for the shell's answers, not the first transform.
+    await import('../src/platform/desktopBridge.ts');
+  });
 
   beforeEach(async () => {
     vi.resetModules();

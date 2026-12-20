@@ -127,7 +127,8 @@ export async function startCall(page: Page, t: Texts, conversationId: string): P
       response.request().method() === 'POST' &&
       new URL(response.url()).pathname === `/api/v1/conversations/${conversationId}/calls`,
   );
-  await page.getByRole('button', { name: t.calls('startCall') }).click();
+  // Exact: in English "Call" is also the start of a call card's "Call back".
+  await page.getByRole('button', { name: t.calls('startCall'), exact: true }).click();
   const response = await started;
   expect(response.status(), 'the start is accepted').toBeLessThan(300);
   return ((await response.json()) as { call: { id: string } }).call.id;

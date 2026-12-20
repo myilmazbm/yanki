@@ -48,6 +48,50 @@ export function readLog(path: string): Entry[] {
     .map((line) => JSON.parse(line) as Entry);
 }
 
+/** How many of the shell's last log lines a failed wait prints, and the bounds of each and of all. */
+const TAIL_LINES = 25;
+const TAIL_LINE_CHARS = 300;
+const TAIL_VALUE_CHARS = 160;
+/** A field whose name says it may carry a secret is printed as `[dropped]` (the shell writes none: belt and braces). */
+const SECRET_FIELD = /token|secret|cookie|password|key|authorization/i;
+
+/**
+ * One value of a log line as a failure prints it: an address loses its query and fragment (a media token or a meeting
+ * link's secret travels there), a long text is cut.
+ */
+function tailValue(value: unknown): unknown {
+  if (typeof value === 'string') {
+    const bare = value.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#"]*)[?#][^\s"]*/gi, '$1?…');
+    return bare.length > TAIL_VALUE_CHARS ? `${bare.slice(0, TAIL_VALUE_CHARS)}…` : bare;
+  }
+  if (Array.isArray(value)) return value.slice(0, 8).map(tailValue);
+  if (value !== null && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, SECRET_FIELD.test(k) ? '[dropped]' : tailValue(v)]),
+    );
+  return value;
+}
+
+/**
+ * The shell's own last log lines since `since` (the test build's `shell.jsonl`), for a failure's message: what the shell
+ * did while the harness waited. At most `TAIL_LINES` lines, each with its time after `since` and cut to
+ * `TAIL_LINE_CHARS`; addresses without query or fragment, secret-looking fields dropped.
+ */
+export function shellTail(entries: readonly Entry[], since: number): string {
+  if (entries.length === 0) return 'the shell wrote no log line since its start';
+  const last = entries.slice(-TAIL_LINES);
+  const lines = last.map((e) => {
+    const { t, kind, ...fields } = e;
+    const text = `+${String(Math.round(t - since))} ms ${kind} ${JSON.stringify(tailValue(fields))}`;
+    return text.length > TAIL_LINE_CHARS ? `${text.slice(0, TAIL_LINE_CHARS)}…` : text;
+  });
+  const skipped = entries.length - last.length;
+  return [
+    `the shell's last ${String(last.length)} log lines${skipped > 0 ? ` (of ${String(entries.length)})` : ''}:`,
+    ...lines.map((l) => `  ${l}`),
+  ].join('\n');
+}
+
 export interface ShellSpec {
   readonly name: string;
   /** The shell's data folder (`--test-data-dir`): profile, settings, logs. */
@@ -273,10 +317,15 @@ export async function launchShell(spec: ShellSpec): Promise<Shell> {
         throw new Failure(
           `${spec.name}: the shell would have shown its window on screen and refused (${JSON.stringify(refusedShow)}); stopped`,
         );
+      // Either failure says what the shell itself did meanwhile, so that a rare one explains itself.
       if (exited !== null)
-        throw new Failure(`${spec.name}: shell exited (${String(exited)}) before ${kind}`);
+        throw new Failure(
+          `${spec.name}: shell exited (${String(exited)}) before ${kind}\n${shellTail(all, spawnedAt)}`,
+        );
       if (Date.now() > deadline)
-        throw new Failure(`${spec.name}: no ${kind} within ${String(timeoutMs)} ms`);
+        throw new Failure(
+          `${spec.name}: no ${kind} within ${String(timeoutMs)} ms (the shell still runs)\n${shellTail(all, spawnedAt)}`,
+        );
       await sleep(50);
     }
   };

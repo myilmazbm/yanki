@@ -1,7 +1,7 @@
 // A call and the desktop shell (src/platform/desktopCall.ts, bridge version 2): in a browser every function says "the
 // page rings" and throws nothing; an M4 shell (version 1) gets only the "work in hand" for a call; a shell of version 2
 // decides who rings, tells the page what the person pressed and hears the call this device is in.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as DesktopModule from '../src/platform/desktop.ts';
 import type * as CallModule from '../src/platform/desktopCall.ts';
 
@@ -53,6 +53,12 @@ const REQUEST = {
 describe('desktop call module', () => {
   let desktop: typeof DesktopModule;
   let call: typeof CallModule;
+
+  beforeAll(async () => {
+    // The bridge is a lazy chunk, imported again after each `vi.resetModules()`: transformed here
+    // first, so the waits below are for the shell's answers, not the first transform.
+    await import('../src/platform/desktopBridge.ts');
+  });
 
   beforeEach(async () => {
     vi.resetModules();
