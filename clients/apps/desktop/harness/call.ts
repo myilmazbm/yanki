@@ -15,7 +15,7 @@
 // (`--test-toast-activate`); the tray's question is answered by a recorded answer (`--test-quit-answer`). No input is
 // synthesised (the pages are driven through DevTools only), no sound reaches a speaker, no screen is captured.
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -26,6 +26,7 @@ import { MEDIA_BROWSER_ARGS } from '../../web/e2e/flows/fixtures.ts';
 import { texts } from '../../web/e2e/flows/text.ts';
 import type { Texts } from '../../web/e2e/flows/text.ts';
 import { SESSION_COOKIE } from '../../web/e2e/rig/rig-info.ts';
+import { MEDIA_LIVEKIT_FOLDER } from '../../web/e2e/rig/run-state.ts';
 import { freePort } from '../../web/e2e/rig/server.ts';
 import {
   attach,
@@ -1021,16 +1022,68 @@ async function reloadDuringCall(
   return result;
 }
 
-/** How long the harness watches after the shell's page process failed in a call (P48's grace and some). */
-const AFTER_CRASH_MS = P48_GRACE_MS + 25_000;
+/**
+ * How long after the shell's page process failed the media server may take to close the dead page's session before
+ * the scenario says it never did: it closes it when its own timeout for a silent peer runs out (about 20 s, measured
+ * with LiveKit 1.14.0; the web flow D10 reads the same line), and it posts the departure to the node at that moment.
+ */
+const REPORT_WAIT_MS = 60_000;
+/**
+ * The latest a correct node finds the seat left after the media server's report (P48): the 45 s; the reconciliation
+ * chain's gap from one pass's end to the next being due (30 s, CallReconcilePass.IntervalSeconds) and a node's poll to
+ * claim it (2 s); and twice a pass's whole budget (25 s): the pass that just missed the 45 s can run that long before
+ * the gap starts, and the pass that judges finds the seat left in its last step, after the node step's share. The
+ * protocol's 45–75 s holds on a healthy node; this is the bound a slow runner cannot break without a broken rule (the
+ * web flow D10 pins the tight one). A seat that never ends fails here.
+ */
+const LATEST_AFTER_REPORT_MS = P48_GRACE_MS + 30_000 + 2_000 + 2 * 25_000;
+/** After that bound, how long the other side has to see the 1:1 call's end. */
+const SEEN_MARGIN_MS = 15_000;
+
+/**
+ * When the media server closed `identity`'s session in room `room` (a call's room is named by its id), from its own
+ * log in the rig's folder (only the line's time and its reason are read): the first such line at or after `since`.
+ */
+function sessionClosed(
+  rig: CallRig,
+  room: string,
+  identity: string,
+  since: number,
+): { at: number; reason: string } | null {
+  let log: string;
+  try {
+    log = readFileSync(join(rig.runDir, MEDIA_LIVEKIT_FOLDER, 'livekit.log'), 'utf8');
+  } catch {
+    return null;
+  }
+  for (const line of log.split('\n')) {
+    if (
+      !line.includes('participant closing') ||
+      !line.includes(`"participant": "${identity}"`) ||
+      !line.includes(`"room": "${room}"`)
+    )
+      continue;
+    const stamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)([+-]\d\d)(\d\d)/.exec(line);
+    if (stamp === null) continue;
+    const at = Date.parse(`${stamp[1] ?? ''}${stamp[2] ?? ''}:${stamp[3] ?? ''}`);
+    if (at < since) continue;
+    return { at, reason: /"reason": "([A-Z_]+)"/.exec(line)?.[1] ?? 'unknown' };
+  }
+  return null;
+}
 
 /**
  * The shell's page process fails during a call (m5-shell-crash-reload; DevTools' `Page.crash` on the shell's page, over
  * a connection of our own: Playwright is off for it). The shell loads the page again by itself (crash.rs); the page
- * that comes back does not take the seat back by itself (it writes what it needs for that only when it leaves in
- * order). What the person then sees (the conversation's band or the call's card; `expectShown`: one of them must come),
- * the page's path, whether the shell's page asked to join again (it must not), and what the server and the other side
- * do, with times from the failure, are recorded; nothing of the product's call rule is asserted beyond that.
+ * that comes back does not take the seat back by itself (P55: it writes what it needs for that only when it leaves in
+ * order), so it must not ask to join. The dead page's media session is a media departure, not a leave (P48): the seat
+ * waits 45 s from the media server's report of the session gone (read from its log, as D10 does) and is then found
+ * left. Asserted: the seat is not left before the report plus 45 s (for a 1:1 call from the server's own end time, for
+ * a meeting from the first poll that sees it left, which can only be later than the truth) and is left by
+ * LATEST_AFTER_REPORT_MS; a 1:1 call then ends as completed and the other side sees the end (`oneToOne`; the band or
+ * the call's card must also have been shown), a meeting goes on. Recorded, with times from the failure: the page's
+ * return and path, what the person sees, the report, the seat, the call's end, and for a 1:1 call when the other side
+ * read that the connection dropped and when it saw the end.
  */
 async function crashInCall(
   rig: CallRig,
@@ -1038,7 +1091,7 @@ async function crashInCall(
   other: Side,
   callId: string,
   stillThere: () => Promise<boolean>,
-  expectShown: boolean,
+  oneToOne: boolean,
 ): Promise<Record<string, unknown>> {
   await detach(shell);
   const observer = shell.observer;
@@ -1060,8 +1113,13 @@ async function crashInCall(
     call.participants?.find((p) => p.userId === shell.who.userId)?.state;
   const seen: Record<string, number | string | null> = {
     pageBackMs: since(hello.t),
+    reportMs: null,
+    reportReason: null,
     seatLeftMs: null,
+    seatLeftAfterReportMs: null,
     callEndedMs: null,
+    endedAfterReportMs: null,
+    otherToldDroppedMs: null,
     otherLeftCallMs: null,
     shownFirst: null,
     shownFirstMs: null,
@@ -1074,15 +1132,33 @@ async function crashInCall(
     if (await band.isVisible()) return `band: ${(await band.innerText()).replace(/\s+/g, ' ')}`;
     return null;
   };
+  const dropped = callWindow(other, shell).locator('[data-call-dropped]');
+  let report: { at: number; reason: string } | null = null;
+  let seatLeftAt: number | null = null;
   let last: CallJson['call'] | null = null;
-  while (Date.now() - crashAt < AFTER_CRASH_MS) {
+  const done = () =>
+    seatLeftAt !== null &&
+    (!oneToOne ||
+      (seen.callEndedMs !== null && seen.otherLeftCallMs !== null && seen.shownFirst !== null));
+  for (;;) {
+    const now = Date.now();
+    const deadline =
+      report === null
+        ? crashAt + REPORT_WAIT_MS
+        : report.at + LATEST_AFTER_REPORT_MS + SEEN_MARGIN_MS;
+    if (done() || now > deadline) break;
     const call = await callOnServer(rig, other.who.ordinal, callId);
     last = call;
-    const now = Date.now();
-    if (seen.seatLeftMs === null && seat(call) === 'CALL_PARTICIPANT_STATE_LEFT')
+    report ??= sessionClosed(rig, callId, shell.who.userId, crashAt);
+    if (seatLeftAt === null && seat(call) === 'CALL_PARTICIPANT_STATE_LEFT') {
+      seatLeftAt = now;
       seen.seatLeftMs = since(now);
-    if (seen.callEndedMs === null && call.state === 'CALL_STATE_ENDED')
+    }
+    if (seen.callEndedMs === null && call.state === 'CALL_STATE_ENDED') {
       seen.callEndedMs = since(now);
+    }
+    if (oneToOne && seen.otherToldDroppedMs === null && (await dropped.isVisible()))
+      seen.otherToldDroppedMs = since(now);
     if (seen.otherLeftCallMs === null && !(await stillThere())) seen.otherLeftCallMs = since(now);
     if (seen.shownFirst === null) {
       const what = await shown();
@@ -1091,14 +1167,10 @@ async function crashInCall(
         seen.shownFirstMs = since(now);
       }
     }
-    if (
-      seen.seatLeftMs !== null &&
-      (seen.shownFirst !== null || !expectShown) &&
-      Date.now() - crashAt > 20_000
-    )
-      break;
     await sleep(500);
   }
+  // The seat may have gone with the report's line not yet read: once more.
+  report ??= sessionClosed(rig, callId, shell.who.userId, crashAt);
   const joins = shell.requests.filter(
     (q) => q.at >= crashAt && q.method === 'POST' && q.path.endsWith(`/calls/${callId}/join`),
   );
@@ -1106,10 +1178,50 @@ async function crashInCall(
     joins.length === 0,
     `the page that came back joined the call by itself: ${JSON.stringify(joins)}`,
   );
+  if (report !== null) {
+    seen.reportMs = since(report.at);
+    seen.reportReason = report.reason;
+  }
+  if (seatLeftAt !== null && report !== null)
+    seen.seatLeftAfterReportMs = Math.round(seatLeftAt - report.at);
+  const endedAt = last?.endedAt === undefined ? Number.NaN : Date.parse(last.endedAt);
+  if (report !== null && Number.isFinite(endedAt))
+    seen.endedAfterReportMs = Math.round(endedAt - report.at);
+  const summary = JSON.stringify(seen);
   expect(
-    seen.shownFirst !== null || !expectShown,
-    'the page that came back shows neither the band nor the card',
+    report !== null,
+    `the media server did not close the dead page's session within ${String(REPORT_WAIT_MS)} ms of the failure (the seat ${seatLeftAt === null ? 'stayed' : 'was found left'}): ${summary}`,
   );
+  expect(
+    seatLeftAt !== null,
+    `the seat was not found left within ${String(LATEST_AFTER_REPORT_MS)} ms of the media server's report: ${summary}`,
+  );
+  // A poll sees the seat left only after it went: a seat seen left before the 45 s went before them.
+  expect(
+    seatLeftAt - report.at >= P48_GRACE_MS,
+    `the seat was found left before it waited ${String(P48_GRACE_MS)} ms from the media server's report: ${summary}`,
+  );
+  expect(
+    seatLeftAt - report.at <= LATEST_AFTER_REPORT_MS,
+    `the seat was found left later than ${String(LATEST_AFTER_REPORT_MS)} ms after the media server's report: ${summary}`,
+  );
+  if (oneToOne) {
+    expect(
+      last?.state === 'CALL_STATE_ENDED' && last.outcome === 'CALL_OUTCOME_COMPLETED',
+      `the 1:1 call did not end as completed when the seat was found left (${String(last?.state)}, ${String(last?.outcome)}): ${summary}`,
+    );
+    expect(
+      endedAt - report.at >= P48_GRACE_MS && endedAt - report.at <= LATEST_AFTER_REPORT_MS,
+      `the 1:1 call's end on the server is outside ${String(P48_GRACE_MS)}–${String(LATEST_AFTER_REPORT_MS)} ms after the media server's report: ${summary}`,
+    );
+    expect(seen.otherLeftCallMs !== null, `the other side did not see the call end: ${summary}`);
+    expect(seen.shownFirst !== null, 'the page that came back shows neither the band nor the card');
+  } else {
+    expect(
+      last?.state !== 'CALL_STATE_ENDED',
+      `the meeting ended when the shell's seat was found left: ${summary}`,
+    );
+  }
   return {
     crashAt,
     ...seen,
@@ -1643,7 +1755,8 @@ export const callScenarios: Record<string, Scenario> = {
   /**
    * The shell's page process fails during a call (m5-shell-crash-reload, crashInCall): first a 1:1 call the shell made
    * (Edge answered, both cameras on), then a meeting by link both joined. Each time the shell loads the page again by
-   * itself and the page does not join again; the times of what follows are recorded. Edge then leaves what is left.
+   * itself and the page does not join again (P55); the seat waits P48's 45 s from the media server's report and is
+   * then found left: the 1:1 call ends as completed for both, the meeting goes on for Edge, who then leaves it.
    */
   async 'call-crash'(ctx) {
     const rig = need(ctx);
