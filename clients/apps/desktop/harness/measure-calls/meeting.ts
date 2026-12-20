@@ -38,7 +38,10 @@ const SHARE_THIS_TAB_KEY = 'yanki.call.shareThisTab';
 const LIMIT_MB = 600;
 /** Target frame rate of each simulcast layer (livekit-client 2.26 presets: h180 and h360 at 20, h720 at 30). */
 const LAYER_FPS: Record<string, number> = { q: 20, h: 20, f: 30 };
-/** A layer is healthy at this share of its target frame rate or more. */
+/**
+ * A layer is healthy at this share of its target frame rate or more, the target capped by the camera's own rate (the
+ * fake camera gives 20 frames a second, so the 30 of h720 cannot be reached by any sender here).
+ */
 const HEALTHY_SHARE = 0.8;
 
 /** A meeting catalog text with its placeholders filled (the source language; the people's pages are Turkish). */
@@ -224,6 +227,7 @@ interface Health {
     limitation: string;
   }[];
   readonly cpuLimitedSeconds: number;
+  readonly sourceFps: number;
   readonly audioPacketsPerS: number;
   readonly healthy: boolean;
   readonly why: string[];
@@ -256,14 +260,15 @@ async function healthOf(p: Party, ms: number): Promise<Health> {
   if (layers.length !== 3) why.push(`${String(layers.length)} video layers`);
   for (const l of layers) {
     if (l.limitation === 'cpu' || l.cpu > 0) why.push(`${l.rid}: limited by the processor`);
-    if (l.active && l.fps < HEALTHY_SHARE * (LAYER_FPS[l.rid] ?? 30))
-      why.push(`${l.rid}: ${String(l.fps)} fps`);
+    const target = Math.min(LAYER_FPS[l.rid] ?? 30, b.sourceFps > 0 ? b.sourceFps : 30);
+    if (l.active && l.fps < HEALTHY_SHARE * target) why.push(`${l.rid}: ${String(l.fps)} fps`);
   }
   if (audio <= 0) why.push('no audio sent');
   return {
     publisher: p.label,
     layers: layers.map(({ cpu: _cpu, ...l }) => l),
     cpuLimitedSeconds: Math.round(layers.reduce((n, l) => n + l.cpu, 0) * 10) / 10,
+    sourceFps: b.sourceFps,
     audioPacketsPerS: Math.round((audio / s) * 10) / 10,
     healthy: why.length === 0,
     why,

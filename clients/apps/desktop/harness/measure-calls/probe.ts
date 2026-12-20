@@ -96,7 +96,7 @@ export const PROBE_SCRIPT = `(() => {
   };
   // Per-stream statistics for the meeting (health of what a page sends, what it receives from whom).
   const streamStats = async () => {
-    const out = { inbound: [], outbound: [] };
+    const out = { inbound: [], outbound: [], sourceFps: 0 };
     for (const pc of [...pcs]) {
       if (pc.connectionState === 'closed') { pcs.delete(pc); continue; }
       let report;
@@ -108,6 +108,7 @@ export const PROBE_SCRIPT = `(() => {
             frames: x.framesDecoded || 0, width: x.frameWidth || 0, height: x.frameHeight || 0,
             samples: (x.totalSamplesReceived || 0) - (x.concealedSamples || 0) });
         }
+        if (x.type === 'media-source' && x.kind === 'video') out.sourceFps = Math.max(out.sourceFps, x.framesPerSecond || 0);
         if (x.type === 'outbound-rtp') {
           const d = x.qualityLimitationDurations || {};
           out.outbound.push({ kind: x.kind, rid: x.rid || '', active: x.active !== false, ssrc: x.ssrc,
@@ -175,6 +176,8 @@ export interface OutboundStream {
 
 export interface StreamStats {
   readonly at: number;
+  /** The frame rate of the camera the page sends (its \`media-source\` statistic; 0 when it sends none). */
+  readonly sourceFps: number;
   readonly inbound: readonly InboundStream[];
   readonly outbound: readonly OutboundStream[];
 }

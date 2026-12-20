@@ -60,6 +60,56 @@ async function cameraOn(side: Party, other: Party): Promise<void> {
   );
 }
 
+/**
+ * What a page shows of its call when a cycle failed: its address (path only), the call windows and their state lines,
+ * the control buttons' states, what it sends and receives. No console line (a media socket's address carries its
+ * token), no name beyond the seeded ones.
+ */
+export async function diagnose(side: Party): Promise<Record<string, unknown>> {
+  try {
+    const page = await side.page.evaluate(() => {
+      const windows = [...document.querySelectorAll('[data-call-window]')].map((w) => ({
+        kind: w.getAttribute('data-call-window'),
+        status: [
+          ...w.querySelectorAll('[role="status"], [data-call-problem], [data-call-dropped]'),
+        ].map((e) => e.textContent.trim()),
+        buttons: [...w.querySelectorAll('button[aria-pressed], button[aria-disabled]')].map(
+          (b) => ({
+            label: b.getAttribute('aria-label') ?? b.textContent.trim(),
+            pressed: b.getAttribute('aria-pressed'),
+            disabled: b.getAttribute('aria-disabled') ?? (b as HTMLButtonElement).disabled,
+          }),
+        ),
+      }));
+      return {
+        path: location.pathname,
+        visibility: document.visibilityState,
+        ring: document.querySelector('[data-incoming-call]') !== null,
+        windows,
+      };
+    });
+    const streams = await probe<StreamStats>(side, PROBE.streams);
+    return {
+      side: side.label,
+      ...page,
+      probe: await probe<ProbeRead | null>(side, PROBE.read),
+      sending: streams.outbound.map((o) => ({
+        kind: o.kind,
+        rid: o.rid,
+        frames: o.frames,
+        packets: o.packets,
+      })),
+      receiving: streams.inbound.map((i) => ({
+        kind: i.kind,
+        frames: i.frames,
+        samples: i.samples,
+      })),
+    };
+  } catch (error) {
+    return { side: side.label, error: String(error) };
+  }
+}
+
 /** The callee answers: in the page's ring box, or (the shell, its ring its own) by Windows' press on Answer. */
 async function answer(
   callee: Party,
@@ -335,7 +385,8 @@ export async function runCycles(
         );
       } catch (e) {
         error = `cycle ${String(i + 1)} (${caller.label} calls ${callee.label}): ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`;
-        appendFileSync(file, `${JSON.stringify({ cycle: i + 1, error })}\n`);
+        const seen = [await diagnose(caller), await diagnose(callee)];
+        appendFileSync(file, `${JSON.stringify({ cycle: i + 1, error, seen })}\n`);
         break;
       }
     }

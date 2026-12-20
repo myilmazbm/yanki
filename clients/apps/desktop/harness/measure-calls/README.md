@@ -30,7 +30,7 @@ cd clients/apps/desktop
 $env:DESKTOP_OUT = '<koşunun klasörü>'          # profiller, kabuğun verisi, sonuçlar; kısa bir yol
 $env:YANKIE2E_LIVEKIT = '<klasör>\livekit-server.exe'
 $env:YANKIE2E_CONFIGURATION = 'Release'
-$env:TEMP = $env:TMP = '<koşunun klasörü>\tmp'  # toplantının ortak Edge'i geçici profilini buraya açar
+$env:TEMP = $env:TMP = '<başka bir klasör>'  # toplantının ortak Edge'i geçici profilini buraya açar; DESKTOP_OUT'un içinde olamaz
 node harness/main.ts measure-calls-web                 # 2. ve 3. satır, web–web: 100 döngü
 node harness/main.ts measure-calls-shell-answers       # 2. ve 3. satır, kabuk yanıtlar: 100 döngü
 node harness/main.ts measure-calls-shell-calls         # 2. satır, kabuk arar: 55 döngü

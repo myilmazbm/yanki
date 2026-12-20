@@ -849,6 +849,9 @@ yalnız gözcünün süpürmesi durdurur (`run-state.ts` temizliği, `stopMedia`
 ayırıcısıyla eşler (`harness/outfolder.ts`); kullanıcı profili, AppData ya da geçici klasörün kendisi (ya da üstü) gibi
 genel bir `DESKTOP_OUT` ile düzenek hiç başlamaz, gözcü de böyle bir klasör için hiçbir süreci durdurmaz.
 
+**Arama ölçümleri** (M5'in 2., 3., 5. ve 6. çıkış satırları) aynı düğümle bu düzeneğin `measure-*` senaryolarıdır:
+`harness/measure-calls/README.md`.
+
 ## Sayfa süreci çökerse (`crash.rs`, M5)
 
 `m5-shell-crash-reload`'dan (P51 d) önce kabuk WebView2'nin `ProcessFailed` olayını yalnız günlüğe yazıyordu: sayfanın süreci
