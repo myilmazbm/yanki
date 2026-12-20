@@ -33,11 +33,11 @@ export default class MediaSkipGuard implements Reporter {
     if (onMedia && !this.mediaFlows.has(file)) this.strays.push(`${file}: ${test.title}`);
   }
 
-  onEnd(result: FullResult): { status: FullResult['status'] } | undefined {
-    if (this.strays.length === 0) return undefined;
+  onEnd(result: FullResult): Promise<{ status: FullResult['status'] } | undefined> {
+    if (this.strays.length === 0) return Promise.resolve(undefined);
     console.error(
       `[e2e] tests skipped for want of the media server outside a media flow file (they skip on ${LIVEKIT_VARIABLE} but their file does not call mediaSkipReason(), so the media job does not select them; e2e/README.md, "Gerçek medya"):\n  ${this.strays.join('\n  ')}`,
     );
-    return { status: result.status === 'passed' ? 'failed' : result.status };
+    return Promise.resolve({ status: result.status === 'passed' ? 'failed' : result.status });
   }
 }

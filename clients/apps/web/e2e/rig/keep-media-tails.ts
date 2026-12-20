@@ -8,7 +8,7 @@ if ((process.env[MEDIA_TAIL_VARIABLE] ?? '') === '') {
   process.exit(2);
 }
 const read = keepLeftMediaTails();
-console.log(
+console.info(
   read.length === 0
     ? 'No run with a media part was left in the work root.'
     : `Kept the media logs' tails of ${String(read.length)} run(s) left in the work root.`,
