@@ -39,14 +39,13 @@ function entryOf(webDir: string): string {
 
 /**
  * What the node serves becomes `from`'s build (the folder's contents replaced, as a deployment does).
- * A file the node is still sending to an open tab (an idle preload) or that the virus scanner reads
- * after the last copy cannot be deleted on Windows until that read closes it (EPERM: once in ten
- * constrained runs, and the flows after this one then ran against half a build): the removal waits
- * for that, as Node's `maxRetries` does for exactly these Windows codes, at most about 5 s.
+ * No retry: on Windows a file the node is still sending to an open tab cannot be removed, so a
+ * failure here (EPERM) means a tab was still loading from the folder, which the flow must not leave
+ * (see the `finally` below).
  */
 function serve(webDir: string, from: string): void {
   for (const name of readdirSync(webDir))
-    rmSync(join(webDir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(join(webDir, name), { recursive: true, force: true });
   cpSync(from, webDir, { recursive: true });
 }
 
@@ -157,8 +156,9 @@ test('the storage upgrade with an open M3 tab', async ({ pair, rig }) => {
   } finally {
     // The flows after this one get the M4 build again. The tabs go first: the reloaded tab is
     // still loading the build (its lazy parts' idle preloads), and a file the node is sending
-    // cannot be removed; at the lowest priority the browser read it for longer than the removal
-    // waits (twice in ten constrained runs, and the flow after this one then met half a build).
+    // cannot be removed (EPERM twice in ten constrained runs, and the flow after this one then met
+    // half a build). Playwright screenshots a closing context's pages and keeps them when the flow
+    // failed, so a failure still leaves its screenshots.
     for (const context of contexts) await context.close();
     if (existsSync(m4Web)) {
       serve(rig.webDir, m4Web);
