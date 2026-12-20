@@ -241,8 +241,6 @@ public sealed class CallTransitions
     /// The card needs nothing from the media side (it is made from the committed row), so its batch and announcement start
     /// before the media calls, which may take seconds against a node that answers slowly (T4), and are awaited after them.
     /// </remarks>
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "After the commit nothing may fail the request: the card's recovery read finds the call again.")]
     private async Task EffectsCoreAsync(CallSnapshot before, CallSnapshot after, CallDecision decision, CancellationToken cancellationToken)
     {
         CallEffects effects = decision.Effects;
@@ -392,6 +390,6 @@ internal static partial class CallLog
     public static partial void MediaEventIgnored(ILogger logger, Guid callId, string @event);
 
     [LoggerMessage(EventId = 5004, Level = LogLevel.Warning,
-        Message = "Call {CallId}: what follows the commit stopped ({Error}: its time limit or the node's stop); the reconciliation and the card's recovery repair it.")]
+        Message = "Call {CallId}: what follows the commit stopped early ({Error}; a time limit, the node's stop or a failure); the reconciliation and the card's recovery repair it.")]
     public static partial void FollowUpStopped(ILogger logger, Guid callId, string error);
 }
