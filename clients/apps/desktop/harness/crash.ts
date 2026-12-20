@@ -223,12 +223,24 @@ async function browserProcesses(profile: string, parent: number): Promise<number
     .map((p) => p.pid);
 }
 
+/** The pid of this scenario's shell's one browser process (`browserProcesses`); anything else fails the run. */
+async function theBrowser(shell: Shell): Promise<number> {
+  const host = shell.child.pid;
+  if (host === undefined) throw new Failure('the shell process has no pid');
+  const browsers = await browserProcesses(join(shell.data, 'WebView2'), host);
+  const [pid] = browsers;
+  if (browsers.length !== 1 || pid === undefined)
+    throw new Failure(`the shell's browser process: ${JSON.stringify(browsers)}`);
+  return pid;
+}
+
 export const crashScenarios: Record<string, Scenario> = {
   /**
    * The page's renderer fails: the shell loads the page again at once, and what the dead page said (a call, work in
    * hand) is forgotten; the page that came back gets exactly what the first got. A second failure within the minute
    * loads it again after three seconds, the third stops: the shell's own page in its "cannot show" form, nothing loaded
-   * by itself, until the person's retry brings the application back. Then the browser process fails: the window is built
+   * by itself (a failed browser process meanwhile builds the window again with that page, still crashed), until the
+   * person's retry brings the application back. Then the browser process fails: the window is built
    * again and the page gets the same once more.
    */
   async 'crash-reload'(ctx) {
@@ -312,7 +324,7 @@ export const crashScenarios: Record<string, Scenario> = {
           (e) => e.t >= third && e.origin === LOCAL && e.completion === 'Loaded',
           15_000,
         );
-        const local = await Observer.open(debugPort(run), LOCAL);
+        let local = await Observer.open(debugPort(run), LOCAL);
         let crashedState: Invoked;
         try {
           await sleep(500);
@@ -340,6 +352,42 @@ export const crashScenarios: Record<string, Scenario> = {
             gaveUpMs: Math.round(gaveUp.t - third),
             title,
           };
+          // Resting, the browser process fails: it closed the web view and the shell's page with it, so the window is
+          // built again with that page, still in its crashed form (nothing of the application is loaded).
+          local.close();
+          const restingKill = Date.now();
+          process.kill(await theBrowser(shell));
+          const restingRecovery = await shell.waitFor(
+            'page.recovery',
+            (e) => e.t >= restingKill && e.page === 'browser',
+            15_000,
+          );
+          expect(
+            restingRecovery.decision === 'resting',
+            `resting: ${JSON.stringify(restingRecovery)}`,
+          );
+          const restingRebuilt = await shell.waitFor(
+            'webview.recreated',
+            (e) => e.t >= restingKill,
+            30_000,
+          );
+          await shell.waitFor(
+            'nav.done',
+            (e) => e.t >= restingKill && e.origin === LOCAL && e.completion === 'Loaded',
+            15_000,
+          );
+          local = await Observer.open(debugPort(run), LOCAL);
+          await sleep(500);
+          const stillCrashed = await invokeLocal(local, 'local_state');
+          expect(
+            stillCrashed.ok && (stillCrashed.value as { crashed?: boolean }).crashed === true,
+            `the page built again while resting is not in its crashed form: ${JSON.stringify(stillCrashed)}`,
+          );
+          expect(
+            lines(shell, 'nav.start', restingKill, (e) => e.origin === a.origin).length === 0,
+            'the application was loaded while resting',
+          );
+          (r.loop as Record<string, unknown>).restingRecreatedMs = restingRebuilt.ms;
           // The person's retry.
           const retryAt = Date.now();
           // Not awaited in the page: the retry replaces the page before its answer could come back.
@@ -356,13 +404,8 @@ export const crashScenarios: Record<string, Scenario> = {
         page.close();
 
         // 4. The browser process fails: the window is built again.
-        const profile = join(shell.data, 'WebView2');
-        const host = shell.child.pid;
-        if (host === undefined) throw new Failure('the shell process has no pid');
-        const browsers = await browserProcesses(profile, host);
-        expect(browsers.length === 1, `the shell's browser process: ${JSON.stringify(browsers)}`);
         const fourth = Date.now();
-        process.kill(browsers[0] ?? 0);
+        process.kill(await theBrowser(shell));
         const failedBrowser = await shell.waitFor(
           'webview.process-failed',
           (e) => e.t >= fourth && e.page === 'browser',

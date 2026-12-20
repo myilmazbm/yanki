@@ -8,7 +8,9 @@
 //! - **The page's renderer does not respond** (`RenderProcessUnresponsive`, reason `Unresponsive`): raised again and
 //!   again (the page says "for example, every 15 seconds") while it lasts; the application decides its own threshold, and
 //!   `Reload` "might" bring it back. The shell waits for a second report within `UNRESPONSIVE_CONFIRM_MS` (one report is
-//!   a busy machine as often as a stuck page, and a reload ends a call) and then loads the page again.
+//!   a busy machine as often as a stuck page, and a reload ends a call) and then loads the page again. Not measured:
+//!   Chromium raises it only for a visible page that got input, and never while a DevTools client is attached
+//!   (`WebContentsImpl::ShouldIgnoreUnresponsiveRenderer`); the shell itself talks DevTools to its page (README).
 //! - **The browser process exited** (`BrowserProcessExited`): every web view of the environment is closed and "the
 //!   WebView2 controls need to be recreated". The shell builds its window again, as at the start.
 //! - Everything else (a frame's renderer, GPU, utility, sandbox helper, plug-in, unknown) the page survives, and the page
@@ -19,7 +21,9 @@
 //! again at once, the second after `SECOND_DELAY_MS`; the third within the window stops: the shell shows its own "cannot
 //! show the application" page (the unreachable page in its `crashed` form) with a retry, and loads nothing by itself
 //! until the person presses it or another navigation of the application starts. A page that fails at every load thus
-//! costs three loads and then rests. While the application quits or hands over to an update nothing is loaded.
+//! costs three loads and then rests; resting, only a failed browser process is acted on (it closed the web view and the
+//! shell's page with it: the window is built again with that page). While the application quits nothing is loaded;
+//! while it hands over to an update the reload or recreation waits, and goes on if the hand-over comes back.
 //!
 //! **What goes with the dead page**: its rings and its call (the tray's question, ring.rs), its "work in hand" (the
 //! updater's hold), its hello: the shell forgets them when the process is gone, as it does for a new document, so an
