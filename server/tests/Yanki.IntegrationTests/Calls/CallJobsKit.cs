@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Yanki.Core.Calls;
 using Yanki.Core.Configuration;
@@ -52,7 +53,8 @@ internal sealed class CallJobsKit : IAsyncDisposable
     /// <param name="fixture">The class's database.</param>
     /// <param name="liveKit">The media module over the fake LiveKit instead of the stand-in.</param>
     /// <param name="mediaNodes">False: <c>Yanki:Media:Nodes</c> is empty (calls off; the chains rest, <see cref="CallJobsGate"/>).</param>
-    public CallJobsKit(YankiDatabaseFixture fixture, bool liveKit = false, bool mediaNodes = true)
+    /// <param name="lifetime">The host's lifetime as the call module sees it (none by default, as in a host that has none).</param>
+    public CallJobsKit(YankiDatabaseFixture fixture, bool liveKit = false, bool mediaNodes = true, IHostApplicationLifetime? lifetime = null)
     {
         Fixture = fixture;
         MediaNodeOptions[] nodes = !mediaNodes ? [] : liveKit
@@ -71,6 +73,11 @@ internal sealed class CallJobsKit : IAsyncDisposable
         services.AddSingleton(UuidV7.Shared);
         services.AddSingleton<ICallHints>(Hints);
         services.AddSingleton<IChatEventSink>(Events);
+        if (lifetime is not null)
+        {
+            services.AddSingleton(lifetime);
+        }
+
         services.AddOptions<MediaOptions>().Configure(o => o.Nodes = nodes);
         CallDataRegistration.Register(services);
         if (liveKit)

@@ -36,10 +36,19 @@ public sealed class CallTransitions
     internal const int MaxRounds = 8;
 
     /// <summary>
-    /// The time limit of what follows one commit (hints, card, media effects). The media calls bound themselves (one attempt
-    /// and one retry each); this only keeps a node that never answers from holding the work for ever.
+    /// The base of the time limit of what follows one commit (hints and media effects; the card's batch is not cut, see
+    /// <see cref="CardAsync"/>). Each media call adds <see cref="MediaCallAllowance"/>, so a decision that drops many people
+    /// still reaches its room deletion against a slow node. The media calls bound themselves; this only keeps a node that
+    /// never answers from holding the work for ever. What the limit still cuts (a media effect not run) is logged once
+    /// (5004) and repaired by the reconciliation (T4).
     /// </summary>
     internal static readonly TimeSpan FollowUpLimit = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// What one media call may take at worst: two attempts of the room service's attempt timeout (3 s) and the retry delay
+    /// (0.2 s), with headroom.
+    /// </summary>
+    internal static readonly TimeSpan MediaCallAllowance = TimeSpan.FromSeconds(7);
 
     private readonly ICallStore _store;
     private readonly ICallAccessStore _access;
@@ -49,7 +58,7 @@ public sealed class CallTransitions
     private readonly ILogger _logger;
     private readonly Lazy<IMediaRooms?> _rooms;
     private readonly Lazy<ICallEndedObserver?> _ended;
-    private readonly Lazy<CancellationToken> _stopping;
+    private readonly Lazy<CancellationToken> _stopped;
 
     /// <summary>Creates the runner.</summary>
     public CallTransitions(
@@ -71,7 +80,9 @@ public sealed class CallTransitions
         Rules = new CallRules(options.Value.ParticipantLimit, CallRules.Default.SeatConnectGrace);
         _rooms = new Lazy<IMediaRooms?>(() => _services.GetService<IMediaRooms>());
         _ended = new Lazy<ICallEndedObserver?>(() => _services.GetService<ICallEndedObserver>());
-        _stopping = new Lazy<CancellationToken>(() => _services.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None);
+        // ApplicationStopped, never ApplicationStopping: the host signals stopping before the drain (DrainHostedService), while
+        // Kestrel still serves requests and webhooks on purpose; the work those commit must still follow them.
+        _stopped = new Lazy<CancellationToken>(() => _services.GetService<IHostApplicationLifetime>()?.ApplicationStopped ?? CancellationToken.None);
     }
 
     /// <summary>The state machine's settings (the participant limit of <c>Yanki:Media</c>).</summary>
@@ -196,12 +207,13 @@ public sealed class CallTransitions
     /// </summary>
     /// <remarks>
     /// The request's token only ends the request's own wait (<see cref="FollowUpAsync"/>): the work itself runs on the node's
-    /// lifetime and the time limit <see cref="FollowUpLimit"/>. A page that navigates away while it leaves aborts its
-    /// request; before, that cancelled the card's batch, and a cancel that landed after the batch's commit left a card that
-    /// was written and never announced, which a connected page then missed until its next event or periodic sync.
+    /// lifetime and its time limit (<see cref="LimitFor"/>). A page that navigates away while it leaves aborts its request;
+    /// before, that cancelled the card's batch, and a cancel that lands after the batch's commit leaves a card that is written
+    /// and never announced, which a connected page then misses until its next event or periodic sync. That this is how the
+    /// missed card of m5-call-card-late came about is inferred from the code, not observed.
     /// </remarks>
     private Task AfterCommitAsync(CallSnapshot before, CallSnapshot after, CallDecision decision, IReadOnlyList<CallSeatChange> changes, CancellationToken cancellationToken) =>
-        FollowUpAsync(after.CallId, async token =>
+        FollowUpAsync(after.CallId, LimitFor(decision.Effects), async token =>
         {
             await _hints.PublishAsync(after, changes, token);
             await EffectsCoreAsync(before, after, decision, token);
@@ -209,22 +221,35 @@ public sealed class CallTransitions
 
     /// <summary>The decision's media effects (and the card's trigger) for a decision that wrote nothing.</summary>
     private Task EffectsAsync(CallSnapshot before, CallSnapshot after, CallDecision decision, CancellationToken cancellationToken) =>
-        FollowUpAsync(after.CallId, token => EffectsCoreAsync(before, after, decision, token), cancellationToken);
+        FollowUpAsync(after.CallId, LimitFor(decision.Effects), token => EffectsCoreAsync(before, after, decision, token), cancellationToken);
+
+    /// <summary>The follow-up's time limit: the base plus one allowance per media call the effects make.</summary>
+    internal static TimeSpan LimitFor(CallEffects effects)
+    {
+        int calls = effects.RemoveFromRoom.Count + effects.DisconnectFromRoom.Count + effects.SetCanPublish.Count
+            + effects.SignalRole.Count + (effects.MuteMicrophone is null ? 0 : 1) + (effects.DeleteRoom ? 1 : 0);
+        return FollowUpLimit + (MediaCallAllowance * calls);
+    }
 
     /// <summary>
-    /// Runs the work that follows a commit on the node's lifetime (<see cref="IHostApplicationLifetime.ApplicationStopping"/>)
+    /// Runs the work that follows a commit on the node's lifetime (until <see cref="IHostApplicationLifetime.ApplicationStopped"/>)
     /// and its own time limit, never on the request's token. The caller still waits for it, so the callers' order (hints and
     /// card before the answer) holds; a caller whose request ends meanwhile gives up its wait only, not the work.
     /// </summary>
-    private Task FollowUpAsync(Guid callId, Func<CancellationToken, Task> work, CancellationToken requestToken) =>
-        RunFollowUpAsync(callId, work).WaitAsync(requestToken);
+    /// <remarks>
+    /// Not <see cref="IHostApplicationLifetime.ApplicationStopping"/>: the host cancels it before the drain, for the whole
+    /// drain, while Kestrel still serves calls on purpose; a follow-up linked to it would start cancelled during every rolling
+    /// restart. The host's shutdown timeout (the drain plus its headroom) already bounds the work.
+    /// </remarks>
+    private Task FollowUpAsync(Guid callId, TimeSpan timeLimit, Func<CancellationToken, Task> work, CancellationToken requestToken) =>
+        RunFollowUpAsync(callId, timeLimit, work).WaitAsync(requestToken);
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "Runs detached from the request: a failure is logged and left to the reconciliation and the card's recovery.")]
-    private async Task RunFollowUpAsync(Guid callId, Func<CancellationToken, Task> work)
+    private async Task RunFollowUpAsync(Guid callId, TimeSpan timeLimit, Func<CancellationToken, Task> work)
     {
-        using var limit = new CancellationTokenSource(FollowUpLimit, _time);
-        using CancellationTokenRegistration stopping = _stopping.Value.Register(static state => ((CancellationTokenSource)state!).Cancel(), limit);
+        using var limit = new CancellationTokenSource(timeLimit, _time);
+        using CancellationTokenRegistration stopped = _stopped.Value.Register(static state => ((CancellationTokenSource)state!).Cancel(), limit);
         try
         {
             await work(limit.Token);
@@ -248,7 +273,7 @@ public sealed class CallTransitions
         // Also a call that never had a placement (P20: announced to nobody): the observer sees MediaNode null, writes no card
         // and records that none is due, so the card's recovery does not read the call again.
         Task card = effects.WriteCard && _ended.Value is { } observer
-            ? CardAsync(observer, after, cancellationToken)
+            ? CardAsync(observer, after)
             : Task.CompletedTask;
         try
         {
@@ -262,13 +287,16 @@ public sealed class CallTransitions
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "The card's own recovery (ICallStore.ReadUncardedAsync) finds the call again.")]
-    private async Task CardAsync(ICallEndedObserver observer, CallSnapshot after, CancellationToken cancellationToken)
+    private async Task CardAsync(ICallEndedObserver observer, CallSnapshot after)
     {
         // Off the caller's stack first, so the media calls start without waiting for the card's batch to be sent.
         await Task.Yield();
         try
         {
-            await observer.CallEndedAsync(after, cancellationToken);
+            // Not cancellable by the follow-up's limit or the node's stop: a cancel that lands after the batch's own COMMIT
+            // and before its result is read leaves a card written and recorded but never announced, which the recovery then
+            // skips. One batch is bounded by the command timeout; the announcement already runs on no token.
+            await observer.CallEndedAsync(after, CancellationToken.None);
         }
         catch (Exception ex)
         {
