@@ -40,7 +40,8 @@ import { fallbackScenario, nowebviewScenario } from './fallback.ts';
 import { quitScenario } from './quit.ts';
 import { MEDIA_NO_NODE, mediaScenarios } from './media.ts';
 import { RING_NO_NODE, ringScenarios } from './ring.ts';
-import { CALL_NODE, callScenarios } from './call.ts';
+import { CALL_NODE as REAL_CALL_NODE, callScenarios } from './call.ts';
+import { MEASURE_NODE, MEASURE_NO_SHELL, measureScenarios } from './measure-calls/index.ts';
 import { CRASH_NO_NODE, crashScenarios } from './crash.ts';
 import type { CallRig } from './callrig.ts';
 
@@ -249,13 +250,19 @@ export const NO_NODE: ReadonlySet<string> = new Set([
   ...MEDIA_NO_NODE,
   ...RING_NO_NODE,
   ...CRASH_NO_NODE,
-  ...CALL_NODE,
+  ...REAL_CALL_NODE,
+  ...MEASURE_NODE,
 ]);
 
-export { CALL_NODE };
+/** Scenarios that get the node with real media (callrig.ts): the real call's and the call measurements'. */
+export const CALL_NODE: ReadonlySet<string> = new Set([...REAL_CALL_NODE, ...MEASURE_NODE]);
 
 /** Scenarios that start no test build of the shell (main.ts does not ask for it). */
-export const NO_SHELL: ReadonlySet<string> = new Set(['updatereal', 'cut-web']);
+export const NO_SHELL: ReadonlySet<string> = new Set([
+  'updatereal',
+  'cut-web',
+  ...MEASURE_NO_SHELL,
+]);
 
 /**
  * Scenarios that need files to end clean: a run naming one of them gets the test node (rig.ts) for all its scenarios.
@@ -296,6 +303,8 @@ export const scenarios: Record<string, Scenario> = {
   ...ringScenarios,
   /** The shell as one side of a real call, against the node with real media (call.ts). */
   ...callScenarios,
+  /** The call measurements (measure-calls/: exit lines 2, 3, 5 and 6 of M5). */
+  ...measureScenarios,
   /** The page's process fails: reloaded, the loop guard, the window built again (crash.ts). */
   ...crashScenarios,
   /** The pin happens only after the shell's own confirmation; until then every command is refused. */
