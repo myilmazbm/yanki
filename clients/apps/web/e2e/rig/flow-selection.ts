@@ -5,8 +5,11 @@
 // A flow file is a media flow when it skips itself on `mediaSkipReason()` (rig/media.ts): the same line that makes
 // it skip in the first job selects it for the second, so there is one marker and no list to keep. No media flow can
 // be in neither job: a file without the marker runs in the first job, where the media part cannot start (no binary)
-// and a flow that asks for it fails with that reason; and a file that uses the media node directly without the
-// marker is refused here, before any flow runs, in both jobs.
+// and a flow that asks for it fails with that reason; a file that uses the media node directly or reads the binary's
+// variable without the marker is refused here, before any flow runs, in both jobs; and a test that skips for want of
+// the binary (its skip text names the variable, as mediaSkipReason()'s does) in a file without the marker, which
+// this scan cannot see when the skip comes from a helper, fails the first job after the run (rig/media-skip-guard.ts).
+// What neither sees: a helper that skips on the variable with a text that does not name it.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -18,10 +21,11 @@ const MARKER = /\bmediaSkipReason\s*\(\s*\)/;
 
 /**
  * A direct use of the media node or the media server in a flow file (the person or server view on the media node,
- * the fixture's `media.node()`, the rig's media calls). A file with one of these needs the marker.
+ * the fixture's `media.node()`, the rig's media calls, the binary's variable). A file with one of these needs the
+ * marker.
  */
 const DIRECT_USE =
-  /node:\s*'media'|,\s*'media'\s*\)|\bmedia\.node\s*\(|\bmediaRig\s*\(|\brestartLiveKit\s*\(|\bliveKitRooms\s*\(/;
+  /node:\s*'media'|,\s*'media'\s*\)|\bmedia\.node\s*\(|\bmediaRig\s*\(|\brestartLiveKit\s*\(|\bliveKitRooms\s*\(|\bLIVEKIT_VARIABLE\b|\bYANKIE2E_LIVEKIT\b/;
 
 /** The selection a run makes: every flow, or the media flows only. */
 export type FlowSelection = 'all' | 'media';

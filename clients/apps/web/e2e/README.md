@@ -134,9 +134,12 @@ silinir.
 `mediaSkipReason()` ile kendini atlıyorsa medya akışıdır; onu ikilisiz koşuda atlatan satır, medyalı koşuda seçen
 satırdır, ayrı bir liste yoktur. Bu ayarla yalnız o dosyalar koşar, M3'ün web derlemesi (A16) yapılmaz; değişken yoksa
 ayar reddedilir (her şey atlanıp koşu yeşil bitmesin). İşaretsiz olup medya düğümünü doğrudan kullanan bir akış dosyası
-(`node: 'media'`, `serverAs(…, 'media')`, `media.node()`, `liveKitRooms`, `restartLiveKit`) iki ayarda da koşu başlamadan
-reddedilir; işaretsiz ama medyayı bir yardımcıdan isteyen bir akış ikilisiz koşuda medya bölümü kurulamadığı için düşer.
-Böylece hiçbir medya akışı iki koşunun ikisinin de dışında kalamaz.
+(`node: 'media'`, `serverAs(…, 'media')`, `media.node()`, `liveKitRooms`, `restartLiveKit`, `YANKIE2E_LIVEKIT`'in kendisi)
+iki ayarda da koşu başlamadan reddedilir; işaretsiz ama medyayı bir yardımcıdan isteyen bir akış ikilisiz koşuda medya
+bölümü kurulamadığı için düşer. Taramanın göremediğini bütün akışların koşusu sonunda `rig/media-skip-guard.ts` yakalar:
+ikili yok diye atlanan (atlama metni `YANKIE2E_LIVEKIT`'i anar, `mediaSkipReason()`'ınki gibi) ama dosyası işaretsiz bir
+sınama, örneğin atlamayı bir yardımcıdan alan, koşuyu adıyla düşürür. Böylece hiçbir medya akışı iki koşunun ikisinin de
+dışında kalamaz; tek istisna, değişkene bakıp onu anmayan bir metinle atlayan bir yardımcıdır (yazmayın).
 
 ### CI'da (`m5-ci-media`)
 

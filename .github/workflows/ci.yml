@@ -288,7 +288,8 @@ jobs:
   # between browsers through a node configured as an installation is, with the pinned LiveKit behind it as a plain
   # child process whose every listener is on 127.0.0.1 (K3). The flows that need media, and only those
   # (YANKIE2E_FLOWS=media: a flow file is one when it skips itself on mediaSkipReason(), rig/flow-selection.ts); the
-  # e2e job above runs every flow without the binary, where these skip themselves, so no media flow is in neither job.
+  # e2e job above runs every flow without the binary, where these skip themselves and where a test skipped for want of
+  # the binary outside a media flow file fails the run (rig/media-skip-guard.ts), so no media flow is in neither job.
   # The binary comes from the official release through the rig's own script (the archive's SHA-256 checked against
   # the release's checksums.txt and the pin in deploy/livekit/Get-LiveKit.ps1 before anything is unpacked; nothing
   # else is downloaded, nothing is cached). Correctness only: no number measured here is compared with a limit.
