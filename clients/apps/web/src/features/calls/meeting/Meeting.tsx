@@ -11,8 +11,9 @@
 // - the people in the call (who is host, co-host, viewer; whose microphone is off; who shares; who
 //   is still connecting) with the host's controls, offered only where the server allows them
 //   (docs/protocol.md "Arama uçları"), each answer said in a sentence; this person's own role is the
-//   current call's: the call is read once when the media server signals that it changed, and once
-//   after the media session had to join again (P50); a co-host made or unmade is told so;
+//   current call's: the person's list of calls is read once when the media server signals that it
+//   changed, and once after each media session of theirs connected (P50, P53); a co-host made or
+//   unmade is told so;
 // - a webinar: a viewer has no microphone, camera or share control at all (the window draws none,
 //   `CallRoom.tsx`); promoted on the live connection, the controls appear and nothing opens until
 //   the person turns it on; demoted, the window says so and comes back as a viewer by itself.
@@ -237,23 +238,26 @@ export function MeetingRoom({
   const people = usePeople(calls, call.id, meeting && (panel || hosting), roomKey, refresh);
   const roles = new Map(people?.map((p) => [p.userId, p.role]));
 
-  // The person's own role is the current call's, and the call is read once (through the entry, so
-  // the current call's view carries the role) when the media says it may have changed: the server's
-  // signal of a role change or a media session that had to join again (`self.recheck`, P50), or a
-  // webinar's right to speak given on the live connection or taken back (the server drops the
-  // connection; the entry places a viewer's pair, P28). What arrives together is one read. A hint
-  // starts no read; the signal's value is never looked at.
+  // The person's own role is the current call's, and the person's list of calls is read once
+  // (through the entry, so the current call's view carries the seat's role; the list has no
+  // participants, so the read is the same size whatever the meeting's, P53) when the media says it
+  // may have changed: the server's signal of a role change or a media session that connected
+  // (`self.recheck`, P50), or a webinar's right to speak given on the live connection or taken back
+  // (the server drops the connection; the entry places a viewer's pair, P28). What arrives together
+  // is one read. A hint starts no read; the signal's value is never looked at.
   const live = snapshot.phase === 'connected' || snapshot.phase === 'signal-lost';
   const canPublish = live && self.canPublish;
   const previousPublish = useRef(canPublish);
-  const previousRecheck = useRef(self.recheck);
+  // From 0, not from the first value seen: a session that connected before this view mounted is
+  // still read for once.
+  const previousRecheck = useRef(0);
   useEffect(() => {
     const signalled = self.recheck !== previousRecheck.current;
     previousRecheck.current = self.recheck;
     const publish = call.webinar && live && canPublish !== previousPublish.current;
     if (live) previousPublish.current = canPublish;
-    if (meeting && (signalled || publish)) void calls.read(call.id);
-  }, [calls, call.id, call.webinar, meeting, live, canPublish, self.recheck]);
+    if (meeting && (signalled || publish)) void calls.refresh();
+  }, [calls, call.webinar, meeting, live, canPublish, self.recheck]);
   // Each change of the person's own role is said in one sentence.
   const previousRole = useRef(call.role);
   useEffect(() => {

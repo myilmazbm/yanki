@@ -342,45 +342,47 @@ describe('devices', () => {
     expect(media.getSnapshot().self).toMatchObject({ micOn: false, cameraOn: false });
   });
 
-  test("P50: this person's metadata changing on a live session asks for one read; a new media session asks for one; nothing else does", async () => {
+  test("P50, P53: this person's metadata changing on a live session asks for one read; every media session that connects asks for one; nothing else does", async () => {
     const recheck = (): number => media.getSnapshot().self.recheck;
     media.join();
     media.port.connect({ url: URL_A, token: TOKEN });
-    // The first session's own first value (the library's `previous` is undefined): no change.
+    // The first session's own first value (the library's `previous` is undefined) is no change;
+    // its connect is counted once (P53: a role changed before it existed reached no session).
     library.room.emit('participantMetadataChanged', undefined, { identity: 'me' });
+    expect(recheck()).toBe(0);
     library.room.joined();
     await vi.advanceTimersByTimeAsync(0);
-    expect(recheck()).toBe(0);
+    expect(recheck()).toBe(1);
 
     // The server's signal: counted, whatever it says (the value is never looked at). Another
     // person's metadata is not this person's role.
     library.room.emit('participantMetadataChanged', '', { identity: 'me' });
-    expect(recheck()).toBe(1);
+    expect(recheck()).toBe(2);
     library.room.emit('participantMetadataChanged', '', { identity: 'someone-else' });
-    expect(recheck()).toBe(1);
+    expect(recheck()).toBe(2);
 
     // A resume keeps the session: the server sends its info again, a change is counted once.
     library.room.emit('signalReconnecting');
-    library.room.emit('participantMetadataChanged', 'cohost', { identity: 'me' });
+    library.room.emit('participantMetadataChanged', 'cohost:4', { identity: 'me' });
     library.room.emit('reconnected');
-    expect(recheck()).toBe(2);
+    expect(recheck()).toBe(3);
 
     // The library's full reconnect is a new session: counted once, also when its join changed the
     // metadata (a signal sent while no session was there is lost, so the read covers both).
     library.room.emit('reconnecting');
-    library.room.emit('participantMetadataChanged', 'participant', { identity: 'me' });
+    library.room.emit('participantMetadataChanged', 'participant:5', { identity: 'me' });
     library.room.emit('reconnected');
-    expect(recheck()).toBe(3);
+    expect(recheck()).toBe(4);
 
     // A new pair after a connection that worked: counted once when it connects.
     library.room.emit('disconnected', 4);
     media.port.connect({ url: URL_B, token: TOKEN });
     library.room.emit('participantMetadataChanged', undefined, { identity: 'me' });
-    library.room.emit('participantMetadataChanged', 'cohost', { identity: 'me' });
-    expect(recheck()).toBe(3);
+    library.room.emit('participantMetadataChanged', 'cohost:6', { identity: 'me' });
+    expect(recheck()).toBe(4);
     library.room.joined();
     await vi.advanceTimersByTimeAsync(0);
-    expect(recheck()).toBe(4);
+    expect(recheck()).toBe(5);
   });
 
   test('another microphone replaces the track in place', async () => {

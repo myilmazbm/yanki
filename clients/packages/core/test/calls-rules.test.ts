@@ -512,10 +512,28 @@ describe('calls: a role change in a meeting reaches the device through the media
     await stub.settle();
     expect(stub.calls.getState().current?.call).toMatchObject({ role: 'cohost', canEnd: true });
     // A change committed after the last locate's answer and before the new session joined reaches
-    // no session: the page reads the call once after a media session had to join again (P50).
+    // no session: the page reads the person's list once after each media session connected (P53).
     stub.calls.mediaSignal('back');
     await stub.advance(60_000);
     expect(reads(stub)).toBe(0);
+  });
+
+  it("refresh: one read of the person's list, and the seat's role comes from it, also at a version already held (P53)", async () => {
+    const { stub, seat } = await inMeeting();
+    // The hint of the change raised the version already; the list's answer carries the role.
+    stub.hint({
+      version: 3n,
+      kind: MEETING,
+      state: ACTIVE,
+      ownState: P_JOINED,
+      seatRequestId: seat,
+    });
+    stub.list = [meetingDto(3, 'cohost', seat)];
+    const lists = stub.requests.filter((r) => r.path === '/api/v1/calls').length;
+    await stub.calls.refresh();
+    expect(stub.requests.filter((r) => r.path === '/api/v1/calls')).toHaveLength(lists + 1);
+    expect(reads(stub)).toBe(0);
+    expect(stub.calls.getState().current?.call).toMatchObject({ role: 'cohost', canEnd: true });
   });
 });
 

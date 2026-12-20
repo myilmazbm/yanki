@@ -289,7 +289,7 @@ describe('the host’s controls', () => {
     expect(screen.queryByRole('button', { name: 'End for everyone' })).toBeNull();
   });
 
-  test('made co-host with the people list closed: the media server signals it, one read, told, and the controls come by themselves; unmade, told, and they go (P50)', async () => {
+  test('made co-host with the people list closed: the media server signals it, one list read, told, and the controls come by themselves; unmade, told, and they go (P50, P53)', async () => {
     calls.setParticipants(CALL, [
       { userId: OTHER, state: 'joined', role: 'host' },
       { userId: THIRD, state: 'joined', role: 'participant' },
@@ -301,15 +301,21 @@ describe('the host’s controls', () => {
     });
     expect(await tileMenu('Can Demir')).toEqual(['Pin']);
     await userEvent.keyboard('{Escape}');
+    // The person's list of calls (`refresh`) and the call with its people (`read`).
+    const lists = (): number => calls.requests.filter((r) => r.method === 'refresh').length;
     const reads = (): number => calls.requests.filter((r) => r.method === 'read').length;
+    // P53: the window's first media session connected: one list read (a role changed before it
+    // existed reached no session).
+    expect(lists()).toBe(1);
     const before = reads();
 
-    // The media server changes this person's metadata: the view reads the call once (the role
+    // The media server changes this person's metadata: the view reads the list once (the role
     // shown is the read's, never the metadata's: a signal alone changes nothing on screen).
     act(() => {
-      library.room.emit('participantMetadataChanged', '', { identity: 'me' });
+      library.room.emit('participantMetadataChanged', 'participant:7', { identity: 'me' });
     });
-    expect(reads()).toBe(before + 1);
+    expect(lists()).toBe(2);
+    expect(reads()).toBe(before);
     expect(await tileMenu('Can Demir')).toEqual(['Pin']);
     await userEvent.keyboard('{Escape}');
     // The read's answer: the current call's view carries the role.
@@ -332,11 +338,10 @@ describe('the host’s controls', () => {
     ]);
     await userEvent.keyboard('{Escape}');
 
-    const beforeUnmade = reads();
     act(() => {
-      library.room.emit('participantMetadataChanged', 'cohost', { identity: 'me' });
+      library.room.emit('participantMetadataChanged', 'cohost:9', { identity: 'me' });
     });
-    expect(reads()).toBe(beforeUnmade + 1);
+    expect(lists()).toBe(3);
     act(() => {
       calls.enter(CALL, { role: 'participant', canEnd: false }, { via: 'meeting' });
     });
@@ -344,19 +349,19 @@ describe('the host’s controls', () => {
     expect(await tileMenu('Can Demir')).toEqual(['Pin']);
 
     // Others' arrivals and a resumed signal read nothing for a participant; a media session
-    // that had to join again reads once (a signal sent meanwhile would be lost).
+    // that had to join again reads the list once (a signal sent meanwhile would be lost).
     const quiet = reads();
     act(() => {
       library.room.addRemote('0190f0a1-0000-7000-8000-0000000000d4');
       library.room.emit('signalReconnecting');
       library.room.emit('reconnected');
     });
-    expect(reads()).toBe(quiet);
+    expect([lists(), reads()]).toEqual([3, quiet]);
     act(() => {
       library.room.emit('reconnecting');
       library.room.emit('reconnected');
     });
-    expect(reads()).toBe(quiet + 1);
+    expect([lists(), reads()]).toEqual([4, quiet]);
   });
 });
 
@@ -366,6 +371,8 @@ describe('a webinar', () => {
     for (const name of ['Microphone', 'Camera', 'Screen sharing'])
       expect(screen.queryByRole('button', { name })).toBeNull();
     expect(library.tracks).toHaveLength(0);
+    const lists = (): number => calls.requests.filter((r) => r.method === 'refresh').length;
+    const before = lists();
     act(() => {
       library.room.localParticipant.permissions = { canPublish: true, canSubscribe: true };
       library.room.emit('participantPermissionsChanged');
@@ -373,8 +380,8 @@ describe('a webinar', () => {
     expect(await screen.findByRole('button', { name: 'Microphone' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Screen sharing' })).toBeTruthy();
     expect(library.tracks).toHaveLength(0);
-    // The role follows with a read.
-    expect(calls.requests.some((r) => r.method === 'read')).toBe(true);
+    // The role follows with one read of the person's list of calls (P53).
+    expect(lists()).toBe(before + 1);
     act(() => {
       calls.enter(CALL, { role: 'cohost' }, { via: 'meeting' });
     });
