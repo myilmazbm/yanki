@@ -3513,7 +3513,8 @@ Edge Update'in işidir (bölüm 16).
 (`\\<alan>\SYSVOL\<alan>\Policies\PolicyDefinitions`) ya da `%SystemRoot%\PolicyDefinitions`'a kopyalanır; Grup İlkesi
 Düzenleyicisi'nde "Bilgisayar Yapılandırması → Yönetim Şablonları → Yankı → Masaüstü uygulaması" altında görünür. Dört ilke,
 `SOFTWARE\Policies\Yanki\Desktop` altında; ilk üçü yalnız makine ilkesidir (`HKLM`), dördüncüsü (M5) bilgisayar ya da
-kullanıcı için verilebilir (önce `HKLM`, sonra `HKCU`); uygulama açılırken okur:
+kullanıcı için verilebilir (önce `HKLM`, sonra `HKCU`) ve bu yüzden "Kullanıcı Yapılandırması → Yönetim Şablonları → Yankı →
+Masaüstü uygulaması" altında da görünür; uygulama açılırken okur:
 
 | İlke | Değer | Ne yapar |
 |---|---|---|
