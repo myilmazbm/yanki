@@ -38,9 +38,7 @@ export default defineConfig({
   // In the run of every flow, a test skipped for want of the media server outside a media flow file fails the run
   // (rig/media-skip-guard.ts): the media job would never select it.
   reporter:
-    selection === 'all'
-      ? [['list'], ['./rig/media-skip-guard.ts', { mediaFlows }]]
-      : [['list']],
+    selection === 'all' ? [['list'], ['./rig/media-skip-guard.ts', { mediaFlows }]] : [['list']],
   use: {
     channel: 'msedge',
     headless: true,
