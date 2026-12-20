@@ -122,10 +122,20 @@ test('a group call: rung, answered, joined later from the band, ended by the las
     .poll(async () => (await serverCall(ada, callId)).call.outcome, { timeout: MEDIA_WAIT })
     .toBe('CALL_OUTCOME_COMPLETED');
 
-  // The card in the three timelines carries the length the server wrote.
-  const card = (await serverHistory(ada.api, groupId)).at(-1) as
-    { call?: { callId: string; durationSeconds?: number } } | undefined;
-  expect(card?.call?.callId).toBe(callId);
+  // The card in the three timelines carries the length the server wrote. The server writes it after the end's commit,
+  // its hints and the media server's calls (CallTransitions: a few seconds at most), or, when that trigger failed, at
+  // the next reconciliation pass (within 30 s + 10 s): waited for, not read once.
+  type Card = { call?: { callId: string; durationSeconds?: number } } | undefined;
+  let card = undefined as Card;
+  await expect
+    .poll(
+      async () => {
+        card = (await serverHistory(ada.api, groupId)).at(-1) as Card;
+        return card?.call?.callId;
+      },
+      { timeout: MEDIA_WAIT, message: "the call's card is the conversation's last message" },
+    )
+    .toBe(callId);
   const lasted = card?.call?.durationSeconds ?? 0;
   expect(lasted).toBeGreaterThan(0);
   const line = t.text('callLine', { what: t.text('callCall'), how: durationText('tr', lasted) });
