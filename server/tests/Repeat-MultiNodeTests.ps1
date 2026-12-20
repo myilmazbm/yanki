@@ -7,7 +7,12 @@
     processors are shared by every test collection at once. This script repeats the multi-node tests the way the
     runner starves them: several workers in parallel, each round a separate `dotnet test` process tree started at the
     lowest priority (Idle) and bound to one logical processor of its own (each worker its own processor; children
-    inherit both). It never retries a round and never hides a failure: the exit code is 1 when any test failed in any
+    inherit both). The runtime of a round is told the runner's processor count (DOTNET_PROCESSOR_COUNT, default 4) and
+    xUnit runs one test at a time as the CI step does (xUnit.MaxParallelThreads=1): bound to one processor, .NET would
+    otherwise count one processor and give its thread pool a single thread to start from, which the runner (four
+    processors, four) never has; a test whose fake blocks a pool thread on purpose then waits for the pool to grow, and
+    every node of the process falls silent with it. The processor itself stays one and starved.
+    It never retries a round and never hides a failure: the exit code is 1 when any test failed in any
     round, and the table lists every test with its runs and failures, the failures first.
 
     Next to each round a stall probe runs at the same priority on the same processor and writes down every wake-up
@@ -27,6 +32,10 @@
 
 .PARAMETER Filter
     The `dotnet test` filter. Default: the classes that start two or more nodes (MultiNodeFilter below).
+
+.PARAMETER ProcessorCount
+    The processor count each round's runtime is told (default 4, the CI runner's): its thread pool's minimum and its
+    garbage collector follow it.
 
 .PARAMETER RoundTimeoutMinutes
     A round still running after this long is killed with its process tree and counted as a hung round (default 15).
@@ -48,6 +57,7 @@ param(
     [ValidateRange(1, 1000)] [int] $Rounds = 30,
     [ValidateRange(1, 16)] [int] $Workers = 4,
     [string] $Filter,
+    [ValidateRange(1, 64)] [int] $ProcessorCount = 4,
     [ValidateRange(1, 120)] [int] $RoundTimeoutMinutes = 15,
     [string] $OutputDirectory,
     [switch] $NoBuild
@@ -121,7 +131,7 @@ while ($true) {
 '@
 $shell = (Get-Process -Id $PID).Path
 
-Write-Host "Rounds: $Rounds, workers: $Workers (Idle priority, one processor each), output: $OutputDirectory"
+Write-Host "Rounds: $Rounds, workers: $Workers (Idle priority, one processor each, the runtime told $ProcessorCount), output: $OutputDirectory"
 $started = Get-Date
 
 $results = 1..$Workers | ForEach-Object -ThrottleLimit $Workers -Parallel {
@@ -142,8 +152,9 @@ $results = 1..$Workers | ForEach-Object -ThrottleLimit $Workers -Parallel {
         $prober.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Idle
         $prober.ProcessorAffinity = [IntPtr]$mask
         # start /low /affinity creates the process tree at Idle priority on one processor (no window: /b); /wait gives
-        # its exit code. The arguments are one raw string, so the filter's '|' stays inside its quotes.
-        $command = 'start "" /b /wait /low /affinity {0:X} dotnet test "{1}" --no-build --nologo --filter "{2}" --results-directory "{3}" --logger "trx;LogFileName=round.trx" > "{4}" 2>&1' -f $mask, $using:project, $using:Filter, $dir, $log
+        # its exit code. The processor count is set for this round's tree only, and xUnit runs one test at a time as
+        # the CI step does. The arguments are one raw string, so the filter's '|' stays inside its quotes.
+        $command = 'set "DOTNET_PROCESSOR_COUNT={5}" & start "" /b /wait /low /affinity {0:X} dotnet test "{1}" --no-build --nologo --filter "{2}" --results-directory "{3}" --logger "trx;LogFileName=round.trx" -- xUnit.MaxParallelThreads=1 > "{4}" 2>&1' -f $mask, $using:project, $using:Filter, $dir, $log, $using:ProcessorCount
         $info = [System.Diagnostics.ProcessStartInfo]::new('cmd.exe', '/d /s /c "' + $command + '"')
         $info.UseShellExecute = $false
         $info.CreateNoWindow = $true
