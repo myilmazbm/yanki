@@ -2,7 +2,7 @@
 // (never a dialog, never the focus), follows the shell's event, keeps "updated" until it is closed, and is never
 // fetched while there is nothing to show.
 import { act, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 type Listener = (event: { payload?: unknown }) => void;
 
@@ -31,6 +31,14 @@ function fakeShell(status: unknown) {
 }
 
 describe('desktop update note', () => {
+  beforeAll(async () => {
+    // The bridge and the note are lazy parts, imported again after each `vi.resetModules()`: their
+    // first transform (with the React Compiler) under a loaded suite took longer than the test's
+    // time. Transformed here first, so the waits below are for the shell's state, not the transform.
+    await import('../src/platform/desktopBridge.ts');
+    await import('../src/platform/update/DesktopUpdate.tsx');
+  });
+
   afterEach(() => {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     document.querySelector('[data-desktop-update]')?.remove();
