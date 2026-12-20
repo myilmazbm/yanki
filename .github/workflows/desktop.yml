@@ -63,7 +63,10 @@ jobs:
           AFTER: ${{ github.sha }}
         run: |
           set -euo pipefail
-          pattern='^(clients/apps/desktop/|deploy/desktop/|clients/apps/web/src/platform/|clients/apps/web/e2e/rig/|server/tools/Yanki\.TestNode/|server/src/Yanki\.Server/(Endpoints|Cli)/Updates/|server/src/Yanki\.Server/Cli/UpdatesCommand\.cs$|server/src/Yanki\.Data/Updates/|clients/pnpm-lock\.yaml$|THIRD-PARTY-NOTICES\.md$|\.github/workflows/desktop\.yml$)'
+          # deploy/livekit/ (a raised pin) and the web's calls code run the shell's real-call step (m5-ci-media, P54).
+          # The server's media and calls code is not in the pattern: the e2e-media job of ci.yml runs the calls and
+          # meetings against a real media server on every push and pull request.
+          pattern='^(clients/apps/desktop/|deploy/desktop/|deploy/livekit/|clients/apps/web/src/platform/|clients/apps/web/src/features/calls/|clients/apps/web/e2e/rig/|server/tools/Yanki\.TestNode/|server/src/Yanki\.Server/(Endpoints|Cli)/Updates/|server/src/Yanki\.Server/Cli/UpdatesCommand\.cs$|server/src/Yanki\.Data/Updates/|clients/pnpm-lock\.yaml$|THIRD-PARTY-NOTICES\.md$|\.github/workflows/desktop\.yml$)'
           # The list is read whole before it is searched. Piped into "grep -q" it failed on a large push: grep leaves
           # at the first match, git dies writing to the closed pipe, and under pipefail the pipeline is then an error
           # although a path matched (the first push of M4, 1,732 commits, was counted as not touching the desktop).
