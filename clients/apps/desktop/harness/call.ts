@@ -1149,22 +1149,25 @@ async function crashInCall(
     if (done() || now > deadline) break;
     const call = await callOnServer(rig, other.who.ordinal, callId);
     last = call;
+    // Stamped after the answer came: what it shows happened before this moment, never after it.
+    const polled = Date.now();
     report ??= sessionClosed(rig, callId, shell.who.userId, crashAt);
     if (seatLeftAt === null && seat(call) === 'CALL_PARTICIPANT_STATE_LEFT') {
-      seatLeftAt = now;
-      seen.seatLeftMs = since(now);
+      seatLeftAt = polled;
+      seen.seatLeftMs = since(polled);
     }
     if (seen.callEndedMs === null && call.state === 'CALL_STATE_ENDED') {
-      seen.callEndedMs = since(now);
+      seen.callEndedMs = since(polled);
     }
     if (oneToOne && seen.otherToldDroppedMs === null && (await dropped.isVisible()))
-      seen.otherToldDroppedMs = since(now);
-    if (seen.otherLeftCallMs === null && !(await stillThere())) seen.otherLeftCallMs = since(now);
+      seen.otherToldDroppedMs = since(polled);
+    if (seen.otherLeftCallMs === null && !(await stillThere()))
+      seen.otherLeftCallMs = since(polled);
     if (seen.shownFirst === null) {
       const what = await shown();
       if (what !== null) {
         seen.shownFirst = what;
-        seen.shownFirstMs = since(now);
+        seen.shownFirstMs = since(polled);
       }
     }
     await sleep(500);
