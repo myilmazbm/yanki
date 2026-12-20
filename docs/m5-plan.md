@@ -1021,6 +1021,16 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   (6) paketler tek oturumda bitecek boydadır. Değişmeyen: ürün kodunun ve komut içeren belgelerin bağımsız
   incelemesi, gerçek medya sunucusuyla akışlar, gönderim öncesi tam doğrulama ve tarama. Denenecek, ölçülmeden
   söz verilmeyen: düzeltme turunu üçüncü ajan yerine yazanın yapması.
+- **P63. İlk ölçüm paketinin dört açık noktası (2026-12-20).** (a) Kabuğun yanıtladığı yüz aramalık koşu 87. döngüde
+  nedeni bulunmadan düşmüş ve yinelenmişti. §6'nın kuralına adı konmuş tek istisna olarak, sayfa dökümüyle bir koşu daha
+  alındı ve sonucu tutuldu: 11. döngüde düştü ve neden göründü (arayanın kamerası başlatılamadı; bu çiftte 198 döngüde 2).
+  3. satır bu çiftte karşılanmadı; nedeni `m5-call-camera-start` arar, koşu ondan sonra yeniden alınır. (b) Geçerlilik
+  kuralı sabittir: başkalarının süreçleri için 4 mantıksal işlemci, sayılan aramaların %5'i; sayılar görüldükten sonra
+  değişmez. Üç çift, süreçleri kimlikle ayıran sürücüyle yeniden koştu; hüküm o koşulardadır. (c) Toplantının 24
+  yayıncısının çoğu, izleyeni olmadığı için görüntü kodlamadı (LiveKit'in olağan davranışı): yazıldığı gibi kabul. 5. ve
+  6. satır kabuğu yargılar; 25 tam izleyiciye dağıtımı Spike A'nın sayıları ve pilot gösterir. (d) Web yanıtlayanda ilk
+  kareden sonraki yaklaşık 1 sn'lik duraklama (yüz aramada 24–41): 2. satırın hükmü metniyle durur; küçük bir inceleme
+  işi açılır (`m5-call-first-frames`), sahibe söylendi.
 
 ## 4. İş paketleri
 
@@ -2244,6 +2254,13 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   düğmesi "Call back"le karışıyordu (tam adla eşleme). Çöken sayfa adımı koşucuda iki kez yeşil görüldü ve artık
   sayılır. İki bağımlılık uyarısı (vite, semver) bizi etkilemiyordu; yine de yamalı sürümlere geçildi
   (`m5-deps-alerts`). Tek Opus ajanı yazdı, farkı lider okudu (P62).
+- **İlk ölçüm paketi birleşti (2026-12-20; `b21af5a1`).** Tek makinede, sahte aygıtlarla: 1:1 kurulumun p95'i
+  web–web'de 507 ms, kabuk ararken 479 ms; art arda yüz arama web–web'de hatasız, her bitişte sunucu, veritabanı ve
+  LiveKit boş; 25 kişilik toplantıda ızgara 16 kutu, kabuğun belleği en çok 234,8 MB (donanım çizimi) ve 193,2 MB
+  (yazılım çizimi), T9'un sınırı 16'da kalır. Kabuk yanıtlarken geçerli koşu yok (P63 a). Kayıt:
+  `docs/m5-measurements.md` bölüm 4–7. Ayrıca: masaüstünün gerçek arama adımı koşucuda bir yeşilden sonra bir kez
+  düştü (arama kartı 60 sn'de görünmedi; yeniden koşuda geçti). Adım yeniden sayılmıyor; kural artık art arda üç yeşil
+  koşudur; nedeni `m5-call-card-late` arar.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
