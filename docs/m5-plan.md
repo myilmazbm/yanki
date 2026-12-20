@@ -909,6 +909,37 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   bağlanır. Bunun "bağlı" sayılıp sayılmadığı geliştirme makinesinde sınanamaz (işletim sisteminden girdi gönderilmez).
   *Karar:* kod kalır, belgeler "ölçülmedi" der. **M7'nin izleme listesine:** donan sayfayı kabuk duyuyor mu (gerçek
   masaüstü olan bir makinede bakılır); duymuyorsa kabuğun kendi nöbetçisi (süreli bir betik yoklaması).
+- **P57. `m5-calls-media-gone`'ın incelemesinden ve dalga 3'ün biçiminden çıkan kararlar (2026-12-20).**
+  (a) *Ölçüm iki pakettir, art arda, makine ayrılmışken:* `m5-measure-calls` (2., 3., 5. ve 6. satırlar: gerçek
+  tarayıcılar, kabuk, gerçek medya sunucusu) ve `m5-measure-load` (9. satır, 4. satırın tatbikat koşusu ve
+  devredilenler: kişi başına iki cihazlı dalga, çok düğümlü yeniden duyuru aralığı, onay almayan iki gönderim, kaos
+  raporunun yeni sayacı). Laboratuvar da ikiye ayrılır: `m5-lab` medyadır (7. satır, 2. satırın iki makineli ayağı,
+  8. satırın gerçek WebView2 istemcisi); push'un laboratuvar ayağı (10. satır b) sahibin çıkış yanıtını bekleyen küçük
+  bir pakettir. (b) *5. ve 6. satırların yapay katılımcıları yük aracından değil, web düzeneğinin sahte aygıtlı gerçek
+  tarayıcı sayfalarıdır* (§6'nın cümlesi buna göre değişti): tarayıcı yayıncısı anahtar kare isteğini yanıtlar
+  (Spike A'nın aracı yanıtlamıyordu) ve geliştirme makinesine yeni bir şey indirilmez. Koşu, yayıncılar sağlıklıyken
+  sayılır (kendi gönderim istatistiklerinden yazılı bir kuralla); makine 24 sağlıklı yayıncıyı kabuğun yanında
+  taşıyamıyorsa paket bunu sayılarla söyler, yayıncıları sessizce inceltmez. (c) *9. satırın arama yükü:* saniyede beş
+  arama kurulur, her biri yaklaşık yirmi saniye yaşar (yüz canlı arama); istemciler bir cihazın telde yaptığını yapar
+  ve medya taşımaz; medya sunucusu kurulumdaki gibi yapılandırılmış ve çalışır durumdadır (düğümün oda, belirteç ve
+  mutabakat işi ölçümün içindedir). P48'e göre medya oturumu hiç olmayan koltuk alındıktan 45 sn sonra yargılanır;
+  yirmi saniyelik arama ondan önce biter. Tohum sistem diskindedir (150 GB'ın altında; başka diske yazılmaz), ölçeği
+  kayda yazılır. (d) *4. satırın (c) ayağı P48 ile yeniden okunur:* kaybolan bir ayrılış bildirimi aramayı asılı
+  bırakmaz, ama sınır artık altmış saniye değildir: mutabakat yokluğu bir geçişte görür ve koltuğun 45 saniyesi ondan
+  sonra işler; arama en geç 30 + 45 + 30 saniyede kapanır. Tatbikat bunu ve kaybolan oda bitişinin kendi yolunu ölçer;
+  kapanış denetimi satırı bu sınırla okur ve sahibe kapanışta söylenir. (e) *Sessiz kesintide süre medya sunucusunun
+  bildiriminden sayılır.* İnceleme, mutabakatın hâlâ listelenen eski oturumu görüp işareti sildiğini ve sürenin iki
+  kipli olduğunu düşünmüştü; ölçüm bunu reddetti (dört koşu: LiveKit 1.14 kapanan oturumu listelemez; sunucu koltuğu
+  bildirimden 64–70 sn sonra bitirdi, protokolün 45–75 sn'sinin içinde). Aynı oturumu gösteren liste işareti
+  kaldırmaya devam eder: kısa kesintide sürdürülen oturum kimliğini korur ve onu koruyan budur. (f) *Aramada kalan
+  kişinin yaşadığı ayrı bir pakettir (`m5-calls-peer-cut`).* P48'in "öteki kişiye bir iki saniyede söylenir" kuralı
+  sayfası kapanan kişide tutuyor (27–34 ms), sessizce kopanda tutmuyor: kalan kişinin sayfası bunu medya sunucusu
+  bildikten 20–30 sn sonra söylüyor ve kendi medya oturumu da 36–40 sn sonra düşüp yaklaşık 19 sn'de geri geliyor
+  (üç koşu; süreler koşudan koşuya aynı). Neden bilinmiyor: ürün, kitaplık, medya sunucusu ya da akış düzeneğinin
+  kesme biçimi olabilir; paket önce bunu ayırır. Bunun için sözleşme değişmez (ipucu alanı, proto, OpenAPI yok);
+  onarımdan sonra not hâlâ geç kalıyorsa kabul ile kendi sinyalimiz arasındaki seçim liderindir. (g) *Medya kitaplığı
+  parçasının 150 kB'lik sınırı bir paketle yükseltilmez* (birleşik ağaçta 149,51): sığmayan onarım ölçümüyle ve
+  parçadan neyin çıkabileceğiyle lidere gelir.
 
 ## 4. İş paketleri
 
@@ -968,8 +999,8 @@ Sonra:
 ### Dalga 3: kanıt
 | Paket | Hedef |
 |---|---|
-| `m5-measure` | Ölçüm düzeneğinin yeniden tohumlanması; 2., 3., 5., 6. ve 9. satırlar; 4. satırın tatbikat koşusu; kayıt |
-| `m5-lab` | Laboratuvar: 7. satır, iki makineyle arama (2. satırın laboratuvar ayağı), gerçek WebView2 istemcisi (8. satır), aktarıcının kurulumu ve web push (10. satır b); kayıt |
+| `m5-measure` | Ölçüm düzeneğinin yeniden tohumlanması; 2., 3., 5., 6. ve 9. satırlar; 4. satırın tatbikat koşusu; kayıt. P57 a ile iki pakettir: `m5-measure-calls` (2., 3., 5., 6.) ve `m5-measure-load` (9., tatbikat, devredilenler) |
+| `m5-lab` | Laboratuvar: 7. satır, iki makineyle arama (2. satırın laboratuvar ayağı), gerçek WebView2 istemcisi (8. satır), aktarıcının kurulumu ve web push (10. satır b); kayıt. P57 a ile push ayağı, sahibin çıkış yanıtını bekleyen ayrı küçük bir pakettir |
 
 `m5-lab` için (2026-12-14): laboratuvarın dizin alanı `.local` ile bittiği ve orada DNS kaydı açılmadığı için TURN'ün adı
 medya düğümünün adresidir ve sertifika o adresi taşır (T7); gerçek WebView2 istemcisi aynı beklemenin kabukta da olup
@@ -2018,6 +2049,34 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   6,46 / 7, ilk yükleme 243,75 / 250. *Sonraki UX listesine:* "artık yardımcı sunucu değilsiniz" bildirimi
   yaklaşık 1,4 sn'de çıkıyor ("yardımcı sunucu oldunuz" 0,1 sn); bildirimin kendi zamanlaması gibi görünüyor,
   işaretin değil.
+- **`m5-calls-media-gone` `main`'de (2026-12-20; `f2e1b3bb`): P48 ile P52 a ve b yapıldı.** Medyası giden kişi
+  aramadan atılmaz: medya sunucusunun bildirdiği ayrılış ya da mutabakatın gördüğü yokluk koltuğu işaretler
+  (`call_participants.media_gone_at`, ekleyen tek bir geçiş), aynı koltuğun yeni medya oturumu işareti kaldırır,
+  45 sn işaretli kalan koltuğu mutabakatın son adımı "ayrıldı" bulur (işaretten 45–75 sn sonra; kendi zamanlayıcısı
+  ve indeksi yok; medya düğümü ne durumda olursa olsun SQL'den yargılar). P46 aynı sayıyı ve aynı düzeneği kullanır
+  (yer değişince her koltuk işaretlenir). Herkesin medyası gidip kimse dönmezse arama "başarısız" değil "tamamlandı"
+  biter. Sayfa giderken bunu yeniden söyler; yenilenen sayfa koltuğunu kendiliğinden geri alır, mikrofonu
+  giderkenki gibidir, kamerası kapalıdır; bire bir aramada kalan kişi "bağlantısı koptu" cümlesini görür ve
+  kapatabilir; arayanın bağlantısı çalarken giderse yanıtlayan bunu hemen okur. *Ölçülen (gerçek LiveKit 1.14.0,
+  web düzeneği):* kısa kesintide kitaplık oturumunu sürdürür, sunucuda hiçbir şey değişmez; tam yeniden bağlanmada
+  arama sürer, bağlantı dönünce medya iki yönde 7,9–27,2 sn'de akar ve paylaşım 17–21 sn'de yeniden çözülür (E2b
+  artık bilinen kusur değil); yenilemede kabuğun koltuğu 0,63 sn'de geri gelir; sekme kapanınca öteki kişi 27–34
+  ms'de öğrenir ve arama 55–56 sn sonra tamamlanır; sessizce kopan dönmezse LiveKit oturumu ~20 sn'de kapatır ve
+  sunucu aramayı ondan 64–70 sn sonra bitirir. Dondurulmuş hiçbir akış eski kuralı söylemiyordu: akış değişmedi,
+  kilit commit'i yok. Başvuru sunucusu kuralı izler. Yeni günlük olayları 5119 (koltuk süreyle bitti), 5120
+  (bitirilemedi) ve 5121 (mutabakatın düğümlerle karşılaştırması payını doldurdu); yeni sayaç eylemleri
+  `media_gone` ve `nodes_share_used`. Akış düzeneği 135 kişi tohumlar; yeni akış D10 iki sınamadır (dönen ve
+  dönmeyen) ve 45 sn'yi LiveKit'in kendi günlük satırından iki yönde sınar. İnceleme: yedi bulgu. Dördü düzeltildi
+  (mutabakatın düğüm adımı geçişin 25 sn'sinin 20'sinde durur ki yavaş bir medya düğümü koltukların yargılanmasını
+  hiç engellemesin; D10'un alt sınırı; işletim tablosu; çalarken giden arayan), biri ölçümle reddedildi (P57 e),
+  biri `m5-calls-peer-cut`'a gitti (P57 f), boyutlar liderin. Birleştirmede lider: kabuğun README'sindeki ve akış
+  tablosundaki iki çakışma (çöken sayfanın cümlesi ile yenilemenin yeni metni; E3'ün rol bildirimli satırı ile
+  E2b'nin onarılmış satırı). *Birleşik ağaçta:* sunucu uyarısız derlendi; birim (988), sözleşme kilidi,
+  arama/medya/toplantı sınamaları (93) geçti; üretilen kodda fark yok; istemci zinciri geçti; gerçek sunucuyla 19 medya akışı (12,8 dk) geçti.
+  Boyutlar: aramaların boşta parçası 24,32 / 25 kB, **medya kitaplığı parçası 149,51 / 150**, arama penceresi
+  17,64 / 20, toplantı görünümleri 12,34 / 14, ilk yükleme 243,76 / 250. *Açık:* E3'ün "çıkarıldınız" cümlesini
+  sayfa genelinde arayan satırı duyurucunun yedi saniyelik kopyasıyla çakışıp ara sıra düşüyor (akışın kusuru;
+  `m5-calls-peer-cut` onarır); kabuğun `call-crash` senaryosunun süreleri P48'den önce ölçülmüştü, yeniden ölçülür.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
@@ -2046,7 +2105,8 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   bitiş olayından sonra, sunucuda açık arama ve LiveKit'te açık oda ile katılımcı kalmadığı okunur (arka uç odayı siler; T5).
 - **Toplantı ve bellek (5. ve 6. satır)**: 24 yapay katılımcı kamera (üç katmanlı) ve ses yayınlar; masaüstü uygulaması 25.
   katılımcıdır. Bellek M4'ün yöntemiyle (süreç ağacının özel çalışma kümelerinin toplamı) on dakikanın sonunda, her
-  görünümde, donanım ve yazılım çizimiyle ayrı ayrı okunur. Yapay katılımcılar yük aracındandır ve öyle yazılır.
+  görünümde, donanım ve yazılım çizimiyle ayrı ayrı okunur. Yapay katılımcılar web düzeneğinin sahte aygıtlı tarayıcı
+  sayfalarıdır ve öyle yazılır (P57 b; ilk yazım "yük aracından" diyordu).
 - **Kısıtlı ağ (7. satır)**: kısıtlama istemci makinesindeki giden trafik kuralıdır: etki alanı denetleyicisine ad çözümlemesi
   dışında bütün UDP kapalıdır; medya düğümünün TURN/TLS kapısı (443) dışındaki bütün kapıları kapalıdır; istemci alan üyesi
   olduğu için kalan izinler (ikilinin adresi, dizin) kayda yazılır. Katılım süresi 2. satırdaki gibi ölçülür; seçilen aday
