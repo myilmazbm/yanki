@@ -155,7 +155,8 @@ olmayan ya da başka bir ağacın derlemesi asla sunulmaz).
 - Her akışın kendi kişileri vardır (`flows/people.ts`); bir akış başkasının sohbetini görmez, başkasının oturumunu bitirmez.
 - Bağlantı kesmek: `person(n, { cuttable: true })` ve `cut()` / `restore()`; uygulamanın WebSocket'i bir Playwright
   rotasından geçer ve kesilince anormal kapanır (`setOffline` açık WebSocket'i kapatmaz). `deafen()` düğümün çerçevelerini
-  tutar, `hold()` iki yönü de bekletir (takılan bağlantı: soket açık kalır, hiçbir şey geçmez; `restore` sırayla bırakır,
+  ve HTTP yanıtlarını düşürür (istek düğüme varır, yanıtı gelmez; yalnız soket düşseydi uygulamanın HTTP üzerinden
+  uzlaşması, ör. kayıp denetiminin doldurması, kaybolan çerçevenin söylediğini öğrenirdi), `hold()` iki yönü de bekletir (takılan bağlantı: soket açık kalır, hiçbir şey geçmez; `restore` sırayla bırakır,
   arada kapanan soketin çerçevesi düğüme hiç varmaz).
 - Tarama sonucunu tutmak (sınama düğümü): `verdicts.hold()` / `verdicts.release()` (fikstür). Tutulurken sınama düğümünün
   sahte tarayıcısı sonuç vermez (`--scan-hold-file` ile verilen dosya var oldukça bekler); akış dosyayı "taranıyor"

@@ -11,7 +11,7 @@ da köken istisnası eklenmez.
 | `pnpm --filter @yanki/web dev`   | Geliştirme sunucusu, `http://localhost:5173`                                                                                                                                      |
 | `pnpm --filter @yanki/web build` | Üretim derlemesi `dist/`'e (özetli adlar `assets/` altında; her sıkıştırılabilir dosyanın yanında `.br` ve `.gz`); kaynak haritaları `dist`'in dışına, `sourcemaps/`'e            |
 | `pnpm --filter @yanki/web size`  | Derlemenin ilk yükleme parçaları, gzip; bütçe 250 kB, aşımda sıfır olmayan çıkış. Derlemez: kaynaklardan eski bir `dist`'i reddeder; derleyip ölçen `clients/`'ta `pnpm size`'dır |
-| `pnpm --filter @yanki/web test`  | Bileşen testleri (jsdom; tarayıcı indirilmez)                                                                                                                                     |
+| `pnpm --filter @yanki/web test`  | Bileşen testleri (jsdom; tarayıcı indirilmez; React derleyicisi derlemedeki gibi koşar, `react-compiler.ts`)                                                                      |
 
 ## Geliştirme döngüsü
 
