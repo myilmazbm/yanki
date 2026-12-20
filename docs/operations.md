@@ -4055,7 +4055,7 @@ Hiçbir etiket düğüm adı, oda ya da kimlik taşımaz.
 
 | Olay | Düzey | Ne zaman |
 |---|---|---|
-| 5000 | Warning | Kayıttan sonra medya tarafının etkisi (`remove`, `disconnect`, `publish`, `role`, `mute`, `delete`) başarısız oldu; kayıt geçerlidir, mutabakat onarır. `role` (P50) onarılmaz: rol değişmiştir, kişi rolünü sayfasının aramayı sonraki okumasında görür (en geç medyası yeniden bağlanınca ya da sayfa yeniden açılınca) |
+| 5000 | Warning | Kayıttan sonra medya tarafının etkisi (`remove`, `disconnect`, `publish`, `role`, `mute`, `delete`) başarısız oldu; kayıt geçerlidir, mutabakat onarır. `role` (P50) onarılmaz: rol değişmiştir, kişi rolünü sayfasının sonraki okumasında görür (en geç medyası yeniden bağlanınca ya da sayfa yeniden açılınca). Bir medya düğümü yeniden başlayınca o düğümdeki her toplantı katılımcısının sayfası, medyası yeniden bağlanınca kişinin arama listesini bir kez okur (`GET /api/v1/calls`, katılımcı listesi yok; P53) |
 | 5001 | Warning | Bir aramada art arda çok sayıda korumalı yazma başka yazanlara yenildi; istek "şimdi değil" (503) yanıtlandı |
 | 5002 | Warning | Arama bittikten sonra kartın tetiklenmesi başarısız oldu; kartın kurtarması aramayı yeniden bulur |
 | 5003 | Information | Başka bir yerleşimin ya da eski bir oturumun medya olayı yok sayıldı |
