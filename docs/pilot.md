@@ -32,7 +32,7 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
 | A9 | **Sessizce kopan kişinin karşısındaki geç öğrenir** (`docs/m5-plan.md` P57 f): sayfasını kapatan kişiyi karşısı hemen görür (27–34 ms), ama ağı sessizce kopan kişi için kalan kişinin sayfası "bağlantısı koptu" cümlesini medya sunucusu bunu bildikten 20–30 sn sonra söylüyor ve kalan kişinin kendi medyası 36–40 sn sonra düşüp yaklaşık 19 sn'de geri geliyor (üç koşu, P57 f). | Bire bir aramada kalan kişi yarım dakikaya yakın konuştuğunu sanabilir, sonra kendi sesi de bir an kesilir. | Kendi paketi var (`m5-calls-peer-cut`); pilotu durdurmaz. Görülürse §6.6'daki gibi kaydedin. |
 | A10 | **Masaüstünde çöken sayfa aramaya kendiliğinden dönmez** (P55): sayfa yaklaşık bir saniyede geri gelir, kişi 1:1 ve grup aramasına konuşmanın bandından, bağlantıyla girdiği toplantıya bağlantıyı yeniden açarak döner. "Yanıt vermeyen sayfa" yolu ölçülmedi (P56). | Kişi bir tıklama yapar (§5). | Pilot çöküş görürse sonraki iyileştirmenin girdisidir (P55); her çöküş kaydedilir (§6.7). |
 | A11 | **Aramaların ölçüleri admin panelinin "Metrikler" ekranında yoktur.** Dakikalık seriler (`metrics_1m`) aramaların ve medya düğümlerinin sayaçlarını taşımaz; bu sayaçlar (`yanki.calls.jobs.actions` vb., `docs/operations.md` §20) yalnız sürecin içindedir. | Sabah okuması aramalar için düğüm logundaki olaylardan, iki admin ekranından ve SQL'den yapılır (§6.5). | Pilotu durdurmaz. |
-| A12 | **Medya düğümünün anahtarı görüşme sürerken değiştirilemez** (`docs/operations.md` §18, "Anahtar değişimi (açık konu)"). | Değişimden sonra görüşmedeki istemcinin sinyali bir sonraki yeniden bağlanmada kurulamaz. | Pilot boyunca anahtar değiştirilmez. |
+| A12 | **Medya düğümünün anahtarı görüşme sürerken değiştirilemez**; M5'in kuralı değişimi o düğümde arama yokken ve sakin bir saatte yapmaktır (`docs/operations.md` §18, "Anahtar değişimi"; sıra §4.2, "Anahtarlar ve değişimi"). | Değişimden sonra görüşmedeki istemcinin sinyali bir sonraki yeniden bağlanmada kurulamaz. | Pilot boyunca anahtar değiştirilmez. |
 
 ## 1. Sahibin kararları ve tedarik edilecekler (yöneticinin karşılaştığı sırayla)
 
@@ -587,11 +587,10 @@ güvenilir çalan istemci masaüstü uygulamasıdır (K5). Push'u açmak sahibin
 (`docs/operations.md` §19, aktarıcı §21).
 
 **BT'nin tarayıcı için yapabilecekleri** (isteğe bağlı; sahibin ve BT'nin kararı): Edge'de Yankı'nın adresini uyuyan
-sekmelerden çıkarmak (`SleepingTabsBlockedForUrls` ilkesi) ve o adreste zil sesine kendiliğinden izin vermek
-(`AutoplayAllowlist` ilkesi; `docs/m5-plan.md` T13, `docs/spike-media.md`). İkisi de Microsoft'un Edge ilke listesindedir
-("Microsoft Edge Browser Policy Documentation"); pilotta hiçbiri doğrulanmadı: açılırsa §6.7'deki ses maddesi bununla ve
-onsuz ayrı yazılır. Chrome için aynı ilkelerin karşılığına Google'ın kendi ilke listesinde bakılır. Ses için ağda DSCP
-işaretlemesi (`docs/plan-v1.md` §3.9: "DSCP AF41 GPO ile") pilotta gerekmez ve ölçülmedi.
+sekmelerden çıkarmak (`SleepingTabsBlockedForUrls`) ve o adreste zil sesine kendiliğinden izin vermek
+(`AutoplayAllowlist`). İlkelerin yeri, değeri, Chrome karşılıkları ve ürünün uyuyan sekmede ve sesi reddedilen sekmede ne
+yaptığı `docs/operations.md` §22.1 ve §22.2'dedir. Hiçbiri doğrulanmadı: açılırsa §6.7'deki ses maddesi bununla ve onsuz
+ayrı yazılır. Ses için ağda DSCP işaretlemesi (`docs/operations.md` §22.4) pilotta gerekmez ve ölçülmedi.
 
 ## 6. Haftanın günlük işi
 
