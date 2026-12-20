@@ -1,12 +1,13 @@
 // The surfaces read the calls entry's own state through plain functions (a request in flight, a
 // group's member count, a refused start's note) and are not compiled by the React Compiler: the
 // compiler keeps the first answer of such a call, and the header offered no "call" in a group whose
-// member count arrived after the first render (m5-e2e-calls, flow D3). The component tests run
-// without the compiler, so this one runs it over the module the way the build does.
+// member count arrived after the first render (m5-e2e-calls, flow D3). This pins the directive: it
+// runs the compiler over the module with the build's options (react-compiler.ts).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { transformSync } from '@babel/core';
 import { expect, test } from 'vitest';
+import { REACT_COMPILER_OPTIONS } from '../../react-compiler.ts';
 
 const SOURCE = join(import.meta.dirname, '../../src/features/calls/surfaces/Surfaces.tsx');
 
@@ -17,7 +18,7 @@ function compiled(code: string): string {
       babelrc: false,
       configFile: false,
       parserOpts: { plugins: ['typescript', 'jsx'] },
-      plugins: [['babel-plugin-react-compiler', {}]],
+      plugins: [['babel-plugin-react-compiler', REACT_COMPILER_OPTIONS]],
     })?.code ?? ''
   );
 }

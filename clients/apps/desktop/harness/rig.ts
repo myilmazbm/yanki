@@ -70,10 +70,11 @@ export async function startRig(
   try {
     process.env.YANKILOAD_RUN_SECRET ??= randomBytes(36).toString('base64');
     const builtWeb = join(workRoot(), 'build', 'web');
-    if (!existsSync(join(builtWeb, 'index.html'))) {
-      log('[rig] building the web application');
-      await webBuild.buildWeb({ outDir: builtWeb });
-    }
+    // The kept build is reused only when it was made from this checkout's source as it is now; the
+    // log says which source the shell is served (web/e2e/rig/web-build.ts).
+    await webBuild.keptWebBuild(builtWeb, true, (line) => {
+      log(`[rig] ${line}`);
+    });
     const webDir = join(runDir, 'web');
     cpSync(builtWeb, webDir, { recursive: true });
     const program =

@@ -139,6 +139,10 @@ test('the gate asks the question and passes the answer on', async () => {
   });
   await signIn(a, ALICE);
   await signIn(b, ALICE);
+  // The question is a lazy part: its module is transformed (with the React Compiler) on first
+  // import, which under a loaded suite took longer than the dialog's wait. Loaded here first, so
+  // the wait below is for the gate's answer, not for the transform.
+  await import('../../src/data/takeover/CallQuestion.tsx');
   render(<DataGate layer={b.layer}>{null}</DataGate>);
   await userEvent.click(screen.getByRole('button', { name: 'Use here' }));
   const dialog = await screen.findByRole('dialog', { name: 'A call is running in the other tab' });

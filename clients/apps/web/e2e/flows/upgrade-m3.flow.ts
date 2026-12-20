@@ -13,7 +13,7 @@
 // takes the app (A17 and A18, outdated-tab.flow.ts).
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import {
   composer,
@@ -37,7 +37,12 @@ function entryOf(webDir: string): string {
   return match[1];
 }
 
-/** What the node serves becomes `from`'s build (the folder's contents replaced, as a deployment does). */
+/**
+ * What the node serves becomes `from`'s build (the folder's contents replaced, as a deployment does).
+ * No retry: on Windows a file the node is still sending to an open tab cannot be removed, so a
+ * failure here (EPERM) means a tab was still loading from the folder, which the flow must not leave
+ * (see the `finally` below).
+ */
 function serve(webDir: string, from: string): void {
   for (const name of readdirSync(webDir))
     rmSync(join(webDir, name), { recursive: true, force: true });
@@ -67,10 +72,12 @@ test('the storage upgrade with an open M3 tab', async ({ pair, rig }) => {
   const m3Entry = entryOf(m3Web);
   const m4Entry = entryOf(m4Web);
   expect(m3Entry).not.toBe(m4Entry);
+  const contexts: BrowserContext[] = [];
   try {
     // Before the upgrade: the node serves the M3 build.
     serve(rig.webDir, m3Web);
     const [ada, can] = await pair(PEOPLE_UPGRADE_M3.m3Tab, { cuttable: true });
+    contexts.push(ada.context, can.context);
     const t = textsOf(ada);
     const m3Tab = ada.page;
     expect(await runningEntry(m3Tab)).toBe(m3Entry);
@@ -147,7 +154,12 @@ test('the storage upgrade with an open M3 tab', async ({ pair, rig }) => {
     const after = await serverHistory(can.api, conversationId);
     expect(after.map((message) => message.body)).toEqual(['M3 sekmesinden', 'yolda kalan']);
   } finally {
-    // The flows after this one get the M4 build again.
+    // The flows after this one get the M4 build again. The tabs go first: the reloaded tab is
+    // still loading the build (its lazy parts' idle preloads), and a file the node is sending
+    // cannot be removed (EPERM twice in ten constrained runs, and the flow after this one then met
+    // half a build). Playwright screenshots a closing context's pages and keeps them when the flow
+    // failed, so a failure still leaves its screenshots.
+    for (const context of contexts) await context.close();
     if (existsSync(m4Web)) {
       serve(rig.webDir, m4Web);
       rmSync(m4Web, { recursive: true, force: true });

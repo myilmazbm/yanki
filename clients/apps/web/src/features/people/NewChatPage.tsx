@@ -3,7 +3,7 @@ import { isYankiApiError, uuidv7 } from '@yanki/core';
 import type { ChatClient, ChatState, DirectoryUser } from '@yanki/core';
 import { useChatSelector, useOptionalChatClient } from '@yanki/hooks';
 import { ArrowLeft, Check, X } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import {
   useChatClient,
   useM3Gate,
@@ -76,19 +76,14 @@ export function leaveMeetingLink(href: string): void {
 /**
  * Whether calls are announced to this connection, as the calls entry's `available` reads it: the
  * effective feature level is 5 or more and the node's `Welcome` says `callsEnabled`. `undefined`
- * while the connection is not open (its `Welcome` is not known then).
+ * while the connection is not open (its `Welcome` is not known then). Read as a store selector:
+ * the store changes with every `Welcome` (its level and connection), so it is read again then.
  */
-function callsAnnounced(chat: ChatClient): boolean | undefined {
+function callsAnnounced(chat: ChatClient, state: ChatState): boolean | undefined {
   const welcome = chat.ws.welcome;
   if (welcome === null) return undefined;
-  return (
-    chat.store.getState().featureLevel >= MEETINGS_LEVEL && welcome.limits?.callsEnabled === true
-  );
+  return state.featureLevel >= MEETINGS_LEVEL && welcome.limits?.callsEnabled === true;
 }
-
-/** What decides whether meetings are announced (a re-render when either changes). */
-const meetingInputs = (state: ChatState): string =>
-  `${state.connection} ${String(state.featureLevel)}`;
 
 /**
  * "Start a meeting" (P43 a): shown only where calls are announced to this connection, as the
@@ -100,8 +95,12 @@ const meetingInputs = (state: ChatState): string =>
 function StartMeeting() {
   const t = useT(peopleMessages);
   const client = useChatClient();
-  useChatSelector(meetingInputs);
-  const now = callsAnnounced(client);
+  // A subscription, not a plain read in render: the React Compiler keeps a plain call's first answer
+  // for as long as `client` stays, and the button never came where the page opened before the
+  // connection's `Welcome` (m5-web-test-compiler).
+  const now = useChatSelector(
+    useCallback((state: ChatState) => callsAnnounced(client, state), [client]),
+  );
   const [known, setKnown] = useState(now);
   if (now !== undefined && now !== known) setKnown(now);
   if ((now ?? known) !== true) return null;

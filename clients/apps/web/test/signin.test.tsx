@@ -2,7 +2,7 @@ import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createTranslator } from '@yanki/i18n';
 import { brand } from '@yanki/tokens';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { authMessages } from '../src/features/auth/messages.ts';
 import { safeReturnPath } from '../src/features/auth/oidc.ts';
 import { registerSignOutStep, resetSession } from '../src/platform/session.ts';
@@ -19,6 +19,13 @@ const SIGNED_IN = {
   expiresAt: '2030-01-01T00:00:00Z',
   absoluteExpiresAt: '2030-03-01T00:00:00Z',
 };
+
+beforeAll(async () => {
+  // The admin page the flows open is a lazy route: its modules are transformed (with the React
+  // Compiler) on first import, which under a loaded suite took longer than a heading's wait. Loaded
+  // here first, so the waits below are for the sign-in, not for the transform.
+  await import('../src/admin/admin.lazy.ts');
+});
 
 beforeEach(() => {
   // jsdom has no layout; the router's scroll restoration calls it.

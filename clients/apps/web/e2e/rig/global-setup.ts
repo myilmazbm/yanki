@@ -30,7 +30,7 @@ import {
   startNode,
 } from './server.ts';
 import { M3_COMMIT, oldWebBuild } from './old-build.ts';
-import { buildWeb } from './web-build.ts';
+import { keptWebBuild } from './web-build.ts';
 
 /** Suffix of the test node's own folders in the run folder (`logs-test`, `search-test`, `node-test`). */
 const TEST_NODE_FOLDERS = '-test';
@@ -88,8 +88,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     let m3Web: RigInfo['m3Web'] = { error: 'not built' };
     await Promise.all([
       timed('web build', async () => {
-        if (!(skipBuild && existsSync(join(builtWeb, 'index.html'))))
-          await buildWeb({ outDir: builtWeb });
+        // Made for this checkout's source; YANKIE2E_SKIP_BUILD reuses a kept build of the same
+        // source only, and the log says which source the run serves (rig/web-build.ts).
+        await keptWebBuild(builtWeb, skipBuild, log);
         // The run serves a copy: a flow may change it (a lazy part missing after an upgrade).
         cpSync(builtWeb, webDir, { recursive: true });
       }),

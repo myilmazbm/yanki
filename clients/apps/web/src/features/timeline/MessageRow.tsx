@@ -16,6 +16,7 @@ import { timelineMessages } from './messages.ts';
 import { dayOf, isKnownKind, rowFacts } from './rows.ts';
 import { deleteDialogPart, failureNotePart, messageActionsPart } from './parts.ts';
 import { MessageSlotsContext } from './slots.ts';
+import { useDayStart } from '../../platform/day.ts';
 
 /**
  * A message's actions and its delete dialog load when a row is first hovered or focused, or on
@@ -713,19 +714,21 @@ function reasonKey(error: string | undefined): ReasonKey | 'errorOther' {
   return (error === undefined ? undefined : REASONS.get(error)) ?? 'errorOther';
 }
 
-/** Today and yesterday as `dayOf` values (read at render: a label may lag a midnight). */
-function recentDays(): { readonly today: number; readonly yesterday: number } {
-  const now = Date.now();
-  return { today: dayOf(now), yesterday: dayOf(now - 24 * 60 * 60 * 1000) };
-}
-
 function DaySeparator({ at }: { at: number }) {
   const t = useT(timelineMessages);
   const format = useFormatters();
-  const { today, yesterday } = recentDays();
+  // A subscription to the local day (platform/day.ts, the list's midnight timer), not a read of the
+  // clock in render: the React Compiler keeps such a read's first answer for the separator's life,
+  // and a conversation left open overnight showed yesterday's messages under "today" beside the
+  // new day's own "today" (m5-web-test-compiler).
+  const today = useDayStart();
   const day = dayOf(at);
   const label =
-    day === today ? t('today') : day === yesterday ? t('yesterday') : format.date(at, 'full');
+    day === dayOf(today)
+      ? t('today')
+      : day === dayOf(today - 1)
+        ? t('yesterday')
+        : format.date(at, 'full');
   return (
     <div role="separator" aria-label={label} className="flex items-center gap-3 py-2">
       <span aria-hidden className="h-px flex-1 bg-line" />

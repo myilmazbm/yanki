@@ -21,7 +21,8 @@ import {
 import type { ListItemProps } from '../../ui/index.ts';
 import { Avatar, Badge, cx, useFormatters, useT } from '../../ui/index.ts';
 import { ConversationMenu } from './ConversationMenu.tsx';
-import { listTime, useDayStart } from './day.ts';
+import { useDayStart } from '../../platform/day.ts';
+import { listTime } from './day.ts';
 import { sidebarMessages } from './messages.ts';
 import { CALL_KIND, callLine } from '../../text/callLine.ts';
 import { fileLine, plainText } from '../../text/plainText.ts';

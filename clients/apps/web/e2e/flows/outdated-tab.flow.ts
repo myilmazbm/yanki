@@ -108,7 +108,9 @@ test('a tab of an older version: handing the app to a newer tab, it says it is o
   const t = textsOf(ada);
   const active = ada.page;
   await expect(active.getByRole('heading', { name: t.sidebar('listTitle') })).toBeVisible();
-  expect(ada.openSockets(active)).toBe(1);
+  // The list is drawn once the store is open; the socket follows the connection's token request,
+  // so its count is waited for, not read (it was 0 in one of three whole runs).
+  await expect.poll(() => ada.openSockets(active)).toBe(1);
 
   // The newer tab's "use here": it queues for the lock and asks, naming its schema.
   const newer = await ada.context.newPage();

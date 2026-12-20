@@ -3,11 +3,11 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
-import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
-import react, { reactCompilerPreset } from '@vitejs/plugin-react';
+import react from '@vitejs/plugin-react';
 import { build, defineConfig } from 'vite';
 import type { Plugin, ProxyOptions } from 'vite';
+import { reactCompiler } from './react-compiler.ts';
 
 /**
  * The node `pnpm dev` talks to. Its `Yanki:Server:PublicUrl` must be this same origin: the proxy
@@ -210,7 +210,8 @@ export default defineConfig({
   define: { __YANKI_WEB_VERSION__: JSON.stringify(version) },
   plugins: [
     react(),
-    babel({ presets: [reactCompilerPreset()] }),
+    // The one definition the component tests use too (react-compiler.ts).
+    reactCompiler(),
     tailwindcss(),
     devSession(),
     serviceWorker(),

@@ -294,7 +294,10 @@ akışlarının **sınama düğümünü** (`yanki-testnode.exe`, sahte tarayıc�
 adlandırmayan koşu (yukarıdaki ilk satır, `setup`, `earlylink`, `samename` dahil) ürün düğümünü (`harness/rig.ts`); ikisi de `dotnet build` ile önceden derlenir (`server/tools/Yanki.TestNode`).
 
 Bir koşu tek düğüm başlatır (web uçtan uca düzeneğinin `rig`'i: kendi LocalDB örneği, tohum, üretim ortamı ve CSP'si,
-yalnız 127.0.0.1, Windows ile oturum açma kapalı). Düğümün önünde bir "ön" (`harness/servers.ts`) durur ve düğümün
+yalnız 127.0.0.1, Windows ile oturum açma kapalı). Düğümün sunduğu web derlemesi `<DESKTOP_OUT>\e2e-work\build\web`'dedir
+(`YANKIE2E_WORK` ile başka yer) ve yalnız bu checkout'un şimdiki kaynağından yapılmışsa yeniden kullanılır; değilse koşu
+önce onu derler. Log hangi kaynağın derlemesinin sunulduğunu söyler (`[rig] web build …`; web düzeneğinin README'si,
+"Bir koşu ne yapar" 3). Düğümün önünde bir "ön" (`harness/servers.ts`) durur ve düğümün
 `PublicUrl`'i odur: kapanabilir, bir misafir ağı sayfası döndürebilir, ilk ziyareti bir kimlik sağlayıcısına yollayabilir,
 `/api/v1/ping`'i geciktirip değiştirebilir. Kabuğun test derlemesi `--test-*` anahtarlarıyla çalışır (`config.rs`): veri klasörü
 `DESKTOP_OUT` altındadır, kayıt defteri bellektedir, bildirim, sistem tarayıcısı ve indirme sorusu açılmaz, loga yazılır;
