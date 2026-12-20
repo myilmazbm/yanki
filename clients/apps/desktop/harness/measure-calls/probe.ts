@@ -189,7 +189,7 @@ export const PROBE = {
 
 /** Both media kinds were decoded (the probe stops reading then). */
 export const decodedBoth = (r: ProbeRead | null): boolean =>
-  r !== null && r.firstAudio !== null && r.firstVideo !== null;
+  typeof r?.firstAudio === 'number' && typeof r.firstVideo === 'number';
 
 export interface SetupTimes {
   /** Accept leaving the callee's page to the first decoded sound: at the caller, at the callee, the later of the two. */
@@ -227,8 +227,16 @@ export function setupOf(
   const ring = options.ringShownAt ?? at(callee.ring);
   const camera = at(callee.camera);
   return {
-    audio: { caller: ms(ca - accept), callee: ms(ea - accept), both: ms(Math.max(ca, ea) - accept) },
-    video: { caller: ms(cv - accept), callee: ms(ev - accept), both: ms(Math.max(cv, ev) - accept) },
+    audio: {
+      caller: ms(ca - accept),
+      callee: ms(ea - accept),
+      both: ms(Math.max(ca, ea) - accept),
+    },
+    video: {
+      caller: ms(cv - accept),
+      callee: ms(ev - accept),
+      both: ms(Math.max(cv, ev) - accept),
+    },
     ring: ring === null || caller.invite === null ? null : ms(ring - caller.invite),
     calleeCamera: camera === null ? null : ms(camera - accept),
     maxReadGap: ms(Math.max(caller.maxGap, callee.maxGap)),

@@ -116,6 +116,43 @@ export async function edgeParty(
   }
 }
 
+/**
+ * A person in a context of a shared Edge browser (the meeting's publishers: one browser process, one context and
+ * renderer per person, as the web flows' media people are).
+ */
+export async function contextParty(
+  browser: Browser,
+  rig: CallRig,
+  ordinal: number,
+  viewport: { width: number; height: number },
+): Promise<Party> {
+  const context = await browser.newContext({
+    viewport,
+    locale: 'tr-TR',
+    timezoneId: 'Europe/Istanbul',
+  });
+  try {
+    await context.grantPermissions(['camera', 'microphone'], { origin: rig.nodeUrl });
+    const g = await guard(context);
+    await context.addInitScript(PROBE_SCRIPT);
+    await signIn(context, rig, ordinal);
+    const page = await context.newPage();
+    await page.goto(`${rig.nodeUrl}/`);
+    return {
+      label: `edge-${String(ordinal)}`,
+      who: await who(rig, ordinal),
+      page,
+      t: texts('tr'),
+      guard: g,
+      context,
+      close: () => context.close().catch(() => undefined),
+    };
+  } catch (error) {
+    await context.close().catch(() => undefined);
+    throw error;
+  }
+}
+
 export interface ShellOptions {
   /** Software drawing (`--disable-gpu` for WebView2); hardware otherwise. */
   readonly software?: boolean;

@@ -72,17 +72,38 @@ export const measureScenarios: Record<string, Scenario> = {
   /** Lines 2 and 3, web and web: MEASURE_CYCLES (100) cycles, A calls B. */
   'measure-calls-web': (ctx) =>
     pair(ctx, 'web', (a, b) =>
-      runCycles(need(ctx), a, b, { cycles: cycles(100), direction: () => 'a-calls', out: ctx.out, log: ctx.log }),
+      runCycles(need(ctx), a, b, {
+        cycles: cycles(100),
+        direction: () => 'a-calls',
+        out: ctx.out,
+        log: (l) => {
+          ctx.log(l);
+        },
+      }),
     ),
   /** Lines 2 and 3, the shell answers: MEASURE_CYCLES (100) cycles, Edge calls the shell. */
   'measure-calls-shell-answers': (ctx) =>
     pair(ctx, 'shell', (shell, edge) =>
-      runCycles(need(ctx), shell, edge, { cycles: cycles(100), direction: () => 'b-calls', out: ctx.out, log: ctx.log }),
+      runCycles(need(ctx), shell, edge, {
+        cycles: cycles(100),
+        direction: () => 'b-calls',
+        out: ctx.out,
+        log: (l) => {
+          ctx.log(l);
+        },
+      }),
     ),
   /** Line 2, the shell calls: MEASURE_CYCLES (55) cycles, the shell calls Edge. */
   'measure-calls-shell-calls': (ctx) =>
     pair(ctx, 'shell', (shell, edge) =>
-      runCycles(need(ctx), shell, edge, { cycles: cycles(55), direction: () => 'a-calls', out: ctx.out, log: ctx.log }),
+      runCycles(need(ctx), shell, edge, {
+        cycles: cycles(55),
+        direction: () => 'a-calls',
+        out: ctx.out,
+        log: (l) => {
+          ctx.log(l);
+        },
+      }),
     ),
   /** Lines 5 and 6: the meeting of 25 (24 browser pages and the shell); MEASURE_DRAWING hardware | software. */
   'measure-meeting': (ctx) => meeting(need(ctx), PEOPLE.meeting, ctx),

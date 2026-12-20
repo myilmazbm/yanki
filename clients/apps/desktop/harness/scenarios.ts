@@ -258,7 +258,11 @@ export const NO_NODE: ReadonlySet<string> = new Set([
 export const CALL_NODE: ReadonlySet<string> = new Set([...REAL_CALL_NODE, ...MEASURE_NODE]);
 
 /** Scenarios that start no test build of the shell (main.ts does not ask for it). */
-export const NO_SHELL: ReadonlySet<string> = new Set(['updatereal', 'cut-web', ...MEASURE_NO_SHELL]);
+export const NO_SHELL: ReadonlySet<string> = new Set([
+  'updatereal',
+  'cut-web',
+  ...MEASURE_NO_SHELL,
+]);
 
 /**
  * Scenarios that need files to end clean: a run naming one of them gets the test node (rig.ts) for all its scenarios.

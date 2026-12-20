@@ -73,22 +73,24 @@ export function machineSampler(everyMs = 10_000): {
   stop(): Promise<void>;
 } {
   const samples: MachineSample[] = [];
-  let running = true;
+  const state = { running: true };
+  // Read through a call: the loop's own narrowing would take it for constant.
+  const going = () => state.running;
   const loop = (async () => {
-    while (running) {
+    while (going()) {
       try {
         samples.push(await sampleMachine());
       } catch {
         // A failed read is a missing sample, not a failed run.
       }
       const until = Date.now() + everyMs;
-      while (running && Date.now() < until) await new Promise((ok) => setTimeout(ok, 250));
+      while (going() && Date.now() < until) await new Promise((ok) => setTimeout(ok, 250));
     }
   })();
   return {
     samples,
     async stop() {
-      running = false;
+      state.running = false;
       await loop;
     },
   };

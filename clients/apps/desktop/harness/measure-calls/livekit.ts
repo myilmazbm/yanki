@@ -8,7 +8,11 @@ import { MEDIA_LIVEKIT_FOLDER } from '../../../web/e2e/rig/run-state.ts';
 export interface LiveKitParticipant {
   readonly sid: string;
   readonly identity: string;
-  readonly tracks: readonly { readonly source: string; readonly muted: boolean; readonly layers: number }[];
+  readonly tracks: readonly {
+    readonly source: string;
+    readonly muted: boolean;
+    readonly layers: number;
+  }[];
 }
 
 function adminToken(runDir: string, room: string): { url: string; token: string } {
@@ -45,12 +49,13 @@ export async function liveKitParticipants(
   if (response.status === 404) return [];
   if (!response.ok) throw new Error(`LiveKit ListParticipants: ${String(response.status)}`);
   type Raw = Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
   const body = (await response.json()) as { participants?: Raw[] };
   return (body.participants ?? []).map((raw) => ({
-    sid: String(raw.sid ?? ''),
-    identity: String(raw.identity ?? ''),
+    sid: str(raw.sid),
+    identity: str(raw.identity),
     tracks: ((Array.isArray(raw.tracks) ? raw.tracks : []) as Raw[]).map((t) => ({
-      source: String(t.source ?? ''),
+      source: str(t.source),
       muted: t.muted === true,
       layers: Array.isArray(t.layers) ? t.layers.length : 0,
     })),

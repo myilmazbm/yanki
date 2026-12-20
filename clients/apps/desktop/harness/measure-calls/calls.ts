@@ -60,7 +60,11 @@ async function cameraOn(side: Party, other: Party): Promise<void> {
 }
 
 /** The callee answers: in the page's ring box, or (the shell, its ring its own) by Windows' press on Answer. */
-async function answer(callee: Party, caller: Party, callId: string): Promise<{ ringShownAt?: number; ringOwner: string }> {
+async function answer(
+  callee: Party,
+  caller: Party,
+  callId: string,
+): Promise<{ ringShownAt?: number; ringOwner: string }> {
   if (callee.shell !== undefined) {
     const decided = await callee.shell.waitFor('ring.decided', (e) => e.callId === callId, STEP_MS);
     if (decided.owner === 'shell') {
@@ -315,7 +319,14 @@ export async function runCycles(
     for (let i = 0; i < options.cycles; i++) {
       const [caller, callee] = options.direction(i) === 'a-calls' ? [a, b] : [b, a];
       try {
-        const r = await cycle(rig, caller, callee, conversationId, i + 1, i % 2 === 0 ? 'caller' : 'callee');
+        const r = await cycle(
+          rig,
+          caller,
+          callee,
+          conversationId,
+          i + 1,
+          i % 2 === 0 ? 'caller' : 'callee',
+        );
         records.push(r);
         appendFileSync(file, `${JSON.stringify(r)}\n`);
         options.log(
@@ -364,7 +375,9 @@ export function summarise(records: readonly CycleRecord[]): Record<string, unkno
       audioAtCallee: percentiles(counted.map((r) => r.setup.audio.callee)),
       videoAtCaller: percentiles(counted.map((r) => r.setup.video.caller)),
       videoAtCallee: percentiles(counted.map((r) => r.setup.video.callee)),
-      calleeCamera: percentiles(counted.flatMap((r) => (r.setup.calleeCamera === null ? [] : [r.setup.calleeCamera]))),
+      calleeCamera: percentiles(
+        counted.flatMap((r) => (r.setup.calleeCamera === null ? [] : [r.setup.calleeCamera])),
+      ),
       ring: percentiles(counted.flatMap((r) => (r.setup.ring === null ? [] : [r.setup.ring]))),
       maxReadGap: Math.max(...counted.map((r) => r.setup.maxReadGap)),
       cleanMs: percentiles(counted.map((r) => r.endMs.mediaServer)),
