@@ -15,6 +15,7 @@ import { linkMessages } from '../../src/features/calls/meeting/link/messages.ts'
 import { meetingMessages } from '../../src/features/calls/meeting/messages.ts';
 import { mediaSkipReason } from '../rig/media.ts';
 import { textsOf } from './chat.ts';
+import { callNote } from './calls-real.ts';
 import {
   createMeeting,
   expect,
@@ -211,7 +212,8 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
   await expect(notice).toHaveText(tm('removedDone', { name: jale.displayName }), {
     timeout: MEDIA_WAIT,
   });
-  await expect(jale.page.getByText(t.calls('outRemoved'))).toBeVisible({ timeout: MEDIA_WAIT });
+  // The note itself, not the polite announcer's copy of the same sentence (kept for seven seconds).
+  await expect(callNote(jale.page, t, t.calls('outRemoved'))).toBeVisible({ timeout: MEDIA_WAIT });
   await expect
     .poll(async () => (await liveKitParticipants(call.id)).map((p) => p.identity), {
       timeout: MEDIA_WAIT,
