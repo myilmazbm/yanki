@@ -80,9 +80,11 @@ dışlayıcı olarak alır, ötekiler onun `media.json`'unu bekler (en çok 180 
 işçisinden ayrık (`detached`) başlar: Windows'ta ayrık olmayan alt süreç başlatanıyla ölür; bir akış beklenmedik düşüp
 Playwright yeni bir işçi açtığında sonraki medya akışları aynı medya bölümünü kullanır (durdurma süreç kimliğiyledir). Sırayla: koşunun LocalDB örneğinde medya düğümünün kendi veritabanı ve aynı tohumlanmış
 kişiler; koşu için üretilen LiveKit anahtarı ve sırrı; ürünün kendi `yanki media-node set-key` işleyicisiyle düğüm anahtarı
-(sır standart girdiden; ürünün komutu yükseltilmiş yerel yönetici ister, geliştiricinin kabuğu öyle değildir: sınama düğümü
-`yanki-testnode --testnode-media-set-key` aynı işleyiciyi yalnız yetki denetimi değiştirilmiş olarak koşar, ürünün kendi
-testlerinin yaptığı gibi; medya düğümünün kendisi `yanki.exe`'dir); LiveKit düz bir alt süreç olarak (hizmet değil);
+(sır standart girdiden; ürünün komutu yükseltilmiş yerel yönetici ister: süreç öyleyse, CI koşucusunda olduğu gibi, düzenek
+ürünün komutunu `yanki.exe media-node set-key` olarak kendisi koşar; geliştiricinin kabuğu öyle değildir ve orada sınama
+düğümü `yanki-testnode --testnode-media-set-key` aynı işleyiciyi yalnız yetki denetimi değiştirilmiş olarak koşar, ürünün
+kendi testlerinin yaptığı gibi; denetim ürününkiyle aynıdır, `WindowsPrincipal.IsInRole(Administrator)`, ve log hangi
+yolun koştuğunu yazar; medya düğümünün kendisi `yanki.exe`'dir); LiveKit düz bir alt süreç olarak (hizmet değil);
 sonra medya düğümü yapılandırılmış üçüncü düğüm. LiveKit'in bütün dinleyicileri `127.0.0.1`'dedir (sinyal ve HTTP boş bir
 TCP kapısında, medya boş bir UDP kapısında, `rtc.tcp_port: 0` ile ICE/TCP kapalı, TURN kapalı, dış adres aranmaz:
 `docs/spike-media.md` §1); başladıktan hemen sonra sürecin soketleri okunur ve loopback dışında bir soket varsa durdurulur.
@@ -127,6 +129,42 @@ silinir.
   kapıları ve anahtarı kullanarak yeniden başlatır; yeni süreç durum dosyasına ve `media.json`'a yazılır, böylece kapanış,
   bekçi ve süpürme onu da durdurur; loopback dışında soket açarsa durdurulur. Fikstürün `media.node()`'u LiveKit'in o anki
   sürecini verir.
+
+**Yalnız medya akışları** (`YANKIE2E_FLOWS=media`, `rig/flow-selection.ts`): bir akış dosyası, başında
+`mediaSkipReason()` ile kendini atlıyorsa medya akışıdır; onu ikilisiz koşuda atlatan satır, medyalı koşuda seçen
+satırdır, ayrı bir liste yoktur. Bu ayarla yalnız o dosyalar koşar, M3'ün web derlemesi (A16) yapılmaz; değişken yoksa
+ayar reddedilir (her şey atlanıp koşu yeşil bitmesin). İşaretsiz olup medya düğümünü doğrudan kullanan bir akış dosyası
+(`node: 'media'`, `serverAs(…, 'media')`, `media.node()`, `liveKitRooms`, `restartLiveKit`, `YANKIE2E_LIVEKIT`'in kendisi)
+iki ayarda da koşu başlamadan reddedilir; işaretsiz ama medyayı bir yardımcıdan isteyen bir akış ikilisiz koşuda medya
+bölümü kurulamadığı için düşer. Taramanın göremediğini bütün akışların koşusu sonunda `rig/media-skip-guard.ts` yakalar:
+ikili yok diye atlanan (atlama metni `YANKIE2E_LIVEKIT`'i anar, `mediaSkipReason()`'ınki gibi) ama dosyası işaretsiz bir
+sınama, örneğin atlamayı bir yardımcıdan alan, koşuyu adıyla düşürür. Böylece hiçbir medya akışı iki koşunun ikisinin de
+dışında kalamaz; tek istisna, değişkene bakıp onu anmayan bir metinle atlayan bir yardımcıdır (yazmayın).
+
+### CI'da (`m5-ci-media`)
+
+- `ci.yml`'nin `e2e` işi bütün akış dosyalarını ikilisiz koşar: medya akışları orada kendini atlar.
+- `ci.yml`'nin `e2e-media` işi ikiliyi `rig/fetch-livekit.ps1` ile resmî sürümden alır (arşivin SHA-256'sı sürümün
+  `checksums.txt`'si ve sabitle hiçbir şey açılmadan önce denetlenir; başka bir şey indirilmez, önbellek yok) ve medya
+  akışlarını `YANKIE2E_FLOWS=media` ile koşar. Yalnız doğruluk: koşucuda ölçülen hiçbir sayı bir sınırla karşılaştırılmaz.
+- Masaüstü iş akışının "The shell in a real call" adımı kabuğun gerçek arama senaryolarını aynı biçimde alınan ikiliyle koşar
+  (`clients/apps/desktop/README.md`, "Gerçek arama").
+- **İkisi de koşucuda yeşil görülene dek koşuyu kırmızıya çevirmez** (`continue-on-error: true`, her birinde tek satır ve
+  yorumu): hata iş listesinde, uyarılarda ve logda görünür. Yeşil görülünce lider o iki satırı siler.
+- Tanı logdan yapılır: getirme adımı arşivin doğrulanmış özetini, ikilinin bildirdiği sürümü ve ikilinin kendi özetini;
+  iş Edge'in ve Node'un sürümünü; düzenek ilk medya akışından önce ikilinin yolunu ve özetini, sürüm satırını, LiveKit'in
+  dinlediği kapıları ve anahtarı hangi yolun koyduğunu yazar; düşen akışın nedeni Playwright'ın listesindedir.
+- `YANKIE2E_MEDIA_TAIL` bir klasör adıysa düzenek medya bölümünü durdururken (`stopMedia`, koşu başına bir kez) LiveKit'in
+  ve medya düğümünün logunun son 80 satırını oraya yazar (`<koşu>-livekit.txt`, `<koşu>-media-node.txt`), süzülmüş olarak:
+  koşunun anahtar adı ve sırrı, JWT biçimli her dize, `access_token`/`token` sorgusunun ve `Bearer` başlığının değeri
+  `<redacted>` olur ve ilk satır kaç değerin değiştirildiğini söyler. İşler bunları yalnız bir hatadan sonra basar,
+  **yüklemez**: LiveKit'in logu info düzeyinde katılımcı kimliklerini, oda adlarını ve oda hizmeti çağrılarında koşunun API
+  anahtarının adını yazar (bu makinede bir C1 koşusunun son 80 satırında 11 kez, hepsi bir `apiKey` alanı: dokuzu oda
+  hizmeti çağrılarında, ikisi katılımcının bağlantı satırında); sırrı ve belirteçleri yazmaz. Adımın süre sınırında öldürülen (asılan) bir koşu kapanışa varmaz: o zaman işler aynı süzgeçle
+  iş kökünde kalan koşu klasörlerini okur (`rig/keep-media-tails.ts`; Playwright'ın `globalTimeout`'u yardım etmez, kapanışı
+  aynı, geçmiş süreye karşı yarışır), bekçi de temizlerken aynı kuyrukları bırakır. Bir hatada `e2e-media` işi
+  `results/flows`, `results/node-logs` ve `results/node-logs-media`'yı, kapanışa varmamış bir koşununsa klasöründeki
+  `logs*` klasörlerini yükler; iz kaydı kapalıdır. Masaüstünden hiçbir şey yüklenmez.
 
 **Süre:** bu makinede (paylaşılan, sıcak derleme) medyayı başlatmak ~7 sn (veritabanı ve tohum ~3 sn, anahtar ~2 sn,
 LiveKit ve düğüm ~2 sn), C1'in kendisi ~7 sn: medyalı bir koşu ~14 sn uzar.

@@ -794,7 +794,7 @@ bağlanır.
 | `call-quit`   | Arama sürerken tepsinin "Çık"ı bir kez sorar, "evet"te sayfaya önce "ayrıl" denir, sayfanın `leave` isteği süreç bitmeden çıkar ve başarıyla (2xx) yanıtlanır, sunucu aramayı süreç bitmeden bitirir (kabuğun koltuğu `LEFT`, arama `COMPLETED`: kayıp değil, ayrılmış), Edge bitişi 10 sn içinde görür. Yanıtın denetimi olmadan medyanın gitmesi tek başına aynı sunucu durumunu bırakırdı                                                                                                                                                                                                                                                |
 | `call-update` | Medya düğümünde yayımlanan sürüm (bellekte üretilmiş anahtar) arama sürerken bulunur: sayfanın kendisi aramayı "elimde iş var" diye bildirmiştir (düzenek hiçbir şey koymaz), güncelleme bekler (`update.postponed`), medya iki yönde sürer; arama bitince sayfa söyler, bekleme biter ve paket kurucuya devredilir                                                                                                                                                                                                                                                                                                                         |
 | `call-second` | Arama sürerken ikinci başlatma ve konuşmaya bağlantıyla ikinci başlatma çalışan kabuğa ulaşır: yeni belge yok, yeni medya bağlantısı yok, koltuk yerinde, medya sürer (bağlantı uygulama içinde gezinmedir ve arama penceresini şeridine küçültür: tasarım). Sayfanın yeniden yüklenmesi P48'i bekler ve bugünkü kusuru sabitler (aşağıda)                                                                                                                                                                                                                                                                                                  |
-| `call-front`  | Yalnız koşucuda (pencere gerçekten ekranda ve önde; burada tek satırla atlanır, hiçbir şey başlatmaz): Edge arar, kabukta zil sayfanındır (`ring.decided` `page`, `active`, bildirim kaydı yok), kişi WebView2'deki sayfanın zil kutusunda Yanıtla'ya basar, iki yan kamerasını açar ve ötekini iki yönde çözer, kabuk kapatır. Henüz hiçbir yerde koşmadı (`m5-ci-media`)                                                                                                                                                                                                                                                                  |
+| `call-front`  | Yalnız koşucuda (pencere gerçekten ekranda ve önde; burada tek satırla atlanır, hiçbir şey başlatmaz): Edge arar, kabukta zil sayfanındır (`ring.decided` `page`, `active`, bildirim kaydı yok), kişi WebView2'deki sayfanın zil kutusunda Yanıtla'ya basar, iki yan kamerasını açar ve ötekini iki yönde çözer, kabuk kapatır. Yalnız CI adımında koşar (`m5-ci-media`); henüz koşucuda yeşil görülmedi                                                                                                                                                                                                                                    |
 
 **Kabuk sayfayı ne zaman yeniden yükler?** Arama sürerken hiçbir zaman, kendiliğinden (kod okuması, `webview.rs`, `ui.rs`,
 `bridge.rs`): gezinme yalnız açılışta, ulaşılamayan adresin yeniden denemesinde (ana belge yüklenemediyse), proxy
@@ -821,15 +821,25 @@ kutunun aboneliğini durdurur, Edge de o katmanı kodlamayı bırakır; T14 f bu
 gelir. Tepsiden "Çık": sorudan çıkışa ~410 ms, sayfanın `leave` isteği çıkıştan ~310 ms önce, sunucunun bitişi çıkıştan ~330
 ms önce, Edge bitişi sorudan ~550 ms sonra görür. Güncelleme aramayı ~11 sn bekledi ve arama bitince ~0,8 sn'de devredildi.
 
-**CI.** Masaüstü iş akışının "The shell in a real call" adımı koşucuda medya sunucusu ikilisi olmadığı sürece tek satırla
-atlanır (`YANKIE2E_LIVEKIT` yok; ikiliyi `m5-ci-media` getirir); iş akışı hiçbir şey indirmez. Değişken yerel koşuda da
-yoksa düzenek gerçek arama senaryolarını tek satırla atlar ve sonuçlarına `skipped` yazar. **Ekran paylaşımı** burada
-senaryo değildir: kabukta paylaşım WebView2'nin kendi seçicisinden geçer ve bu makinede seçici hiç açılmaz; dürüst bir
-senaryo için seçicinin kişisiz bir seçimi (`--auto-select-desktop-capture-source`, kabuğun kendi penceresi; yoklamanın
-`autoselect` adımı WebView2'nin bunu onurlandırıp onurlandırmadığını gösterir) ya da UI Automation ile seçici gerekir, yani
-kendi masaüstü olan bir koşucu: `m5-ci-media`'ya kaldı. **Sayfanın kendi zili** de burada sınanamaz (pencere hiç önde
-olmadığı için T14 a zili hep kabuğa verir; `call-real`'de kabuğun kişisi bildirimin dikişiyle yanıtlar, ikinci yönde kabuk
-arayandır): `call-front` bunu koşucuda yapar (adımın senaryo listesindedir; yazıldı, burada hiç koşmadı).
+**CI (`m5-ci-media`).** Masaüstü iş akışının "The shell in a real call" adımı ikiliyi web düzeneğinin kendi betiğiyle
+alır (`clients/apps/web/e2e/rig/fetch-livekit.ps1`: resmî sürüm sayfası, arşivin SHA-256'sı sürümün `checksums.txt`'si ve
+`deploy/livekit/Get-LiveKit.ps1`'in sabitiyle hiçbir şey açılmadan önce denetlenir; başka hiçbir şey indirilmez, önbellek
+yok), `YANKIE2E_LIVEKIT`'i ona çevirir ve altı senaryoyu koşar. Çıkış klasörü kendinindir (`desktop-call-scenarios`):
+senaryoların yüklemesine girmez, adımın hiçbir şeyi yüklenmez; özeti ayrı bir adımda iş sayfasına yazılır. Medya
+düzeneği logda ikilinin yolunu ve özetini, sürüm satırını, LiveKit'in dinlediği kapıları ve medya düğümünün anahtarını hangi
+yolun koyduğunu yazar (koşucu yükseltilmiş yöneticidir: ürünün kendi `yanki media-node set-key` komutu; bu makinede sınama
+düğümünün fiili). Bir senaryo düşerse adım, düzeneğin koşu bitince `YANKIE2E_MEDIA_TAIL` klasörüne bıraktığı LiveKit ve
+medya düğümü loglarının süzülmüş son satırlarını basar (web akışlarının README'si, "CI'da"). **Koşucuda yeşil görülene dek
+adım işi düşürmez** (`continue-on-error: true`; hatası adımda, uyarılarda, logda ve özette görünür): yeşil görülünce lider o
+satırı siler. Bildirim koşucuda gösterilemez (yoklama, 2026-12-14): zil senaryoları kabuğun kayıtlı bildirim dikişini
+kullanmayı sürdürür. Değişken yerel koşuda yoksa düzenek gerçek arama senaryolarını tek satırla atlar ve sonuçlarına
+`skipped` yazar. **Kabukta ekran paylaşımının M5'te otomatik bir sınaması yoktur** (P54): paylaşım WebView2'nin kendi
+seçicisinden geçer, bu makinede seçici hiç açılmaz ve seçiciyi dürüstçe süren bir senaryo yazılmadı. Kabuktan ekran
+paylaşımını laboratuvar gününde bir kişi (`m5-lab`) ve pilotta kullanıcılar sınar; elle başlatılan yoklama iş akışı
+(`desktop-media-probe.yml`, yukarıda "CI yoklaması") seçicinin listesini okur. **Sayfanın
+kendi zili** de burada sınanamaz (pencere hiç önde olmadığı için T14 a zili hep kabuğa verir; `call-real`'de kabuğun kişisi
+bildirimin dikişiyle yanıtlar, ikinci yönde kabuk arayandır): `call-front` bunu koşucuda yapar (adımın senaryo
+listesindedir; yazıldı, burada hiç koşmadı).
 
 **Bir koşu öldürülürse** `harness/watchdog.ts` (koşunun başında ayrık başlatılır, koşu kendisi bitince durdurulur): koşunun
 çıkış klasörünü komut satırında taşıyan kabuklara `--quit`, bitmeyenlere sonlandırma, aynı klasörü taşıyan Edge ve WebView2

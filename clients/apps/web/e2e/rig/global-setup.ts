@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { workRoot } from './paths.ts';
+import { flowSelection } from './flow-selection.ts';
 import { mediaSkipReason } from './media.ts';
 import {
   cleanUp,
@@ -98,8 +99,13 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
           await buildServer(log, { testNode: true });
       }),
       // The M3 build of the upgrade flow (A16): kept in the work root once built. A failure is
-      // that flow's, with its reason; the other flows still run.
+      // that flow's, with its reason; the other flows still run. Not made when only the media
+      // flows run (rig/flow-selection.ts): A16 is not among them.
       timed('M3 web build', async () => {
+        if (flowSelection() === 'media') {
+          m3Web = { error: 'not built: only the media flows run (YANKIE2E_FLOWS=media)' };
+          return;
+        }
         try {
           m3Web = {
             dir: await oldWebBuild(M3_COMMIT, (line) => {
@@ -185,6 +191,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     // The media part (rig/media.ts) starts only when a flow asks for it.
     const skip = mediaSkipReason();
     if (skip !== null) log(skip);
+    if (flowSelection() === 'media') log('only the media flows run (YANKIE2E_FLOWS=media)');
   } catch (error) {
     await teardown();
     throw error;

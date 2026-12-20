@@ -256,7 +256,9 @@ jobs:
       # The web application's end-to-end flows (clients/apps/web/e2e): a production node on a LocalDB
       # instance of its own, driven through the runner's Edge; nothing is downloaded. The work folder
       # is set so that the results can be uploaded. Traces stay off (they would carry a session
-      # cookie); the people in the screenshots are the seed's made-up load users.
+      # cookie); the people in the screenshots are the seed's made-up load users. Every flow file runs here; the
+      # flows with real media skip themselves (no media server binary: YANKIE2E_LIVEKIT is not set) and run in the
+      # e2e-media job.
       - name: Web flows against a real node
         working-directory: clients
         env:
@@ -280,6 +282,127 @@ jobs:
           path: |
             ${{ runner.temp }}/yanki-web-e2e/results/flows
             ${{ runner.temp }}/yanki-web-e2e/results/node-logs
+          if-no-files-found: ignore
+
+  # The web flows with real media (m5-ci-media; clients/apps/web/e2e/README.md, "Gerçek medya"): calls and meetings
+  # between browsers through a node configured as an installation is, with the pinned LiveKit behind it as a plain
+  # child process whose every listener is on 127.0.0.1 (K3). The flows that need media, and only those
+  # (YANKIE2E_FLOWS=media: a flow file is one when it skips itself on mediaSkipReason(), rig/flow-selection.ts); the
+  # e2e job above runs every flow without the binary, where these skip themselves and where a test skipped for want of
+  # the binary outside a media flow file fails the run (rig/media-skip-guard.ts), so no media flow is in neither job.
+  # The binary comes from the official release through the rig's own script (the archive's SHA-256 checked against
+  # the release's checksums.txt and the pin in deploy/livekit/Get-LiveKit.ps1 before anything is unpacked; nothing
+  # else is downloaded, nothing is cached). Correctness only: no number measured here is compared with a limit.
+  # No secret is read; the run's LiveKit key is made by the rig for the run and never printed.
+  e2e-media:
+    name: e2e media flows (windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    # NOT COUNTED YET (m5-ci-media): until this job has been seen green on a runner, a failure shows in the job list,
+    # in its annotations and in the log, and the run's conclusion stays what the other jobs make it. Once it has been
+    # green the lead removes the next line, and from then on a failure fails the run; nothing else changes (the job's
+    # annotations and logs do not say whether it counts).
+    continue-on-error: true
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      # Same job-private SDK directory as the server job.
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          dotnet-version: 10.0.x
+
+      # The node, the media node (yanki.exe), the test node and the seed tool (Debug, as the rig expects).
+      - name: Build the server
+        run: dotnet build server/Yanki.slnx -warnaserror -m:1 -p:NodeReuse=false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: clients/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: clients/pnpm-lock.yaml
+
+      - name: Install the clients
+        working-directory: clients
+        run: pnpm install --frozen-lockfile
+
+      # Prints the archive's verified SHA-256, the version the binary reports and the binary's own digest (written
+      # beside it; the rig checks it before every start).
+      - name: Fetch the pinned media server (official release, checked against the pin)
+        run: |
+          ./clients/apps/web/e2e/rig/fetch-livekit.ps1 -Folder "$env:RUNNER_TEMP/livekit"
+          "YANKIE2E_LIVEKIT=$(Join-Path $env:RUNNER_TEMP 'livekit/livekit-server.exe')" >> $env:GITHUB_ENV
+
+      - name: What the media flows run with
+        run: |
+          Write-Output "media server: $env:YANKIE2E_LIVEKIT, SHA-256 $((Get-Content -LiteralPath "$env:YANKIE2E_LIVEKIT.sha256").Trim())"
+          Write-Output "media server's version line: $(& $env:YANKIE2E_LIVEKIT --version)"
+          $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          Write-Output "Edge (the flows' browsers): $(if ($edge) { (Get-Item -LiteralPath $edge).VersionInfo.ProductVersion } else { 'not found' })"
+          Write-Output "Node $(node --version)"
+          sqllocaldb versions
+
+      # The rig logs, before the first media flow, the binary and its digest, the version line, the ports LiveKit
+      # listens on and which path set the media node's key (on this elevated runner: the product's own
+      # `yanki media-node set-key`). A failed flow prints its reason in the list reporter's output. When the run
+      # stops, the rig keeps the last lines of LiveKit's and of the media node's log, filtered (rig/run-state.ts),
+      # in YANKIE2E_MEDIA_TAIL for the next step. A hang ends at the step's limit, which kills the runner before its
+      # teardown (Playwright's globalTimeout would not help: its teardown races the same, already passed deadline);
+      # the next steps then read what the run left in the work root.
+      - name: Web media flows against a real node and a real media server
+        working-directory: clients
+        timeout-minutes: 30
+        env:
+          YANKIE2E_WORK: ${{ runner.temp }}/yanki-web-e2e
+          YANKIE2E_FLOWS: media
+          YANKIE2E_MEDIA_TAIL: ${{ runner.temp }}/media-tails
+        run: pnpm --filter @yanki/web e2e
+
+      # LiveKit's log names participants, rooms and the run's API key (not its secret, not a token): it is printed
+      # filtered, never uploaded. When the run kept no tail (it never reached its teardown), the same filter reads
+      # the run folders left in the work root (rig/keep-media-tails.ts).
+      - name: The media logs' tails (after a failure)
+        if: failure()
+        env:
+          YANKIE2E_WORK: ${{ runner.temp }}/yanki-web-e2e
+          YANKIE2E_MEDIA_TAIL: ${{ runner.temp }}/media-tails
+        run: |
+          Write-Output '::error title=e2e media flows::A media flow or the media rig failed: the media logs'' tails follow, the results and node logs are uploaded.'
+          $tails = $env:YANKIE2E_MEDIA_TAIL
+          if (-not (Test-Path -LiteralPath $tails) -or -not (Get-ChildItem -LiteralPath $tails -Filter '*.txt')) {
+            Write-Output 'No tail was kept at the run''s teardown: reading the run folders left in the work root.'
+            node --experimental-strip-types clients/apps/web/e2e/rig/keep-media-tails.ts
+          }
+          if (-not (Test-Path -LiteralPath $tails)) { Write-Output 'No tail could be kept (the media part never started).'; exit 0 }
+          foreach ($file in Get-ChildItem -LiteralPath $tails -Filter '*.txt' | Sort-Object Name) {
+            Write-Output "::group::$($file.Name)"
+            Get-Content -LiteralPath $file.FullName
+            Write-Output '::endgroup::'
+          }
+
+      # As the e2e job: the flows' results (screenshots of the seed's made-up users) and the nodes' logs, the media
+      # node's included (no token, no message body, no personal data). Not LiveKit's log, not a trace. The last path
+      # is the same node logs where a run that never reached its teardown left them (its folder's logs, logs-test
+      # and logs-media; nothing else of the run folder).
+      - name: Upload the media flows' results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-media-flows-results
+          path: |
+            ${{ runner.temp }}/yanki-web-e2e/results/flows
+            ${{ runner.temp }}/yanki-web-e2e/results/node-logs
+            ${{ runner.temp }}/yanki-web-e2e/results/node-logs-media
+            ${{ runner.temp }}/yanki-web-e2e/runs/*/logs*/**
           if-no-files-found: ignore
 
   msi:
