@@ -721,12 +721,14 @@ function DaySeparator({ at }: { at: number }) {
   // clock in render: the React Compiler keeps such a read's first answer for the separator's life,
   // and a conversation left open overnight showed yesterday's messages under "today" beside the
   // new day's own "today" (m5-web-test-compiler).
-  const dayStart = useDayStart();
-  const today = dayOf(dayStart);
-  const yesterday = dayOf(dayStart - 1);
+  const today = useDayStart();
   const day = dayOf(at);
   const label =
-    day === today ? t('today') : day === yesterday ? t('yesterday') : format.date(at, 'full');
+    day === dayOf(today)
+      ? t('today')
+      : day === dayOf(today - 1)
+        ? t('yesterday')
+        : format.date(at, 'full');
   return (
     <div role="separator" aria-label={label} className="flex items-center gap-3 py-2">
       <span aria-hidden className="h-px flex-1 bg-line" />
