@@ -873,6 +873,24 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   akıştaki yarışı (A18'in yuva sayımı; üç tam koşuda bir düştü) ve düzeneklerin eski derlemeyi yeniden kullanma
   tuzaklarını da kapatır (web düzeneğinin paylaşılan varsayılan klasörü; masaüstü düzeneği klasöründe derleme varsa
   yenisini yapmıyor: lider birleşik ağaçta eski derlemeyle koşup yanlış sonuç okudu, sonra silip yeniden koştu).
+- **P53. Rol bildiriminin incelemesinden çıkan kararlar (2026-12-20).** `m5-call-role-signal` yazıldı ve incelendi
+  (yeni yardımcı sunucu 75–91 ms'de haberdar oluyor; kendisiyle ilgili bir şey değişmeyen cihaz toplantıda hiç okuma
+  yapmıyor). Okuyucunun liderlik bulguları: (a) *İlk medya oturumundan önce değişen rol kayboluyordu* (katılım yanıtı
+  ile kişinin ilk medya oturumu arasında yapılan değişiklik hiçbir oturuma ulaşmaz) *ve yeniden katılan her oturumun
+  yaptığı okuma bütün katılımcı listesini taşıyordu.* Karar, ikisi birlikte: sayfa, kendi **her** medya oturumu
+  bağlandıktan sonra (ilki dahil) bir kez okur; bu okuma da, rol bildiriminin başlattığı okuma da **ucuz okumadır**:
+  kişinin çalan ve süren aramalarının listesi (koltuk ve rolüyle; katılımcı listesi yok). Toplantının büyüklüğü
+  okumanın boyutunu değiştirmez; medya düğümü yeniden başlayınca katılımcı başına bir ucuz okuma olur. (b) *Bildirimin
+  değeri her yazımda değişir:* rolün adı, iki nokta ve değişiklik anındaki arama sürümü (iki isteğin yazımları medya
+  sunucusuna ters sırayla varırsa sonraki gerçek değişiklik aynı değeri yazıp hiçbir olay doğurmayabiliyordu). Sayfa
+  değeri yine okumaz: canlı oturumda kendi üst verisinin her değişmesi "oku" demektir. (c) Boyutlar birleşik ağaçta
+  ölçülür (medya kitaplığı parçası 149,51 / 150 kB: dar).
+- **P54. CI'daki medya işinin incelemesinden çıkan kararlar (2026-12-20).** (a) *M5'te kabuktan ekran paylaşımının
+  otomatik sınaması yoktur:* WebView2'nin seçicisini dürüstçe süren bir senaryo yazılmadı (P51 e bunu yanlışlıkla
+  `m5-ci-media`'ya vermişti; o paket senaryo yazmaz). Kabuktan paylaşımı laboratuvar gününde (`m5-lab`) ve pilotta
+  bir kişi sınar; elle başlatılan yoklama iş akışı seçicinin listesini okur. (b) *Masaüstü iş akışının kapsamı*
+  `deploy/livekit/` (sabit sürüm yükselince) ve `clients/apps/web/src/features/calls/` (gerçek arama adımının
+  koşturduğu kod) ile genişler; sunucunun medya ve arama kodunu her gönderimde web'in medya işi korur.
 
 ## 4. İş paketleri
 
@@ -1926,6 +1944,19 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   iki düğümlü testin onarımını (`m5-node-tests-race`) bekliyor: o test koşucuda iki koşuda iki kez düştü ve
   gönderilen her commit sahibe bir kırmızı ileti daha gönderirdi. Bu doğrulamadan sonra başlatılanlar (tabanları bu
   commit): `m5-calls-media-gone` (P48 ve P52 a, b), `m5-ci-media`, `m5-web-test-compiler` (P52 f).
+- **İş beş gün durdu ve 2026-12-20'de kaldığı yerden sürüyor.** 2026-12-15 07:10Z dolayında hesabın kullanım sınırı
+  doldu ve çalışan altı paketin altısı da kesildi (`m5-node-tests-race`, `m5-calls-media-gone`,
+  `m5-web-test-compiler` ve `m5-shell-crash-reload` (P51 d; aynı sabah başlamıştı) yazılırken; `m5-ci-media` ve
+  `m5-call-role-signal` yazılıp incelendikten sonra, düzeltme turunda). Ardından geliştirme makinesi yeniden başladı ve
+  geçici klasör boşaldı: liderin ve paketlerin ham dosyaları (paket betiği, ortak talimat, görevler, sonuç dosyaları,
+  doğrulanmış medya sunucusu dosyası) gitti; depo, çalışma kopyaları ve ajanların kayıtları sağlam kaldı. Her paketin
+  işi dalında commit'liydi. *Yapılan:* liderin araçları oturum kaydından geri çıkarılıp çalışma kopyalarının yanındaki
+  kalıcı bir klasöre kuruldu (geçici klasöre bir daha kalıcı bir şey konmaz); kesilen her ajanın son notları kaydından
+  alınıp devralana verildi; medya sunucusu dosyası sahibin onayıyla aynı sabit sürümden yeniden indirildi (arşivin ve
+  ikilinin özetleri öncekilerle aynı); kesilen bir koşunun bıraktığı tek LocalDB örneği silindi. Dört paketi birer
+  mühendis devralıp bitiriyor (sonra inceleme ve düzeltme turu); iki paketin düzeltme turu, liderin P53 ve P54
+  kararlarıyla yeniden koşuyor. `main` hâlâ `ebbcdb6e`'dir (2026-12-15'te doğrulandı) ve gönderilmedi; `origin`'in
+  CI'ı aynı tek testte kırmızıdır.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
