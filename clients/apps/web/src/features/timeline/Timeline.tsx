@@ -72,6 +72,9 @@ const MEASURE_STYLE = {
   visibility: 'hidden',
 } as const;
 
+/** How far above its end the list still counts as at the bottom (it follows new rows there). */
+const AT_BOTTOM_THRESHOLD = 48;
+
 /** What is on screen is read this long after the list last moved. */
 const SEEN_DELAY_MS = 150;
 
@@ -365,6 +368,14 @@ function TimelineList({
   // then are the rows drawn, where they will be shown. All before that frame is painted. Drawing
   // the rows at the top first would cost as much again, and a row whose size was not kept would
   // change the list's height under the placement.
+  //
+  // The same observer keeps a reader who is at the list's end there when the rows grow under
+  // them (m5-timeline-open-race). Rows are measured once, as they are drawn then; a part that
+  // comes later makes a row taller (a call card's "call back", drawn once the calls' chunk and
+  // state are there, adds a line to every card). The list keeps its scroll position on a growth
+  // and follows only a new row, so the end it was placed at would move below the screen with the
+  // newest message on it. The rows' box is observed for good: a callback comes only when the
+  // content's height changes, and reads what the step's layout already holds.
   const fromKept = restoring !== undefined;
   const [placing, setPlacing] = useState(fromKept);
   const placingNow = useRef(placing);
@@ -412,6 +423,12 @@ function TimelineList({
     // Once per stretch drawn: the rows and the anchor are those of that render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [measuring?.epoch, measuring?.from, measuring?.to]);
+  // Read by the observer below: a window that does not reach the newest message is not followed
+  // to its end (as `followOutput`).
+  const followsEnd = useRef(!hasNewer);
+  useLayoutEffect(() => {
+    followsEnd.current = !hasNewer;
+  });
   useLayoutEffect(() => {
     // A list mounted from sizes is placed by its first observation. A list that measures itself
     // (no layout to measure in, or a new placement before this one was placed) has nothing to
@@ -420,24 +437,50 @@ function TimelineList({
     const element = scrollerIn(frame.current);
     if (element === null || typeof ResizeObserver === 'undefined') return;
     const feed = element.querySelector('[role="feed"]');
-    const observer = new ResizeObserver((observed) => {
-      const own = observed.find((entry) => entry.target === element)?.borderBoxSize.at(0);
-      shown.current.box = boxOf(element, own?.inlineSize);
-      if (!placingNow.current || element.querySelector('[data-kept-size]') === null) return;
-      placingNow.current = false;
-      if (feed !== null) observer.unobserve(feed);
-      element.scrollTop = placedTop(element, feed, placeAt.current);
-      // The list reads its position from the scroll event and draws for it at once (it renders
-      // synchronously there); the browser's own event would come only in the next frame.
+    // The content's height at the last callback, from the placement on: where the list's end was
+    // before a growth.
+    let height: number | undefined;
+    // The list reads its position from the scroll event and draws for it at once (it renders
+    // synchronously there); the browser's own event would come only in the next frame.
+    const moveTo = (top: number): void => {
+      element.scrollTop = top;
       element.dispatchEvent(new Event('scroll'));
-      flushSync(() => {
-        setPlacing(false);
-      });
+    };
+    const observer = new ResizeObserver((observed) => {
+      // The box: only when the list's box or its header changed (the rows' box changes while
+      // the reader scrolls through history, and reading the box would cost a style read then).
+      if (observed.some((entry) => entry.target !== feed)) {
+        const own = observed.find((entry) => entry.target === element)?.borderBoxSize.at(0);
+        shown.current.box = boxOf(element, own?.inlineSize);
+      }
+      if (placingNow.current) {
+        if (element.querySelector('[data-kept-size]') === null) return;
+        placingNow.current = false;
+        moveTo(placedTop(element, feed, placeAt.current));
+        // Read before the rows are drawn (the layout is clean here): a row drawn taller than its
+        // measured box is a growth the next callback sees.
+        height = element.scrollHeight;
+        flushSync(() => {
+          setPlacing(false);
+        });
+        return;
+      }
+      // Only a list placed here: one that measures itself places itself over several frames.
+      if (height === undefined) return;
+      const before = height;
+      height = element.scrollHeight;
+      // At the end before the rows grew (within the list's own bottom threshold): still there.
+      if (
+        height > before &&
+        followsEnd.current &&
+        element.scrollTop + element.clientHeight >= before - AT_BOTTOM_THRESHOLD
+      )
+        moveTo(height - element.clientHeight);
     });
     observer.observe(element);
     const header = element.querySelector('[data-history-header]');
     if (header !== null) observer.observe(header);
-    if (feed !== null && placingNow.current) observer.observe(feed);
+    if (feed !== null) observer.observe(feed);
     return () => {
       observer.disconnect();
     };
@@ -736,7 +779,7 @@ function TimelineList({
               if (!bottom) setBottomSeq(newestSeq(entries));
               reportSeen();
             }}
-            atBottomThreshold={48}
+            atBottomThreshold={AT_BOTTOM_THRESHOLD}
             rangeChanged={(range) => {
               if (placingNow.current) return;
               timeline.setVisibleRange(range.startIndex, range.endIndex);
