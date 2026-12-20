@@ -968,6 +968,51 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   paketleri bittikten sonraki bir işin konusudur (sonraki liste). (h) *Test veritabanı artıklarını lider siler:*
   paylaşılan LocalDB örneğindeki `yanki_test_` ve `yanki_hosttest_` adlı artıkların adı hangi paketin olduğunu
   göstermez; paketler silmez, lider hiçbir paket takım koşturmuyorken siler.
+- **P59. Medya düğümünün anahtarı değiştikten sonraki dakika M5'te kabul edilir (2026-12-20).** `m5-ops-line12`'nin
+  incelemesi buldu: birden çok `api` düğümlü kümede `yanki media-node set-key`'den sonra en çok altmış saniye boyunca
+  `api` düğümleri o medya düğümü için farklı anahtar tutar (anahtar süreç başına altmış saniye önbelleklenir); bir
+  düğümün verdiği belirteç, sinyali öteki düğümün vekiline düşerse 401 alır ve kitaplık yeniden denemez: o dakikada o
+  medya düğümünde yeni başlayan bir arama katılamayabilir. Karar: M5'te ürün değişmez. Kural "anahtar, düğümde arama
+  yokken ve sakin bir saatte değiştirilir"dir ve işletim belgesi dakikayı açıkça söyler (`m5-media-proxy`'nin birinci
+  kararının devamıdır). Dakikasız değişim (vekilin bir önbellek ömrü boyunca önceki anahtarı da kabul etmesi ya da
+  önbelleğin küme üzerinden düşürülmesi) M7'nin izleme listesindeki iki anahtarlı geçişle birlikte ele alınır.
+- **P60. Pilot ortamı: sahibin yanıtları ve liderin okuması (2026-12-20).** Pilot kılavuzunun koyduğu kararlara
+  sahibin yanıtı: pilot senaryoları **önce laboratuvarda** denenir (liderin erişebildiği yer orasıdır); olmazsa
+  şirketin sınama ağı (lider oraya erişemez) ya da çok ucuz bir bulut ortamı. Seçilen yere "pilot ortamı" denir;
+  medya sunucusu oradadır; katılımcılar dizin kullanıcılarıdır, çoğu şirket ağındadır, misafirler de olacaktır;
+  tarih "hazır olunduğunda"dır; kendi kuran kişi için dışarıda bir bilgisayar gerekirse sahip ayarlamaya çalışır.
+  *Liderin sahibe söyledikleri:* (a) hesabı olmayan dış misafir bu sürümde toplantıya giremez (K9: misafir ve lobi
+  v1.1'dedir); pilotta misafire geçici bir dizin hesabı açılır; (b) laboratuvar sahibin bilgisayarının arkasındadır:
+  sahibin kendi tarayıcısı oraya değişiklik olmadan ulaşır, başka bilgisayarlar ancak o bilgisayardan yönlendirmeyle
+  (sahibin kararı ve işlemi) ya da bulutta ulaşır. *Sıra:* ölçümler ve laboratuvar günü; laboratuvarda **pilot
+  provası** (her şey kılavuza göre kurulur, 6.7'nin çizelgesi istemci makinesinde gerçek tarayıcı ve kabukla
+  koşturulur); sahibin kendi bilgisayarından gerçek kamera ve kulaklıkla denemesi; başka kişiler ve misafirler için
+  yol (yönlendirme ya da bulut) o gün birlikte seçilir. *Sahibin izni (aynı gün, "lab ortamında istediğini
+  yapabilirsin. artır ve ekle"):* lider sınama düğümünü laboratuvar günü ve pilot süresince büyütür (sekiz işlemci,
+  16 GB; iş bitince eski boyutuna döndürür ve doğrular) ve dizindeki sınama biriminde kullanıcı sayısını artırır
+  (liderin kendi sınırı: en çok on iki kullanıcı ve iki grup; parolalar bellekte üretilir, iş bitince silinir).
+  Laboratuvardaki özen kuralları yerinde durur; paketler makine boyutu değiştirmez (lider yapar). Bu izin
+  laboratuvarın dışını kapsamaz: sahibin bilgisayarında yönlendirme ya da güvenlik duvarı değişikliği, bulut hesabı
+  ve harcaması, laboratuvardan push hizmetlerine çıkış (push ayağından önce ayrıca sorulur). *Güncelleme anahtarı
+  (P58 b'nin açık sorusu):* pilot için pilot ortamında betikle üretilen, yalnız pilota özel bir anahtar kullanılır
+  (liderin kararı; sahipten bir şey istenmez); üretim anahtarı M7 adayından önce kararlaştırılır. *Bakım penceresi:*
+  laboratuvarda lider seçer.
+- **P61. Sessiz kesintide kalan kişinin yaşadığı ürünün değil, akış düzeneğinindi (2026-12-20).** `m5-calls-peer-cut`
+  P57 f'nin sorusunu ayırdı. Düzeneğin kesmesi, kopan kişinin tarayıcı bağlamında "çevrimdışı" anahtarını açar; iki
+  sayfa aynı tarayıcı sürecini paylaşınca bu, öteki sayfanın bütün trafiğini onlarca saniye duraklatıyordu: ayrılış
+  bildirimi 26 sn, onun başlattığı yeniden pazarlığın yanıtı 27 sn geç geldi; kitaplığın 15 sn'lik pazarlık süresi
+  dolunca sayfa oturumunu bırakıp yeniden katıldı. Kanıt üç saatli bir zaman çizelgesidir (medya sunucusunun günlüğü,
+  düğümün günlüğü, kalan sayfanın kendi kaydı) ve iki karşı deneydir: kopan kişi kendi tarayıcı sürecindeyken aynı
+  kesmede, ve o süreç kimliğiyle öldürüldüğünde (düzeneğin bozamayacağı kesme), kalan kişi medya sunucusunun
+  kapanışından on milisaniye sonra haber alır ve tek oturumda kalır. Kabuğun çöken sayfa senaryosu da aynısını
+  göstermişti. Karar: **ürün değişmez**; P48'in dördüncü kuralı sessiz kesintide de tutuyor (ölçülen 24–104 ms; akış
+  D10 en çok 2 sn'yi ve arama boyunca tek medya oturumunu sınar). Düzenekte kesilebilen her kişi ve misafir kendi
+  tarayıcı sürecindedir. Kişinin gördüğü şudur: medya sunucusu sessizce kopan bağlantıya 20–22 sn'de karar verir,
+  kalan kişi o süre donmuş görüntüye bakar, sonra cümleyi okur. O yirmi saniyeyi kısaltmak (bağlantı kalitesi "kayıp"
+  olunca erken bir not) sonraki kullanım listesindedir. Açık bırakılanlar: bir bağlamın çevrimdışı öykünmesinin öteki
+  bağlamı neden duraklattığı saptanmadı (tarayıcının işi; bildirilmedi); gerçekten duraklayan bir ağda kitaplığın
+  15 sn'lik pazarlık süresi aynı ayrılıp yeniden katılmayı yapar (kitaplığın davranışı; dokunulmadı). Pilot
+  kılavuzunun A9 maddesi ve 6.6'nın dördüncü adımı birleştirmede lider tarafından düzeltildi.
 
 ## 4. İş paketleri
 
@@ -2155,6 +2200,33 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   kalktı. `m5-calls-peer-cut` için: çöken sayfada not geç kalmıyor (P57 f'nin 20–30 sn'si akışın kesme biçiminde
   görülmüştü); ayrım o paketin işidir. Senaryo koşu başına yaklaşık yarım dakika uzadı; iş akışının 25 dakikalık
   sınırı değişmedi. İnceleme: üç bulgu, üçü düzeltildi. *Birleşik ağaçta:* kabuk paketinin biçim, tip ve lint denetimleri geçti; `call-crash` gerçek medya sunucusuyla geçti (182,5 sn; düzenek web uygulamasını birleşik ağaçtan derlediğini yazdı).
+- **`m5-ops-line12` `main`'de (2026-12-20; `698b0401`): 12. satırın her konusu işletim belgesinde.** Yeni 22. bölüm
+  (aramalar için tarayıcı, Windows ve ağ ayarları) satırın her konusunu bölümüne bağlayan bir çizelgeyle açılır ve
+  eksik üç konuyu yazar: Edge'in uyuyan sekmesinin zile ve süren aramaya ettiği ve BT'nin ürünün adresini muaf tuttuğu
+  ilke; tarayıcı zilin sesini engellediğinde sayfanın yaptığı ve sese izin veren ilke (masaüstü uygulaması buna gerek
+  duymaz); tarayıcıdaki kamera ve mikrofon izni; ses için DSCP önerisi (yöneticinin QoS ilkesidir; ürün ve medya
+  sunucusu işaretleme yapmaz; hiçbiri ölçülmedi). Her ilke adı satıcının kendi sayfasında denetlendi; doğrulanmayan
+  her şey öyle yazıldı ve kimin göreceği söylendi (laboratuvar, pilot). 18. bölümün "anahtar değişimi karar bekliyor"
+  cümlesi kuralla değişti (P59). Yalnız belge; hiçbir şey koşturulmadı. İnceleme: dört bulgu, dördü düzeltildi.
+  *Sonraki pakete:* laboratuvar paketi kabul betiğinin kapı aralığını okumasını değiştirince 4.2'deki cümle de değişir.
+- **Bir birim testi kendisiyle yarışıyordu (2026-12-20; `4bd6b9be`).** Liderin `main` doğrulamasında, makine yük
+  altındayken, toplantıda rol değişikliğinin yalnız kişisine söylendiğini sınayan ipucu testi bir kez zaman aşımına
+  uğradı. Üründe kusur yok: test, bir ayrılışın ipucunu beklemeden sonraki adımın sayımını okuyor ve tam eşitlik
+  bekliyordu; yazıcı iki ipucunu iki yoklama arasında gönderince sayı beklenen değerin üstünden geçiyordu. Onarım
+  nedeninde: her adım kendi ipucunu bekler ve kendi sırasındaki ipucunu okur (ayrılışın ipucu da artık sınanıyor);
+  hiçbir bekleme uzatılmadı. Tek işlemciye ve en düşük önceliğe bağlanınca test onarımdan önce 40 turun tamamında düştü, onarımdan sonra 60 turun hiçbirinde düşmedi; birim testleri geçti (988). Tek bir Opus ajanı yazdı, farkı lider okudu (paket değil).
+- **`m5-calls-peer-cut` `main`'de (2026-12-20; `1b20b351`): P57 f kapandı (P61).** Ürün kodu değişmedi. Akış
+  düzeneğinde kesilebilen her misafir ve kişi kendi tarayıcı sürecinde açılır (kesmenin kendisi aynıdır: HTTP eskisi
+  gibi düşer); D10 iki sınamasında da kalan kişinin medya sunucusunun kapanışından en geç 2 sn sonra haber aldığını
+  (sayfa 0,1 sn'de bir okunur, LiveKit'in kendi günlük satırıyla karşılaştırılır) ve arama boyunca tek medya oturumu
+  olduğunu sınar; E3 ile C1'in "çıkış" cümleleri duyurucunun kopyasına değil notun kendisine bakar (akışın ara sıra
+  düşmesi kapandı). *Ölçülen (D10, her sınama beş koşu, gerçek LiveKit 1.14.0):* kalan kişi kapanıştan 24–104 ms
+  sonra haber alır (kesintiden 20,3–22,2 sn sonra); her koşuda tek oturum; bağlantı dönünce medya iki yönde
+  8,9–21,1 sn'de akar; dönmezse arama kapanıştan 60,1–65,1 sn sonra biter. Grup aramasında da aynı: paylaşılan
+  tarayıcıda ötekilerin ikisi de duraklıyordu, kendi sürecinde ikisi de aynı milisaniyede haber aldı. İnceleme: üç
+  bulgu, ikisi düzeltildi (kesilebilen kişiler de kendi sürecinde; kurulumu yarıda kalan tarayıcı kapanır), pilot
+  kılavuzunun düzeltmesi liderin. *Birleşik ağaçta:* sunucu uyarısız derlendi; istemci zinciri geçti; gerçek medya sunucusuyla 67 web akışının hepsi geçti (15,1 dk).
+- **`main` doğrulandı (2026-12-20).** Bütün .NET takımları tek koşuda geçti (4bd6b9be üzerinde: sözleşme 173, bütünleştirme 1.061, arama 103, birim 988, yük araçları 84; 2.409 test, sıfır hata). İstemci zinciri ve gerçek medya sunucusuyla 67 web akışı son birleştirmenin ağacında geçti (1b20b351). Kabuğun Rust denetimleri geçti (biçim, clippy, test özelliğiyle ve onsuz 96 test). Gönderim öncesi tarama temiz. İlk tam doğrulama koşusu yukarıdaki birim testinde durmuştu; onarımdan sonra kalan takımlar ayrı koşularla tamamlandı.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
