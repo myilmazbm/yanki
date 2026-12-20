@@ -330,11 +330,14 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
    | `webhook.api_key` | Aynı anahtar adı |
    | `webhook.urls` | `https://yanki.corp.example:8443/internal/livekit/webhook/media-01`: Yankı'nın `-PublicUrl`'i (portuyla) ve sonunda düğümün Yankı'daki adı |
 
-   Sırrı medya düğümünde üretin ve ekrana basmadan bir dosyaya yazın (dosya 5. adımda silinir):
+   Sırrı medya düğümünde üretin ve ekrana basmadan kendi profil klasörünüzdeki bir dosyaya yazın (profil klasörünü yalnız siz,
+   SYSTEM ve yöneticiler okur; `C:\` altında yeni açılan bir klasörü ise makinenin bütün kullanıcıları okur). Dosya 5. adımda
+   silinir:
 
    ```powershell
+   $f = Join-Path $env:USERPROFILE 'media-01.secret'
    $b = New-Object byte[] 36; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
-   [IO.File]::WriteAllText('C:\Gecici\media-01.secret', [Convert]::ToBase64String($b))   # 48 karakter, boşluksuz
+   [IO.File]::WriteAllText($f, [Convert]::ToBase64String($b))   # 48 karakter, boşluksuz
    ```
 
    Dosyanın içeriğini `keys` satırına sır olarak yapıştırın. Sır yalnız iki yerde durur: bu `livekit.yaml` ve Yankı'nın
@@ -362,16 +365,29 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
 
    ```powershell
    & 'C:\Program Files\Yanki\yanki.exe' config validate --data-dir D:\YankiData
+   $f = Join-Path $env:USERPROFILE 'media-01.secret'
    & 'C:\Program Files\Yanki\yanki.exe' media-node set-key media-01 --key-name <anahtar adı> `
-       --secret-file C:\Gecici\media-01.secret --data-dir D:\YankiData
-   Remove-Item C:\Gecici\media-01.secret
+       --secret-file $f --data-dir D:\YankiData
+   Remove-Item $f
    Restart-Service Yanki                           # medya düğümü listesi açılışta okunur
    ```
 
    `set-key` sırrı ve anahtarın adını hiçbir çıktıya yazmaz; düğüm adı `Yanki:Media:Nodes`'ta yoksa reddeder (önce 5. adımın
-   dosyası). Medya düğümü ayrı bir sunucudaysa sır dosyasını oraya bırakın ve `--secret-file`'ı vermeyin: komut sırrı
-   konsolda, yazılırken göstermeden ister (`docs/operations.md` §4.2 "Anahtarlar ve değişimi"); işi bitince dosyayı medya
-   düğümünde silin. Pilot boyunca anahtar değiştirilmez (A12).
+   dosyası). Medya düğümü ayrı bir sunucudaysa sırrı ekranda göstermeyin ve elle yazmayın: dosyayı yukarıdaki komutlardan önce,
+   Yankı sunucusunda, aynı hesapla bir uzak oturumdan kendi profil klasörünüze çekin ve medya düğümündekini silin; sonra
+   yukarıdaki komutlar aynen çalışır:
+
+   ```powershell
+   $f = Join-Path $env:USERPROFILE 'media-01.secret'
+   $s = New-PSSession -ComputerName media-01.corp.example
+   $remote = Invoke-Command -Session $s { Join-Path $env:USERPROFILE 'media-01.secret' }
+   Copy-Item -FromSession $s -Path $remote -Destination $f
+   Invoke-Command -Session $s { param($p) Remove-Item -LiteralPath $p } -ArgumentList $remote
+   Remove-PSSession $s
+   ```
+
+   (`set-key` `--secret-file` verilmezse sırrı konsolda, yazılırken göstermeden de ister: `docs/operations.md` §4.2
+   "Anahtarlar ve değişimi"; ama bunun için sırrın bir yerde okunması gerekir.) Pilot boyunca anahtar değiştirilmez (A12).
 6. **Denetleyin**:
 
    ```powershell
