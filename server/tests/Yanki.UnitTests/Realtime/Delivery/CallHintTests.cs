@@ -125,16 +125,19 @@ public sealed class CallHintTests
             [Seated(host, DomainRole.Host), Seated(bob, DomainRole.Participant), Seated(carol, DomainRole.Participant)]);
         CallHintPublisher publisher = Publisher(kit);
         DateTime later = now.AddSeconds(5); // the steps come after the meeting began (not the instant it became active)
-        async Task<CallSnapshot> StepAsync(CallSnapshot call, CallEvent callEvent, Guid told)
+        // Every step waits for its own hint before the next one starts. The publisher only queues the hint on the
+        // connection; the writer loop sends it later. A step that read the count while an earlier hint to the same person
+        // was still queued would wait for a count the writer may pass in one stride (two sends between two polls).
+        async Task<CallSnapshot> StepAsync(CallSnapshot call, CallEvent callEvent, Guid told, CallParticipantState ownState)
         {
             CallDecision decision = CallStateMachine.Decide(call, callEvent, later, CallRules.Default);
             Assert.Equal(CallAnswer.Ok, decision.Answer);
             CallSnapshot after = ApplyDecision(call, decision, later);
             int had = sockets[told].Count("callHint");
             await publisher.PublishAsync(after, decision.Changes, CancellationToken.None);
-            await DeliveryTestKit.WaitUntilAsync(() => sockets[told].Count("callHint") == had + 1, "the person's own hint");
-            CallHint hint = Hints(sockets[told]).Last();
-            Assert.Equal((after.Version, CallState.Active, CallParticipantState.Joined), ((long)hint.Version, hint.State, hint.OwnState));
+            await DeliveryTestKit.WaitUntilAsync(() => sockets[told].Count("callHint") > had, "the person's own hint");
+            CallHint hint = Hints(sockets[told])[had];
+            Assert.Equal((after.Version, CallState.Active, ownState), ((long)hint.Version, hint.State, hint.OwnState));
             return after;
         }
 
@@ -142,20 +145,18 @@ public sealed class CallHintTests
         CallSnapshot call = meeting;
         for (int round = 0; round < 2; round++)
         {
-            call = await StepAsync(call, new CallJoinEvent(dave, Guid.NewGuid(), Guid.NewGuid()), dave);
-            CallDecision left = CallStateMachine.Decide(call, new CallLeaveEvent(dave), later, CallRules.Default);
-            call = ApplyDecision(call, left, later);
-            await publisher.PublishAsync(call, left.Changes, CancellationToken.None);
+            call = await StepAsync(call, new CallJoinEvent(dave, Guid.NewGuid(), Guid.NewGuid()), dave, CallParticipantState.Joined);
+            call = await StepAsync(call, new CallLeaveEvent(dave), dave, CallParticipantState.Left);
         }
 
-        await DeliveryTestKit.WaitUntilAsync(() => sockets[dave].Count("callHint") == 4, "dave's four hints");
         await Task.Delay(50);
+        Assert.Equal(4, sockets[dave].Count("callHint"));
         Assert.Equal(0, sockets[host].Count("callHint") + sockets[bob].Count("callHint") + sockets[carol].Count("callHint"));
 
         // Bob is made co-host, then not: bob's own hint each time (nothing it shows changed, its version is newer); nobody else.
-        call = await StepAsync(call, new CallSetCohostEvent(host, bob, Cohost: true), bob);
+        call = await StepAsync(call, new CallSetCohostEvent(host, bob, Cohost: true), bob, CallParticipantState.Joined);
         Assert.Equal(DomainRole.Cohost, call.SeatOf(bob)!.Role);
-        call = await StepAsync(call, new CallSetCohostEvent(host, bob, Cohost: false), bob);
+        call = await StepAsync(call, new CallSetCohostEvent(host, bob, Cohost: false), bob, CallParticipantState.Joined);
         Assert.Equal(DomainRole.Participant, call.SeatOf(bob)!.Role);
         await Task.Delay(50);
         Assert.Equal(2, sockets[bob].Count("callHint"));
