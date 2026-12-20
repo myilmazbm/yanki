@@ -1,10 +1,10 @@
 // The component tests run the React Compiler as the production build does (react-compiler.ts, P52
 // f): a component that reads changing state through a plain function during render passed its
 // tests without the compiler and showed a stale value in the built application (m5-e2e-calls, D3).
-// This fails when the tests run without the compiler, or with options the build does not use.
+// This fails when the tests run without the compiler; compiler-build.test.ts fails when the build's
+// configuration does not take the compiler from react-compiler.ts.
 import { render, screen } from '@testing-library/react';
 import { expect, test } from 'vitest';
-import { REACT_COMPILER_OPTIONS } from '../react-compiler.ts';
 import { NamePlaceholder } from '../src/data/NamePlaceholder.tsx';
 
 let outside = 'first';
@@ -25,9 +25,7 @@ test('the tests run the code the build ships: the compiler memoizes as it does t
   expect(screen.getByTestId('reader').textContent).toBe('second');
 });
 
-test('the application is compiled with the build options, not only the tests', () => {
+test('the application is compiled, not only the tests', () => {
   // A product component carries the compiler's cache (its runtime's `c`, sized slots `$[n]`).
   expect(String(NamePlaceholder)).toMatch(/\$\[0\]/);
-  // The build passes these options; a change is made in react-compiler.ts for both at once.
-  expect(REACT_COMPILER_OPTIONS).toEqual({});
 });
