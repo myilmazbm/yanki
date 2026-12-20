@@ -1039,6 +1039,13 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   kural koşudan önce konmuştur: kamera başlamazsa koşu düşer. Sonrasını dökümün adlandırdığı neden belirler: parçayı
   bizim kodumuz durdurduysa ürün hatasıdır ve onarılır; tarayıcı sahte aygıtı kendisi reddettiyse test aracının
   sınırıdır ve 3. satır o çiftte pilotta gerçek kamerayla gösterilir.
+- **P65. İki onarımın kararları (2026-12-21).** (a) Okunmamışla ya da atlamayla açılan liste, satırları sonradan
+  büyüyünce sonu yalnız yerleştirildiği satırın üstü ekranda kaldıkça izler: M3'ün iniş kuralı önce gelir, liste o
+  durumda sonda olmadığını bilir. (b) Arama bitişini izleyen işler isteğin belirtecine değil düğümün ömrüne bağlıdır
+  (durdurma başlarken değil, durduktan sonra kesilir); süre sınırı 30 sn ve medya çağrısı başına 7 sn; kartın yazımı
+  hiçbir belirteçle kesilmez. (c) Bu onarımın, görülen "canlı mesaj ulaşmadı" kusurunun nedeni olduğu koddan
+  çıkarılmıştır, gözlenmemiştir; CI'daki görülüşte istek kesilmiyordu. Eski kodda düğüm kaydıyla yapılan doğrulama
+  (`m5-missed-frame-confirm`) sonuçlanana dek kusur kapanmış sayılmaz.
 
 ## 4. İş paketleri
 
@@ -2276,6 +2283,14 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   olmadan çizildi (90'da 6). Onarım paketleri: `m5-realtime-missed-message`, `m5-timeline-open-race`. Kamera
   araştırması nedeni bulamadı (P64 b); sürücü artık düşen döngünün aygıt olaylarını kaydediyor (`6eba026e`). Sonraki
   UX listesine: karşı taraf kapattıktan sonra arama düğmesi 10 sn meşgul kalıyor.
+- **İki onarım birleşti (2026-12-21; `d2195d56`, `5c59c24e`).** `m5-realtime-missed-message`: arama bitişini
+  izleyen bildirimler, kart ve medya işleri, isteği gönderen sayfa gitse de tamamlanır; kart medya sunucusunu beklemez
+  (okuyucunun bulduğu: boşaltma sırasında bu işler hiç koşmayacaktı; düzeltildi). `m5-timeline-open-race`: neden yarış
+  değildi; satırlar yerleşimden sonra büyüyünce (arama kartı 50 → 60 px) liste sonda kalmıyor, en yeni kart ekranın
+  altında kalıyordu; "en altta bile yok" gözlemi aracın yanlış listeyi kaydırmasıydı. Birleşik ağaçta tüm takımlar bir
+  kez koştu ve geçti: 67 web akışı (medyalı), .NET 2.411, istemci zinciri, kabuk. `8d83c947`'nin CI'ında medya akışları
+  işi düştü: iki akışta yalnız bir sekme "Yankı başka bir sekmede açık" ekranını gösterdi (`m5-tab-lock-alone` arıyor);
+  masaüstü işi yeşil (gerçek arama adımı art arda ikinci yeşil).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
