@@ -298,11 +298,7 @@ jobs:
     name: e2e media flows (windows)
     runs-on: windows-latest
     timeout-minutes: 45
-    # NOT COUNTED YET (m5-ci-media): until this job has been seen green on a runner, a failure shows in the job list,
-    # in its annotations and in the log, and the run's conclusion stays what the other jobs make it. Once it has been
-    # green the lead removes the next line, and from then on a failure fails the run; nothing else changes (the job's
-    # annotations and logs do not say whether it counts).
-    continue-on-error: true
+    # Counts since 2026-12-20: seen green on a runner (19 flows in 12.5 minutes).
     defaults:
       run:
         shell: pwsh

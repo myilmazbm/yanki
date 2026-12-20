@@ -155,8 +155,8 @@ dışında kalamaz; tek istisna, değişkene bakıp onu anmayan bir metinle atla
   akışlarını `YANKIE2E_FLOWS=media` ile koşar. Yalnız doğruluk: koşucuda ölçülen hiçbir sayı bir sınırla karşılaştırılmaz.
 - Masaüstü iş akışının "The shell in a real call" adımı kabuğun gerçek arama senaryolarını aynı biçimde alınan ikiliyle koşar
   (`clients/apps/desktop/README.md`, "Gerçek arama").
-- **İkisi de koşucuda yeşil görülene dek koşuyu kırmızıya çevirmez** (`continue-on-error: true`, her birinde tek satır ve
-  yorumu): hata iş listesinde, uyarılarda ve logda görünür. Yeşil görülünce lider o iki satırı siler.
+- **İkisi de 2026-12-20'den beri sayılır**: koşucuda yeşil görüldüler (19 medya akışı 12,5 dakikada; kabuğun yedi gerçek
+  arama senaryosu) ve o gün `continue-on-error` satırları silindi; bir hata artık koşuyu kırmızıya çevirir.
 - Tanı logdan yapılır: getirme adımı arşivin doğrulanmış özetini, ikilinin bildirdiği sürümü ve ikilinin kendi özetini;
   iş Edge'in ve Node'un sürümünü; düzenek ilk medya akışından önce ikilinin yolunu ve özetini, sürüm satırını, LiveKit'in
   dinlediği kapıları ve anahtarı hangi yolun koyduğunu yazar; düşen akışın nedeni Playwright'ın listesindedir.

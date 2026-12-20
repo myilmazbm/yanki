@@ -281,11 +281,7 @@ jobs:
       - name: The shell in a real call
         id: calls
         if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
-        # NOT COUNTED YET (m5-ci-media): until this step has been seen green on a runner, its failure shows in the
-        # step, in the annotations, in the log and in its summary, and the job's conclusion stays what the other steps
-        # make it. Once it has been green the lead removes the next line, and from then on a failure fails the job;
-        # nothing else changes (the step's annotation and summary do not say whether it counts).
-        continue-on-error: true
+        # Counts since 2026-12-20: seen green on a runner (seven scenarios, call-front among them for the first time).
         timeout-minutes: 25
         working-directory: clients/apps/desktop
         env:
