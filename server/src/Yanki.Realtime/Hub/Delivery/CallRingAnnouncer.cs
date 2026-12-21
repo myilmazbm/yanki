@@ -40,7 +40,10 @@ internal interface ICallLocalHints
 /// the index's order). A remembered row that the next pass covers and finds no longer ringing (accepted on another device,
 /// declined, cancelled, rung out, the call ended) gets that person's present hint once, read with
 /// <see cref="ICallStore.ReadAsync"/>, to this node's connections of that person; then it is forgotten. A row whose person
-/// has no connection here any more is forgotten without a read. Only rows this node announced are ever told a stop. In
+/// has no connection here any more is forgotten without a read. Only rows this node announced are ever told a stop. A
+/// ring that reached a device here through the mesh link (the write's own hint) is announced and remembered by the next
+/// pass; when the link drops before that pass, the node runs a pass at once (<see cref="RequestPass"/>), so a row that
+/// rang through the link just before it went is remembered while it still rings and its stop is told. In
 /// ordinary operation this repeats what the write's own hint delivered: the client's version rule makes a repeat
 /// harmless (rule 1), and a hint older than one the client already holds is ignored (its version is smaller). The memory
 /// holds at most the ringing rows of people connected here (plus those whose person left since, until their ring stops)
@@ -87,6 +90,7 @@ internal sealed class CallRingAnnouncer
     // The rows this node announced: (call, person) → the call's ring deadline (its place in the index's order).
     private readonly Dictionary<(Guid Call, Guid User), DateTime> _told = [];
     private RingingCursor? _resume;
+    private TaskCompletionSource _wake = NewWake();
 
     /// <summary>The node's announcer (DI): the call store and the drain are optional services of the node.</summary>
     public CallRingAnnouncer(CallHintPublisher hints, IServiceProvider services, TimeProvider time, CallRingMetrics metrics, ILogger<CallRingAnnouncer> logger)
@@ -152,16 +156,34 @@ internal sealed class CallRingAnnouncer
                 rest = MinRest;
             }
 
-            try
+            // The rest ends early when a pass is requested (a mesh link dropped); a request made during the pass counts.
+            TaskCompletionSource wake = Volatile.Read(ref _wake);
+            using (var resting = CancellationTokenSource.CreateLinkedTokenSource(stopping))
             {
-                await Task.Delay(rest, _time, stopping);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
+                Task delay = Task.Delay(rest, _time, resting.Token);
+                Task first = await Task.WhenAny(delay, wake.Task);
+                await resting.CancelAsync();
+                if (stopping.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (first == wake.Task)
+                {
+                    Interlocked.CompareExchange(ref _wake, NewWake(), wake);
+                }
             }
         }
     }
+
+    /// <summary>
+    /// Runs a pass now instead of at the end of the rest (the loop's next turn): when a mesh link drops
+    /// (<see cref="CallLinkRepair"/>), so the rows that rang here through the link just before it went are read and
+    /// remembered while they still ring, and their stop is told if they stop while the link is down. Never waits.
+    /// </summary>
+    internal void RequestPass() => Volatile.Read(ref _wake).TrySetResult();
+
+    private static TaskCompletionSource NewWake() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>One pass: the re-announce to this node's connections, then the stops of the rows that no longer ring.</summary>
     internal async Task<AnnouncePass> PassAsync(CancellationToken cancellationToken)

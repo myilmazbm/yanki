@@ -26,6 +26,7 @@ internal sealed class CallLinkRepair(LocalDelivery delivery, CallHintPublisher h
     internal const int PageSize = 200;
 
     private readonly Lazy<ICallStore?> _store = new(services.GetService<ICallStore>);
+    private readonly Lazy<CallRingAnnouncer?> _announcer = new(services.GetService<CallRingAnnouncer>);
     private int _state; // 0 idle, 1 running, 2 running with another pass requested
     private CancellationToken _stopping;
 
@@ -39,9 +40,19 @@ internal sealed class CallLinkRepair(LocalDelivery delivery, CallHintPublisher h
         delivery.AttachLinkObserver(OnLinkEvent);
     }
 
-    /// <summary>A link event: an established or restored link schedules a pass (never waits on the mesh's loop).</summary>
+    /// <summary>
+    /// A link event: an established or restored link schedules a pass (never waits on the mesh's loop); a link that drops
+    /// asks the node's ring announcer for a pass at once (P70: it remembers the rows that rang here through the link while
+    /// they still ring, so their stop is told while the link is down).
+    /// </summary>
     internal void OnLinkEvent(ClusterLinkEvent linkEvent)
     {
+        if (linkEvent.Kind == ClusterLinkEventKind.LostUncontrolled)
+        {
+            _announcer.Value?.RequestPass();
+            return;
+        }
+
         if (linkEvent.Kind is not (ClusterLinkEventKind.Established or ClusterLinkEventKind.Restored) || _store.Value is null)
         {
             return;

@@ -985,6 +985,29 @@ Eksik olan, düzeneğin arama sürerken `api` düğümünü durdurup başlatan a
 `participant_joined`'ıdır, LiveKit'te katılımcı yoktur); ikiden çok düğüm; ayrı makineler; yük altında tatbikat (her adım
 boş bir kümede tek arama); (b)'nin süresinin istemcinin kendi saatiyle uygulanması (ölçülen, telde verilen bitiştir).
 
+**Sonrası: her düğüm kendi bağlantılarını SQL'den çaldırır (P70; 2026-12-21 11:21–11:23Z, `m5-ring-own-node`).** Aynı araçla,
+bu paketin `Release` yapısından (zil zinciri yalnız süre dolumunu yapar, yeniden duyuruyu her `api` düğümü kendi bağlantılarına
+yapar ve duyurduğu satır artık çalmıyorsa bir kez durdurur): kendi küçük kümesi (bölüm 14'ün ölçeği: 10.050 kullanıcı, tohum
+0,3 dk, kümenin kendi LocalDB örneği), iki `api` düğümü (`yanki-testnode`, `--mesh-faults`), LiveKit iki düğümde de
+yapılandırılmış. Makine ayrılmış değildi; koşu `load-running.flag` tutularak alındı. Sahibin kendi programları ve sanal
+makineleri bu makinede çalışıyordu; hiçbiri durdurulmadı. Yabancı süreç kuralıyla temiz (en büyük yabancı örnek 0,41).
+Koşu D6 (`drill20261221112102`). Önceki satırlar yukarıdaki tablodadır ve değişmedi.
+
+| Ayak | Sonra (D6 ve test) | Önce | Sınır |
+|---|---|---|---|
+| (d) bağlantı düşük, aramanın başlangıcından sayılır (`d2`, üç deneme) | **2,74 / 2,67 / 2,94 sn** (çalma ipucuyla; kalan çalma 27,3 / 27,3 / 27,1 sn; bağlantının 20 sn'lik düşüklüğünde 6'şar çalma ipucu, en büyük aralık 3,01–3,02 sn) | D5: üçünde de 20 sn içinde çalma yok | 10 sn |
+| (d) bağlantı düşükken iptal (`d4`) | **29,6 sn** (bitiş ipucu ulaşmadı, iptalden sonra 0 çalma ipucu; cihaz kendi çalma bitişinde susar, 4. kural) | D5: 29,8 sn | Satır süre vermez |
+| (d) bağlantı düşükken iptal, aranan düğümü çalmayı kendisi duyurduktan sonra (bütünleştirme testi `CallRingOwnNodeTests`, üç koşu) | iptalin gönderilmesinden bitiş ipucuna **3,01 / 3,01 / 3,02 sn** (aranan düğümü 0,96–1,02 sn'de çalmıştı) | ölçülmedi | Satır süre vermez |
+| (d) bağlantı düşükken başka cihazdaki kabul (aynı test, grup araması) | kabulün gönderilmesinden öteki düğümdeki cihazın `JOINED` ipucuna **3,02 / 3,01 / 3,02 sn**; öteki üyenin sonraki ipucu `ACTIVE` ve kendi satırı `RINGING` | ölçülmedi | 1 sn (4 b, bağlantı ayaktayken yazmanın kendi ipucuyla; bu satır bağlantı düşükken) |
+
+**`d4` neden değişmedi.** Adım aranan çalınca bölünmeyi ister ve iptali hemen gönderir: iptal, aranan cihazın ilk çalma
+ipucundan ~0,4 sn sonra geldi (iptal anında 29,6 sn çalma kalmıştı). İlk çalma, bağlantı henüz ayaktayken yazmanın kendi
+ipucuyla küme bağlantısından geldi; aranan düğümünün kendi geçişi (3 sn'de bir) o 0,4 sn'de koşmadı, satırı hiç duyurmadı ve P70
+(b)'ye göre yalnız duyurduğu satırın durmasını söyler. İptal edilen arama bir sonraki geçişte çalan satırlar arasında yoktur;
+düğüm onu hatırlamadığı için durdurma gitmedi. Testteki satır bunun tersidir: düğüm satırı duyurmuştu, durdurma bir geçişte
+geldi. Ayrıca iki düğümün logunda `d4` süresince bağlantı kaybı satırı yok (önceki üç `d2`'de var): adımın bölünme işaretlerini
+beklemesi önceki adımların işaretlerini bulmuş olabilir; araç değiştirilmedi, lidere raporlandı.
+
 **Komutlar.** `yanki-cluster drill --name <küme> --root <küme klasörü> --media <livekit-server.exe> --steps a1,a2,b1,b2,d1`
 (A2); aynısı `--steps c1,c2 --media-webhook off` (C2, C3); `--steps d2,d2,d2,d4 --mesh-faults` (D5, işlenmiş araç); önceki
 hâllerle `--steps d2,d3 --mesh-faults` (D3) ve `--steps d2 --mesh-faults` (D2, D4). Küme `yanki-cluster up --nodes 2 --users 10050` ve `yanki-seed sessions --devices 2` ile.
@@ -1030,6 +1053,31 @@ geldi ve hiçbirinde 5 sn'yi aşan aralık yok; GX'te geç duyurular geldiği i�
 
 **Göstermedikleri.** Ayrı makinelerde saat farkı; ikiden çok düğüm; 2.000 ile 3.000 arasındaki geçiş noktası; tam SQL Server;
 medyalı aramalar.
+
+**Sonrası: her düğüm kendi bağlantılarına duyurur (P70; 2026-12-21 11:05–11:20Z, `m5-ring-own-node`).** Aynı komut ve trafik,
+bu paketin `Release` yapısı, bölüm 14'ün "Sonrası" paragrafındaki küme ve koşullar (makine ayrılmış değildi,
+`load-running.flag` tutuldu; sahibin kendi programları ve sanal makineleri bu makinede çalışıyordu). Dört koşu da üretecin
+kapısıyla geçerli (zamanlayıcı gecikmesi p99 1,35–1,39 ms, işlemci %5,1–8,0) ve yabancı süreç kuralıyla temiz (ardışık
+örnekte ≥ 1 yok; tek örnekte en büyüğü R3'te 1,09, R4'te 1,20). Zil zinciri artık duyurmaz; her düğüm 3 sn'de bir kendi
+bağlantılarına duyurur (davetten çalmaya p99 5,6–8,0 ms; `ringMissing`, `endHintMissing`, bitmemiş arama 0).
+
+| Koşu | Başlangıç (UTC) | Rapor | Çalan arama (en az–en çok) | Aralık p50 | p95 | p99 | en kötü | 5 sn'yi aşan |
+|---|---|---|---|---|---|---|---|---|
+| R1 | 11:05 | `wave20261221110510` | 1.791–1.983 | 3.004 ms | 3.017 ms | 3.023 ms | 3.029 ms | 0 |
+| R2 | 11:09 | `wave20261221110908` | 1.797–1.984 | 3.004 ms | 3.027 ms | 3.035 ms | 3.042 ms | 0 |
+| R3 | 11:13 | `wave20261221111253` | 1.796–1.977 | 3.004 ms | 3.021 ms | 3.037 ms | 3.048 ms | 0 |
+| R4 (saniyede 100 arama) | 11:17 | `wave20261221111637` | 2.934–3.271 | 2.998 ms | 3.033 ms | 3.072 ms | 3.093 ms | 0 |
+
+Sınır 5 sn. Önceki satırlar: G1–G3 üçün en kötüsü p50 3,09, p95 3,13, en kötü 3,38 sn; GX (~3.150, atılmış koşu, tanı) p95
+15,4, en kötü 16,6 sn, 11.994 aralık 5 sn'yi aşıyordu.
+
+**Son çalma ipucundan bitiş ipucuna** (`lastRingToEndMs`; G1–G3'te yoktu): R1–R3 p50 2,88–2,99, p95 5,14–5,21, en kötü
+6,03–6,07 sn, 5 sn'yi aşan 416–524 (7.200 aramanın); R4 p50 3,04, p95 5,15, en kötü 6,11 sn, 800 (11.978'in). Bu bir çalma
+aralığı değildir: bu yükteki aramalar yanıtsız biter, cihaz kendi çalma bitişinde susar (4. kural); bitiş ipucunu (`MISSED`)
+süre dolumunu yapan zil zinciri getirir. Düğümün son duyurusu bitişten en çok 3 sn önce gelir (bitişi geçmiş satır
+duyurulmaz), zincirin süre dolumu bitişten en çok 3 sn + 1 sn'lik yoklama + geçiş sonra; ikisi artık ayrı takvimdedir, toplam
+en çok ~7 sn. Duyuru zincirdeyken ikisi aynı takvimdeydi (son duyuru ile süre dolumu ardışık iki geçiş, ~3–4 sn); önceki
+yapıyla bu alan ölçülmedi.
 
 **Komut.** `yanki-cluster wave --name <küme> --root <küme klasörü> --nodes 2 --users 10000 --chat-rate 300 --fanout-rate 20
 --warmup 30s --duration 120s --media <livekit-server.exe> --source-ports <yarım aralık> --wsload:call-rate 60

@@ -9,6 +9,7 @@ using Yanki.IntegrationTests.Integration;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Cluster;
 using Yanki.Server.CallJobs;
+using Xunit.Abstractions;
 using Yanki.Testing.Realtime;
 using static Yanki.IntegrationTests.Calls.CallNodeTests;
 
@@ -20,7 +21,7 @@ namespace Yanki.IntegrationTests.Calls;
 /// within a pass, a cancel stops that ring within a pass, and an accept on one node stops the person's device on the other
 /// while the group's other members ring on. Real composition roots (<see cref="SeamCluster"/>), the system clock.
 /// </summary>
-public sealed class CallRingOwnNodeTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
+public sealed class CallRingOwnNodeTests(YankiDatabaseFixture fixture, ITestOutputHelper output) : IClassFixture<YankiDatabaseFixture>
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(120);
 
@@ -53,11 +54,15 @@ public sealed class CallRingOwnNodeTests(YankiDatabaseFixture fixture) : IClassF
         Assert.Equal(CallParticipantState.Ringing, ring.OwnState);
         Assert.True(ring.RingRemainingMs > 0, $"rang {Stopwatch.GetElapsedTime(started).TotalMilliseconds:0} ms after the start with no time left");
 
+        output.WriteLine($"rang {Stopwatch.GetElapsedTime(started).TotalMilliseconds:0} ms after the start");
+
         // alice cancels on A: B's pass finds bob's row no longer ringing and tells his device the call ended.
+        long cancelling = Stopwatch.GetTimestamp();
         using HttpResponseMessage cancelled = await aliceHttp.PostAsync(new Uri($"/api/v1/calls/{callId:D}/cancel", UriKind.Relative), null, ct);
         Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
         CallHint stop = await WithinAsync(StopBound, t => NextCallHintAsync(bobOnB, callId, t, static h => h.State == CallState.Ended), ct);
         Assert.Equal(CallOutcome.Cancelled, stop.Outcome);
+        output.WriteLine($"stopped {Stopwatch.GetElapsedTime(cancelling).TotalMilliseconds:0} ms after the cancel was sent");
     }
 
     [RequiresSqlServerFact]
@@ -86,10 +91,12 @@ public sealed class CallRingOwnNodeTests(YankiDatabaseFixture fixture) : IClassF
         // bob answers on another device, through node A: his device on B is told his seat is that request's.
         using HttpClient bobHttp = cluster.Http(0, bobToken);
         Guid request = Guid.NewGuid();
+        long accepting = Stopwatch.GetTimestamp();
         using HttpResponseMessage accepted = await bobHttp.PostAsJsonAsync(new Uri($"/api/v1/calls/{callId:D}/accept", UriKind.Relative), new { requestId = request }, ct);
         Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
         CallHint seat = await WithinAsync(StopBound, t => NextCallHintAsync(bobOnB, callId, t, static h => h.OwnState == CallParticipantState.Joined), ct);
         Assert.Equal((CallState.Active, request.ToString("D")), (seat.State, seat.SeatRequestId));
+        output.WriteLine($"the other device stopped {Stopwatch.GetElapsedTime(accepting).TotalMilliseconds:0} ms after the accept was sent");
 
         // carol rings on: her next announcement says the call is active and her own row still rings.
         CallHint carols = await WithinAsync(StopBound, t => NextCallHintAsync(carolOnB, callId, t, static h => h.State == CallState.Active), ct);

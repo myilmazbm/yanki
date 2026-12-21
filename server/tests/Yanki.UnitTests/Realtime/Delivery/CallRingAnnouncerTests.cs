@@ -128,6 +128,35 @@ public sealed class CallRingAnnouncerTests
     }
 
     [Fact]
+    public async Task A_dropped_link_runs_a_pass_at_once_and_its_rows_get_their_stop()
+    {
+        Guid bob = Id();
+        _local.Connect(bob);
+        using var stop = new CancellationTokenSource();
+        CallRingAnnouncer announcer = Announcer();
+        Task loop = announcer.RunAsync(stop.Token);
+        await WaitAsync(() => _store.Pages == 1, "the first pass");
+
+        // A ring reached bob through the mesh link after that pass; the link drops: a pass runs at once (the clock stands).
+        CallSnapshot call = Call(Now.AddSeconds(30), placed: true, (Id(), DomainSeatState.Joined), (bob, DomainSeatState.Ringing));
+        _store.Put(call);
+        announcer.RequestPass();
+        await WaitAsync(() => _store.Pages == 2 && !_local.Told.IsEmpty, "the pass the dropped link asked for");
+
+        // The call is cancelled while the link is down: the next pass tells bob's device.
+        _store.Put(call with { Version = 2, State = DomainState.Ended, Outcome = DomainOutcome.Cancelled, RingDeadline = null, Participants = [.. call.Participants.Select(p => p with { State = DomainSeatState.Missed })] });
+        for (int i = 0; i < 200 && !_local.Told.Any(t => t.State == DomainSeatState.Missed); i++)
+        {
+            _time.Advance(CallRingAnnouncer.MinRest);
+            await Task.Delay(10);
+        }
+
+        Assert.Contains(_local.Told, t => t.CallId == call.CallId && t.State == DomainSeatState.Missed && t.Version == 2);
+        await stop.CancelAsync();
+        await loop.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
     public async Task A_pass_past_its_budget_ends_and_the_next_starts_with_the_calls_it_missed()
     {
         _local.Everyone = true;
@@ -159,6 +188,16 @@ public sealed class CallRingAnnouncerTests
         new(_local, () => _store, draining ?? (() => false), _time, null, NullLogger.Instance);
 
     private static Guid Id() => UuidV7.Shared.Next();
+
+    private static async Task WaitAsync(Func<bool> condition, string what)
+    {
+        for (int i = 0; i < 500 && !condition(); i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(condition(), what);
+    }
 
     private CallSnapshot Call(DateTime deadline, bool placed, params (Guid User, DomainSeatState State)[] seats) =>
         new(
