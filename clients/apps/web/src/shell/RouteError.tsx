@@ -1,12 +1,14 @@
 import { Link, useRouter } from '@tanstack/react-router';
 import type { ErrorComponentProps } from '@tanstack/react-router';
+import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { isYankiAuthError } from '@yanki/core';
-import { SignInStepError, useSession } from '../platform/session.ts';
-import { Banner, Button, useLocale, useT } from '../ui/index.ts';
+import { isLookupError, SignInStepError, useSession } from '../platform/session.ts';
+import { announce, Banner, Button, useLocale, useT } from '../ui/index.ts';
 import { shellMessages } from './messages.ts';
 import { useChunkVerdict, useRetryOnReconnect } from './PartBoundary.tsx';
 import type { ShellTranslate } from './messages.ts';
+import { useSessionRetry } from './sessionRetry.ts';
 import { useSignOut } from './useSignOut.ts';
 
 /**
@@ -47,7 +49,8 @@ export function RouteError({ error }: ErrorComponentProps) {
  * The signed-in app could not open: the session check or a sign-in step of the lifecycle registry
  * failed (`platform/lifecycle.ts`). A step that says why ({@link SignInStepError}) has its text
  * shown; the user can retry (the steps resume at the failed one) or, with a session, sign out and
- * use another account.
+ * use another account. A session check that did not get through is asked again by itself
+ * (`sessionRetry.ts`); the screen stays as it is meanwhile, the button included.
  */
 export function AppRouteError({ error }: ErrorComponentProps) {
   const t = useT(shellMessages);
@@ -55,6 +58,7 @@ export function AppRouteError({ error }: ErrorComponentProps) {
   const router = useRouter();
   const session = useSession();
   const { busy, signOut } = useSignOut();
+  const { retrying, latest } = useSessionRetry(error);
   const verdict = useChunkVerdict(error);
   const reload = verdict === 'version';
   const retry = (): void => {
@@ -67,9 +71,12 @@ export function AppRouteError({ error }: ErrorComponentProps) {
   });
   return (
     <ErrorScreen
+      polite={isLookupError(error)}
       text={
         chunkText(verdict, t) ??
-        (error instanceof SignInStepError ? error.text(locale) : generalText(error, t))
+        (error instanceof SignInStepError
+          ? error.text(locale)
+          : `${generalText(latest, t)}${retrying ? ` ${t('retryingItself')}` : ''}`)
       }
       action={
         <div className="flex flex-wrap gap-2">
@@ -114,10 +121,27 @@ function generalText(error: unknown, t: ShellTranslate): string {
   return unreachable ? t('serverUnreachable') : t('routeError');
 }
 
-function ErrorScreen({ text, action }: { readonly text: string; readonly action: ReactNode }) {
+function ErrorScreen({
+  text,
+  action,
+  polite = false,
+}: {
+  readonly text: string;
+  readonly action: ReactNode;
+  /** Said politely, once per text, instead of as an alert. */
+  readonly polite?: boolean;
+}) {
+  useEffect(() => {
+    if (polite) announce(text);
+  }, [polite, text]);
   return (
     <div className="flex min-h-dvh w-full items-center justify-center bg-canvas p-4 text-fg">
-      <Banner tone="danger" className="w-full max-w-(--yk-layout-dialog-sm)" action={action}>
+      <Banner
+        tone="danger"
+        quiet={polite}
+        className="w-full max-w-(--yk-layout-dialog-sm)"
+        action={action}
+      >
         {text}
       </Banner>
     </div>

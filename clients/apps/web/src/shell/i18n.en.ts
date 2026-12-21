@@ -25,6 +25,7 @@ export default {
   appPartFailed: 'The app could not be loaded. It will be tried again when the connection is back.',
   routeError: 'Something went wrong.',
   serverUnreachable: 'The server cannot be reached.',
+  retryingItself: 'Trying again automatically.',
   retry: 'Try again',
   dismiss: 'Close',
   notFound: 'This page was not found.',

@@ -24,6 +24,7 @@ export default defineCatalog({
   appPartFailed: 'Uygulama yüklenemedi. Bağlantı gelince yeniden denenecek.',
   routeError: 'Bir şeyler ters gitti.',
   serverUnreachable: 'Sunucuya ulaşılamıyor.',
+  retryingItself: 'Kendiliğinden yeniden deneniyor.',
   retry: 'Yeniden dene',
   dismiss: 'Kapat',
   notFound: 'Bu sayfa bulunamadı.',
