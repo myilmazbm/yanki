@@ -36,8 +36,12 @@
     7031/7034 -> the rule "LiveKit - TURN over TLS (TCP 5349)" of earlier script versions is
     put back and the next install must remove it -> install as LocalSystem -> service Running, Automatic (Delayed Start),
     restart after 5 s / 10 s / 30 s with reset 86400 s, livekit-server.exe a High-priority
-    child of the wrapper under InstallDir, TCP 7880/7881/443 listening, UDP 3478 and 7882
-    bound by it, GET http://127.0.0.1:7880/ returns 200 "OK", six enabled rules in the
+    child of the wrapper under InstallDir, TCP 7880/7881/443 listening, UDP 3478 bound by
+    it, the whole UDP media range of livekit.yaml's rtc.udp_port read port by port (bound:
+    one port per processor from the start of the range, on the node's address or all
+    addresses; firewall: every port of the range allowed by the LiveKit media rule and none
+    closed by an enabled inbound block rule of any group), GET http://127.0.0.1:7880/
+    returns 200 "OK", six enabled rules in the
     "LiveKit" firewall group, livekit.yaml not readable by Users / Authenticated Users /
     Everyone, none of the five groups left on the key, the default log directory with
     inheritance off and only SYSTEM and Administrators -> second installer run while
@@ -215,6 +219,106 @@ function Test-NoOrphan {
     Write-Check ($orphans.Count -eq 0) "no orphaned livekit-server.exe $When (wrapper $wrapperPid; livekit-server.exe: $(if ($detail) { $detail } else { 'none' }))"
 }
 
+# The value of <Section>.<Key> in the node's livekit.yaml, unquoted, or $null; the same
+# flat reading as Install-LiveKitService.ps1's Get-LiveKitSetting (not a YAML parser).
+function Get-ConfigSetting {
+    param([Parameter(Mandatory)][string] $Section, [Parameter(Mandatory)][string] $Key)
+    $current = $null
+    foreach ($line in (Get-Content -LiteralPath $ConfigPath)) {
+        if ($line -match '^(?<s>[A-Za-z_][\w-]*):') { $current = $Matches['s']; continue }
+        if ($current -ne $Section -or $line -notmatch "^\s+$([regex]::Escape($Key)):\s*(?<v>.+?)\s*$") { continue }
+        $value = $Matches['v']
+        if ($value -match '^"(?<s>(?:[^"\\]|\\.)*)"') { return $Matches['s'] }
+        if ($value -match "^'(?<s>(?:[^']|'')*)'") { return $Matches['s'] }
+        return ($value -split '\s+#', 2)[0].Trim()
+    }
+    return $null
+}
+
+# The UDP media ports the node's livekit.yaml gives LiveKit, read as Install-LiveKitService.ps1
+# reads them for the media rule: rtc.udp_port (a port or a range), else
+# rtc.port_range_start-port_range_end, else LiveKit's default 50000-60000.
+function Get-MediaPortRange {
+    $udp = Get-ConfigSetting -Section 'rtc' -Key 'udp_port'
+    $from = Get-ConfigSetting -Section 'rtc' -Key 'port_range_start'
+    $to = Get-ConfigSetting -Section 'rtc' -Key 'port_range_end'
+    if ($udp -match '^\d+$') { return [pscustomobject]@{ From = [int]$udp; To = [int]$udp } }
+    if ($udp -match '^(?<a>\d+)\s*-\s*(?<b>\d+)$') { return [pscustomobject]@{ From = [int]$Matches['a']; To = [int]$Matches['b'] } }
+    if ($udp) { throw "rtc.udp_port '$udp' in $ConfigPath is neither a port nor a range." }
+    if ($from -match '^\d+$' -and $to -match '^\d+$') { return [pscustomobject]@{ From = [int]$from; To = [int]$to } }
+    return [pscustomobject]@{ From = 50000; To = 60000 }
+}
+
+# True when a firewall port specification (Get-NetFirewallPortFilter's LocalPort: 'Any',
+# '7882', '7882-7897' or a keyword such as 'RPC') covers the port.
+function Test-PortSpec {
+    param([string[]] $Spec, [Parameter(Mandatory)][int] $Port)
+    foreach ($item in $Spec) {
+        if ($item -eq 'Any') { return $true }
+        if ($item -match '^\d+$' -and [int]$item -eq $Port) { return $true }
+        if ($item -match '^(?<a>\d+)-(?<b>\d+)$' -and $Port -ge [int]$Matches['a'] -and $Port -le [int]$Matches['b']) { return $true }
+    }
+    return $false
+}
+
+# Range compaction for messages: 7882,7883,7884,7890 -> 7882-7884, 7890.
+function Format-PortList {
+    param([int[]] $Port)
+    if (-not $Port) { return 'none' }
+    $parts = New-Object Collections.Generic.List[string]
+    $sorted = @($Port | Sort-Object -Unique)
+    $start = $sorted[0]; $prev = $sorted[0]
+    foreach ($p in @($sorted | Select-Object -Skip 1) + @(-1)) {
+        if ($p -eq $prev + 1) { $prev = $p; continue }
+        $parts.Add($(if ($start -eq $prev) { "$start" } else { "$start-$prev" }))
+        $start = $p; $prev = $p
+    }
+    return ($parts -join ', ')
+}
+
+# The whole UDP media range, port by port. LiveKit opens one UDP mux per port of the range up
+# to its processor count, from the start of the range; the firewall must let every port of
+# the range in (the next start may use more of them), so an inbound block rule of any group
+# on one port fails the check by name.
+function Test-MediaPortRange {
+    param([Parameter(Mandatory)][int] $ServerPid)
+    $range = Get-MediaPortRange
+    $label = if ($range.From -eq $range.To) { "$($range.From)" } else { "$($range.From)-$($range.To)" }
+    $size = $range.To - $range.From + 1
+    $expected = [Math]::Min($size, [Environment]::ProcessorCount)
+    $bound = @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue |
+        Where-Object { $_.OwningProcess -eq $ServerPid -and $_.LocalPort -ge $range.From -and $_.LocalPort -le $range.To })
+    $ports = @($bound | ForEach-Object { [int]$_.LocalPort } | Sort-Object -Unique)
+    $want = @($range.From..($range.From + $expected - 1))
+    $missing = @($want | Where-Object { $_ -notin $ports })
+    $elsewhere = @($bound | Where-Object { $_.LocalAddress -notin $NodeIp, '0.0.0.0', '::' } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" })
+    Write-Check ($missing.Count -eq 0 -and $ports.Count -eq $expected -and $elsewhere.Count -eq 0) `
+        ("UDP media range {0}: livekit-server.exe bound {1} port(s) ({2}); expected {3} (one per processor, {4} processors, range of {5}) on {6} or all addresses (missing: {7}; other addresses: {8})" -f
+        $label, $ports.Count, (Format-PortList $ports), $expected, [Environment]::ProcessorCount, $size, $NodeIp, (Format-PortList $missing), $(if ($elsewhere) { $elsewhere -join ', ' } else { 'none' }))
+
+    $active = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { if ("$($_.NetworkCategory)" -eq 'DomainAuthenticated') { 'Domain' } else { "$($_.NetworkCategory)" } } | Sort-Object -Unique)
+    $allowSpec = @(Get-NetFirewallRule -Group 'LiveKit' -Direction Inbound -Action Allow -ErrorAction SilentlyContinue |
+        Where-Object { "$($_.Enabled)" -eq 'True' } | Get-NetFirewallPortFilter | Where-Object { $_.Protocol -eq 'UDP' } | ForEach-Object { $_.LocalPort })
+    $blocks = @(Get-NetFirewallRule -Direction Inbound -Action Block -ErrorAction SilentlyContinue | Where-Object {
+            $ruleProfile = "$($_.Profile)"
+            "$($_.Enabled)" -eq 'True' -and ($ruleProfile -eq 'Any' -or @($active | Where-Object { $ruleProfile -match $_ }).Count -gt 0)
+        } | ForEach-Object {
+            $portFilter = $_ | Get-NetFirewallPortFilter
+            $program = [Environment]::ExpandEnvironmentVariables("$(($_ | Get-NetFirewallApplicationFilter).Program)")
+            if ($portFilter.Protocol -in 'UDP', 'Any' -and ($program -eq 'Any' -or $program -eq $ServerExe)) {
+                [pscustomobject]@{ Name = $_.DisplayName; Spec = @($portFilter.LocalPort) }
+            }
+        })
+    $notAllowed = New-Object Collections.Generic.List[int]
+    $closed = New-Object Collections.Generic.List[string]
+    for ($port = $range.From; $port -le $range.To; $port++) {
+        if (-not (Test-PortSpec -Spec $allowSpec -Port $port)) { $notAllowed.Add($port) }
+        foreach ($block in $blocks) { if (Test-PortSpec -Spec $block.Spec -Port $port) { $closed.Add("$port by '$($block.Name)'") } }
+    }
+    Write-Check ($notAllowed.Count -eq 0) "firewall: every port of UDP $label allowed by an enabled LiveKit rule (not allowed: $(Format-PortList $notAllowed.ToArray()))"
+    Write-Check ($closed.Count -eq 0) "firewall: no enabled inbound block rule closes a port of UDP $label (closed: $(if ($closed.Count) { $closed -join '; ' } else { 'none' }))"
+}
+
 # The checks every healthy node passes; returns the wrapper and server process ids.
 function Test-Node {
     param([Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $ProcessOwner, [Parameter(Mandatory)][string] $When)
@@ -244,13 +348,10 @@ function Test-Node {
         $listen = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $serverPid })
         Write-Check ($listen.Count -gt 0) "TCP $port listening (livekit-server.exe)"
     }
-    foreach ($port in 3478, 7882) {
-        $bound = @(Get-NetUDPEndpoint -LocalPort $port -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $serverPid })
-        $addresses = ($bound | ForEach-Object { "$($_.LocalAddress):$port" }) -join ', '
-        $ok = $bound.Count -gt 0
-        if ($port -eq 7882) { $ok = $ok -and @($bound | Where-Object { $_.LocalAddress -in $NodeIp, '0.0.0.0', '::' }).Count -gt 0 }
-        Write-Check $ok "UDP $port bound (livekit-server.exe: $(if ($addresses) { $addresses } else { 'none' }))"
-    }
+    $bound = @(Get-NetUDPEndpoint -LocalPort 3478 -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $serverPid })
+    $addresses = ($bound | ForEach-Object { "$($_.LocalAddress):3478" }) -join ', '
+    Write-Check ($bound.Count -gt 0) "UDP 3478 bound (livekit-server.exe: $(if ($addresses) { $addresses } else { 'none' }))"
+    Test-MediaPortRange -ServerPid $serverPid
     $rules = @(Get-NetFirewallRule -Group 'LiveKit' -ErrorAction SilentlyContinue)
     $enabled = @($rules | Where-Object { "$($_.Enabled)" -eq 'True' })
     Write-Check ($rules.Count -eq 6 -and $enabled.Count -eq 6) "six enabled rules in firewall group LiveKit (got $($rules.Count), $($enabled.Count) enabled)"
