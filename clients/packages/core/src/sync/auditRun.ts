@@ -1,10 +1,11 @@
 import type { ChatApi } from '../api/client.js';
 import { isYankiApiError } from '../api/errors.js';
 import type { OpsApi } from '../api/ops.js';
-import type { AuditDigest } from '../api/types.js';
+import type { AuditDigest, ClientErrorReport } from '../api/types.js';
 import type { Logger } from '../logger.js';
 import type { KvStore, StoredConversation } from '../storage/Storage.js';
 import type { TimerHost } from '../time.js';
+import type { ClientDescriptor } from '../ws/types.js';
 import type { SyncEngine } from './engine.js';
 import type { LossAuditOptions, LossAuditResult } from './lossAudit.js';
 import { isYankiFeatureLevelError } from './featureLevel.js';
@@ -59,6 +60,21 @@ export interface AuditDeps {
    * again between conversations.
    */
   announced: () => boolean;
+  /**
+   * The host's own description (`Hello.client`, the chat client's `client` option): both reports
+   * carry its platform and version, the ones the server keeps in the session-day's row.
+   */
+  client: Pick<ClientDescriptor, 'platform' | 'appVersion'>;
+}
+
+/**
+ * The report fields of `client`. `desktop` has no value in the intake's platform set (it names the
+ * operating system there), so it is left out rather than guessed; the version still goes.
+ */
+function origin(client: AuditDeps['client']): Pick<ClientErrorReport, 'platform' | 'appVersion'> {
+  return client.platform === 'desktop'
+    ? { appVersion: client.appVersion }
+    : { platform: client.platform, appVersion: client.appVersion };
 }
 
 function day(ms: number): string {
@@ -170,6 +186,7 @@ export async function runLossAudit(
         kind: 'audit_mismatch',
         message: 'loss audit digest differs after a fill',
         occurredAt: timers.now(),
+        ...origin(deps.client),
         context: {
           fromSeq: second.fromSeq.toString(),
           toSeq: second.toSeq.toString(),
@@ -245,6 +262,7 @@ export async function runLossAudit(
         kind: 'audit_completed',
         message: 'loss audit completed',
         occurredAt: timers.now(),
+        ...origin(deps.client),
         audit: { conversationsChecked: checked, mismatches, failedOperations },
       });
       reported = true;
