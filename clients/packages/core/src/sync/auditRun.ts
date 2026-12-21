@@ -3,6 +3,7 @@ import { isYankiApiError } from '../api/errors.js';
 import type { OpsApi } from '../api/ops.js';
 import type { AuditDigest, ClientErrorReport } from '../api/types.js';
 import type { Logger } from '../logger.js';
+import { devicePlatform } from '../platform/devicePlatform.js';
 import type { KvStore, StoredConversation } from '../storage/Storage.js';
 import type { TimerHost } from '../time.js';
 import type { ClientDescriptor } from '../ws/types.js';
@@ -67,14 +68,9 @@ export interface AuditDeps {
   client: Pick<ClientDescriptor, 'platform' | 'appVersion'>;
 }
 
-/**
- * The report fields of `client`. `desktop` has no value in the intake's platform set (it names the
- * operating system there), so it is left out rather than guessed; the version still goes.
- */
+/** The report fields of `client`. */
 function origin(client: AuditDeps['client']): Pick<ClientErrorReport, 'platform' | 'appVersion'> {
-  return client.platform === 'desktop'
-    ? { appVersion: client.appVersion }
-    : { platform: client.platform, appVersion: client.appVersion };
+  return { platform: devicePlatform(client.platform), appVersion: client.appVersion };
 }
 
 function day(ms: number): string {

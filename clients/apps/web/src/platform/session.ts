@@ -82,6 +82,12 @@ export function resetSession(): void {
 }
 
 let pending: Promise<SessionState> | null = null;
+const lookupErrors = new WeakSet();
+
+/** Whether `error` is a failure of the session lookup itself ({@link ensureSession}), not of a sign-in step. */
+export function isLookupError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && lookupErrors.has(error);
+}
 
 /**
  * The current session, asking the server at most once at a time. A transport or server error
@@ -98,6 +104,10 @@ export function ensureSession(services: AppServices): Promise<SessionState> {
           : { status: 'signed-out', check },
       );
       return state;
+    })
+    .catch((error: unknown) => {
+      if (typeof error === 'object' && error !== null) lookupErrors.add(error);
+      throw error;
     })
     .finally(() => {
       pending = null;

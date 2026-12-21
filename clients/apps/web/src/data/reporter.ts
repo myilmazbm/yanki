@@ -6,7 +6,7 @@
  * carries: the error's type and a scrubbed message (quoted text, e-mail addresses and URL queries
  * removed, so a message that echoes data does not carry it), the stack's frames with the app's
  * origin and URL queries removed, the source (`error`, `rejection`, `render`, `csp`), the app
- * version and `platform: web`. Never a message body, a name, a token or the user's id (the
+ * version and the platform (`web`, `windows` in the desktop shell). Never a message body, a name, a token or the user's id (the
  * session identifies the user to the server, which scrubs again).
  *
  * Limits: a report is at most 8 KB of JSON (the stack goes first when it is longer; the server
@@ -20,6 +20,7 @@ import { isChunkLoadError } from '../shell/chunks.ts';
 export interface ReporterOptions {
   send: (report: ClientErrorReport) => Promise<void>;
   appVersion: string;
+  platform: NonNullable<ClientErrorReport['platform']>;
   /** The app's origin, removed from stack frames. */
   origin: string;
   now?: () => number;
@@ -81,6 +82,7 @@ function describe(error: unknown): { message: string; stack?: string } {
 export class ErrorReporter {
   private readonly send: (report: ClientErrorReport) => Promise<void>;
   private readonly appVersion: string;
+  private readonly platform: ReporterOptions['platform'];
   private readonly origin: string;
   private readonly now: () => number;
   private tokens = BURST;
@@ -91,6 +93,7 @@ export class ErrorReporter {
   constructor(options: ReporterOptions) {
     this.send = options.send;
     this.appVersion = options.appVersion;
+    this.platform = options.platform;
     this.origin = options.origin;
     this.now = options.now ?? (() => Date.now());
     this.refilledAt = this.now();
@@ -121,7 +124,7 @@ export class ErrorReporter {
       kind,
       message,
       occurredAt: now,
-      platform: 'web',
+      platform: this.platform,
       appVersion: this.appVersion,
       context: { source, ...context },
       ...(stack === undefined ? {} : { stack }),

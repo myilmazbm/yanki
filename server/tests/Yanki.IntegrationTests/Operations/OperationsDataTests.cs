@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -7,6 +8,7 @@ using Yanki.Core.Operations;
 using Yanki.Data;
 using Yanki.Data.Operations;
 using Yanki.IntegrationTests.Data;
+using Yanki.Server.Endpoints.Admin;
 
 namespace Yanki.IntegrationTests.Operations;
 
@@ -170,6 +172,38 @@ public sealed class OperationsDataTests(YankiDatabaseFixture fixture) : IClassFi
         Assert.Equal("first", Assert.Single(next.Errors).Message);
         Assert.Null(next.Next);
     }
+
+    /// <summary>
+    /// The desktop application names itself <c>windows</c>: its session-day's row and its error reports keep that and the
+    /// administrator reads it back (the pilot tells the desktop's sessions from the browser's by it).
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task A_desktop_session_is_stored_and_shown_as_windows()
+    {
+        LossAuditRecorder recorder = EnabledRecorder();
+        DateTime at = Millis(Now());
+        var sighting = new LossAuditSighting(Guid.CreateVersion7(), Guid.CreateVersion7(), at);
+        recorder.Synced(sighting);
+        recorder.Completed(new LossAuditCompletion(
+            sighting, DevicePlatform.Windows, "1.0.0", ConversationsChecked: 1, Mismatches: 0, FailedOperations: 0));
+        await Writer(recorder).FlushOnceAsync(CancellationToken.None);
+
+        IOperationsReader reader = fixture.Resolve<IOperationsReader>();
+        LossAuditPage audits = await reader.ReadLossAuditAsync(DateOnly.FromDateTime(at), null, 500, CancellationToken.None);
+        LossAuditDayRow row = Assert.Single(audits.Rows, r => r.SessionId == sighting.SessionId);
+        Assert.Equal("windows", ShownPlatform(AdminM3Http.ToDto(row)));
+
+        var sink = new ClientErrorSink();
+        var writer = new ClientErrorWriter(sink, fixture.Resolve<SqlOperationsStore>(), fixture.Clock, NullLogger<ClientErrorWriter>.Instance);
+        Assert.True(sink.TryAccept(Report(ClientErrorKinds.Unhandled, at, "desktop") with { UserId = sighting.UserId, Platform = DevicePlatform.Windows }));
+        Assert.Equal(1, await writer.FlushOnceAsync(CancellationToken.None));
+        ClientErrorPage errors = await reader.ReadClientErrorsAsync(
+            new ClientErrorFilter(ClientErrorKinds.Unhandled, at, null, null), 100, CancellationToken.None);
+        Assert.Equal("windows", ShownPlatform(AdminM3Http.ToDto(Assert.Single(errors.Errors, e => e.UserId == sighting.UserId))));
+    }
+
+    private static string? ShownPlatform<T>(T dto) =>
+        JsonSerializer.SerializeToElement(dto, JsonSerializerOptions.Web).GetProperty("platform").GetString();
 
     private DateTime Now() => fixture.Clock.GetUtcNow().UtcDateTime;
 

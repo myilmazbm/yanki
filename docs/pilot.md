@@ -652,6 +652,16 @@ Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" al
   günü başarısız yapar (§6.2). Saatler tarayıcının saat dilimindedir (ekranın üstünde yazar); gün UTC günüdür. Provada
   web oturumlarının satırında Platform "unknown", Sürüm "—" göründü, sonradan düzeltildi (A13; yükseltmeden önce açılmış
   oturumların o günkü satırında düzeltme görünmez, §7).
+- **Platform tarayıcıyı masaüstünden ayırır:** tarayıcı sekmesinin oturumu "web", masaüstü uygulamasınınki "windows"tur;
+  İstemci hataları ekranı da aynı değeri gösterir. Bu ayrımı getiren sürümden önce yüklenmiş bir masaüstü sayfası yeniden
+  yüklenene kadar "web" der. Sürüm ikisinde de web uygulamasınınkidir; masaüstü uygulamasının kendi sürümü sunucuya
+  bildirilmez, katılımcının `shell.jsonl` dosyasındadır (§6.4). Kullanıcının oturum listesi (**Yönetim → Oturumlar**)
+  platform göstermez, yalnız tarayıcı bilgisini gösterir; masaüstü uygulamasınınkinin Edge'inkiyle aynı olması beklenir
+  (denenmedi), bu ekrana bakarak ayırt etmeyin.
+- **Platformu ve sürümü yalnız biten bir denetimin bildirimi getirir:** o gün hiç denetim bitirmemiş oturumun satırı (Sonuç
+  "Tamamlanmadı") tarayıcıda da masaüstünde de Platform "unknown", Sürüm "—" gösterir; bu, eski sürüm ya da geri gelmiş bir
+  kusur demek değildir. Hangisi olduğunu katılımcıya sorun; o kişinin o günkü İstemci hataları satırlarının platformu ipucu
+  verir (satır oturumu değil kişiyi gösterir).
 
 Satırı o oturumun o günkü ilk başarılı eşitlemesi (ya da ilk denetimi) doğurur. O gün hiç bağlanmayan kişinin satırı yoktur;
 bu bir eksik değildir.
@@ -743,7 +753,9 @@ ORDER BY received_at;
 ```
 
 `platform` sayıdır (`docs/data-model.md`, `DevicePlatform`: 0 bilinmiyor, 1 web, 2 Windows); provada web oturumlarının
-`loss_audits` satırında 0 vardı, sonradan düzeltildi (A13).
+`loss_audits` satırında 0 vardı, sonradan düzeltildi (A13). Masaüstü uygulamasının oturumu 2'dir; `app_version` onda da web
+uygulamasının sürümüdür. O gün hiç denetim bitirmemiş oturumun satırında (`audits_completed` 0) istemci hangisi olursa olsun
+`platform` 0, `app_version` boştur (§6.1). Kabuğun sürümü `shell.jsonl`'nin başlangıç satırındadır (`version`).
 
 ### 6.5 Aramalar için her sabah (beş dakika daha)
 
@@ -883,9 +895,11 @@ MSI ile kurulmuş düğümde: `docs/operations.md` §6, "MSI ile kurulmuş düğ
 Açık sekmeler ne yapar:
 
 - Bağlantı pencere boyunca kopar ve kendiliğinden döner. Bu sırada yazılanlar tarayıcıda kuyrukta bekler ve bağlantı
-  dönünce gider; kaybolmaz. Provada sekmeler boşaltmanın başında "Bağlanıyor…" gösterdi; bağlantı `readyz` 200'den 4–6 sn
-  sonra döndü ve yazı kalktı (boşaltmanın `Reconnect`'i ilk denemeyi 10 sn'ye kadar geciktirir, sonra sekme geri çekilerek
-  dener).
+  dönünce gider; kaybolmaz. Bu sırada yenilenen sayfa **açılabildiyse** kendiliğinden yeniden dener (15 sn içinde
+  yanıtlanmayan oturum sorgusunu bırakıp yenisini gönderir); düğüm hiç yanıt vermezken yenilenirse Yankı'nın ekranı değil
+  tarayıcının kendi hata sayfası çıkar, düğüm dönünce sayfayı yeniden yüklemek gerekir. Provada sekmeler boşaltmanın
+  başında "Bağlanıyor…" gösterdi; bağlantı `readyz` 200'den 4–6 sn sonra döndü ve yazı kalktı (boşaltmanın `Reconnect`'i
+  ilk denemeyi 10 sn'ye kadar geciktirir, sonra sekme geri çekilerek dener).
 - **Açık sekme eski sürümün kodunu, yeniden yüklenene kadar çalıştırmayı sürdürür.** Yeni sürümü ancak henüz yüklemediği ve
   yeni sürümde **değişmiş** bir ekran parçasını istediğinde fark eder: o zaman "Uygulamanın bir parçası yüklenemedi; yeni bir
   sürüm yayımlanmış olabilir" der ve "Sayfayı yeniden yükle" önerir. Değişmemiş parçalar yeni sunucudan da yüklenir ve sekme

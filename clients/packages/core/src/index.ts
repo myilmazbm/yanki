@@ -220,6 +220,7 @@ export { createEmitter } from './events.js';
 export type { Emitter, EventMap, EventSubscriber, Listener } from './events.js';
 
 // Clock, ids, logging
+export { devicePlatform } from './platform/devicePlatform.js';
 export { systemTimerHost } from './time.js';
 export type { TimerHandle, TimerHost } from './time.js';
 export { createUuidV7, isUuidV7, uuidv7, UUID_V7_PATTERN } from './uuid.js';

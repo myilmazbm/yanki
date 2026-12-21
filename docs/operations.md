@@ -1887,8 +1887,9 @@ silme ya da tepki yalnız kullanıcının ekranında görünür ve beklenmeyen W
   nesnesinden adı içerik ya da kimlik çağrıştıran anahtarlar (`token`, `session`, `body`, `text`, `name`, `email`, `user`, `url`,
   `path` … içeren) değerleriyle atılır; kalan dizgiler 256 karaktere kesilir, en çok üç düzey ve düzey başına 32 öğe tutulur, 4 KB'ı
   aşan bağlam `{"truncated":true}` olur. Konuşma ve mesaj kimlikleri (UUID), `seq`'ler ve kodlar kalır.
-- **Saklar:** kullanıcının kimliği, istemcinin bildirdiği zaman (sıralama için kullanılmaz), sunucunun alış zamanı, platform,
-  sürüm (yalnız `1.2.3+abc` biçiminde), tür, ayıklanmış mesaj, yığın ve bağlam. Oturum kimliği, IP adresi ve kullanıcı adı
+- **Saklar:** kullanıcının kimliği, istemcinin bildirdiği zaman (sıralama için kullanılmaz), sunucunun alış zamanı, platform
+  (tarayıcı sekmesi `web`, masaüstü uygulaması `windows`; sunucu buna göre hiçbir şeyi farklı yapmaz, yalnız gösterir),
+  web uygulamasının sürümü (masaüstünde de; yalnız `1.2.3+abc` biçiminde), tür, ayıklanmış mesaj, yığın ve bağlam. Oturum kimliği, IP adresi ve kullanıcı adı
   saklanmaz.
 - **Toplu yazar:** rapor düğümün kuyruğuna girer (en çok 4.096); arka plan yazıcısı (`api` rolü) tek ifadede en çok 200 rapor
   ekler. Kuyruk doluysa uç 503 döner. SQL geçici olarak yazılamazsa toplu iş beş tura kadar bekletilir, sonra bırakılır
@@ -1913,7 +1914,7 @@ biter). Düğüm seçeneği her `Welcome`'da istemcilere duyurur (`limits.lossAu
   oturum-günlük ifadelerle yazar: önce yoksa-ekle (başka düğümün eklediği satıra dokunmaz), sonra sayaçlar. Bir yeniden bağlanma
   dalgası böylece birkaç ifade olur.
 - Özet isteği (`requests`) ve bitirme bildirimi (`audits_completed`, `last_completed_at`, `conversations_checked` ve
-  `mismatches` toplanır; `failed_operations` son bildirilen değerdir; platform ve sürüm) aynı satırı günceller. Satır henüz yoksa
+  `mismatches` toplanır; `failed_operations` son bildirilen değerdir; platform ve sürüm, 12.2'deki değerlerle) aynı satırı günceller. Satır henüz yoksa
   (ör. gece yarısını WebSocket'te geçiren bir oturum o gün `/sync` yapmadan denetim bildirdiyse) bu güncellemeler de satırı
   doğurur (karar, `docs/m3-plan.md` P20; `docs/data-model.md` "loss_audits"); hiç denetim yapmayan oturumun satırı raporda
   **tamamlanmamış** görünür. Gece yarısını WebSocket'te geçirip o gün ne `/sync` ne denetim yapan oturumun o gün için satırı

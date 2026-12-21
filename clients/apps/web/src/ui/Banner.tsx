@@ -15,6 +15,8 @@ export interface BannerProps {
   readonly action?: ReactNode;
   readonly onDismiss?: () => void;
   readonly className?: string;
+  /** No live role: the caller announces the text itself (`announce`), once and in its own tone. */
+  readonly quiet?: boolean;
 }
 
 const tones: Record<BannerTone, { readonly bar: string; readonly icon: ReactNode }> = {
@@ -36,11 +38,12 @@ export function Banner({
   action,
   onDismiss,
   className,
+  quiet = false,
 }: BannerProps) {
   const t = useT(uiMessages);
   return (
     <div
-      role={tone === 'danger' ? 'alert' : 'status'}
+      role={quiet ? undefined : tone === 'danger' ? 'alert' : 'status'}
       className={cx(
         'flex items-start gap-3 rounded-md border border-s-4 border-line bg-surface p-3 text-md text-fg [&>svg]:mt-0.5 [&>svg]:size-(--yk-size-icon-md) [&>svg]:shrink-0',
         tones[tone].bar,
