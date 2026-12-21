@@ -2,17 +2,20 @@
 // 5, T5). The host removes a person (E3 shows the old token refused at once: the media server's own
 // revocation list). Then the run's LiveKit stops as a crash would and starts again: it has forgotten
 // that list. The removed person's last token is tried again with the page's own media library:
-// LiveKit takes it (its own log: it starts a session), and the node has the session removed
-// within thirty seconds of that (its webhook or its reconciliation pass: the person is on the
-// call's removed list; measured from LiveKit's log). The node gives the person no new token (no
-// pair reaches their page; the link is still refused with its sentence).
+// LiveKit takes it, and the node has the person removed within thirty seconds (its webhook or its
+// reconciliation pass: the person is on the call's removed list). Two witnesses: LiveKit's own log
+// since its restart (a session starts, the room service removes the person; the bound is measured
+// between the two) and its participant list, read all the while. The node gives the person no new
+// token (no pair reaches any page of theirs; the link is still refused with its sentence).
 import { createTranslator } from '@yanki/i18n';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Page } from '@playwright/test';
 import { linkMessages } from '../../src/features/calls/meeting/link/messages.ts';
 import { meetingMessages } from '../../src/features/calls/meeting/messages.ts';
 import { liveKitRooms, mediaSkipReason } from '../rig/media.ts';
+import { liveKitLineTime } from '../rig/livekit-log.ts';
 import { MEDIA_LIVEKIT_FOLDER } from '../rig/run-state.ts';
 import { textsOf } from './chat.ts';
 import { callNote, restartLiveKit } from './calls-real.ts';
@@ -112,39 +115,65 @@ function holdPairInPage(
   );
 }
 
-/** The lines of the run's LiveKit log (its own folder; the restart appends to the same file). */
-function liveKitLines(runDir: string): string[] {
-  return readFileSync(join(runDir, MEDIA_LIVEKIT_FOLDER, 'livekit.log'), 'utf8').split(/\r?\n/);
-}
+/** The run's LiveKit log (its own folder; the restart appends to the same file). */
+const liveKitLog = (runDir: string) => join(runDir, MEDIA_LIVEKIT_FOLDER, 'livekit.log');
 
-/** LiveKit's time of a log line (`2026-12-21T21:09:27.473+0300`, the first field), in ms. */
-function lineTime(line: string): number {
-  const stamp = line.split('\t')[0] ?? '';
-  return Date.parse(stamp.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+interface Presence {
+  started: number | undefined;
+  removed: number | undefined;
+  readonly messages: string[];
 }
 
 /**
- * The media sessions of `identity` in `lines`: when LiveKit started each (it had taken the token)
- * and, if the node had it removed (RoomService.RemoveParticipant: the reason LiveKit logs on closing), when.
+ * What LiveKit's log says from byte `from` on about `identity`: when it first started a session for
+ * them (it had taken the token), and when the room service last removed them (only the node calls
+ * it) with no session started since. `messages`: every line that names them, for a failure's text.
+ * From a byte, not a line number: a file that ends with a line break splits into one line more than
+ * it has, and a slice from that number leaves out the next line written, which may be the session's.
  */
-function sessionsOf(
-  lines: readonly string[],
-  identity: string,
-): { active: number; removed?: number }[] {
-  const sessions: { active: number; removed?: number }[] = [];
-  for (const line of lines) {
+function presenceSince(runDir: string, from: number, identity: string): Presence {
+  const presence: Presence = { started: undefined, removed: undefined, messages: [] };
+  const text = readFileSync(liveKitLog(runDir)).subarray(from).toString('utf8');
+  for (const line of text.split(/\r?\n/)) {
     if (!line.includes(identity)) continue;
-    const message = line.split('\t')[4];
-    if (message === 'starting RTC session') sessions.push({ active: lineTime(line) });
-    else if (
+    const message = line.split('\t')[4] ?? '';
+    presence.messages.push(message);
+    if (message === 'starting RTC session') {
+      presence.started ??= liveKitLineTime(line);
+      presence.removed = undefined;
+    } else if (
       message === 'participant closing' &&
       line.includes('SERVICE_REQUEST_REMOVE_PARTICIPANT')
-    ) {
-      const last = sessions.at(-1);
-      if (last !== undefined && last.removed === undefined) last.removed = lineTime(line);
-    }
+    )
+      presence.removed = liveKitLineTime(line);
   }
-  return sessions;
+  return presence;
+}
+
+/**
+ * Reads LiveKit's participant list of `room` until `during` settles: for how long `identity` was
+ * listed, from the first reading with them to the last (0 when a stay fell between two readings).
+ */
+async function listedDuring<T>(
+  room: string,
+  identity: string,
+  during: Promise<T>,
+): Promise<{ result: T; listedMs: number }> {
+  const state = { settled: false };
+  const settle = () => {
+    state.settled = true;
+  };
+  during.then(settle, settle);
+  let first: number | undefined;
+  let listedMs = 0;
+  while (!state.settled) {
+    if ((await liveKitParticipants(room)).some((p) => p.identity === identity)) {
+      first ??= Date.now();
+      listedMs = Date.now() - first;
+    }
+    await sleep(100);
+  }
+  return { result: await during, listedMs };
 }
 
 test('a removed person whose old token works again after a media server restart is put out again', async ({
@@ -195,6 +224,9 @@ test('a removed person whose old token works again after a media server restart 
   // The media server restarts (a crash, no outage beyond it) and forgets its revocation list. The
   // meeting comes back: its room is there again and the host is in it.
   await restartLiveKit(rig.runDir, 0);
+  // The person has no session after the restart until the old token is tried: what the log says of
+  // them from here on is the try's.
+  const restarted = statSync(liveKitLog(rig.runDir)).size;
   await expect
     .poll(async () => (await liveKitRooms(rig.runDir)).includes(call.id), {
       timeout: 120_000,
@@ -208,40 +240,39 @@ test('a removed person whose old token works again after a media server restart 
     })
     .toContain(host.userId);
 
-  // The old token is tried again with the page's own library. The media server's own log says
-  // what happened to it: it took the token (the list is gone: it started a session) and the node
-  // had it remove the session (RemoveParticipant), within thirty seconds of the session's start. The
-  // library may see the removal as a refused join when it comes before its join is complete.
-  const before = liveKitLines(rig.runDir).length;
-  const fresh = await removed.newTab('/');
-  const held = await holdPairInPage(fresh, lastPair, OUT_AGAIN + 15_000);
+  // The old token is tried again with the page's own library, in a tab whose pairs are watched too.
+  // The library may see the removal as a refused join: the node is told of the session as it becomes
+  // active, and may have it removed before the library's join is complete.
+  const fresh = await removed.context.newPage();
+  const freshPairs = keepPairs(fresh);
+  await fresh.goto('/');
+  const { result: held, listedMs } = await listedDuring(
+    call.id,
+    removed.userId,
+    holdPairInPage(fresh, lastPair, OUT_AGAIN + 15_000),
+  );
   await fresh.close();
-  // LiveKit's log reaches its file a moment after the event: read until the session's end is there
-  // (or the hold has passed for a session never removed).
-  const afterTry = () => sessionsOf(liveKitLines(rig.runDir).slice(before), removed.userId);
+  // The library may hear of the removal a moment before LiveKit writes its line.
+  const presence = () => presenceSince(rig.runDir, restarted, removed.userId);
   await expect
-    .poll(() => afterTry().some((session) => session.removed !== undefined), {
-      timeout: 15_000,
-      message: "LiveKit's log shows the old token's session and its removal",
-    })
+    .poll(() => presence().removed !== undefined, { timeout: 15_000 })
     .toBe(true)
     .catch(() => undefined);
-  const sessions = afterTry();
-  const outIn = sessions.map((session) =>
-    session.removed === undefined ? null : session.removed - session.active,
-  );
+  const { started, removed: removedAt, messages } = presence();
+  const outAfter =
+    started === undefined || removedAt === undefined ? undefined : removedAt - started;
   console.info(
-    `[e2e] E6: the old token after the restart: the page's library ${JSON.stringify(held)}; LiveKit's sessions of the person put out after ${JSON.stringify(outIn)} ms`,
+    `[e2e] E6: the old token after the restart: the page's library ${JSON.stringify(held)}; LiveKit started a session: ${String(started !== undefined)}, the node had it removed after ${String(outAfter)} ms; listed for ${String(listedMs)} ms`,
   );
   test.info().annotations.push({
     type: 'put out again',
-    description: `${JSON.stringify(outIn)} ms after the session started`,
+    description: `${String(outAfter)} ms after the session started`,
   });
-  expect(sessions.length, 'LiveKit took the old token after the restart').toBeGreaterThan(0);
-  for (const out of outIn) {
-    expect(out, 'the node had the session removed').not.toBeNull();
-    expect(out ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(OUT_AGAIN);
-  }
+  const logged = `LiveKit's lines about the person: ${JSON.stringify(messages)}`;
+  expect(started, `LiveKit took the old token after the restart; ${logged}`).toBeDefined();
+  expect(outAfter, `the node had the person removed; ${logged}`).toBeDefined();
+  expect(outAfter, 'put out within the bound').toBeLessThanOrEqual(OUT_AGAIN);
+  expect(listedMs, "in LiveKit's list no longer than the bound").toBeLessThanOrEqual(OUT_AGAIN);
   expect((await liveKitParticipants(call.id)).map((p) => p.identity)).not.toContain(removed.userId);
 
   // No new token from us: none reached the person's page, and the link is still refused.
@@ -251,4 +282,5 @@ test('a removed person whose old token works again after a media server restart 
   });
   expect(pairs.count(), 'no new pair after the removal').toBe(given);
   expect(pairs.last()).toBe(lastPair);
+  expect(freshPairs.count(), 'no pair in the new tab').toBe(0);
 });
