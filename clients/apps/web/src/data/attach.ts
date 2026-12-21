@@ -123,18 +123,26 @@ const channel: ChannelLike | undefined =
   typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('yanki.tabs');
 
 const tabStore = sessionStore();
+// The store schema is the engine's own number (`@yanki/core`), named in this tab's requests; the
+// tab's session storage carries the record that tells a replacing document of a predecessor.
+const tabLock = new TabLock({
+  locks,
+  channel,
+  tabId: uuidv7(),
+  schema: STORAGE_SCHEMA_VERSION,
+  ...(tabStore === undefined ? {} : { tabStore }),
+});
+// A page that has gone no longer answers a replacing document's question; a restored one does.
+window.addEventListener('pagehide', () => {
+  tabLock.pageHidden();
+});
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) tabLock.pageRestored();
+});
 
 export const dataLayer = new DataLayer({
   ready,
-  // The store schema is the engine's own number (`@yanki/core`), named in this tab's requests.
-  // The tab's session storage carries the record that tells a replacing document its predecessor.
-  lock: new TabLock({
-    locks,
-    channel,
-    tabId: uuidv7(),
-    schema: STORAGE_SCHEMA_VERSION,
-    ...(tabStore === undefined ? {} : { tabStore }),
-  }),
+  lock: tabLock,
   storeIsNewer: (name) => newerOnDisk(indexedDB, name, STORAGE_SCHEMA_VERSION),
   local: new LocalData({
     store: browserStore,

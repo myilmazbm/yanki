@@ -81,18 +81,7 @@ describe('one active tab across the documents of a tab', () => {
     expect(store.items.has(TAB_RECORD_KEY)).toBe(false);
   });
 
-  test('a reopened tab with an old record sees the screen at once while another tab holds the app', async () => {
-    const locks = new FakeLocks();
-    const bus = new FakeBus();
-    expect(await load(locks, bus, tabStore(), 'holder').lock.tryAcquire()).toBe(true);
-    const reopened = tabStore();
-    reopened.setItem(TAB_RECORD_KEY, 'doc-from-before');
-    const [got, ms] = await timed(() => load(locks, bus, reopened, 'doc-new').lock.tryAcquire());
-    expect(got).toBe(false);
-    expect(ms).toBeLessThan(BOUND / 2);
-  });
-
-  test('a duplicate of the active tab waits the bound, then sees the screen; the holder keeps the app', async () => {
+  test('a duplicate of the active tab (its record copied) is told at once; the holder keeps the app', async () => {
     const locks = new FakeLocks();
     const bus = new FakeBus();
     const original = tabStore();
@@ -103,12 +92,49 @@ describe('one active tab across the documents of a tab', () => {
     const duplicate = load(locks, bus, copy, 'duplicate');
     const [got, ms] = await timed(() => duplicate.lock.tryAcquire());
     expect(got).toBe(false);
-    expect(ms).toBeGreaterThanOrEqual(BOUND - 20);
+    expect(ms).toBeLessThan(BOUND / 2);
     expect(holder.lock.held).toBe(true);
     // The wait was withdrawn: when the holder lets go, nobody gets the lock behind its back.
     holder.lock.release();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(duplicate.lock.held).toBe(false);
+  });
+
+  test('a holder past its pagehide does not answer, and answers again once a pageshow restores it', async () => {
+    const locks = new FakeLocks();
+    const bus = new FakeBus();
+    const store = tabStore();
+    const first = load(locks, bus, store, 'doc-1');
+    expect(await first.lock.tryAcquire()).toBe(true);
+    // Restored from the back-forward cache: alive and answering, so a copy is told at once.
+    first.lock.pageHidden();
+    first.lock.pageRestored();
+    const copy = tabStore();
+    copy.setItem(TAB_RECORD_KEY, 'doc-1');
+    const [told, ms] = await timed(() => load(locks, bus, copy, 'copy').lock.tryAcquire());
+    expect(told).toBe(false);
+    expect(ms).toBeLessThan(BOUND / 2);
+    // Going (F5): it still runs but does not answer; its lock goes to the next document.
+    first.lock.pageHidden();
+    const second = load(locks, bus, store, 'doc-2');
+    const asked = second.lock.tryAcquire();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(second.lock.held).toBe(false);
+    first.lock.release();
+    expect(await asked).toBe(true);
+  });
+
+  test('a frozen predecessor that never lets go leaves the screen after the bound', async () => {
+    const locks = new FakeLocks();
+    const bus = new FakeBus();
+    const store = tabStore();
+    const first = load(locks, bus, store, 'doc-1');
+    expect(await first.lock.tryAcquire()).toBe(true);
+    first.gone();
+    const [got, ms] = await timed(() => load(locks, bus, store, 'doc-2').lock.tryAcquire());
+    expect(got).toBe(false);
+    expect(ms).toBeGreaterThanOrEqual(BOUND - 20);
+    expect(first.lock.held).toBe(true);
   });
 });
 

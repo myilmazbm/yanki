@@ -9,17 +9,21 @@
  *   open can be granted the lock as it goes, and the browser frees it a moment later: observed with a
  *   bare page in Edge here (17 of 700 replacing documents found it held; free again within 0.3 to
  *   13 ms). That the CI failures of 2026-12-20 were this, with a release slower than the app's own
- *   ask on a busy runner, is inferred: the app itself never showed it here. So every document writes
- *   its own id into the tab's session storage (only this tab's documents read it) before it asks and
- *   again when granted, and removes it when it lets go in order or is refused. A first ask that
- *   finds the lock held: with no record, another tab holds it and the screen shows at once. With a
- *   record, the holder may be this tab's previous document: the new document queues a real request
- *   (granted only once the holder lets go, so two engines never run) for at most 3 s and asks the
- *   holder who it is (`yanki.who-holds`). A live holder answers its id (`yanki.holder`): another id
- *   (a reopened tab with an old record) shows the screen at once. Only a duplicate of the active tab
- *   (its session storage copied: the holder answers the recorded id) or a frozen holder waits the
- *   3 s before the screen. A holder of an older version does not answer: the new document waits the
- *   3 s, then shows the screen. A document that asks again while its first ask is open shares it.
+ *   ask on a busy runner, is inferred: the app itself never showed it here. So every document
+ *   records in the tab's session storage (only this tab's documents read it) that it asks, before
+ *   it asks and again when granted, and removes the record when it lets go in order or is refused.
+ *   A first ask that finds the lock held: with no record, another tab holds it and the screen shows
+ *   at once. With a record, the holder may be this tab's previous document: the new document queues
+ *   a real request (granted only once the holder lets go, so two engines never run) for at most 3 s
+ *   and asks the holder whether it is alive (`yanki.who-holds`). A live holder answers
+ *   (`yanki.holder`) and the screen shows at once: a duplicate, or any tab whose record was copied
+ *   from the holder's session storage, gets the screen after one round trip on the channel. A
+ *   holder whose page has gone (`pagehide`, not restored by a persisted `pageshow`) does not answer,
+ *   and the one seen with the bare page never runs script again: the lock arrives and the new
+ *   document is active. Only these wait out the 3 s before the screen: a frozen holder, a holder of
+ *   an older version (it does not know the question), and a browser with Web Locks but no
+ *   `BroadcastChannel` (nobody can answer). A document that asks again while its first ask is open
+ *   shares it.
  * - **"Use here".** The tab queues a waiting request for the lock and asks the holder, over a
  *   `BroadcastChannel`, to let go. The holder stops its engine, closes its store and only then
  *   releases the lock; the browser grants it to the waiting tab after that. So the new tab opens
@@ -235,7 +239,9 @@ export class TabLock {
   private readonly predecessorWaitMs: number;
   private readonly setTimeout: (run: () => void, ms: number) => () => void;
   /** While the first ask waits for a possible predecessor: told the holder's answer. */
-  private holderListener: ((holder: string) => void) | undefined;
+  private holderListener: (() => void) | undefined;
+  /** The page has gone (`pagehide`) and was not restored: it answers no `yanki.who-holds`. */
+  private pageGone = false;
 
   constructor(options: TabLockOptions) {
     this.locks = options.locks;
@@ -276,7 +282,7 @@ export class TabLock {
   private ask(locks: LockManagerLike): Promise<boolean> {
     // What the tab's previous document recorded, then this document's own record, written before
     // the request: a document that goes while its ask is open may still be granted the lock.
-    const recorded = this.readRecord();
+    const recorded = this.readRecord() !== null;
     this.writeRecord();
     return new Promise<boolean>((resolve, reject) => {
       locks
@@ -290,9 +296,9 @@ export class TabLock {
             this.clearRecord();
             resolve(false);
           };
-          if (recorded === null) refused();
+          if (!recorded) refused();
           else
-            void this.awaitPredecessor(locks, recorded).then((got) => {
+            void this.awaitPredecessor(locks).then((got) => {
               if (got) resolve(true);
               else refused();
             });
@@ -308,13 +314,14 @@ export class TabLock {
    * at most `predecessorWaitMs`, and asks the holder who it is: a live holder with another id is
    * another tab, so the wait ends at once. Resolves whether this document got the lock.
    */
-  private awaitPredecessor(locks: LockManagerLike, recorded: string): Promise<boolean> {
+  private awaitPredecessor(locks: LockManagerLike): Promise<boolean> {
     const waiting = new AbortController();
     const stop = this.setTimeout(() => {
       waiting.abort();
     }, this.predecessorWaitMs);
-    this.holderListener = (holder) => {
-      if (holder !== recorded) waiting.abort();
+    // Any answer is a live holder: another tab, even one whose record this tab copied.
+    this.holderListener = () => {
+      waiting.abort();
     };
     this.channel?.postMessage({ type: 'yanki.who-holds', from: this.tabId } satisfies WhoHolds);
     return new Promise<boolean>((resolve) => {
@@ -451,6 +458,16 @@ export class TabLock {
     } satisfies InCallAnswer);
   }
 
+  /** The page goes (`pagehide`): from now on it does not answer a replacing document's question. */
+  pageHidden(): void {
+    this.pageGone = true;
+  }
+
+  /** The page came back from the back-forward cache (`pageshow`, persisted): it answers again. */
+  pageRestored(): void {
+    this.pageGone = false;
+  }
+
   /** Lets go of the lock (after the store is closed). */
   release(): void {
     this.unguarded = false;
@@ -493,7 +510,7 @@ export class TabLock {
 
   private readonly onMessage = (event: { data: unknown }): void => {
     if (isMessage<WhoHolds>(event.data, 'yanki.who-holds')) {
-      if (this.letGo !== null && event.data.from !== this.tabId) {
+      if (this.letGo !== null && !this.pageGone && event.data.from !== this.tabId) {
         this.channel?.postMessage({
           type: 'yanki.holder',
           from: this.tabId,
@@ -503,7 +520,7 @@ export class TabLock {
       return;
     }
     if (isMessage<HolderAnswer>(event.data, 'yanki.holder')) {
-      if (event.data.to === this.tabId) this.holderListener?.(event.data.from);
+      if (event.data.to === this.tabId) this.holderListener?.();
       return;
     }
     if (isInCallAnswer(event.data)) {
