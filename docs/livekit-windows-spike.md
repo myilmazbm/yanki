@@ -871,8 +871,10 @@ Her iki yolda da aynı portlar gerekir.
 Aralık kararı (§4) şablona ve `docs/operations.md`'ye girdi; `docs/plan-v1.md` §3, `docs/architecture.md` ve yedek
 yolun `deploy/hyperv/cloud-init/user-data`'sı (`udp_port: 7882`, ufw 7882/udp) henüz tek portu yazar. Onların
 güncellenmesi ve yedek yolun şimdi mi, kendi paketi açıldığında mı izleyeceği liderin kararıdır. Kabul testi
-(`Test-LiveKitInstall.ps1`) de yalnız UDP 7882'nin bağlı olduğunu ve gruptaki kural sayısını denetler; aralığın öteki
-portlarını ve medya kuralının portlarının `rtc.udp_port`'a eşitliğini denetlemez (sonraki bir dağıtım paketinin işi).
+(`Test-LiveKitInstall.ps1`) 2026-12-21'den beri bütün aralığı okur: `rtc.udp_port` aralığında bağlı portlar, her portun
+etkin bir LiveKit kuralıyla açık olması ve hiçbir engelleme kuralının bir portu kapatmaması (`docs/operations.md` §4.2,
+"Kabul testi"; koşuları `docs/m5-measurements.md` bölüm 16 ve 21). (Güncelleme, 2026-12-21, kapanış denetimi: bu cümle
+önce testin yalnız UDP 7882'yi ve kural sayısını denetlediğini yazıyordu.)
 
 ---
 
