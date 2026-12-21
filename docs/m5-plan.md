@@ -888,7 +888,9 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
 - **P54. CI'daki medya işinin incelemesinden çıkan kararlar (2026-12-20).** (a) *M5'te kabuktan ekran paylaşımının
   otomatik sınaması yoktur:* WebView2'nin seçicisini dürüstçe süren bir senaryo yazılmadı (P51 e bunu yanlışlıkla
   `m5-ci-media`'ya vermişti; o paket senaryo yazmaz). Kabuktan paylaşımı laboratuvar gününde (`m5-lab`) ve pilotta
-  bir kişi sınar; elle başlatılan yoklama iş akışı seçicinin listesini okur. (b) *Masaüstü iş akışının kapsamı*
+  bir kişi sınar; elle başlatılan yoklama iş akışı seçicinin listesini okur (*düzeltme, 2026-12-21, kapanış denetimi:*
+  yoklama yalnız gözlemdir ve hiçbir koşusunun seçici listesi kayıtlı değildir; listeyi ilk kez bir kişi görür, pilot
+  6.7). (b) *Masaüstü iş akışının kapsamı*
   `deploy/livekit/` (sabit sürüm yükselince) ve `clients/apps/web/src/features/calls/` (gerçek arama adımının
   koşturduğu kod) ile genişler; sunucunun medya ve arama kodunu her gönderimde web'in medya işi korur.
 - **P55. Çöken sayfa aramaya kendiliğinden dönmez (2026-12-20).** `m5-shell-crash-reload` yazıldı ve incelendi:
@@ -1023,14 +1025,14 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   söz verilmeyen: düzeltme turunu üçüncü ajan yerine yazanın yapması.
 - **P63. İlk ölçüm paketinin dört açık noktası (2026-12-20).** (a) Kabuğun yanıtladığı yüz aramalık koşu 87. döngüde
   nedeni bulunmadan düşmüş ve yinelenmişti. §6'nın kuralına adı konmuş tek istisna olarak, sayfa dökümüyle bir koşu daha
-  alındı ve sonucu tutuldu: 11. döngüde düştü ve neden göründü (arayanın kamerası başlatılamadı; bu çiftte 198 döngüde 2).
-  3. satır bu çiftte karşılanmadı; nedeni `m5-call-camera-start` arar, koşu ondan sonra yeniden alınır. (b) Geçerlilik
-  kuralı sabittir: başkalarının süreçleri için 4 mantıksal işlemci, sayılan aramaların %5'i; sayılar görüldükten sonra
-  değişmez. Üç çift, süreçleri kimlikle ayıran sürücüyle yeniden koştu; hüküm o koşulardadır. (c) Toplantının 24
-  yayıncısının çoğu, izleyeni olmadığı için görüntü kodlamadı (LiveKit'in olağan davranışı): yazıldığı gibi kabul. 5. ve
-  6. satır kabuğu yargılar; 25 tam izleyiciye dağıtımı Spike A'nın sayıları ve pilot gösterir. (d) Web yanıtlayanda ilk
-  kareden sonraki yaklaşık 1 sn'lik duraklama (yüz aramada 24–41): 2. satırın hükmü metniyle durur; küçük bir inceleme
-  işi açılır (`m5-call-first-frames`), sahibe söylendi.
+  alındı ve sonucu tutuldu: 11. döngüde düştü ve neden göründü (arayanın kamerası başlatılamadı; bu çiftte 198 döngüde
+  2). 3. satır bu çiftte karşılanmadı; nedeni `m5-call-camera-start` arar, koşu ondan sonra yeniden alınır. (b)
+  Geçerlilik kuralı sabittir: başkalarının süreçleri için 4 mantıksal işlemci, sayılan aramaların %5'i; sayılar
+  görüldükten sonra değişmez. Üç çift, süreçleri kimlikle ayıran sürücüyle yeniden koştu; hüküm o koşulardadır. (c)
+  Toplantının 24 yayıncısının çoğu, izleyeni olmadığı için görüntü kodlamadı (LiveKit'in olağan davranışı): yazıldığı
+  gibi kabul. 5. ve 6. satır kabuğu yargılar; 25 tam izleyiciye dağıtımı Spike A'nın sayıları ve pilot gösterir. (d) Web
+  yanıtlayanda ilk kareden sonraki yaklaşık 1 sn'lik duraklama (yüz aramada 24–41): 2. satırın hükmü metniyle durur;
+  küçük bir inceleme işi açılır (`m5-call-first-frames`), sahibe söylendi.
 - **P64. Arama kartının zamanı ve kamera koşusunun kuralı (2026-12-21).** (a) Arama kartı bitişi izler: bitiş
   kaydedildikten sonra kart, isteğin iptaline bağlı kalmadan (düğümün kendi ömründe, kendi süre sınırıyla) ve medya
   sunucusu çağrılarını beklemeden yazılır. Uzlaştırma geçişi ağ olarak kalır, protokol değişmez
@@ -1057,30 +1059,36 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   kamera ayarı ana dalda (`c4079195`, `e97e4e09`); iki bağlantılı deneme yerel dalda durur
   (`wp/m5-call-first-frames`, gönderilmez). Açık kalan, sonraki UX listesinde: toplantıya ya da süren aramaya ön
   denetimden kamerası açık katılan kişi ilk saniyede öbürlerinin görüntüsünü durmuş görebilir (denenmedi). 2. satırın
-  hükmü değişmez.
+  hükmü değişmez. (*düzeltme, 2026-12-21, kapanış denetimi:* sayılar koşullarıyla kayıt bölüm 22'dedir, paylaşılan
+  makinede ve tanıdır; "yaklaşık 85 ms" sonuç dosyalarında p50 89–105 ms, paketin notunda donan aramalarda 83 ms.)
 - **P67. Yalnız sekmeye "başka sekmede açık" ekranı: hafifletme (2026-12-21).** `8d83c947`'nin CI'ında ve tek
   yeniden koşusunda aynı akış aynı adımda düştü: sekmenin ikinci belgesi (ilk yüklemeden 0,04–0,6 sn sonra yeniden
-  yükleme ya da adres değişimi) kilidi dolu buldu. Burada gerçek uygulamayla 3.200 denemede yinelenmedi; çıplak bir
-  sayfada, değiştirilmekte olan belgeye kilidin verildiği ve 0,3–13 ms sonra bırakıldığı görüldü (700'de 17). CI'daki
-  düşüşün bu olduğu çıkarımdır. İlk onarımı (sayfa giderken bırakılan iz) okuyucu reddetti: iz geç kalır ve gerçek
-  ikinci sekmeyi bekletirdi. Karar: (a) belge, kilidi istemeden önce ve alınca sekmenin oturum deposuna kayıt yazar.
-  Kilidi dolu bulan yeni belge, kayıt yoksa ekranı hemen gösterir; kayıt varsa en çok 3 sn gerçek bir istekle bekler ve
-  tutana yaşayıp yaşamadığını sorar: yanıt gelirse ekran hemen (kopya sekme de böyle), kilit gelirse etkin olur. 3 sn'yi
-  yalnız donmuş tutucu, eski sürümün tutucusu ve yayın kanalı olmayan tarayıcı bekler. T13'ün kuralları durur: iki
-  motor hiçbir an birlikte çalışmaz, yalnız sekme ek bekleme ödemez. (b) Bir belgenin ilk isteği açıkken gelen ikinci
-  isteği onu paylaşır (ayrı, gerçek bir kusurdu; CI'ın nedeni değil). (c) Düşen akış, açık her sayfanın kilit durumunu
-  yazar: koşucudaki bir sonraki düşüş kendini açıklar. Etkiyi yalnız koşucu gösterir.
+  yükleme ya da adres değişimi; *düzeltme, 2026-12-21, kapanış denetimi:* bu aralık paket raporundandır, ölçüm kaydında
+  yoktur; paketin notu CI kaydından 0,5–0,8 sn yazar) kilidi dolu buldu. Burada gerçek uygulamayla 3.200 denemede
+  yinelenmedi; çıplak bir sayfada, değiştirilmekte olan belgeye kilidin verildiği ve 0,3–13 ms sonra bırakıldığı görüldü
+  (700'de 17; *düzeltme, 2026-12-21, kapanış denetimi:* üç sayı koşullarıyla kayıt bölüm 22'dedir; 0,3–13 ms 400'lük
+  koşunun on retinindir). CI'daki düşüşün bu olduğu çıkarımdır. İlk onarımı (sayfa giderken bırakılan iz) okuyucu
+  reddetti: iz geç kalır ve gerçek ikinci sekmeyi bekletirdi. Karar: (a) belge, kilidi istemeden önce ve alınca sekmenin
+  oturum deposuna kayıt yazar. Kilidi dolu bulan yeni belge, kayıt yoksa ekranı hemen gösterir; kayıt varsa en çok 3 sn
+  gerçek bir istekle bekler ve tutana yaşayıp yaşamadığını sorar: yanıt gelirse ekran hemen (kopya sekme de böyle),
+  kilit gelirse etkin olur. 3 sn'yi yalnız donmuş tutucu, eski sürümün tutucusu ve yayın kanalı olmayan tarayıcı bekler.
+  T13'ün kuralları durur: iki motor hiçbir an birlikte çalışmaz, yalnız sekme ek bekleme ödemez. (b) Bir belgenin ilk
+  isteği açıkken gelen ikinci isteği onu paylaşır (ayrı, gerçek bir kusurdu; CI'ın nedeni değil). (c) Düşen akış, açık
+  her sayfanın kilit durumunu yazar: koşucudaki bir sonraki düşüş kendini açıklar. Etkiyi yalnız koşucu gösterir.
 - **P68. "Canlı mesaj ulaşmadı" doğrulaması (2026-12-21).** Eski kodda, düğüm kaydıyla, her biri yeni konuşmada ve taze
-  düğümde 434 ilk arama (218'i CI'ın biçiminde): kusur bir kez bile görülmedi; kartın yazımı, duyurusu ve iki üyenin
-  bağlantılarına yazılışı her döngüde kayıtta. Gözlenen başka bir biçim: kapatırken başka yere giden sayfanın isteği
-  medya adımında kesilince kart hiç yazılmıyor, uzlaştırma 18–38 sn sonra yazıyordu; P65 b bunu kapatır. Hüküm: onarım,
+  düğümde 434 ilk arama (218'i CI'ın biçiminde; *düzeltme, 2026-12-21, kapanış denetimi:* taze düğüm başına üç arama,
+  145 düğüm; 218 arayanın ayrıldığı biçimin sayısıdır; koşullar kayıt bölüm 22'de): kusur bir kez bile görülmedi; kartın
+  yazımı, duyurusu ve iki üyenin bağlantılarına yazılışı her döngüde kayıtta. Gözlenen başka bir biçim: kapatırken
+  başka yere giden sayfanın isteği medya adımında kesilince kart hiç yazılmıyor, uzlaştırma 18–38 sn sonra yazıyordu;
+  P65 b bunu kapatır. Hüküm: onarım,
   okunan mekanizmayı ve gözlenen gecikmeyi kapatır; CI'daki tek görülüş "yinelenemedi, açık" olarak kalır. Masaüstü
-  senaryosunun dökümü, yeniden olursa mesajın sayfaya ulaşıp ulaşmadığını gösterir; düğüm tarafına kayıt o zaman eklenir.
+  senaryosunun dökümü, yeniden olursa mesajın sayfaya ulaşıp ulaşmadığını gösterir; düğüm tarafına kayıt o zaman
+  eklenir.
 - **P69. Yük ölçümünün kuralları ve 9. satırın hükmü (2026-12-21).** (1) *Dalgalı koşuda Defender:* yeniden bağlanma
-  dalgası olan koşuda Defender'ın ağ denetimi ve tarama motoru, dalganın kendi [−5, +15] sn'sinde rakamlarıyla listelenir,
-  evreyi atmaz. Yük koşunun kendi bağlantılarının denetimidir, koşunun aleyhine işler ve karşılaştırmanın iki kolunda da
-  vardır. M3 aynı süreci katı yargılamıştı (P20 (ho) 2); buradaki dalgalar üç–altı kat büyük ve süreç her birinde
-  görünüyor. Pencere genişletilmez: iki cihazlı dalgalar onu aşar ve "bozulma altında" okunur. (2) *Hüküm kuralı
+  dalgası olan koşuda Defender'ın ağ denetimi ve tarama motoru, dalganın kendi [−5, +15] sn'sinde rakamlarıyla
+  listelenir, evreyi atmaz. Yük koşunun kendi bağlantılarının denetimidir, koşunun aleyhine işler ve karşılaştırmanın
+  iki kolunda da vardır. M3 aynı süreci katı yargılamıştı (P20 (ho) 2); buradaki dalgalar üç–altı kat büyük ve süreç her
+  birinde görünüyor. Pencere genişletilmez: iki cihazlı dalgalar onu aşar ve "bozulma altında" okunur. (2) *Hüküm kuralı
   değişmez:* 9. satır M3'ün kuralıyla, aramalı üç geçerli geçen koşuyla yargılanır. Paket bir çiftle dönmüştü; sayılar
   görüldükten sonra kural gevşetilmedi, iki koşu daha alındı. (3) İlk aramalı koşu sayılır (dalga koşularından sonraki
   ilk `load`; tohum ve örnek değişmemişti). (4) Üretecin hız kuralı değişmedi, kaydın 10. ve 11. bölümü için koşu
@@ -1089,53 +1097,65 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   geçerli koşunun en kötüsü: fan-out onayı p99 1,45 ms, sohbet onayı 3,27 ms (sınır 30), canlı teslim 3,25 ms (sınır
   150); aramasız 1,26 / 3,16 / 3,16. Önce/sonra: kart kendi toplu işinde yazılır (yaklaşık 39 okuma, sıradan gönderimin
   1,4 katı) ve sohbet onayını ölçülebilir değiştirmedi; bağlantı açılışındaki okuma dalgada fark göstermedi (bir geçerli
-  okumalı koşuya karşı üç okumasız); aramalardan önceki ağaca karşı kopuş sonrası düğüm işlemcisi geçerli koşularla
-  anlamlı değil (U = 4, n = 4/6). Yön gerçekse yeniden bağlanma başına yaklaşık 0,6 ms düğüm işlemcisidir: arama
-  modüllerinin bedeli sayılır, izlenmez. (6) *Devredilenler:* kişi başına iki cihazla küme bağlantısında düşen çerçeve ve
-  taşma 0, kuyruk tepesi sayılan koşularda %25–40. 30.000 bağlantının beklemesiz dalgasında sohbet onayının pencere
-  p99'u 29–35 ms (sonda kapalıyken de); o koşuların hiçbiri geçerli değil: M7'nin gerçek donanım koşusuna. Onay almayan
-  gönderimler aracın kendi kopardığı bağlantılardadır. Düzenleme senaryosunun dalga içi muafiyeti kalır.
+  okumalı koşuya karşı üç okumasız; *düzeltme, 2026-12-21, kapanış denetimi:* kaydın sözüyle fark gösterilemedi: tek
+  geçerli okumalı koşu, boş arama listesi, 5.000 istemci); aramalardan önceki ağaca karşı kopuş sonrası düğüm
+  işlemcisi geçerli koşularla anlamlı değil (U = 4, n = 4/6). Yön gerçekse yeniden bağlanma başına yaklaşık 0,6 ms
+  düğüm işlemcisidir: arama modüllerinin bedeli sayılır, izlenmez. (6) *Devredilenler:* kişi başına iki cihazla küme
+  bağlantısında düşen çerçeve ve taşma 0, kuyruk tepesi sayılan koşularda %25–40 (*düzeltme, 2026-12-21, kapanış
+  denetimi:* sayılan koşular tek cihazlıdır, tepe %39–40; kişi başına iki cihaz yalnız bozulma altında koştu, %25 ve
+  kayıt dışı bir koşuda %68; geçerli iki cihazlı koşu yoktur, M7'ye). 30.000 bağlantının beklemesiz dalgasında sohbet
+  onayının pencere p99'u 29–35 ms (sonda kapalıyken de); o koşuların hiçbiri geçerli değil: M7'nin gerçek donanım
+  koşusuna. Onay almayan gönderimler aracın kendi kopardığı bağlantılardadır. Düzenleme senaryosunun dalga içi muafiyeti
+  kalır.
 - **P70. Tatbikatın bulduğu: çalma yayına dayanıyordu; her düğüm kendi bağlantılarını SQL'den çaldırır (2026-12-21).**
   Tatbikatta (kayıt bölüm 14–15) sınırın içinde kalanlar: kabul öteki cihazı 25 ms'de durdurdu (1 sn); kayıp ayrılış 85
-  sn'de, kayıp oda bitişi 90 sn'de kapandı (koddaki sınır 105 sn); yayımlayan düğüm ölünce aranan 1,5 sn'de yeniden çaldı
-  (10 sn); yeniden duyuru aralığı 1.890 çalan aramada en kötü 3,4 sn (5 sn). Üç bulgu: (1) düğümler arası bağlantı 20 sn
-  kopuk kalınca öteki düğümdeki aranan üç denemenin ikisinde hiç çalmadı. Zil geçişini tek düğüm üstlenir ve küme
-  bağlantısıyla duyurur; bağlantı dönünce çalışan onarım da bağlantıya muhtaçtır. Kopukken iptal edilen arama arananı
-  uyarmaz. (2) 2.000'den çok arama aynı anda çalarken geçiş en erken biten 2.000'i okur, yenileri 11–16 sn bekler
-  (ürünün ölçeğinin çok üstü, ama yapısal). (3) (e) ayağının kanıtı yoktu: akışlar medya sunucusunu yeniden başlatıyor,
-  `api` düğümünü değil; görev dosyasına yanlış yazmıştım. Kararlar: (a) protokolün sunucu kuralı (i)'yi her `api`
-  düğümü kendi bağlantıları için SQL'den yürütür: üç saniyede bir çalan satırları okur, yalnız kendi bağlantılarına
-  duyurur; üstlenme ve küme yayını yok. (b) Düğüm, duyurduğu satır artık çalmıyorsa o kişinin güncel ipucunu bir kez
-  gönderir: kopukken iptal ve başka cihazdaki kabul de çalmayı durdurur. (c) Üstlenilen geçiş yalnız süre dolumunu yapar.
-  (d) Okuma bütün çalan aramaları kapsar; 2.000 sınırı duyuruyu aç bırakmaz. (e) Tel biçimi ve şema değişmez. (f)
-  Kapsanmayan, adlı: bağlantı kopukken oturmuş kişi öteki değişiklikleri geç öğrenir; kart ve mesajlar bağlantı dönünce
-  gelir (M2'den beri sohbetin özelliği). Paket `m5-ring-own-node`; (e) için akış `m5-e2e-api-restart`.
+  sn'de, kayıp oda bitişi 90 sn'de kapandı (koddaki sınır 105 sn); yayımlayan düğüm ölünce aranan 1,5 sn'de yeniden
+  çaldı (10 sn); yeniden duyuru aralığı 1.890 çalan aramada en kötü 3,4 sn (5 sn). Üç bulgu: (1) düğümler arası bağlantı
+  20 sn kopuk kalınca öteki düğümdeki aranan üç denemenin ikisinde hiç çalmadı (*düzeltme, 2026-12-21, kapanış
+  denetimi:* yeniden yazılmış araçla, kaydın ana satırında, üç denemenin hiçbirinde çalmadı, P71 de öyle der; "üçün
+  ikisi" önceki aracındır). Zil geçişini tek düğüm üstlenir ve küme bağlantısıyla duyurur; bağlantı dönünce çalışan
+  onarım da bağlantıya muhtaçtır. Kopukken iptal edilen arama arananı uyarmaz. (2) 2.000'den çok arama aynı anda
+  çalarken geçiş en erken biten 2.000'i okur, yenileri 11–16 sn bekler (ürünün ölçeğinin çok üstü, ama yapısal). (3) (e)
+  ayağının kanıtı yoktu: akışlar medya sunucusunu yeniden başlatıyor, `api` düğümünü değil; görev dosyasına yanlış
+  yazmıştım. Kararlar: (a) protokolün sunucu kuralı (i)'yi her `api` düğümü kendi bağlantıları için SQL'den yürütür: üç
+  saniyede bir çalan satırları okur, yalnız kendi bağlantılarına duyurur; üstlenme ve küme yayını yok. (b) Düğüm,
+  duyurduğu satır artık çalmıyorsa o kişinin güncel ipucunu bir kez gönderir: kopukken iptal ve başka cihazdaki kabul de
+  çalmayı durdurur. (c) Üstlenilen geçiş yalnız süre dolumunu yapar. (d) Okuma bütün çalan aramaları kapsar; 2.000
+  sınırı duyuruyu aç bırakmaz. (e) Tel biçimi ve şema değişmez. (f) Kapsanmayan, adlı: bağlantı kopukken oturmuş kişi
+  öteki değişiklikleri geç öğrenir; kart ve mesajlar bağlantı dönünce gelir (M2'den beri sohbetin özelliği). Paket
+  `m5-ring-own-node`; (e) için akış `m5-e2e-api-restart`.
 - **P71. 4. satırın hükmü; çalma onarımının ölçüsü ve adlı kalanlar (2026-12-21).** `m5-ring-own-node` birleşti
   (`5cf46700`; bağımsız okuma ve düzeltme turuyla). Önce/sonra (kayıt bölüm 14–15): bağlantı 20 sn kopukken öteki
   düğümdeki aranan üç denemenin üçünde çalmıyordu, şimdi 2,84–2,89 sn'de çalıyor (sınır 10). Kopukken iptal edilen arama
   29,8 sn çalmaya devam ediyordu, şimdi 2,9 sn'de susuyor. Yeniden duyuru aralığı 1.900 çalan aramada en kötü 3,05 sn,
-  3.150'de 3,09 sn (önce 16,6; sınır 5). Bedel: boşta bağlantısı olan her düğüm dakikada 20 deyim, 0 okuma; 1.900 çalan
-  aramada geçiş başına yaklaşık 12.550 okuma ve 7,5 ms SQL işlemcisi, küme bağlantısına 0 çerçeve (önce geçiş başına
-  1.900). Kabul ettiklerim: (a) paketin eklediği "bağlantı düşünce hemen bir geçiş" (P70 b'nin sözünün ötesinde;
-  kopuştan önce bağlantıdan gelmiş çalmayı hatırlamak için gerekti). (b) Kapanmayan pencere: bağlantıdan gelen çalma
-  düğümün kendi geçişinden önce (en çok 3 sn) durur ve durmanın ipucu da kaybolursa (sessizce ölen bağlantı) cihaz kendi
-  süresinin sonuna dek çalar, sonra aramayı okur. Kapatmak teslim yoluna dokunmayı gerektirirdi; protokole yazıldı. (c)
-  Bağlantı kopukken başka düğümdeki kabul öteki cihazı bir geçişte (yaklaşık 3 sn) susturur; 4 (b)'nin bir saniyesi
-  olağan işleyiştir. (d) Son çalma ipucundan bitiş ipucuna süre 7 sn'ye kadar çıkar (duyuru ve süre dolumu artık ayrı
-  takvimlerde); cihaz kendi süresinde durduğu için kişi fark görmez; ölçüm aracının eşiği 8 sn oldu. **(e) ayağı:** D11
-  akışı (`calls-node-restart.flow.ts`; düzgün durdurma ve öldürme, onar koşu, 20/20): düğüm 2,5–4,9 sn yokken
-  görüntüde en uzun boşluk 0,54 sn (izin 1 sn), sayfalar en geç 5,7 sn'de kendiliğinden bağlandı, arama 80 sn sonra da
-  sürüyordu. **Hüküm: 4. satır tutar** ((c)'nin sınırı P48 ile 105 sn'dir; kapanışta sahibe söylenir). Ayrıca: CI'da
-  bir akış düşünce sonraki medya akışlarının da düşmesinin nedeni bulundu ve onarıldı (akışın yeniden başlattığı medya
-  sunucusu test sürecine bağlı kalıyordu; `8fe660d3`). İlk düşüşün kendisi koşucunun yavaşlığıydı: bir sayfanın oturum
-  sorgusu 2 sn sınırını aştı ve sayfa "Sunucuya ulaşılamıyor" ekranında tıklama bekledi (sonraki UX listesine: ekran
-  kendiliğinden yeniden denesin).
+  3.150'de 3,09 sn (önce 16,6; sınır 5; *düzeltme, 2026-12-21, kapanış denetimi:* 16,6 kaydın attığı bir koşudandır,
+  yalnız tanıdır). Bedel: boşta bağlantısı olan her düğüm dakikada 20 deyim, 0 okuma; 1.900 çalan aramada geçiş başına
+  yaklaşık 12.550 okuma ve 7,5 ms SQL işlemcisi, küme bağlantısına 0 çerçeve (önce geçiş başına 1.900; *düzeltme,
+  2026-12-21, kapanış denetimi:* bedelin ölçüsü ve koşulları `docs/data-model.md`'dedir, Aramalar (M5), "Her düğümün
+  yeniden duyurusu"). Kabul ettiklerim: (a) paketin eklediği "bağlantı düşünce hemen bir geçiş" (P70 b'nin sözünün
+  ötesinde; kopuştan önce bağlantıdan gelmiş çalmayı hatırlamak için gerekti). (b) Kapanmayan pencere: bağlantıdan
+  gelen çalma düğümün kendi geçişinden önce (en çok 3 sn) durur ve durmanın ipucu da kaybolursa (sessizce ölen bağlantı)
+  cihaz kendi süresinin sonuna dek çalar, sonra aramayı okur. Kapatmak teslim yoluna dokunmayı gerektirirdi; protokole
+  yazıldı. (c) Bağlantı kopukken başka düğümdeki kabul öteki cihazı bir geçişte (yaklaşık 3 sn) susturur; 4 (b)'nin bir
+  saniyesi olağan işleyiştir. (d) Son çalma ipucundan bitiş ipucuna süre 7 sn'ye kadar çıkar (duyuru ve süre dolumu
+  artık ayrı takvimlerde); cihaz kendi süresinde durduğu için kişi fark görmez; ölçüm aracının eşiği 8 sn oldu. **(e)
+  ayağı:** D11 akışı (`calls-node-restart.flow.ts`; düzgün durdurma ve öldürme, onar koşu, 20/20): düğüm 2,5–4,9 sn
+  yokken görüntüde en uzun boşluk 0,54 sn (izin 1 sn), sayfalar en geç 5,7 sn'de kendiliğinden bağlandı, arama 80 sn
+  sonra da sürüyordu. **Hüküm: 4. satır tutar** ((c)'nin sınırı P48 ile 105 sn'dir; kapanışta sahibe söylenir;
+  *düzeltme, 2026-12-21, kapanış denetimi:* koddaki sınır 30 + 45 + 30 sn artı yoklamalar ve geçişlerin kendi
+  süreleridir, bir uzlaştırma geçişi 25 sn'ye kadar sürebilir; ölçülen 85 ve 90 sn; 105 sn kesin bir üst sınır
+  değildir). Ayrıca: CI'da bir akış düşünce sonraki medya akışlarının da düşmesinin nedeni bulundu ve onarıldı (akışın
+  yeniden başlattığı medya sunucusu test sürecine bağlı kalıyordu; `8fe660d3`). İlk düşüşün kendisi koşucunun
+  yavaşlığıydı: bir sayfanın oturum sorgusu 2 sn sınırını aştı ve sayfa "Sunucuya ulaşılamıyor" ekranında tıklama
+  bekledi (sonraki UX listesine: ekran kendiliğinden yeniden denesin).
 - **P72. Laboratuvar günü: 7. ve 2. satırın hükmü, 8. satırın laboratuvar ayağı (2026-12-21).** `m5-lab` iki oturumda
   koştu ve birleşti (`fc4299ff`; bağımsız okuma ve düzeltme turuyla; kayıt bölüm 16–20). Laboratuvar baştan sona
-  temizlendi; üç makinenin güvenlik duvarı listeleri başlangıçtakiyle birebir aynı. **7. satır tutar** (istemcinin aldığı
-  yön): medya düğümüne yalnız TURN/TLS'ten ulaşan istemcide ilk ses ve görüntü p95 272–320 ms, en kötü 329 ms (sınır 3
-  sn); Edge ve WebView2, yüksüz ve yük yanında; her seride 30 katılımın 30'u TLS aktarımında. Yalnız UDP kapalıyken 25
-  katılım ICE/TCP, 5'i TURN/TLS, en kötü 283 ms. `.local` ile biten TURN adı WebView2'yi de 3,2 sn bekletir (kural
+  temizlendi; üç makinenin güvenlik duvarı listeleri başlangıçtakiyle birebir aynı. **7. satır tutar** (istemcinin
+  aldığı yön): medya düğümüne yalnız TURN/TLS'ten ulaşan istemcide ilk ses ve görüntü p95 272–320 ms, en kötü 329 ms
+  (sınır 3 sn); Edge ve WebView2, yüksüz ve yük yanında; her seride 30 katılımın 30'u TLS aktarımında (*düzeltme,
+  2026-12-21, kapanış denetimi:* kısıtlama §6'dan bir yerde ayrılır: etki alanı denetleyicisine giden UDP'nin yalnız ad
+  çözümü değil tamamı açıktı, kaydın adlı sapması, bölüm 16; medya düğümüne giden yola dokunmaz). Yalnız UDP kapalıyken
+  25 katılım ICE/TCP, 5'i TURN/TLS, en kötü 283 ms. `.local` ile biten TURN adı WebView2'yi de 3,2 sn bekletir (kural
   sürer: böyle ad verilmez). Adlı kalanlar: (a) istemcinin gönderdiği yön ölçülmedi (görev dosyam tek yönü yazmıştı):
   bir sonraki laboratuvar oturumunda istemcinin kamerası açık kısa bir seri koşar, 3 sn'yi aşarsa hüküm yeniden açılır.
   (b) "Yük" hafifti (sekiz yayıncı, düğüm yaklaşık %4; sınır yük üretecinindi): sınıra yakın düğümde TURN/TLS M7'nin
@@ -1143,17 +1163,17 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   kötü 428 ms; tek makinede 507 ve 585 ms (bölüm 4); sınır 2 sn. Davetten zile p95 9–12 ms; iki makinenin saat farkı
   seri boyunca 0,4 ms'den az oynadı. **8. satırın laboratuvar ayağı**: kişisiz koşabilen 24 adımın 21'i geçti; düşen üçü
   ekranında kimse olmayan oturumun sonucudur (Windows pencereyi görünür saymaz, sayfa gizlenmez). Hüküm pilottadır;
-  kişiye kalanlar kayıt bölüm 19'da (gerçek bildirim ve düğmeleri, "Rahatsız etmeyin", ekran seçici ve kabuktan paylaşım,
-  tepside ve simge durumunda gizli sayfa, çıkışın zorlamasız bitmesi: o oturumda süreç 5,3 sn sonra kabuğun kendi sert
-  durdurmasıyla bitti, ayrılış ve sunucudaki durum doğruydu). Kararlarım: (c) webhook ilk oturumda gelmedi (medya
-  sunucusu ürünün sınama sertifikasına güvenmiyordu); laboratuvar kurallarına ekledim: sınama kökünün açık sertifikası
-  düğümün de güvenilen köklerine konur (temizlikte kaldırıldı). Kılavuza yazıldı: medya düğümü ürünün sertifika
-  zincirine güvenmezse aramalar çalışır ama katılma ve ayrılma ürüne 30 sn'lik uzlaştırmayla ulaşır; `doctor` söyler.
-  (d) SQL VM'inin kök deposu ilk oturumda bir sertifika kazandı (bizim değil; büyük olasılıkla Windows'un kök
-  güncellemesi, başsız Edge'imiz tetikledi): bırakıldı, sahibe söylenir; sonraki ikinci uçlarda Edge arka plan ağı kapalı
-  başlar ve sayım yinelenir. (e) Kabul testinin düzeltme turundaki biçimi (etkin güvenlik duvarı deposu, yerel kuralları
-  kapatan ilke, bağlı port denetimi yalnız `rtc.udp_port` ile) laboratuvarda koşmadı: provanın kurulumunda koşar. (f)
-  `Install-Yanki.ps1` `-Urls`'te virgülü reddeder (ayırıcı `;`). (g) Ürünün arama başlatma sınırı
+  kişiye kalanlar kayıt bölüm 19'da (gerçek bildirim ve düğmeleri, "Rahatsız etmeyin", ekran seçici ve kabuktan
+  paylaşım, tepside ve simge durumunda gizli sayfa, çıkışın zorlamasız bitmesi: o oturumda süreç 5,3 sn sonra kabuğun
+  kendi sert durdurmasıyla bitti, ayrılış ve sunucudaki durum doğruydu). Kararlarım: (c) webhook ilk oturumda gelmedi
+  (medya sunucusu ürünün sınama sertifikasına güvenmiyordu); laboratuvar kurallarına ekledim: sınama kökünün açık
+  sertifikası düğümün de güvenilen köklerine konur (temizlikte kaldırıldı). Kılavuza yazıldı: medya düğümü ürünün
+  sertifika zincirine güvenmezse aramalar çalışır ama katılma ve ayrılma ürüne 30 sn'lik uzlaştırmayla ulaşır; `doctor`
+  söyler. (d) SQL VM'inin kök deposu ilk oturumda bir sertifika kazandı (bizim değil; büyük olasılıkla Windows'un kök
+  güncellemesi, başsız Edge'imiz tetikledi): bırakıldı, sahibe söylenir; sonraki ikinci uçlarda Edge arka plan ağı
+  kapalı başlar ve sayım yinelenir. (e) Kabul testinin düzeltme turundaki biçimi (etkin güvenlik duvarı deposu, yerel
+  kuralları kapatan ilke, bağlı port denetimi yalnız `rtc.udp_port` ile) laboratuvarda koşmadı: provanın kurulumunda
+  koşar. (f) `Install-Yanki.ps1` `-Urls`'te virgülü reddeder (ayırıcı `;`). (g) Ürünün arama başlatma sınırı
   (dakikada 10, ani 5) hızlı bir test serisinin her sekizinci aramasını reddetti: kişi için sorun değil; sürücüler 7 sn
   arayla başlatır.
 - **P73. Pilot provası laboratuvarda; 7. satırın gönderme yönü; küçük düzeltmeler (2026-12-21).** `m5-pilot-rehearsal`
@@ -1164,22 +1184,25 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   noktada "sağlıklı değil" der ve bu beklenir; bir günün logu birden çok dosyadadır (tek dosyaya bakan komut günün arama
   olaylarını bulamadı); kişi sorgusunda `user_name` UPN'dir. **7. satır iki yönde de tutar** (P72 a kapandı): kısıtlı
   istemcinin gönderdiği medyanın karşı uçtaki ilk karesi p95 390 ms (Edge) ve 536 ms (kabuk), en kötü 556 ms; sayılan 60
-  katılımın hepsi TLS aktarımında; sınır 3 sn. P72 d: ikinci ucun Edge'i arka plan ağı kapalı başlayınca SQL VM'inin kök
-  depoları değişmedi. P72 e: kabul testinin bugünkü biçimi laboratuvarda koştu (132 denetim geçti; kapatılan portta düştü
-  ve kuralı adıyla söyledi). Kararlarım: (a) kayıp denetiminde web oturumunun platformu ve sürümü boş çıkıyordu: ürün
-  kusuruydu (denetimin bildirimleri ikisini taşımıyordu); `m5-small-fixes` düzeltti (bir Opus ajanı, farkı ben okudum;
-  `e60b0e80`), kılavuzun A13'ü kapandı. (b) Kılavuz dosyalar için düğümün yerel klasörünü önermez: biçim paydır (M4'ün
-  gösterdiği); provanın eklediği cümle çıkarıldı. (c) Prova dosyasız koştu (tarama kanıtı M5'in laboratuvar kurallarında
-  yok): sahibin denemesinde dosya gönderimi kapalıdır; istenirse ayrı bir adımda pay ve kanıtla açılır. (d) Kimlik
-  kaynağı yalnız sınama birimine bakar: sahip denemesi için bir sınama kullanıcısına parolayı kendisi verir (parola
-  hiçbir yere yazılmaz); kaynağı bütün dizine açmak sahibin sözüyle olur. (e) Yanıtlayan katılımcı (istemci VM'inde
-  başsız tarayıcı) sahibin tek başına arama denemesi içindir; o makine yeniden başlarsa yeniden başlatılır. (f) CI'da bir
-  kez düşen küme zamanlama testi (5.000 gönderimin en yavaşı 51,6 ms, sınır 50) artık döngünün tamamını (2,5 sn) ve p99'u
-  (50 ms) sınar: yayıncıyı tıkayan bir eş döngüyü bitirtmez, tek bir duraklama yalnız en yavaşı oynatır. Adlı kalanlar:
-  kabuğun içindeki sayfa sunucuya kendini web olarak tanıtır (masaüstü oturumu yönetim ekranında web sayılır; pilot
-  hazırlığında karara bağlanır); güncelleme turu pilot kabuk derlemesi, Authenticode sertifikası ve yayın ister (K3);
-  Edge serisinde bir kez 5402 (bir sinyal isteği sıfırlandı, 3,99 sn sonra yanıtlandı; katılım 522 ms'de tamamlandı):
-  izlenir. Kişiye kalanlar kılavuzun 6.7'sindedir.
+  katılımın hepsi TLS aktarımında; sınır 3 sn (*düzeltme, 2026-12-21, kapanış denetimi:* kısıtlama bölüm 16'nınkidir:
+  denetleyiciye giden UDP'nin tamamı açıktı, yalnız ad çözümü değil; medya düğümüne giden yola dokunmaz). P72 d: ikinci
+  ucun Edge'i arka plan ağı kapalı başlayınca SQL VM'inin kök depoları değişmedi. P72 e: kabul testinin bugünkü biçimi
+  laboratuvarda koştu (132 denetim geçti; kapatılan portta düştü ve kuralı adıyla söyledi). Kararlarım: (a) kayıp
+  denetiminde web oturumunun platformu ve sürümü boş çıkıyordu: ürün kusuruydu (denetimin bildirimleri ikisini
+  taşımıyordu); `m5-small-fixes` düzeltti (bir Opus ajanı, farkı ben okudum; `e60b0e80`), kılavuzun A13'ü kapandı. (b)
+  Kılavuz dosyalar için düğümün yerel klasörünü önermez: biçim paydır (M4'ün gösterdiği); provanın eklediği cümle
+  çıkarıldı. (c) Prova dosyasız koştu (tarama kanıtı M5'in laboratuvar kurallarında yok): sahibin denemesinde dosya
+  gönderimi kapalıdır; istenirse ayrı bir adımda pay ve kanıtla açılır. (d) Kimlik kaynağı yalnız sınama birimine bakar:
+  sahip denemesi için bir sınama kullanıcısına parolayı kendisi verir (parola hiçbir yere yazılmaz); kaynağı bütün
+  dizine açmak sahibin sözüyle olur. (e) Yanıtlayan katılımcı (istemci VM'inde başsız tarayıcı) sahibin tek başına arama
+  denemesi içindir; o makine yeniden başlarsa yeniden başlatılır. (f) CI'da bir kez düşen küme zamanlama testi (5.000
+  gönderimin en yavaşı 51,6 ms, sınır 50) artık döngünün tamamını (2,5 sn) ve p99'u (50 ms) sınar: yayıncıyı tıkayan bir
+  eş döngüyü bitirtmez, tek bir duraklama yalnız en yavaşı oynatır. Adlı kalanlar: kabuğun içindeki sayfa sunucuya
+  kendini web olarak tanıtır (masaüstü oturumu yönetim ekranında web sayılır; pilot hazırlığında karara bağlanır);
+  güncelleme turu pilot kabuk derlemesi, Authenticode sertifikası ve yayın ister (K3); Edge serisinde bir kez 5402 (bir
+  sinyal isteği sıfırlandı, 3,99 sn sonra yanıtlandı; katılım 522 ms'de tamamlandı; *düzeltme, 2026-12-21, kapanış
+  denetimi:* 522 ms serinin en kötü katılımıdır, serinin 35 katılımı da başarılı; kesilen isteğin bir katılımın yolunda
+  olup olmadığı ayrılmadı): izlenir. Kişiye kalanlar kılavuzun 6.7'sindedir.
 
 ## 4. İş paketleri
 
@@ -2432,7 +2455,9 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   Birleşik ağaçta istemci zinciri, 67 web akışı (medyalı), sunucu derlemesi ve birim testleri, kabuk: hepsi geçti; ilk
   yük 244,25 / 250 kB.
 - **Kabuk yanıtlarken yüz arama geçti (2026-12-21; `shellans4`, `7f12cc08`).** P64 b'nin kuralıyla, makine
-  ayrılmışken bir kez: 100 döngünün 100'ü hatasız, koşu geçerli, kurulum p95 585 ms. 3. satır üç çiftte de karşılandı;
+  ayrılmışken bir kez: 100 döngünün 100'ü hatasız, koşu geçerli, kurulum p95 585 ms. 3. satır üç çiftte de karşılandı
+  (*düzeltme, 2026-12-21, kapanış denetimi:* satır iki yüzlük koşu ister, web ile web ve masaüstü ile web; ikisi de
+  karşılandı; kabuğun aradığı çift 55 döngü koştu ve satırın koşularından değildir);
   2. satırın p95'leri 507 / 479 / 585 ms. Kamera hatasının nedeni bulunmadı (bu çiftte 298 kayıtlı döngüde 2).
   Sürücünün yeni sayımı: yanıtlayan kabukta 100 aramanın 35'inde 0,5–0,7 sn duran görüntü (P66'daki düzenek etkisinin
   kısa biçimi). İkinci ölçüm paketi tek oturumda bitsin diye ikiye bölündü (P62): `m5-measure-load` (9. satır ve
