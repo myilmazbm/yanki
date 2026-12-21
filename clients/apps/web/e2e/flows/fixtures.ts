@@ -18,6 +18,7 @@ import type { MediaRigInfo } from '../rig/media.ts';
 import type { RigInfo } from '../rig/rig-info.ts';
 import { readState } from '../rig/run-state.ts';
 import { readRigInfo, SESSION_COOKIE, sessionToken } from '../rig/rig-info.ts';
+import { reportTabLocks } from './tab-lock-report.ts';
 
 export { expect };
 
@@ -297,8 +298,9 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       pageGuard.allowed.push(pattern);
     });
   },
-  person: async ({ browser, rig, playwright, pageGuard, media }, provide) => {
+  person: async ({ browser, rig, playwright, pageGuard, media }, provide, testInfo) => {
     const opened: (() => Promise<void>)[] = [];
+    const contexts: BrowserContext[] = [];
     await provide(async (ordinal, options = {}) => {
       const token = sessionToken(ordinal);
       const withMedia = options.node === 'media';
@@ -328,6 +330,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         ...(withMedia ? { permissions: ['camera', 'microphone'] } : {}),
       });
       opened.push(() => context.close());
+      contexts.push(context);
       await guard(context, pageGuard);
       let cutOff = false;
       let deaf = false;
@@ -455,6 +458,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         },
       };
     });
+    await reportTabLocks(testInfo, contexts);
     // Last opened first: a context closes before its browser.
     for (const close of opened.reverse()) await close();
   },
@@ -475,7 +479,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     });
     for (const request of requests) await request.dispose();
   },
-  stranger: async ({ browser, rig, pageGuard }, provide) => {
+  stranger: async ({ browser, rig, pageGuard }, provide, testInfo) => {
     const contexts: BrowserContext[] = [];
     await provide(async () => {
       const context = await browser.newContext({ baseURL: rig.baseUrl, locale: 'tr-TR' });
@@ -483,6 +487,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       await guard(context, pageGuard);
       return context.newPage();
     });
+    await reportTabLocks(testInfo, contexts);
     for (const context of contexts) await context.close();
   },
 });
