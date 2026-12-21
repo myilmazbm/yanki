@@ -132,6 +132,41 @@ internal sealed class ChatHttp(HttpClient client, Uri baseAddress)
         return new ChangesPage(count, from, to, hasMore);
     }
 
+    /// <summary>
+    /// M5: a call write (<c>POST</c>, docs/protocol.md "Arama uçları") with a small JSON body (or none); latency from
+    /// <paramref name="startTicks"/> to the last byte. The outcome's body is the call's id from <c>{"call":{"id"}}</c>
+    /// (empty when the answer has none). The answer's media pair (url, token) is never read or kept.
+    /// </summary>
+    public async Task<HttpOutcome<Guid>> CallWriteAsync(string path, string token, string? json, long startTicks, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(baseAddress, path));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Content = new StringContent(json ?? "{}", System.Text.Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        byte[] body = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        long elapsed = Stopwatch.GetTimestamp() - startTicks;
+        int retry = response.Headers.RetryAfter?.Delta is { } delta ? (int)delta.TotalMilliseconds : 0;
+        Guid id = response.IsSuccessStatusCode ? CallIdOf(body) : Guid.Empty;
+        return new(response.StatusCode, elapsed, id, retry);
+    }
+
+    /// <summary>The <c>call.id</c> of a call answer; empty when absent.</summary>
+    internal static Guid CallIdOf(byte[] body)
+    {
+        if (body.Length == 0)
+        {
+            return Guid.Empty;
+        }
+
+        using JsonDocument document = JsonDocument.Parse(body);
+        return document.RootElement.TryGetProperty("call", out JsonElement call)
+            && call.TryGetProperty("id", out JsonElement id)
+            && id.GetString() is { } text
+            && Guid.TryParse(text, CultureInfo.InvariantCulture, out Guid parsed)
+                ? parsed
+                : Guid.Empty;
+    }
+
     private async Task<(HttpStatusCode, long, byte[]?, int)> GetAsync(string path, string token, long startTicks, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseAddress, path));

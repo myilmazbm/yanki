@@ -229,6 +229,12 @@ internal sealed class RunMetrics
 
     public Histogram ReconnectSync { get; } = new();
 
+    /// <summary>
+    /// Steady-window sends that got no answer in 15 s: stream, intended tick, metadata sequence (<c>n</c>), and whether the
+    /// connection it was written on was gone by then (m5-measure-load: the unacknowledged sends of m5-integration).
+    /// </summary>
+    public System.Collections.Concurrent.ConcurrentQueue<(StreamKind Stream, long Intended, long Sequence, bool ConnectionGone)> TimedOutSends { get; } = new();
+
     /// <summary>M5 (<c>--calls</c>): kill → the calls are known (the <c>GET /api/v1/calls</c> answer's last byte).</summary>
     public Histogram ReconnectCalls { get; } = new();
 

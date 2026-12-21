@@ -60,6 +60,12 @@ internal sealed record RunSummary
 
     public double SteadySeconds { get; init; }
 
+    /// <summary>Steady-window sends without an answer in 15 s (m5-measure-load): stream, intended moment, metadata sequence, connection gone.</summary>
+    public IReadOnlyList<(string Stream, DateTime IntendedUtc, long Sequence, bool ConnectionGone)> TimedOutSends { get; init; } = [];
+
+    /// <summary>M5: the call load (null without <c>--call-rate</c>).</summary>
+    public CallTraffic? Calls { get; init; }
+
     public int Users { get; init; }
 
     public int EverWelcomed { get; init; }
@@ -248,6 +254,7 @@ internal sealed record RunSummary
             StartedUtc = metrics.StartedUtc,
             TrafficStartUtc = metrics.TrafficStartUtc,
             SteadySeconds = steady,
+            TimedOutSends = [.. metrics.TimedOutSends.Select(x => (x.Stream.ToString().ToLowerInvariant(), metrics.ToUtc(x.Intended), x.Sequence, x.ConnectionGone)).OrderBy(static x => x.Item2)],
             Users = clients.Count,
             EverWelcomed = clients.Count(c => c.EverWelcomed),
             Synced = clients.Count(c => c.Synced),

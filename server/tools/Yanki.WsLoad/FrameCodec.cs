@@ -18,6 +18,9 @@ internal enum FrameKind
     MessageAppended,
     MessageChanged,
     ReplayComplete,
+
+    /// <summary>M5: <c>ServerFrame.callHint</c> (docs/protocol.md "Arama ipucu (T1)").</summary>
+    CallHint,
 }
 
 /// <summary>Delivery paths in ledger order (<c>docs/load-tools.md</c>, "Teslim yolu").</summary>
@@ -93,6 +96,21 @@ internal sealed class ServerFrameView
     public string? Metadata { get; set; }
 
     public List<(Guid Conversation, long? ThroughSeq)> Cursors { get; } = [];
+
+    /// <summary>M5: the appended message is a call card (<c>MESSAGE_KIND_CALL</c>).</summary>
+    public bool CallCard { get; set; }
+
+    /// <summary>M5 (<see cref="FrameKind.CallHint"/>): the call.</summary>
+    public Guid CallId { get; set; }
+
+    /// <summary>M5: the call's state, as its wire number (0 when absent).</summary>
+    public int CallState { get; set; }
+
+    /// <summary>M5: the recipient's own state in the call, as its wire number (0 when absent: a conversation hint).</summary>
+    public int CallOwnState { get; set; }
+
+    /// <summary>M5: the call's outcome, as its wire number (0 while it lives).</summary>
+    public int CallOutcome { get; set; }
 }
 
 /// <summary>
@@ -308,6 +326,10 @@ internal static class FrameCodec
         view.RetryAfterMs = 0;
         view.ReconnectDelayMs = 0;
         view.ReconnectReason = null;
+        view.CallCard = false;
+        view.CallState = 0;
+        view.CallOwnState = 0;
+        view.CallOutcome = 0;
 
         var reader = new Utf8JsonReader(utf8);
         Expect(ref reader, JsonTokenType.StartObject);
@@ -342,6 +364,7 @@ internal static class FrameCodec
         : reader.ValueTextEquals("resyncRequired") ? FrameKind.ResyncRequired
         : reader.ValueTextEquals("reconnect") ? FrameKind.Reconnect
         : reader.ValueTextEquals("replayComplete") ? FrameKind.ReplayComplete
+        : reader.ValueTextEquals("callHint") ? FrameKind.CallHint
         : FrameKind.Other;
 
     private static void ReadBody(ref Utf8JsonReader reader, FrameKind kind, ServerFrameView view)
@@ -416,6 +439,26 @@ internal static class FrameCodec
                     reader.Read();
                     ReadCursors(ref reader, view);
                     break;
+                case FrameKind.CallHint when reader.ValueTextEquals("callId"):
+                    reader.Read();
+                    view.CallId = Guid.Parse(reader.GetString()!, CultureInfo.InvariantCulture);
+                    break;
+                case FrameKind.CallHint when reader.ValueTextEquals("conversationId"):
+                    reader.Read();
+                    view.ConversationId = Guid.Parse(reader.GetString()!, CultureInfo.InvariantCulture);
+                    break;
+                case FrameKind.CallHint when reader.ValueTextEquals("state"):
+                    reader.Read();
+                    view.CallState = EnumNumber(ref reader, "CALL_STATE_", CallStates);
+                    break;
+                case FrameKind.CallHint when reader.ValueTextEquals("ownState"):
+                    reader.Read();
+                    view.CallOwnState = EnumNumber(ref reader, "CALL_PARTICIPANT_STATE_", CallParticipantStates);
+                    break;
+                case FrameKind.CallHint when reader.ValueTextEquals("outcome"):
+                    reader.Read();
+                    view.CallOutcome = EnumNumber(ref reader, "CALL_OUTCOME_", CallOutcomes);
+                    break;
                 default:
                     reader.Read();
                     reader.Skip();
@@ -453,6 +496,13 @@ internal static class FrameCodec
                 reader.Read();
                 view.Rev = ReadInt64(ref reader);
             }
+            else if (reader.ValueTextEquals("kind"))
+            {
+                reader.Read();
+                view.CallCard = reader.TokenType == JsonTokenType.String
+                    ? reader.ValueTextEquals("MESSAGE_KIND_CALL")
+                    : reader.TokenType == JsonTokenType.Number && reader.GetInt32() == 3;
+            }
             else
             {
                 reader.Read();
@@ -488,6 +538,34 @@ internal static class FrameCodec
 
             view.Cursors.Add((conversation, through));
         }
+    }
+
+    /// <summary>The names of <c>CallState</c>, <c>CallParticipantState</c> and <c>CallOutcome</c> after their prefix, by wire number.</summary>
+    internal static readonly string[] CallStates = ["UNSPECIFIED", "RINGING", "ACTIVE", "ENDED"];
+
+    internal static readonly string[] CallParticipantStates = ["UNSPECIFIED", "RINGING", "JOINED", "LEFT", "DECLINED", "MISSED", "REMOVED"];
+
+    internal static readonly string[] CallOutcomes = ["UNSPECIFIED", "COMPLETED", "MISSED", "DECLINED", "CANCELLED", "FAILED"];
+
+    /// <summary>A proto3 JSON enum (its name, or its number) as its wire number; -1 for a name the tool does not know.</summary>
+    private static int EnumNumber(ref Utf8JsonReader reader, string prefix, string[] names)
+    {
+        if (reader.TokenType == JsonTokenType.Number)
+        {
+            return reader.GetInt32();
+        }
+
+        string? name = reader.GetString();
+        if (name is not null && name.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            int at = Array.IndexOf(names, name[prefix.Length..]);
+            if (at >= 0)
+            {
+                return at;
+            }
+        }
+
+        return -1;
     }
 
     private static string PathName(int value) => value switch

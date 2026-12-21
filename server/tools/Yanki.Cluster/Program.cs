@@ -31,6 +31,13 @@ const string Usage = """
                [--scan-drain-timeout 10m]]   M4 line 8: node 0 as yanki-testnode in roles api,worker, files on (docs/load-tools.md)
               [--push off|measure]   M5: node 0 as yanki-testnode; measure = push on, in-memory key, a transport that drops
                every request inside the node, one subscription per live session (removed after the run)
+              [--media <livekit-server.exe>]   M5: LiveKit (digest checked) as a child process on loopback, keys made for
+               the run, webhook to node 0; node 0 configured with it (calls: --wsload:call-rate <n>; docs/load-tools.md)
+      wave    M5 diagnostics: a reconnect wave on the first --nodes nodes (mesh on with two or more). Traffic options as load
+              (defaults --users 6000 --min-steady 60s) and the wave through --wsload: (reconnect-at, reconnect-fraction,
+              reconnect-delay-max, devices, calls); [--mesh-probe] (nodes as yanki-testnode counting the mesh link's frames,
+              bytes and peer queue depth) [--media <livekit-server.exe>] [--server-build <folder of another build's yanki.exe>];
+              processor time of every process of the run
       chaos   §1.3 item 4: every node. Same traffic options, and [--kills 3] [--required-kills 3] [--seed <n>]
               [--canaries 30] [--canary-chat-rate 2] [--min-gap 10s] [--restart-delay 0s] [--recover-timeout 120s]
               [--rehome-spread 60s] [--probe <chat-probe.mjs> [--passengers 20] [--passenger-rate 1] [--probe:<opt> <v>]...]
@@ -79,6 +86,7 @@ try
         "stop" => await ClusterCommands.StopAsync(arguments, cancellation.Token),
         "down" => await ClusterCommands.DownAsync(arguments, cancellation.Token),
         "load" => await LoadCommand.RunAsync(arguments, cancellation.Token),
+        "wave" => await WaveCommand.RunAsync(arguments, cancellation.Token),
         "chaos" => await ChaosCommand.RunAsync(arguments, cancellation.Token),
         "chaos-verdict" => ChaosCommand.Verdict(arguments),
         "data" => await DataCommand.RunAsync(arguments, cancellation.Token),

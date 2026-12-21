@@ -19,7 +19,7 @@ namespace Yanki.WsLoad;
 /// timeout, a rejected one as an error), the rev watermark (load conversations have no changes; <c>sinceRev</c>
 /// repeats the <c>/sync</c> value), local storage. The token lives only in memory and is never written anywhere.
 /// </remarks>
-internal sealed class VirtualClient(long ordinal, string token, RunContext context)
+internal sealed class VirtualClient(long ordinal, string token, RunContext context, int device = 0)
 {
     private const int MaxResume = 50;
     /// <summary>A send without a reply after this long is a timeout (docs/protocol.md: the client times the request out).</summary>
@@ -83,6 +83,15 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     private readonly HashSet<Guid> _exemptDone = [];
 
     public long Ordinal { get; } = ordinal;
+
+    /// <summary>M5 (P39 b): which of the person's devices this client is (0 with one device per person).</summary>
+    public int Device { get; } = device;
+
+    /// <summary>M5: the client's DM conversations from its first <c>/sync</c> (the call load pairs callers from them).</summary>
+    public Guid[] DmIds { get; private set; } = [];
+
+    /// <summary>M5 (<see cref="CallTraffic"/>): 1 while this client is a party of a call of the load.</summary>
+    internal int CallBusy;
 
     /// <summary>Index of the endpoint of the current (or last) connection; -1 before the first attempt.</summary>
     public int Endpoint => Volatile.Read(ref _endpoint);
@@ -212,7 +221,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                         return;
                     case CloseKind.Uncontrolled:
                         attempt = 0;
-                        delay = TimeSpan.FromMilliseconds(Random.Shared.Next(0, 2_001));
+                        delay = TimeSpan.FromMilliseconds(Random.Shared.Next(0, (int)context.Options.ReconnectDelayMax.TotalMilliseconds + 1));
                         break;
                     case CloseKind.Rehome:
                         // The driver spread the rehomes over its interval; the reconnect itself goes at once, home.
@@ -403,7 +412,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         StrongBox<long>? written = context.Options.HasRev ? new StrongBox<long>() : null;
         lock (_gate)
         {
-            _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation), Written: written);
+            _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation), Written: written, Sequence: sequence);
         }
 
         return outbox.Post(new Outgoing(payload, intended, stream, written));
@@ -492,12 +501,20 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             }
         }
 
+        int generation = Volatile.Read(ref _generation);
         foreach (PendingSend pending in expired ?? [])
         {
             pending.Done?.TrySetResult(false);
             if (context.Metrics.InSteady(pending.Intended))
             {
                 Interlocked.Increment(ref context.Metrics.Streams[(int)pending.Stream].Timeouts);
+
+                // m5-measure-load: which send it was (its metadata sequence, findable in SQL) and whether the connection it
+                // was written on ended before its answer could come (a wave's abort, a kill).
+                if (context.Metrics.TimedOutSends.Count < 1_000)
+                {
+                    context.Metrics.TimedOutSends.Enqueue((pending.Stream, pending.Intended, pending.Sequence, pending.Generation != generation || !_welcomed));
+                }
             }
         }
     }
@@ -674,7 +691,10 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             connection.Token);
         Task writer = outbox.RunAsync();
         Volatile.Write(ref _helloResume, resume.Count);
-        outbox.Enqueue(new Outgoing(FrameCodec.Hello(token, $"wsload-{Ordinal.ToString(CultureInfo.InvariantCulture)}", resume), 0, null));
+        string deviceId = Device == 0
+            ? $"wsload-{Ordinal.ToString(CultureInfo.InvariantCulture)}"
+            : $"wsload-{Ordinal.ToString(CultureInfo.InvariantCulture)}-d{Device.ToString(CultureInfo.InvariantCulture)}";
+        outbox.Enqueue(new Outgoing(FrameCodec.Hello(token, deviceId, resume), 0, null));
         Task receiver = ReceiveLoopAsync(socket, welcome);
 
         bool welcomed;
@@ -840,6 +860,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             Memberships = rows.Count;
             _syncIds = [.. rows.Select(r => r.Id)];
             _recentBySync = [.. rows.OrderByDescending(r => r.LastMessageAt ?? DateTimeOffset.MinValue).Take(MaxResume).Select(r => r.Id)];
+            DmIds = [.. rows.Where(static r => r.Type == "dm").Select(static r => r.Id)];
             ChatTargets = [.. rows
                 .Where(r => r.Type is "dm" or "group")
                 .OrderByDescending(r => r.LastMessageAt ?? DateTimeOffset.MinValue)
@@ -1242,6 +1263,15 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 }
 
                 Deliver(frame.ConversationId, frame.Seq, frame.MessageId, frame.Metadata, path, now);
+                if (frame.CallCard && context.Calls is { } cards)
+                {
+                    cards.OnCard(this, frame.ConversationId, now);
+                }
+
+                break;
+
+            case FrameKind.CallHint:
+                context.Calls?.OnHint(this, frame, now);
                 break;
 
             case FrameKind.Ack:
@@ -1858,7 +1888,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
     // Written (rev fan-out and chat sends only): the cell set when the frame is taken for writing (0 until then), for
     // the rev report's ack from the write. Outgoing carries the same cell.
-    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default, StrongBox<long>? Written = null, TaskCompletionSource<bool>? Done = null);
+    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default, StrongBox<long>? Written = null, TaskCompletionSource<bool>? Done = null, long Sequence = 0);
 
     /// <summary>Why a client that was never welcomed failed its last attempt (report <c>connections.neverWelcomedBy</c>).</summary>
     internal enum NotWelcomedCause

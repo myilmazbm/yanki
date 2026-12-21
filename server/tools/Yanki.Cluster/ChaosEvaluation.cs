@@ -260,6 +260,12 @@ internal sealed class EventsFile
     public required Dictionary<string, long[]> WireDuplicates { get; init; }
 
     /// <summary>
+    /// Per path name, the allowed repeats at or below a connection's replay bound (P34, m5-replay-duplicates), same buckets;
+    /// null in a file written before they were counted apart. Reported, never judged (m5-measure-load).
+    /// </summary>
+    public Dictionary<string, long[]>? ReplayBoundRepeats { get; init; }
+
+    /// <summary>
     /// Per path name, the first arrivals at clients a rehome was not moving, same buckets (lead decision R3); null in
     /// a file written before it existed.
     /// </summary>
@@ -332,6 +338,7 @@ internal sealed class EventsFile
             BucketMs = timeline.GetProperty("bucketMs").GetInt32(),
             Timeline = Series(timeline),
             WireDuplicates = Series(root.GetProperty("wireDuplicates")),
+            ReplayBoundRepeats = root.TryGetProperty("replayBoundRepeats", out JsonElement repeats) ? Series(repeats) : null,
             UnmovedTimeline = root.TryGetProperty("unmovedTimeline", out JsonElement unmoved) ? Series(unmoved) : null,
             RehomeFaults = root.TryGetProperty("rehomeFaults", out JsonElement faults) ? faults.GetInt64() : 0,
             Lag = root.TryGetProperty("schedulerLag", out JsonElement lag)
@@ -604,6 +611,15 @@ internal sealed class IntervalChecks
     public long WireDuplicatesOutside { get; private set; }
 
     /// <summary>
+    /// The allowed repeats at or below a connection's replay bound (P34), per kill or rehome interval and outside every
+    /// interval, by arrival bucket like the wire duplicates. Reported, never judged (m5-replay-duplicates' decision 2;
+    /// m5-measure-load). Null when no events file carried them.
+    /// </summary>
+    public Dictionary<string, long> ReplayBoundRepeatsInside { get; } = new(StringComparer.Ordinal);
+
+    public long? ReplayBoundRepeatsOutside { get; private set; }
+
+    /// <summary>
     /// <c>ResyncRequired</c>s outside every interval (P14 (c), decision 3 of the fifth block of 2026-11-30): they fail the
     /// run. Scope like a recovery <c>/sync</c>: a kill interval excuses every client by time, a rehome interval only the
     /// clients it moved.
@@ -746,6 +762,31 @@ internal sealed class IntervalChecks
                 else if (end > file.TrafficStart && start < file.SteadyEnd + settle)
                 {
                     result.WireDuplicatesOutside += n;
+                }
+            }
+
+            if (file.ReplayBoundRepeats is { } repeats)
+            {
+                result.ReplayBoundRepeatsOutside ??= 0;
+                int repeatBuckets = repeats.Values.Select(static v => v.Length).DefaultIfEmpty(0).Max();
+                for (int b = 0; b < repeatBuckets; b++)
+                {
+                    long start = file.TimelineOrigin + (b * bucket);
+                    long end = start + bucket;
+                    long n = repeats.Values.Sum(v => b < v.Length ? v[b] : 0);
+                    if (n == 0)
+                    {
+                        continue;
+                    }
+
+                    if (intervals.FirstOrDefault(i => i.Overlaps(start, end)) is { } interval)
+                    {
+                        result.ReplayBoundRepeatsInside[interval.Name] = result.ReplayBoundRepeatsInside.GetValueOrDefault(interval.Name) + n;
+                    }
+                    else if (end > file.TrafficStart && start < file.SteadyEnd + settle)
+                    {
+                        result.ReplayBoundRepeatsOutside += n;
+                    }
                 }
             }
         }

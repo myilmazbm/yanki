@@ -68,6 +68,7 @@ internal sealed class SeedArguments
         Sessions (run, sessions):
           --session-hours <n> (48)          How long seeded sessions stay usable.
           --server-absolute-days <n> (90)   The server's Yanki:Identity:Sessions:AbsoluteLifetimeDays.
+          --devices <n> (1)                 sessions only: sessions per user, one per device (yanki-wsload --devices).
 
         Audit:
           --ledger <file> (repeatable: merged)  --report <file>  --margin-seconds <n> (2)  --deadline-seconds <n>

@@ -90,6 +90,33 @@ internal sealed record LoadOptions
     /// </summary>
     public string CallsRead { get; init; } = "off";
 
+    /// <summary>
+    /// M5 (m5-measure-load, docs/m5-plan.md 1.3 line 9 and P57 c): calls set up per second, open loop, each in a DM
+    /// between two connected clients of the run, doing on the wire what a device does without media
+    /// (<see cref="CallTraffic"/>). 0: no calls.
+    /// </summary>
+    public double CallRate { get; init; }
+
+    /// <summary>M5: how long an answered call is talked through, from the accept to the hang-up.</summary>
+    public TimeSpan CallTalk { get; init; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>M5: shares of the calls the callee declines, the caller cancels while it rings, and nobody answers (the rest are answered).</summary>
+    public double CallDeclineShare { get; init; } = 0.07;
+
+    public double CallCancelShare { get; init; } = 0.07;
+
+    public double CallMissShare { get; init; } = 0.06;
+
+    /// <summary>
+    /// M5 (P39 b): devices per person. Each device is a virtual client of its own with its own seeded session
+    /// (<c>yanki-seed sessions --devices n</c>); clients <c>2k</c> and <c>2k+1</c> are the two devices of user
+    /// <c>--user-offset + k</c> when this is 2. The chat and fan-out streams send from every device.
+    /// </summary>
+    public int Devices { get; init; } = 1;
+
+    /// <summary>The longest random wait before a client reconnects after an uncontrolled close (the client's [0, 2 s]; 0: at once).</summary>
+    public TimeSpan ReconnectDelayMax { get; init; } = TimeSpan.FromSeconds(2);
+
     /// <summary>M3 rev scenario: reactions per second on the fan-out channel (toggling add and remove).</summary>
     public double ReactionRate { get; init; }
 
@@ -186,6 +213,8 @@ internal sealed record LoadOptions
 
     public bool HasUploads => UploadAt is not null && UploadConcurrency > 0;
 
+    public bool HasCalls => CallRate > 0;
+
     public const string Usage = """
         yanki-wsload - Yanki realtime load generator v1 (docs/load-tools.md)
 
@@ -215,6 +244,11 @@ internal sealed record LoadOptions
           --reconnect-at <t> [--reconnect-fraction <x> (0.333)]  abort that share of connections at steady + t
           --calls <off|http> (off)   M5: after a reconnect's Welcome, read the calls (GET /api/v1/calls at once);
                                       reported as reconnect.callsMs
+          --call-rate <n/s> [--call-talk <t> (20s)] [--call-decline-share 0.07] [--call-cancel-share 0.07]
+                [--call-miss-share 0.06]   M5 calls in the clients' DMs, no media: invite, ring hint, accept or decline or
+                                      cancel or no answer, hang-up, the end hint and the card (docs/load-tools.md, M5)
+          --devices <n> (1)           M5: devices (sessions) per person; needs yanki-seed sessions --devices n
+          --reconnect-delay-max <t> (2s)  the random wait before reconnecting after an uncontrolled close (0: none)
           --reaction-rate <n/s> --edit-rate <n/s>   M3 rev traffic on the fan-out channel (needs --fanout-channel)
           --react-burst-at <t> [--react-burst-window <t> (10s)]  every member reacts to one message at steady + t
           --file-rate <n/s> [--file-bytes 262144] [--thumbnail-bytes 4096]   M4 file messages (upload, thumbnail, message),
@@ -368,6 +402,13 @@ internal sealed record LoadOptions
             CallsRead = Get("--calls") is { } calls && calls is "off" or "http"
                 ? calls
                 : Get("--calls") is null ? "off" : throw new ArgumentException("--calls is off or http."),
+            CallRate = Number("--call-rate", 0),
+            CallTalk = Duration("--call-talk", TimeSpan.FromSeconds(20)),
+            CallDeclineShare = Math.Clamp(Number("--call-decline-share", 0.07), 0, 1),
+            CallCancelShare = Math.Clamp(Number("--call-cancel-share", 0.07), 0, 1),
+            CallMissShare = Math.Clamp(Number("--call-miss-share", 0.06), 0, 1),
+            Devices = Math.Clamp((int)Number("--devices", 1), 1, 4),
+            ReconnectDelayMax = Duration("--reconnect-delay-max", TimeSpan.FromSeconds(2)),
             ReactionRate = Number("--reaction-rate", 0),
             EditRate = Number("--edit-rate", 0),
             ReactBurstAt = Get("--react-burst-at") is null ? null : Duration("--react-burst-at", TimeSpan.Zero),
@@ -441,6 +482,12 @@ internal sealed record LoadOptions
         if (options.HasUploads && options.UploadAt!.Value + options.UploadDuration + FileMetrics.Tail(options) > options.Duration)
         {
             error.WriteLine("The upload phase (--upload-at + --upload-duration + the time one upload takes at its pace + 5 s) must end inside --duration.");
+            return null;
+        }
+
+        if (options.CallDeclineShare + options.CallCancelShare + options.CallMissShare > 1)
+        {
+            error.WriteLine("--call-decline-share, --call-cancel-share and --call-miss-share add up to more than 1.");
             return null;
         }
 

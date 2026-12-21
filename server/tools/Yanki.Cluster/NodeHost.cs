@@ -40,8 +40,20 @@ internal static class NodeHost
     /// A sibling program of the same build: <c>yanki</c> from <c>server/src/Yanki.Server</c>, the tools from
     /// <c>server/tools/&lt;project&gt;</c>, each in its own <c>bin/&lt;configuration&gt;/&lt;tfm&gt;</c> folder.
     /// </summary>
+    /// <summary>
+    /// M5 (m5-measure-load, <c>wave --server-build</c>): the folder of another build's <c>yanki.exe</c> to run as the node
+    /// (an older tree's server against this build's tools and cluster); null runs this build's own.
+    /// </summary>
+    public static string? ServerBuildOverride { get; set; }
+
     public static string Program(string name)
     {
+        if (name == "yanki" && ServerBuildOverride is { } other)
+        {
+            string overridden = Path.Combine(other, "yanki.exe");
+            return File.Exists(overridden) ? overridden : throw new FileNotFoundException("--server-build names no folder with yanki.exe.", overridden);
+        }
+
         var tfm = new DirectoryInfo(Path.TrimEndingDirectorySeparator(ToolDirectory));
         string configuration = tfm.Parent!.Name;
         string server = Path.GetFullPath(Path.Combine(tfm.FullName, "..", "..", "..", "..", ".."));
