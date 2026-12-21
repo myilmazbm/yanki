@@ -36,7 +36,7 @@ izlerini temizledi).
 | 3.8 | (b-ii): Yankı 8443'te, TURN/TLS aynı adresin 443'ünde; 443 boştu | Evet (7. satırın iki yönü TLS aktarımında) | — |
 | 4 | Formla ilk giriş: bir yönetici, iki sıradan kişi; admin paneli; sıradan kişiye `/admin` "bulunamadı" | Evet | — |
 | 6.1 | "Kayıp denetimi" ekranı (12 satır, 0 başarısız) | Evet | **Web oturumlarında Platform "unknown", Sürüm "—"** (SQL'de 0 ve boş; lidere bildirildi) |
-| 6.3 | İstemci hataları (kayıt yok), Düğümler, Metrikler, Arama dizini, Medya düğümleri, Süren aramalar (boş); Uygulama ve Sistem günlükleri | Evet | Kendi başına sorun olmayan Warning'ler: 61496 (kurulum), 2302 (3.4'ten önce), **4303 her açılışta** (dosyasız düğüm) |
+| 6.3 | İstemci hataları (kayıt yok), Düğümler, Metrikler, Arama dizini, Medya düğümleri, Süren aramalar (boş); Uygulama ve Sistem günlükleri | Evet | Kendi başına sorun olmayan Warning'ler: 61496 (kurulum), 2302 (3.4'ten önce), **4303 her açılışta** (dosyasız düğüm: tarama açık, kanıt yok; tasarım gereği, `docs/operations.md` §14 ve §12.5'te vardı, dosyasız düğümdeki hâli artık `docs/pilot.md` §6.3'te) |
 | 6.4–6.6 | Kılavuzun SQL sorguları, logdaki arama olayları, LiveKit'in günlükleri | SQL'inki evet; **log komutu ve kişinin aranması hayır** | **6.5'in log komutu tek dosya adıyla günün hiçbir olayını bulmadı** (`*` gerekir); **6.6'da `user_name` UPN tutar**, kısa adla sorgu boş döner |
 | 7–9 | Okundu; yükseltme ve kaldırma yapılmadı (kurulum ayakta kalır) | — | 1. bölümün 10. maddesine güncelleme turunun eksiksiz listesi eklendi |
 
@@ -82,7 +82,9 @@ güvenmez: uyarıyı geçmek gerekir. Kökü tanımayan bir laboratuvar tarayıc
 formla giriş çalıştı, sayfa güvenli bağlamdır, kamera ve mikrofon verildi ve bir arama iki yönde ses ve görüntü taşıdı
 (UDP). O tarayıcıdan TURN/TLS çalışmaz (sertifikaya güvenmez): kısıtlı ağ sahibin tarayıcısından denenemez. Laboratuvarda bir
 **yanıtlayan katılımcı** ayakta bırakıldı: bir sınama kullanıcısı, gelen her aramayı iki saniye sonra sahte kamerayla
-yanıtlar ve karşı taraf kapatana kadar kalır. Sınama kullanıcılarının parolaları hiçbir yerde yazılı değildir; sahip girmek
+yanıtlar ve karşı taraf kapatana kadar kalır. İstemci VM'inin bir yeniden başlatılmasından sağ çıkmaz (sıradan bir
+süreçtir; ne görev ne servis): sahibin denemesinden önce durumu denetlenir ve gerekirse yeniden başlatılır (komutlar
+laboratuvarın devir notundadır). Sınama kullanıcılarının parolaları hiçbir yerde yazılı değildir; sahip girmek
 için kendi dizin araçlarıyla bir sınama kullanıcısına parola verir.
 
 ## Yapılamayanlar
