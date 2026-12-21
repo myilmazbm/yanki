@@ -124,14 +124,30 @@ test('the network coming back brings one try within two seconds, never a later o
   expect(page.asks).toEqual([2_000, 6_000, 14_000, 16_000]);
 });
 
-test('Retry-After is waited for first, also when the tab is seen again', async () => {
-  const page = start({ first: failure('rate-limited', 60_000) });
-  page.see('hidden');
-  page.see('visible');
-  await page.pass(59_999);
-  expect(page.asks).toEqual([]);
-  await page.pass(1);
-  expect(page.asks).toEqual([60_000]);
+test.each([
+  [
+    'the tab is seen again',
+    (page: ReturnType<typeof start>) => {
+      page.see('hidden');
+      page.see('visible');
+    },
+  ],
+  [
+    'the network comes back',
+    (page: ReturnType<typeof start>) => {
+      page.networkBack();
+    },
+  ],
+])('Retry-After is waited for first when %s, and its end is not met in step', async (_, happen) => {
+  const asked = async (random: number) => {
+    const page = start({ first: failure('rate-limited', 60_000), random });
+    await page.pass(10_000);
+    happen(page);
+    await page.pass(52_000);
+    return page.asks[0];
+  };
+  // Without the event the first tries would come 1 to 3 s after the wait.
+  expect([await asked(0), await asked(0.25), await asked(0.75)]).toEqual([60_000, 60_500, 61_500]);
 });
 
 test.each(['rejected', 'bad-request', 'protocol'] as const)(

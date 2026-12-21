@@ -13,12 +13,16 @@ import { browserNetwork } from '../platform/webPlatform.ts';
  * - **Waits** 2, 4, 8, 16, then 30 s, each times a random factor in [0.5, 1.5): tabs that failed at
  *   the same moment drift apart, and once at the cap their next tries lie spread over 30 s (15 to
  *   45 s after the last one), so a server that comes back does not meet all of them at once. A
- *   `Retry-After` of the answer is waited for first, and nothing below goes ahead of it.
+ *   `Retry-After` of the answer is waited for first: what the two rules below bring during it comes
+ *   within 2 s after its end, at a random moment (tabs refused together share that end).
  * - **Hidden tab:** no try. One at once when it becomes visible.
  * - **The browser reports the network back:** one try within 2 s, at a random moment: a whole
  *   building can hear that at the same instant (the realtime client's rule, docs/protocol.md).
  * - **Stops** at an answer (the page goes on) and at a refusal that asking again will not change
  *   (any other 4xx, an answer that is not the API's): the screen then only offers its button.
+ *
+ * Not covered: a lookup that is accepted and never answered. The request has no time limit of its
+ * own, so until the browser gives it up no other try goes out, the button's included.
  */
 export const SESSION_RETRY_WAITS = { initialMs: 2_000, maxMs: 30_000, factor: 2, jitter: 0.5 };
 export const NETWORK_BACK_SPREAD_MS = 2_000;
@@ -68,9 +72,11 @@ export function retrySession(options: SessionRetryOptions): () => void {
   const arm = (at: number) => {
     clear();
     if (stopped || page.visibilityState === 'hidden') return;
-    dueAt = Math.max(at, notBefore);
+    dueAt = at;
     timer = timers.setTimeout(ask, Math.max(0, dueAt - timers.now()));
   };
+  /** A random moment in the two seconds from now, or from the end of the `Retry-After` wait. */
+  const soon = () => Math.max(timers.now(), notBefore) + random() * NETWORK_BACK_SPREAD_MS;
   const failed = (error: unknown) => {
     const now = timers.now();
     const after = (isYankiAuthError(error) ? error.retryAfterMs : undefined) ?? 0;
@@ -101,14 +107,14 @@ export function retrySession(options: SessionRetryOptions): () => void {
   const onVisibility = () => {
     if (page.visibilityState === 'hidden') clear();
     else if (asking) prompted = true;
-    else arm(timers.now());
+    else arm(timers.now() < notBefore ? soon() : timers.now());
   };
   const offNetwork = options.network.subscribe((online) => {
     if (!online) return;
     if (asking) prompted = true;
     else {
-      const soon = timers.now() + random() * NETWORK_BACK_SPREAD_MS;
-      if (timer === null || soon < dueAt) arm(soon);
+      const at = soon();
+      if (timer === null || at < dueAt) arm(at);
     }
   });
   function stop() {
