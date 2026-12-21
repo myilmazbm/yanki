@@ -655,8 +655,13 @@ Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" al
 - **Platform tarayıcıyı masaüstünden ayırır:** tarayıcı sekmesinin oturumu "web", masaüstü uygulamasınınki "windows"tur;
   İstemci hataları ekranı da aynı değeri gösterir. Bu ayrımı getiren sürümden önce yüklenmiş bir masaüstü sayfası yeniden
   yüklenene kadar "web" der. Sürüm ikisinde de web uygulamasınınkidir; masaüstü uygulamasının kendi sürümü sunucuya
-  bildirilmez, katılımcının `shell.jsonl` dosyasındadır (§6.4). Kullanıcının oturum listesi (Kullanıcılar ekranı) platform
-  göstermez: yalnız tarayıcı bilgisini gösterir ve masaüstü uygulamasınınki Edge'inkiyle aynıdır.
+  bildirilmez, katılımcının `shell.jsonl` dosyasındadır (§6.4). Kullanıcının oturum listesi (**Yönetim → Oturumlar**)
+  platform göstermez, yalnız tarayıcı bilgisini gösterir; masaüstü uygulamasınınkinin Edge'inkiyle aynı olması beklenir
+  (denenmedi), bu ekrana bakarak ayırt etmeyin.
+- **Platformu ve sürümü yalnız biten bir denetimin bildirimi getirir:** o gün hiç denetim bitirmemiş oturumun satırı (Sonuç
+  "Tamamlanmadı") tarayıcıda da masaüstünde de Platform "unknown", Sürüm "—" gösterir; bu, eski sürüm ya da geri gelmiş bir
+  kusur demek değildir. Hangisi olduğunu katılımcıya sorun; o kişinin o günkü İstemci hataları satırlarının platformu ipucu
+  verir (satır oturumu değil kişiyi gösterir).
 
 Satırı o oturumun o günkü ilk başarılı eşitlemesi (ya da ilk denetimi) doğurur. O gün hiç bağlanmayan kişinin satırı yoktur;
 bu bir eksik değildir.
@@ -749,7 +754,8 @@ ORDER BY received_at;
 
 `platform` sayıdır (`docs/data-model.md`, `DevicePlatform`: 0 bilinmiyor, 1 web, 2 Windows); provada web oturumlarının
 `loss_audits` satırında 0 vardı, sonradan düzeltildi (A13). Masaüstü uygulamasının oturumu 2'dir; `app_version` onda da web
-uygulamasının sürümüdür. Kabuğun sürümü `shell.jsonl`'nin başlangıç satırındadır (`version`).
+uygulamasının sürümüdür. O gün hiç denetim bitirmemiş oturumun satırında (`audits_completed` 0) istemci hangisi olursa olsun
+`platform` 0, `app_version` boştur (§6.1). Kabuğun sürümü `shell.jsonl`'nin başlangıç satırındadır (`version`).
 
 ### 6.5 Aramalar için her sabah (beş dakika daha)
 
