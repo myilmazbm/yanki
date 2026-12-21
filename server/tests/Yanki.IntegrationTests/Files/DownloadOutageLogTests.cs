@@ -92,9 +92,13 @@ public sealed class DownloadOutageLogTests(YankiDatabaseFixture fixture, ITestOu
         string[] gate = [.. lines.Where(static l => l.Contains("\"EventId\":{\"Id\":4040,", StringComparison.Ordinal))];
         Assert.Equal(2, gate.Length);
         Assert.Contains("\"Outcome\":\"connection cut\"", gate[0], StringComparison.Ordinal);
-        Assert.Contains("\"Suppressed\":0", gate[0], StringComparison.Ordinal);
         Assert.Contains("\"Outcome\":\"answered 503\"", gate[1], StringComparison.Ordinal);
-        Assert.Contains("\"Suppressed\":5", gate[1], StringComparison.Ordinal);
+
+        // A cut that loses the gate to a concurrent one can count itself before the winner collects the count, so the
+        // split of the five unwritten between the two lines is timing; their sum is what the gate guarantees.
+        long first = Suppressed(gate[0]);
+        Assert.InRange(first, 0, 4);
+        Assert.Equal(5, first + Suppressed(gate[1]));
 
         // Nothing else about the cut requests: no unhandled-exception line (the exception handler's, the web server's), no
         // "response has already started", no request line at Error, no stack. Each cut request's line is marked as cut and
@@ -205,6 +209,13 @@ public sealed class DownloadOutageLogTests(YankiDatabaseFixture fixture, ITestOu
         var client = new HttpClient { BaseAddress = RoleHost.ClientAddress(node), Timeout = TimeSpan.FromSeconds(60) };
         client.DefaultRequestHeaders.Add(AdminHostFixture.SessionHeader, $"{user:D};0");
         return client;
+    }
+
+    private static long Suppressed(string line)
+    {
+        System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(line, "\"Suppressed\":(\\d+)[,}]");
+        Assert.True(match.Success, line);
+        return long.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static Uri Url(Guid conversation, Guid file) => new($"/api/v1/conversations/{conversation}/attachments/{file}", UriKind.Relative);
