@@ -8,9 +8,10 @@ namespace Yanki.Core.Calls;
 /// <remarks>
 /// <para><b>Implemented by</b> m5-calls (<c>Yanki.Realtime</c>'s new mapping; the frame is m5-contracts'). <b>Called by</b>
 /// every package that commits a call transition, after the commit: m5-calls (its endpoints and <c>IMediaEvents</c>),
-/// m5-calls-jobs (the ring deadline, the reconciliation, the removed person's re-removal, the re-announce), m5-meetings
-/// (the host controls). Runs on <c>api</c> nodes only (only they join the broadcast); a job that changes a call runs
-/// there (T4).</para>
+/// m5-calls-jobs (the ring deadline, the reconciliation, the removed person's re-removal), m5-meetings (the host
+/// controls). Runs on <c>api</c> nodes only (only they join the broadcast); a job that changes a call runs there (T4).
+/// The re-announce while a row rings is not a publication: every <c>api</c> node reads the ringing rows from SQL and tells
+/// its own connections (P70; <c>Yanki.Realtime</c>'s ring announcer), nothing goes to the mesh.</para>
 /// <para><b>Who is told</b> (docs/protocol.md "Arama ipucu (T1)"). A user hint, encoded once per person, carrying that
 /// person's own row's state and, when a request holds their seat, its id (P2; never to anybody else): to every person
 /// with a row when the call's state changes (ringing → active → ended), and otherwise to each person whose own row
@@ -31,13 +32,4 @@ public interface ICallHints
     /// <param name="changes">The participant rows the write changed (all rows of a new call).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     ValueTask PublishAsync(CallSnapshot snapshot, IReadOnlyList<CallSeatChange> changes, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Announces the call's present state again without a write: the re-announce, every few seconds while a row rings, of a
-    /// call to the people whose rows ring (T1 d; a ringing call, or an active group call whose other members still ring),
-    /// with the ring's time left. A row whose ring deadline has passed, and a call whose room is not placed (announced to
-    /// nobody, P20), are not announced. The repair after a mesh link returns is not this method: each node repairs its own
-    /// connections (the implementation's local repair).
-    /// </summary>
-    ValueTask AnnounceAsync(CallSnapshot snapshot, CancellationToken cancellationToken);
 }

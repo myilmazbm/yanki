@@ -60,12 +60,14 @@ internal static class FlowCalls
 
         // m5-calls-jobs: the rig never ends a ring by the clock and sends no re-announcement during a flow
         // (docs/protocol.md): the call jobs' worker does not run in a flow host; ring-expire runs the ring pass instead.
-        // AddHostedServiceForRole registers a factory of RoleGatedHostedService<CallJobsWorker>: its return type names it.
+        // m5-ring-own-node (P70): nor does the node's own re-announce. AddHostedServiceForRole registers a factory of
+        // RoleGatedHostedService<T>: its return type names it.
         for (int i = services.Count - 1; i >= 0; i--)
         {
             ServiceDescriptor d = services[i];
             if (d.ServiceType == typeof(IHostedService)
-                && d.ImplementationFactory?.Method.ReturnType == typeof(RoleGatedHostedService<CallJobsWorker>))
+                && (d.ImplementationFactory?.Method.ReturnType == typeof(RoleGatedHostedService<CallJobsWorker>)
+                    || d.ImplementationFactory?.Method.ReturnType == typeof(RoleGatedHostedService<global::Yanki.Realtime.Hub.Delivery.CallRingAnnouncerService>)))
             {
                 services.RemoveAt(i);
             }

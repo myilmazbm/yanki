@@ -57,7 +57,7 @@ public sealed class CallJobsRowTests(YankiDatabaseFixture fixture) : IClassFixtu
         Assert.Equal((0, 0), (await RowsAsync(CallRingPass.Type), await RowsAsync(CallReconcilePass.Type)));
 
         // A call left ringing from before the media node was taken out of the configuration: the chains wake at the
-        // gate's next check, announce it and ring it out at its deadline.
+        // gate's next check and ring it out at its deadline.
         (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(2, Ct);
         CallSnapshot call = await kit.RingAsync(conversation, CallKind.Direct, people, sessions, Ct);
         TimeSpan waited = TimeSpan.Zero;
@@ -68,7 +68,6 @@ public sealed class CallJobsRowTests(YankiDatabaseFixture fixture) : IClassFixtu
 
         CallSnapshot ended = (await kit.Store.ReadAsync(call.CallId, Ct))!;
         Assert.Equal((CallState.Ended, CallOutcome.Missed), (ended.State, ended.Outcome));
-        Assert.Contains(kit.Hints.Announced, a => a.CallId == call.CallId);
         Assert.True(waited <= CallJobsGate.CheckInterval + TimeSpan.FromSeconds(30 + CallRingPass.IntervalSeconds + 2), $"rung out after {waited}");
 
         // Then they rest again: the gate's next check, then the first check at which each row has been due for
