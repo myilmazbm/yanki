@@ -28,7 +28,7 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(90);
 
-    private static readonly string[] MediaSettings =
+    internal static readonly string[] MediaSettings =
     [
         "Yanki:Media:Nodes:0:Name=media-1",
         "Yanki:Media:Nodes:0:Url=http://127.0.0.1:1",
@@ -255,7 +255,7 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
     }
 
-    private static void AddCalls(IServiceCollection services, IMediaRooms rooms)
+    internal static void AddCalls(IServiceCollection services, IMediaRooms rooms)
     {
         services.RemoveAll<IMediaRooms>();
         services.AddSingleton(rooms);
@@ -285,9 +285,9 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
 
     private static CallLinkRepair Repair(SeamCluster cluster, int node) => cluster[node].Services.GetRequiredService<CallLinkRepair>();
 
-    private static MeshNode Mesh(SeamCluster cluster, int node) => (MeshNode)cluster[node].Services.GetRequiredService<IClusterBus>();
+    internal static MeshNode Mesh(SeamCluster cluster, int node) => (MeshNode)cluster[node].Services.GetRequiredService<IClusterBus>();
 
-    private static string NodeId(SeamCluster cluster, int node) => cluster[node].Services.GetRequiredService<INodeInfo>().NodeId;
+    internal static string NodeId(SeamCluster cluster, int node) => cluster[node].Services.GetRequiredService<INodeInfo>().NodeId;
 
     private static async Task<System.Net.WebSockets.ClientWebSocket> OpenAsync(SeamCluster cluster, int node, CancellationToken ct)
     {
@@ -308,7 +308,7 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
     }
 
     /// <summary>The next call hint of <paramref name="callId"/> (matching <paramref name="match"/>), skipping every other frame.</summary>
-    private static async Task<CallHint> NextCallHintAsync(RealtimeTestClient client, Guid callId, CancellationToken ct, Func<CallHint, bool>? match = null)
+    internal static async Task<CallHint> NextCallHintAsync(RealtimeTestClient client, Guid callId, CancellationToken ct, Func<CallHint, bool>? match = null)
     {
         while (true)
         {
@@ -322,7 +322,7 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
     }
 
     /// <summary>Sends until a message crosses the mesh on the live path: the link is up.</summary>
-    private static async Task LinkedAsync(RealtimeTestClient sender, RealtimeTestClient receiver, Guid conversation, CancellationToken ct)
+    internal static async Task LinkedAsync(RealtimeTestClient sender, RealtimeTestClient receiver, Guid conversation, CancellationToken ct)
     {
         while (true)
         {
