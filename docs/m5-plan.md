@@ -1203,6 +1203,58 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   sinyal isteği sıfırlandı, 3,99 sn sonra yanıtlandı; katılım 522 ms'de tamamlandı; *düzeltme, 2026-12-21, kapanış
   denetimi:* 522 ms serinin en kötü katılımıdır, serinin 35 katılımı da başarılı; kesilen isteğin bir katılımın yolunda
   olup olmadığı ayrılmadı): izlenir. Kişiye kalanlar kılavuzun 6.7'sindedir.
+- **P74. Kapanış denetimi, birinci bölüm: kararlar ve kişi gerektirmeyen satırların hükümleri (2026-12-21).** Altı
+  bağımsız okuyucu 1, 2, 3, 4, 5, 6, 7, 9, 10 (a), 11, 12 ve 14. satırları `ae3aa7f7`'de depodaki kanıta karşı okudu;
+  her bulguyu ikinci bir okuyucu çürütmeyi denedi: 38 bulgu, hiçbiri çürütülemedi; "satır karşılanmadı ve adı konmadı"
+  ağırlığında bulgu yok. Metin olanlar plan girdilerine yerinde düzeltme olarak ve kayda yazıldı (`m5-audit-docs`; kayıt
+  bölüm 22 ve 23). Eksik testler eklendi (`m5-audit-tests`): `doctor`'ın medya denetiminin yedi başarısızlık dalı;
+  aktarıcının anahtar deposu çözmediği; yalnız klavyeyle arama ve toplantı akışı, İngilizce ekranlarla; medya sunucusu
+  yeniden başladıktan sonra çıkarılan katılımcı; başka cihazdaki kabulün sınırı kabul isteğinin gönderilmesinden. Yeni
+  testler üründe kusur bulmadı. Üç ölçüm yeniden alındı (`m5-measure-recheck`, kayıt bölüm 24).
+  **Hükümler** (2, 4, 7 ve 9'unkiler P69–P73'tedir ve düzeltmeleriyle geçerlidir):
+  **1. satır tutar.** Adı: webinar izleyicisinin akışı rolü doğrular; belirtecin yayın izni taşımadığı bütünleştirme
+  testlerinde ve gerçek medya sunucusuna karşı akışta gösterilir (protokol belgesi böyle der).
+  **3. satır tutar, adlı bir istisnayla.** Web ile web yüzde yüz. Kabuğun yanıtladığı çift dördüncü koşusunda yüzde yüz;
+  önceki düşüşlerin nedeni (arayanın kamerası başlamadı, kayıtlı 298 döngüde 2) bulunamadı. §6'nın "nedeni bulunmadan
+  yinelenmez" kuralına P63 a'dan sonraki ikinci istisnadır (koşunun kuralını P64 b koşudan önce koymuştu); neden pilotta
+  gerçek kamerayla ve M7'nin izleme listesinde aranır.
+  **5. satır tutar; bir cümlesi kişiyi bekler.** Izgara, konuşmacı görünümü, tarayıcıdan paylaşım, toplantı sahibi
+  denetimleri, gerçek medya sunucusunun izleyicinin yayınını reddetmesi ve çıkarılanın geri alınmaması gösterildi (medya
+  sunucusu yeniden başladıktan sonra eski belirteçle dönen kişi 0,1 sn içinde yeniden çıkarılır; sınır 30 sn).
+  **Masaüstünden paylaşım gösterilmedi** (P54): pilotta bir kişi gösterir (kılavuz 6.7). Toplantı koşularının geçerlilik
+  sayıları süreçleri adla ayıran sürücüdendir, kimlikle ayıranla yinelenmedi: kabul ediyorum.
+  **6. satır tutar** (ölçü M4'ün yöntemidir, özel çalışma kümesi): en büyük 234,8 MB (ızgara, donanım çizimi), sınır 600;
+  ızgara 16 karoda kalır. Adı: (i) çalışma kümelerinin toplamı donanım çiziminde her görünümde 600'ü geçer (602–622 MB;
+  yazılımda 564–641): paylaşılan sayfalar birden çok kez sayılır; sahibe söylendi (2026-12-21). (ii) Kabuğun kendisinin
+  paylaştığı görünüm ölçülmedi: pilotta paylaşım sırasında okunur (6.7).
+  **10. satır (a) tutar.** Yazımdan aktarıcıya giden isteğe p95 1,21–1,24 sn (üç koşu, kayıt 24; çoğu kuralın 1 sn'lik
+  bekleme payıdır; sınır 5 sn). (b) sahibin çıkış yanıtını bekler.
+  **11. satır tutar.** Yalnız klavyeyle yanıtlama ve denetimler artık gerçek tarayıcıda bir akışla gösterilir; İngilizce
+  arama ve toplantı ekranlarında Türkçe kalıntı aranır; ilk yük 244,24 / 250 kB, medya kitaplığı 149,46 / 150 (kayıt 23).
+  **12. satır tutar, K1'in adlı sapmasıyla.** Spike A laboratuvarda koştu, karar geçicidir ("Windows'ta kal"); gerçek
+  sunucu donanımındaki koşu M7'den öncedir ve M0'ın satırı o koşuya dek açık kalır.
+  **14. satır:** denetimin bu bölümü yapıldı; ikinci bölüm (8, 10 b, 13 ve aşağıda açık kalanlar) pilottan sonradır.
+  **Açık kalanlar ve kararlarım:** (a) **9. satırın çalma onarımından sonraki doğrulama koşusu geçerli alınamadı**: üç
+  denemenin üçü de 8. bölümün yabancı süreç kuralıyla atıldı (sahibin sanal makineleri). Kendi denetimlerinden geçen
+  üçüncü denemenin sayıları (1,47 / 3,25 / 3,27 ms) önceki geçerli koşularla aynı yerdedir ama sayılmaz. Karar (üçüncü
+  denemenin sonucu gelmeden verildi): aynı kuralla başka bir saatte en çok üç deneme daha; o da geçerli koşu vermezse
+  madde "paylaşılan makinede doğrulanamadı" diye M7'nin gerçek donanım koşusuna taşınır. Onarımın bedeli ayrıca ölçülüdür
+  (P71; bu koşularda duyurunun okuması dakikada 20 kez, yaklaşık 19 satır, 0,4–0,9 ms). (b) İkinci denemede yük üreteci,
+  yanıtlanması planlanmış bir aramada kapatmadan önce "cevapsız" bitişi gördü; SQL plana birebir uyar (5.280 tamamlanan,
+  383 cevapsız). Aracın eşleştirmesi mi ürünün ipucu mu, ayrılmadı: küçük bir inceleme açıldı (`m5-ring-missed-hint`);
+  sonucu gelene dek açık bir kusur olasılığı sayılır. (c) 4 (d): çalarken yayımlayan düğüm ölünce karşı taraf onarımdan
+  sonra 17–25 ms'de yeniden çalar (üç koşu; sınır 10 sn; onarımdan önce 1,53 sn). (d) 4 (c): P48 ile koddaki sınır 30 +
+  45 + 30 sn artı yoklamalar ve geçişlerin süresidir, ölçülen 85 ve 90 sn; satırın "60 sn"si karşılanmaz: adlı sapmadır,
+  sahibe söylendi (2026-12-21). P70'teki "koddaki sınır 105 sn" de böyle okunur. (e) 9. satırın son cümlesi: durum
+  yolunun kodu değişti (P22) ve yük üreteci durum aboneliği açmadığı için abonelere dağıtımın önce/sonrası yoktur (kayıt
+  9): adlı eksik; M7'nin yük koşusu durum aboneleriyle alınır. (f) 7. satırın örneklemi seri başına 30 sayılan
+  katılımdır (35'in ilk beşi dışarıda): görev dosyamın kuralıdır; 2. satırın 50'si burada aranmaz. (g) İki makineli
+  ölçümlerin sürücüsü ve ham günlükleri depo dışındadır (laboratuvarı adlandırırlar); depoda duran bir sürücü M7'den önce
+  istenir. (h) CI'da iki zamanlama testi birer kez düştü (küme yayınında en yavaş gönderim; indirme kesintisinin günlük
+  kapısında sayının iki satıra bölünmesi): ikisi de ürünün güvence verdiğini sınayacak biçimde düzeltildi; üründe
+  değişiklik yok. (i) Laboratuvardaki pilot kurulumu kılavuzun 7. bölümüyle bugünkü sürüme yükseltildi
+  (`m5-lab-upgrade`): düğüm 36 sn yoktu, süren aramanın sesi ve görüntüsü durmadı; kılavuza sekiz düzeltme, en önemlisi
+  açık sekmenin yeniden yüklenene dek eski kodu çalıştırdığı.
 
 ## 4. İş paketleri
 
@@ -2476,6 +2528,10 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
 - **Pilot provası bitti; kurulum laboratuvarda ayakta (2026-12-21).** P73. `m5-pilot-rehearsal` (`2b0be9c8`) ve
   `m5-small-fixes` (`e60b0e80`) birleşti; 7. satır iki yönde tuttu. Sırada: sahibin kendi denemesi, push ayağı
   (sahibin çıkış yanıtı; yanıt gelmezse adlı sapma), gerçek kişilerle pilot, kapanış denetimi.
+- **Kapanış denetiminin birinci bölümü bitti (2026-12-21).** P74. Denetimin metin düzeltmeleri (`fb05de8f`), testleri
+  (`d3495869`, `e597dbe1`), indirme testinin düzeltmesi (`f5d9855c`), laboratuvardaki yükseltme (`f0c0338b`) ve
+  yeniden ölçümler (`6b05472f`) birleşti. Açık: 9. satırın doğrulama koşusu (ikinci deneme seti), `m5-ring-missed-hint`,
+  sahibin kendi denemesi, push ayağı, gerçek kişilerle pilot, denetimin ikinci bölümü.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
