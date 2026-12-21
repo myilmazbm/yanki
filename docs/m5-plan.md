@@ -1289,6 +1289,17 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   Opus'la benzer tek oturumlu paketler 0,7–0,9 milyon token ve bir saatten uzundu). Yazanlar görevin durma noktalarında
   durdu, sığmayanı bildirdi, karşı deneme ve gerçek tarayıcı yoklaması yaptı; okuyucular çoğunlukla okuyarak denetledi
   ve az test koştu, ama bir davranış açığını buldular. Tek paket bir yargı değildir; izlenir.
+- **P77. Yeni akışın düşüşü kendi günlük okuyucusundandı (2026-12-22).** P76'dan sonraki tam denetimde 72 web
+  akışından biri düştü: çıkarılan katılımcının medya sunucusu yeniden başladıktan sonraki akışı (E6; P74'ün denetim
+  testi), "medya sunucusu eski belirteci aldı" doğrulamasında. Göndermedim. `m5-e6-flow-evidence` nedeni saklanan
+  günlük satırlarıyla gösterdi: akış günlüğü satır sayısıyla kesiyor, dosya satır sonuyla bittiği için bir fazla
+  sayıyor ve denemeden sonraki ilk satırı atlıyordu; araya başka satır girmediğinde atlanan, kişinin oturum başlangıcıydı
+  (değişmemiş akış on koşuda iki kez düştü; iki düşüşte de kişi 79 ms içinde yeniden çıkarılmıştı). Ürün her koşuda
+  doğruydu. Akış artık günlüğü yeniden başlatmanın hemen ardındaki bayt konumundan okur, sınırı medya sunucusunun kendi
+  saatiyle (ilk oturum başlangıcından çıkarmaya) ölçer, katılımcı listesini 100 ms'de bir okur ve iki sekmenin de yeni
+  belirteç almadığına bakar: otuz koşunun otuzu geçti (onu başka bir akış koşusu makineyi yüklerken); kişiyi hiç
+  çıkarmayan ve 35 sn sonra çıkaran, bilerek bozulmuş düğümlere karşı düşüyor. Benim ilk okumam (günlük satırlarının
+  geç gelmesi) yanlıştı; gösterilen neden budur. Bağımsız okuma bulgusuz.
 
 ## 4. İş paketleri
 
@@ -2571,6 +2582,7 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
 - **Pilot öncesi iyileştirmeler birleşti (2026-12-22).** P76. `m5-pilot-polish` (`61f18159`). Kalan: sahibin kendi
   denemesi, push ayağı (sahibin çıkış yanıtı), gerçek kişilerle pilot (öncesinde laboratuvar kurulumu yükseltilir),
   denetimin ikinci bölümü (8, 10 b, 13).
+- **E6 akışının kanıtı düzeltildi (2026-12-22).** P77. Kalanlar bir önceki girdideki gibidir.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
