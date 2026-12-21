@@ -7,10 +7,13 @@
 .DESCRIPTION
     STATUS: executed on 2026-12-14 on a lab VM (Windows Server 2025, 2 vCPU / 4 GB, domain
     member, TURN certificate from a lab test root), driven over PowerShell Direct on a clean
-    node with -SourceDir, in this form (117 checks) with LiveKit 1.14.0: all checks passed,
+    node with -SourceDir, in its earlier form (117 checks) with LiveKit 1.14.0: all checks passed,
     three runs (docs/livekit-windows-spike.md, section 1.9). Earlier forms passed with
     1.13.11 and 1.13.6 on 2026-11-25 (sections 1.5 and 1.6). That is a functional check,
-    not the Spike A hardware measurement.
+    not the Spike A hardware measurement. The whole-range checks were added on 2026-12-21
+    and run on an 8 vCPU lab node with the range template: 127 checks passed; with an
+    inbound block rule on UDP 7890 the range check failed and named the rule
+    (docs/m5-measurements.md, section 16).
 
     It installs and removes the LiveKit service and its firewall rules, so run it only on
     a throw-away VM, elevated, with -AcknowledgeServiceInstall. The machine must not
