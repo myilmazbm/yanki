@@ -1108,3 +1108,289 @@ değişmedi; gösterge yalnız yeniden duyurusu büsbütün duran aramayı ayır
 --warmup 30s --duration 120s --media <livekit-server.exe> --source-ports <yarım aralık> --wsload:call-rate 60
 --wsload:call-miss-share 1 --wsload:call-decline-share 0 --wsload:call-cancel-share 0 --wsload:call-ring-gaps -` (GX: `call-rate
 100`); her birinin yanında `sample-cpu.ps1` (5 sn).
+
+## 16. Kısıtlı ağ (7. satır), laboratuvardaki kurulum ve kabul testinin aralığı (2026-12-21, `m5-lab`, 1. oturum)
+
+**Ne ölçüldü.** Planın 1.3'ünün 7. satırı ve §6'nın kısıtlı ağ kuralı: medya düğümüne yalnız TURN/TLS kapısından (TCP 443)
+ulaşabilen, UDP'si kapalı bir istemcinin bir aramaya katılması; katılımdan istemcide ilk çözülen ses ve görüntü karesine kadar
+geçen süre, her katılımda seçilen aday çiftiyle. Aynısı yük altında, yalnız UDP'si kapalı istemcide (medya düğümünün TCP
+kapıları açık) ve kabukta bir kez `.local` ile biten bir TURN adıyla. Ayrıca kurulumun kendisi, `yanki doctor` ve
+`Test-LiveKitInstall.ps1`'in yeni aralık denetimleri. 2. satırın iki makineli ayağı ve 8. satır bu oturumda yoktur (2. oturum).
+
+**Koşullar ve adlı sapmalar.**
+- Laboratuvar geliştirme makinesinin üstündeki üç Hyper-V sanal makinesidir, aralarında fiziksel ağ kartı yoktur (aynı sanal
+  anahtar). Üçü de Windows Server 2025, etki alanı üyesi; **istemciler sunucu işletim sistemidir ve hiçbir makinenin ekranında
+  kimse yoktu**. Düğüm VM'i sekiz işlemci, 16 GB (statik); SQL VM'i sekiz işlemci, 16 GB (SQL Server 2022, başka projelerin
+  veritabanları da orada); istemci VM'i dört işlemci, 6 GB. Ölçüm sırasında geliştirme makinesinde kayıtlı bir ölçüm koşmadı.
+- Ürün `docs/pilot.md` 3.2'nin betik yoluyla kuruldu (`Install-Yanki.ps1`, bütün roller, HTTPS 8443): servis LocalSystem
+  (adlı sapma; gMSA ve SPN gösterilmedi); `PublicUrl` düğümün adresi, sertifika betikle üretilmiş bir sınama kökünden, SAN'ında
+  düğümün adresi ve adı. Veritabanı SQL VM'inde boş olarak açıldı, şemayı `yanki migrate` kurdu. Medya düğümü aynı makinede,
+  `docs/pilot.md` 3.7'deki gibi, internetsiz düğüm yoluyla (`-SourceDir`): LiveKit 1.14.0, NetworkService, şablonun UDP aralığı
+  7882–7897 (sekiz işlemcide 7882–7889 bağlı), TURN/TLS düğümün kendi adresinde 443'te, `turn.domain` düğümün adresi (T7;
+  laboratuvarın dizin alanı `.local` ile biter), TURN sertifikası aynı sınama kökünden ve adresi taşır. Sinyalleşme ikilinin
+  vekilinden (`wss://<düğüm>:8443/media/<ad>`), medya doğrudan düğüme.
+- **Webhook ulaşmadı (adlı sapma).** LiveKit webhook'u Yankı'nın HTTPS adresine gönderir ve sertifikayı düğümün Windows
+  deposuna karşı denetler; sınama kökü yalnız istemci VM'inin güvenilen köklerine kondu (laboratuvarın kuralı düğüme kök
+  koymayı listelemez), LiveKit'in günlüğü `x509: certificate signed by unknown authority` dedi ve `doctor`'ın `media-nodes`
+  satırı Warning verdi ("No running api node received ... webhook"). Katılım ve ayrılışlar Yankı'ya 30 sn'lik mutabakatla
+  ulaştı. Kurulum betiği ikinci, loopback bir HTTP adresini (`-Urls` karışık http ve https) bilerek reddettiği için o yol da
+  kullanılmadı. **Bu bölümün serileri webhook'suz koştu ve bu sayılarına dokunamaz**: ölçülen süre yanıtlayanın basışından
+  istemcinin kendi istatistiğindeki ilk kareye kadardır; arada Yankı'nın yaptığı kabul isteği ve belirteçtir, medya istemciyle
+  medya düğümü arasındadır; webhook'un taşıdığı katılım olayı yalnız SQL'deki koltuğa medya oturumunu sonradan yazar ve her
+  katılımın ardından kapatma "Ayrıl" ile, yani istekle yapıldı. **2. oturumda** liderin kararıyla sınama kökü düğümün de
+  güvenilen köklerine kondu ve webhook geldi (bölüm 17): bu bir kurulum eksiğiydi, ürünün değil; kurumda Yankı'nın sertifikası
+  kurumun yetkilisindendir ve medya düğümünün ona güvenmesi gerekir (`docs/operations.md` §4.2, "Webhook").
+- **İstemci**: istemci VM'inde kurulu Edge 159.0.4402.72, başsız, laboratuvarın yönetici hesabıyla oturum 0'da; ve kabuğun
+  sınama derlemesi (`--features test-run`, bu dalın kodu; ürün kodu `main` 227df629 ile aynı), WebView2 159.0.4402.72, bir
+  sınama kullanıcısının yönetici olmayan PowerShell Direct oturumunda (oturum 0), pencere ekranların dışında etkinleştirmeden
+  gösterili; ikisinde de çizim varsayılanı. Sınama kökü yalnız istemcinin makine deposundadır.
+- **Karşı uç**: SQL VM'inde kurulu Edge (aynı sürüm), başsız; düğümün sınama sertifikasını kendi başlatma anahtarıyla kabul
+  eder; sertifika deposuna bizden bir şey konmadı. **Ama SQL VM'inin depoları değişti**: bu oturum boyunca
+  `LocalMachine\Root` 16'dan 17'ye, `AuthRoot` 3'ten 4'e çıktı (ikisinde de bizim sertifikamız yok) ve temizlikten sonra da
+  17 ve 4'te kaldı. O aralıkta o makinedeki yeni iş yalnız bizim Edge'imizdi: büyük olasılıkla Windows'un kök sertifikaları
+  kendiliğinden güncellemesi, Edge'in TLS bağlantılarıyla tetiklendi. Eklenen iki sertifika bırakıldı; bırakılıp
+  bırakılmayacağı ve sonraki ikinci uçların Edge'i Microsoft'a giden ağ özellikleri kapalı başlatıp başlatmayacağı liderin
+  kararıdır. Aygıtlar her yerde sahte (`--use-fake-device-for-media-stream`; sahte kamera
+  saniyede 20 kare), ses kapalı (`--mute-audio`).
+- **Kısıtlama** istemci VM'inde iki giden kuralımızdır (`Yanki lab:`): (1) etki alanı denetleyicisi dışındaki her adrese bütün
+  UDP kapalı; (2) medya düğümünün bütün TCP kapıları kapalı, 443 (TURN/TLS) ve 8443 dışında. **Açık kalan**: ikilinin adresi
+  (aynı makinede 8443) ve dizin. Denetleyiciye giden UDP'nin tamamı açık kaldı (ad çözümü, Kerberos, CLDAP, saat): §6 "ad
+  çözümlemesi dışında" der; makinenin oturum açması ve dizin araması bozulmasın diye kural adresle yazıldı, bu bir sapmadır
+  (medya düğümüne giden UDP'yi etkilemez). "Yalnız UDP kapalı" serisinde yalnız (1) vardı.
+- **Ölçüm.** Karşı uç arar, kamerası çalarken açılır (P40 c; düzenekte olduğu gibi), istemci yanıtlar; istemcinin kendi
+  kamerası kapalı kalır, ölçülen istemcinin aldığıdır. **Bu yalnız bir yöndür (adlı seçim, hükmü liderin)**: §6 katılım süresini
+  "2. satırdaki gibi" ölçtürür ve 2. satırın sayısı iki yanda ilk çözülen ses ve görüntüdür; kısıtlı istemcinin TURN/TLS
+  üzerinden gönderdiği medyanın karşı uçta ilk karesi (TCP'deki sıraya bağlı tıkanmanın önce vuracağı yukarı yön) ölçülmedi.
+  Alınan yönün 7. satırı karşılayıp karşılamadığı ya da bir sonraki laboratuvar oturumunda istemcinin kamerası açık kısa bir
+  seri koşulup koşulmayacağı liderin kararıdır. **Başlangıç**: Edge'de sayfadaki Yanıtla basışı (basıştan kabul
+  isteğinin `fetch`'ine 0–1 ms); kabukta zil kabuğun bildirimidir ve başlangıç kabuğun Windows'un Yanıtla basışını aldığı an
+  (`ring.action`; bildirim kayıtlı dikişten etkinleştirildi, basıştan kabul isteğine 1–3 ms). **Bitiş**: bölüm 4'ün
+  kaydedicisi (`clients/apps/desktop/harness/measure-calls/probe.ts`, 50 ms'lik okumalar): istemcide sesin gizleme dışı ilk
+  örneği ve ilk çözülen görüntü karesi; sayı ikisinin geç gelenidir. Okumalar arası en büyük boşluk 77 ms. **Tek saat**: bütün
+  anlar istemcinin kendi saatindendir, iki makinenin saat farkı bu sayıya girmez. **Yol**: her katılımda sayfanın bütün
+  bağlantılarının seçili aday çifti (`getStats`); kısıtlı serilerde yerel aday `relay` ve `relayProtocol: tls` değilse katılım
+  sayılmaz ve yazılır. Her seri 35 katılım, ilk beşi dışarıda (§6; seri başına ilki tarayıcının ilk bağlantısıdır, 0,5–0,66 sn).
+- **Arama başlatma hızı.** İlk iki seride ürünün kendi sınırı (`Yanki:Media:CallStartsPerMinute` 10, ani 5) her sekizinci
+  aramayı 429 ile reddetti (o aramalar hiç çalmadı; seri başına 26 sayılan, sayıları aşağıdakilerle aynı aralıkta); sürücü
+  aramaları en az 7 sn arayla başlatacak biçimde değiştirildi ve iki seri yinelendi. Tablodakiler yinelenen serilerdir.
+- **Yük**: aynı medya düğümünde başka bir odada **sekiz tarayıcı yayıncısı**: SQL VM'inde tek bir başsız Edge'in sekiz sekmesi,
+  her biri sahte kamerayı `livekit-client` 2.26.3'ün varsayılan simulcast'ıyla (180p, 360p, 720p) ve mikrofonu yayımlar ve
+  öteki yedisine abonedir (56 görüntü aboneliği); sinyalleşme ikilinin vekilinden, belirteçler düğümün anahtarıyla üretildi.
+  **Sağlık**: 32 sn'de bir her yayıncının kendi gönderim istatistiği; etkin her katman en az 16 kare/sn (sahte kameranın
+  20'sinin %80'i), işlemci sınırlaması yok, ses gidiyor. Ölçüm boyunca 8/8 her okumada sağlıklıydı. **Taşıyabildiği**: 10
+  yayıncıda üçünün 720p katmanı 16 kare/sn'nin altına indi ve SQL VM'i %67'ye çıktı, 12'de her yayıncının bir katmanı ~8
+  kare/sn'ye düştü: sınır üreteçti (SQL VM'indeki tek Edge), medya düğümü değil. Seriler sırasında düğümün işlemcisi
+  (sekiz işlemcinin toplamı) ortalama %4,1–4,4, en çok %7,7; `livekit-server` ortalama 0,15–0,16, en çok 0,24 çekirdek; SQL
+  VM'i ortalama %53–56, en çok %72. **Bu yük düğümü zorlamaz**: TURN/TLS katılımının 56 iletilen görüntüyle yan yana
+  sürdüğünü gösterir, düğümün sınırına yakın davranışını göstermez (o Spike A'nındır, `docs/livekit-windows-spike.md` §4).
+
+**Sonuç** (katılımdan istemcide ilk ses ve ilk görüntüye, ms; p50 / p95 / en kötü; her seride 30 sayılan katılım):
+
+| Seri | Kısıtlama | Yük | İstemci | **Ses ve görüntü** | Ses | Görüntü | Seçilen yol (sayılan 30) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `s1b` | UDP ve 443 dışı TCP kapalı | yok | Edge | 233 / **272** / 282 | 226 / 270 / 282 | 219 / 270 / 272 | 30 × `relay`/`tls` |
+| `s2b` | aynı | yok | kabuk (WebView2) | 226 / **284** / 292 | 226 / 284 / 292 | 225 / 240 / 254 | 30 × `relay`/`tls` |
+| `s3` | aynı | 8 yayıncı | Edge | 248 / **300** / 302 | 230 / 288 / 297 | 246 / 300 / 302 | 30 × `relay`/`tls` |
+| `s4` | aynı | 8 yayıncı | kabuk (WebView2) | 244 / **320** / 329 | 238 / 307 / 320 | 237 / 307 / 329 | 30 × `relay`/`tls` |
+| `s5` | yalnız UDP kapalı | yok | Edge | 227 / 283 / 283 | 220 / 283 / 283 | 215 / 276 / 278 | 25 × ICE/TCP 7881, 5 × `relay`/`tls` |
+| `s6` | yalnız UDP kapalı | yok | kabuk (WebView2) | 225 / 281 / 282 | 225 / 281 / 282 | 225 / 247 / 249 | 25 × ICE/TCP 7881, 5 × `relay`/`tls` |
+| `s7` | UDP ve 443 dışı TCP kapalı, **TURN adı `.local` ile biter** | yok | kabuk (WebView2) | 3.216 / 3.257 / 3.288 | 3.216 / 3.257 / 3.288 | 3.215 / 3.245 / 3.257 | 30 × `relay`/`tls` |
+| `s8` | aynı, `.local` adı | yok | Edge (15 katılım, 10 sayılan) | 3.208 / 3.247 / 3.247 | 3.196 / 3.247 / 3.247 | 3.195 / 3.215 / 3.215 | 10 × `relay`/`tls` |
+
+- **7. satırın kuralı 3 sn'dir**: kısıtlı istemcinin dört serisinde (Edge ve kabuk, yüksüz ve yüklü) en kötü katılım 329 ms
+  (istemcinin aldığı yön; yukarı yön ölçülmedi, bkz. "Ölçüm");
+  her katılımda seçilen çift TLS üzerinden aktarmaydı, başka yoldan geçen katılım olmadı. Uzak uç her seferinde düğümün
+  aralığındaki bir UDP portuydu (7882, 7884, 7886, 7888): TURN/TLS aralıklı yapılandırmada da çalışır (`docs/livekit-windows-spike.md`
+  §1.11'in "sınanmadı" dediği yol).
+- **Yalnız UDP'si kapalı istemci** kendiliğinden ICE/TCP'ye (7881) geçti, 30 katılımın beşinde TURN/TLS'i seçti (yarış,
+  §1.11'deki gibi). Yollar ayrı ayrı: ICE/TCP p50 232–233, p95 281–283 ms (25'er); TURN/TLS p50 168–176, p95 182–191 ms
+  (5'er).
+- **WebView2 de `.local` adında üç saniye bekler**: kabuğun 30 katılımının hepsi 3,2–3,3 sn, Edge'inki aynı (§1.10'un nedeni:
+  Chromium `.local` adlarını yalnız mDNS ile arar ve 3 sn'de vazgeçer). TURN adı `turn.domain` düğümün `.local` ile biten DNS
+  adı yapılarak değiştirildi (sertifikanın SAN'ında o ad da vardı; LiveKit yeniden başlatıldı, seri bitince adrese geri
+  alındı). Kural (T7) kabuk için de geçerlidir.
+
+**Kabul testinin aralık denetimi** (`deploy/livekit/Test-LiveKitInstall.ps1`; düğüm VM'inde, gerçek kurulumdan önce, betiğin
+istediği gibi LiveKit'siz makinede, Windows PowerShell 5.1, `-SourceDir`, TURN adı düğümün adresi). Test artık
+`rtc.udp_port`'un bütün aralığını okur: aralığın başından işlemci sayısı kadar portun bağlı olduğunu, aralığın her portunun
+"LiveKit" grubunun kuralınca açıldığını ve hiçbir etkin, gelen engelleme kuralının bir portu kapatmadığını.
+
+| Koşu (UTC) | Sonuç |
+| --- | --- |
+| 1 (13:18) | PASS, çıkış 0, 289 sn (çıktının son 75 satırı saklandı; o yüzden 3. koşu) |
+| 2 (13:24), aralığın bağlı olmayan bir portunu (UDP 7890) kapatan `Yanki lab:` gelen engelleme kuralıyla | ilk kurulumdan sonraki denetimde **FAIL**: `firewall: no enabled inbound block rule closes a port of UDP 7882-7897 (closed: 7890 by 'Yanki lab: block UDP 7890 (acceptance check)')`; aynı koşuda bağlı portlar (8 / 8) ve izin kuralı PASS; çıkış 1, 105 sn. Kural koşudan sonra kaldırıldı. Test ilk başarısız adımda durduğu için kurduğu servisi bıraktı; bir sonraki koşudan önce `Install-LiveKitService.ps1 -Remove` ile kaldırıldı |
+| 3 (13:27) | **127 PASS, 0 FAIL**, çıkış 0, 286 sn (eski 117 denetime her düğüm denetiminde iki yeni satır: beş denetim noktasında +10) |
+
+Her denetim noktasında: `UDP media range 7882-7897: livekit-server.exe bound 8 port(s) (7882-7889); expected 8 (one per
+processor, 8 processors, range of 16)`. Betik Windows PowerShell 5.1 ve PowerShell 7'nin kendi ayrıştırıcısıyla hatasız
+ayrışır, yalnız ASCII; yardımcı işlevleri (port belirtimi, port listesi) geliştirme makinesinde örneklerle sınandı.
+Bu koşular güvenlik duvarını yalnız yerel depodan okuyordu, grup ilkesinin kurallarını görmüyordu. İncelemeden sonra
+denetimler etkin ilke deposuna taşındı, yerel kuralları kapatan bir ilkeye (`AllowLocalFirewallRules`) bakan bir denetim
+eklendi ve bağlı port denetimi yalnız `rtc.udp_port` yazılıyken koşar (`docs/operations.md` §4.2); bu biçim laboratuvarda
+henüz koşmadı (geliştirme makinesinde etkin depo okumaları yalnız okunarak denendi).
+
+**`yanki doctor`** (medya düğümü yazılmış, `set-key` yapılmış, ölçümlerden sonra): 23 denetim, 0 hata, 4 uyarı. Uyarılar:
+`certificate` (sınama sertifikası 8 günde doluyor), `files-share` ve `files-scanner` (pay yok: dosyasız pilotta beklenen),
+`media-nodes` (anahtar `set`, `reachable: yes`, `version: 1.14.0`, `webhook: not received`: yukarıdaki sapma). İlk koşuda
+(kurulumdan hemen sonra) `search-retention` da Warning'di (dizin ilk kez kuruluyordu), sonrakinde OK. `/readyz` 200, "Media
+nodes healthy: 1 of 1"; `sc.exe qfailureflag Yanki` TRUE.
+
+**Kurulum belgesi için bulunanlar.** `-Urls`'in adresleri, parametrenin yardımının dediği gibi `;` ile ayrılır. Bir otomasyon
+iki adresi virgülle birleştirince (`powershell.exe -File` üzerinden verilen dizi tek dize olur) kurulum betiği değeri kabul
+edip yapılandırmaya tek bir adres olarak yazdı ve servis ilgisiz görünen bir hatayla açılamadı ("A path base can only be
+configured using IApplicationBuilder.UsePathBase()"). `Install-Yanki.ps1` artık virgül içeren bir adresi açık bir iletiyle,
+hiçbir şey yazmadan reddeder. Kurulum betiği http ile https'yi karıştıran `-Urls`'i de kendisi reddeder. Kılavuzun örneği tek
+adreslidir; kılavuzda değişiklik gerekmedi.
+
+**Bu bölümün göstermedikleri.** Gerçek ağ (bütün trafik tek ana bilgisayarın sanal anahtarında; gidiş-dönüş ~1 ms); ekranda
+bir kişi ve kullanılmış bir tarayıcı profili; kurumun yetkilisinden, CRL/AIA adresi taşıyan bir TURN sertifikası (sınama
+sertifikasında yoktur; denetimi ağdan getirme gerektirmedi); düğümün sınırına yakın yük (yük üreteci SQL VM'iyle sınırlıydı);
+webhook'un geldiği bir kurulum (2. oturumda geldi, bölüm 17); istemci olarak bir masaüstü işletim sistemi; Edge'in yönetici
+olmayan bir oturumda ölçülmesi (kabuk yönetici olmayan oturumdaydı); iki makinenin saati (bu satır tek saatle ölçüldü);
+kısıtlı istemcinin gönderdiği medyanın karşı uçtaki ilk karesi (yukarı yön, TURN/TLS üzerinden; yukarıdaki adlı seçim). Ham
+günlükler depo dışındadır.
+
+## 17. Laboratuvarda webhook (2026-12-21, `m5-lab`, 2. oturum)
+
+**Ne gösterildi.** Bölüm 16'nın adlı sapması kapatıldı: medya düğümünün webhook'u Yankı'ya ulaşır ve katılım ile ayrılış
+Yankı'ya mutabakatı beklemeden gelir.
+
+**Nasıl.** Liderin kararıyla (laboratuvar kurallarına 2026-12-21'de eklenen madde) sınama kökünün yalnız açık sertifikası
+düğüm VM'inin `LocalMachine\Root`'una kondu (depo 19'dan 20'ye; temizlikte 19'a döndü, bölüm 20). LiveKit yeniden
+başlatılmadı. Sonra `yanki doctor` ve tek bir arama: SQL VM'indeki Edge arar, istemci VM'indeki Edge yanıtlar, medya akınca
+istemcinin sayfası başka bir adrese geçirilir (medya kitaplığı LiveKit'e ayrılışını yollar; ürünün sayfası `pagehide`'da
+kendi ayrılış isteğini yollamaz, yani koltuğun değişmesi yalnız webhook'tan ya da mutabakattan gelebilir). Koltuğun SQL'deki
+satırı SQL VM'inin içinden 100 ms'de bir okundu. **Koşullar bölüm 18'inkidir**: laboratuvar geliştirme makinesinin üstündeki
+üç Hyper-V sanal makinesidir; istemciler sunucu işletim sistemidir (Windows Server 2025) ve hiçbir makinenin ekranında kimse
+yoktu; düğüm VM'i sekiz işlemci, 16 GB; SQL VM'i sekiz işlemci, 16 GB; istemci VM'i dört işlemci, 6 GB.
+
+**Sonuç.**
+- `doctor`: `media-nodes` **OK** ("send their webhooks to this cluster", `webhook: received`); 23 denetim, 0 hata, 3 uyarı
+  (`certificate`, `files-share`, `files-scanner`; bölüm 16'daki gibi). Kök konmadan hemen önceki koşuda `webhook: not
+  received` idi.
+- Katılım: yanıtlanan koltuğun medya oturumu (`participant_joined`) SQL'de yanıttan 430 ms sonra yazılıydı.
+- Ayrılış: sayfanın ayrıldığı an (istemcinin saati) ile koltuğun `media_gone_at`'i (düğümün saati) arasında 15 ms; değişiklik
+  SQL'de ayrılıştan 357 ms sonra okundu. Webhook'suz yolda bu, mutabakatın 30 sn'lik turunu beklerdi (bölüm 16). **15 ms iki
+  saat arasındadır** (istemci VM'i ve düğüm VM'i) ve bu iki saatin farkı ölçülmedi (bölüm 18 yalnız SQL VM'i ile istemci VM'ini
+  karşılaştırdı): sayı yalnız ayrılışın 30 sn'lik mutabakattan çok önce geldiğini gösterir, kendisi bir süre değildir. 357 ve
+  430 ms de iki saatlidir (istemcideki basış ya da ayrılış, SQL VM'indeki okuma); bu iki saatin farkı bölüm 18'in serilerinde
+  1 ms'nin altındaydı, bu aramada ayrıca ölçülmedi.
+
+**Göstermedikleri.** Kurumun yetkilisinden bir sertifika zinciri (ara sertifikalı); birden çok `api` düğümü; webhook'un
+yeniden denenmesi ve kaybı (onlar `docs/livekit-windows-spike.md` §1.9 ve bölüm 3'tedir).
+
+## 18. 1:1 kurulum süresi iki makinede (2. satırın laboratuvar ayağı; 2026-12-21, `m5-lab`, 2. oturum)
+
+**Ne ölçüldü.** Bölüm 4'ün ölçüsü iki makine arasında: yanıtlayanın kabul isteğinin tarayıcıdan çıkışından **iki yanda da**
+ilk çözülen ses ve ilk çözülen görüntü karesine kadar geçen süre; aynı aramalarda davetin çıkışından karşı makinede zile kadar
+geçen süre. İki çift: Edge ile Edge, kabuk (sınama derlemesi) ile Edge. Her çiftte 55 arama, ilk beşi dışarıda, 50 sayılan.
+
+**Koşullar ve adlı sapmalar.**
+- Laboratuvar bölüm 16'daki gibidir: geliştirme makinesinin üstünde üç Hyper-V sanal makinesi, aynı sanal anahtar, gerçek ağ
+  kartı yok; **istemciler sunucu işletim sistemidir (Windows Server 2025) ve hiçbir makinenin ekranında kimse yoktu**. Düğüm
+  VM'i sekiz işlemci, 16 GB (statik); SQL VM'i sekiz işlemci, 16 GB; istemci VM'i dört işlemci, 6 GB. Geliştirme makinesinde
+  kayıtlı bir ölçüm koşmadı. Kurulum bölüm 16'nınki, webhook bölüm 17'deki gibi gelir halde; medya UDP'de, kısıtlama kuralı
+  yok; sinyalleşme ikilinin vekilinden.
+- **Yanıtlayan** istemci VM'indedir: kurulu Edge 159.0.4402.72, başsız, **oturum 0'da laboratuvarın yönetici hesabıyla**;
+  ya da kabuğun sınama derlemesi (`--features test-run`, bu dalın kodu; ürün kodu `main` 227df629 ile aynı), WebView2
+  159.0.4402.72, **bir sınama kullanıcısının yönetici olmayan PowerShell Direct oturumunda** (oturum 0), pencere ekranların
+  dışında etkinleştirmeden gösterili. **Arayan** (karşı uç) SQL VM'inde kurulu Edge'dir (aynı sürüm), başsız, düğümün sınama
+  sertifikasını kendi başlatma anahtarıyla kabul eder. Çizim her yerde varsayılan; aygıtlar sahte (sahte kamera saniyede 20
+  kare), ses kapalı.
+- **Ölçüm** bölüm 4'ünkiyle aynıdır (`clients/apps/desktop/harness/measure-calls/probe.ts`'in kaydedicisi iki sayfada, 50
+  ms'lik okumalar; okumalar arası en büyük boşluk 73 ms). Arayanın kamerası çalarken açılır ve gönderilir; yanıtlayanınki
+  arama penceresi gelir gelmez bir kez basılarak açılır (kabulden basışa p50 22–26 ms). Edge yanıtlarken zil sayfadaki gelen
+  arama kutusudur ve basış sayfada yapılır; kabukta zil kabuğun kaydettiği bildirimdir (`seam.ring`) ve Yanıtla basışı kayıtlı
+  dikişten bir etkinleştirmedir (bölüm 16). Başlangıç her iki çiftte kabul isteğinin `fetch`'idir.
+- **Arama başlatma hızı.** Başlangıçlar en az 8 sn arayla yapıldı (ürünün sınırı dakikada 10, ani 5; bölüm 16): reddedilen
+  başlangıç olmadı.
+- **İki saat.** Arayanın anları SQL VM'inin saatindedir. İki makinenin saat farkı her serinin önünde ve sonunda ana makine
+  üzerinden okundu: her VM için PowerShell Direct'ten 15 okuma, en kısa gidiş-dönüşlü olanın ortası (gidiş-dönüş 2–3 ms);
+  SQL VM'i eksi istemci farkı dokuz böyle okumanın ortancasıdır. **Kural, hiçbir sayı görülmeden önce yazıldı**: önceki ve
+  sonraki ortanca 5 ms'den çok ayrılırsa seri yinelenir; bir okumanın çeyrekler arası açıklığı 5 ms'yi geçerse (konuk
+  saatinin tek tük okuması 8–14 ms sapıyordu) o okuma, en çok üç kez, yeniden alınır. Bu ikinci cümle üç aramalık bir
+  denemeden sonra, sayılan hiçbir seriden önce "seri yinelenir"in yerine kondu. Arayanın anları istemcinin saatine önceki ve
+  sonraki ortancanın ortalamasıyla taşındı; her aramada iki sayfanın kendi `performance` saati ile sistem saati arasındaki
+  kayma da (7 okumanın ortancası) hesaba katıldı.
+
+**Sonuç** (kabulden, ms; p50 / p95 / en kötü; her çiftte 50 sayılan arama, hata 0):
+
+| Çift | **Ses ve görüntü, iki yan** | Ses, iki yan | Görüntü, iki yan | Yanıtlayanda ses / görüntü (p50 / p95) | Arayanda ses / görüntü (p50 / p95) | Davetten zile | Saat farkı önce → sonra (çeyrekler arası) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Edge → Edge | 214 / **383** / 428 | 209 / 221 / 231 | 214 / 383 / 428 | 125 / 140; 88 / 131 | 209 / 221; 214 / 383 | 8 / 12 / 24 | −0,34 → 0,03 ms (1,32; 2,87); 0,37 ms oynadı |
+| Edge → kabuk, kabuk yanıtlar | 223 / **391** / 398 | 219 / 239 / 242 | 223 / 391 / 398 | 128 / 139; 79 / 130 | 219 / 239; 223 / 391 | 8 / 9 / 9 | −0,37 → −0,18 ms (0,89; 2,56); 0,19 ms oynadı |
+
+- **2. satırın kuralı p95 < 2 sn'dir**: iki makinede ölçülen p95 383 ve 391 ms; en kötüsü 428 ms. Her sayılan aramada seçili
+  çift `host`/UDP idi (kabuk serisinin sayılmayan ilk araması `srflx`/UDP).
+- Son gelen hep arayanın gördüğü görüntüdür, yani yanıtlayanın kabulden sonra açtığı kamera (bölüm 4'teki gibi). Kayıt dışı
+  ilk aramalar 576 ve 729 ms (ilk bağlantı), sonraki dördü 203–364 ms.
+- **Saat farkı sonucu açıklayamaz**: seriler boyunca fark 0,4 ms'den az oynadı ve düzeltme 0,3 ms'den küçüktür; okumanın
+  belirsizliği birkaç ms'dir. Bu belirsizlik yalnız davetten zile süresinde (8–24 ms) önemlidir: o sayılar ±3 ms'lik
+  belirsizlik taşır.
+- Bölüm 4'ün tek makinedeki sayılarından (web–web p95 507, kabuk yanıtlarken 585 ms) düşüktür; makineler, sayfaların işlemcileri
+  ve yanıtlayanın kameraya basışı (burada kabulden 22–26 ms, orada 77–86 ms) farklıdır: iki ölçü birbirinin yerine geçmez.
+- **İlk kareden sonra donan görüntü** (bölüm 4'ün kuralı: ilk çözülen kareden sonraki 3 sn'de 500 ms ya da daha uzun yeni kare
+  yok; ilk beş dahil): iki çiftte de **yanıtlayanda 55 aramanın 18'i**, aralık p50 1.340–1.344, en kötü 1.396–1.445 ms;
+  **arayanda 0**. Bu P66'nın anlattığı, yanıtlayanın kamerasını kabulün hemen ardından açmasının ürettiği duraksamadır (orada
+  ~1,3 sn); 2. satırın hükmüne girmez.
+
+**Göstermedikleri.** Fiziksel bir ağ (gidiş-dönüş ~1 ms); masaüstü işletim sistemi ve ekranda bir kişi; Windows'un kendi
+bildirim teslimi (kabukta zil kaydedilir, bölüm 4); gerçek kamera ve mikrofon; yönetici olmayan bir oturumda Edge; kabuğun
+araması (yalnız kabuk yanıtladı). Ham günlükler depo dışındadır.
+
+## 19. Gerçek WebView2 istemcisi (8. satırın laboratuvar ayağı; 2026-12-21, `m5-lab`, 2. oturum)
+
+**Ne gösterildi.** Kabuğun sınama derlemesi istemci VM'inde, laboratuvarın düğümüne ve medya sunucusuna karşı, ağ üzerinden:
+masaüstü düzeneğinin gerçek arama senaryolarının (`clients/apps/desktop/harness/call.ts`: `call-real`, `call-tray`,
+`call-quit`) kişisiz koşabilen adımları. Düzenek kendisi Playwright ile tek makinede koşar; burada aynı adımlar DevTools ve
+sınama derlemesinin kendi dikişleriyle (`--test-toast-activate`, `--test-presence`, `--test-tray-item`, `--test-quit-answer`,
+`--test-bounds`, `--test-show`) sürüldü. Koşullar bölüm 18'inkidir (kabuk bir sınama kullanıcısının yönetici olmayan
+oturumunda, oturum 0; karşı uç SQL VM'indeki Edge).
+
+**Sonuç** (iki koşu; ikincisinde 24 adımın 21'i geçti, düşen üçü aşağıda):
+
+| Senaryo | Gösterilen |
+| --- | --- |
+| Edge arar, kabuk pencere tepside | Pencere kişinin kapattığı gibi kapatıldı (`WM_CLOSE`) ve tepsiye gitti (`window.hidden`), **ama sayfa görünür kaldı**: ilk adım ("window in the tray before the ring") düştü (aşağıdaki oturum 0 nedeni); zil kabuğundur (`ring.decided` `shell`), kayıtlı bildirim iki düğmeli, `calls` grubunda, `incomingCall` şablonuyla; arayanın adı yalnız bildirimin XML'inde; Yanıtla basışı kabuğa 17–18 ms'de ulaştı, kişinin gösterme isteği bastırıldı ve pencere ekran dışında gösterildi; iki yan da öbürünün görüntüsünü ve sesini çözdü (3 sn'de 60 kare); kabuk kapattı, iki yan temiz, sunucuda arama tamamlandı, kabuğa çalmanın bittiği söylendi |
+| Kabuk arar, Edge sayfasında yanıtlar | İki yön medya; Edge kapattı; sunucuda tamamlandı; arayan kabukta bildirim yok |
+| Arama sürerken simge durumu ve tepsi | İki adım düştü: "minimised for 10 s … the page stays hidden" ve "tray for 10 s … the page stays hidden" (ikisinde de sayfa `visible` kaldı). İkisinde de 10 sn boyunca Edge kabuğun görüntüsünü ve sesini, kabuk Edge'in sesini çözmeyi sürdürdü; "back from minimised" ve "back from tray" adımları geçti (görüntü 348 ve 397 ms içinde oradaydı; ayrı DevTools çağrılarıyla ölçülen üst sınır). **Tepsi adımında pencere tepsiye gitmedi**: `WM_CLOSE` beklenen dikdörtgende pencere bulamadı (`windows at the bounds: 0`, `windowHidden: false`; ilk koşuda `no window`), büyük olasılıkla pencere simge durumundan geri getirilmediği için (aşağıda). O adım yalnız aramanın o durumda 10 sn sürdüğünü gösterir |
+| Arama sürerken tepsiden Çık | Soru bir kez soruldu (`quit-in-call`, kayıtlı yanıt "evet"); sayfaya ayrılması hemen söylendi; sunucu kabuğun koltuğunu `left`, aramayı tamamlanmış tuttu ve aramayı süreç bitmeden 5,29 sn önce kapattı; Edge sonu gördü |
+| Bütün koşu | Kamera ve mikrofon izni yalnız düğümün sayfasına, kabuğun kendi işleyicisiyle (`webview` düzeyi) verildi; hiçbir pencere ekrana gösterilmedi (`window.shown` 0) |
+
+- **Oturum 0'da gösterilemeyen (düşen üç adım, tek neden).** Düşen adımlar günlükteki adlarıyla: "window in the tray before
+  the ring", "minimised for 10 s … the page stays hidden" ve "tray for 10 s … the page stays hidden". Üçünde de düşen yarı
+  sayfanın gizlenmesidir: ekranında kimsenin olmadığı bu oturumda Windows kabuğun penceresini hiç görünür saymaz (kabuğun
+  kendi kaydı: `visible: false`, `disconnected: true`); kabuk hiç görünmemiş bir pencerenin sayfasını görünür bırakır, bu
+  yüzden **sayfa tepside (zilden önce ve arama sürerken) ve simge durumunda `hidden` olmadı** (T14 f'nin "sayfa gizli kalır"
+  yarısı). Medyanın sürdüğü ve görüntünün geri geldiği gösterildi, gizli sayfadaki davranış gösterilmedi.
+- **Not (düşen adım değil).** Simge durumundan dönüşte ekran dışı koruması pencereyi göstermeyi reddetti (`window.show-refused`,
+  `on-screen`: Windows simge durumundaki pencerenin yerini ekranda verir); ekrana bir şey gelmedi ve "back from minimised"
+  adımı geçti. Sonraki tepsi adımında `WM_CLOSE`'un pencereyi beklenen dikdörtgende bulamaması büyük olasılıkla bundandır.
+  İlk koşuda `CloseMainWindow`'un kapatacak ana penceresi yoktu (oturum 0); ikinci koşu `WM_CLOSE`'u pencerenin dikdörtgeniyle
+  bulunan kendi penceresine yolladı.
+- **Çıkışta süreç zorla bitti.** Çıkıştan sonra olay döngüsünün çıkışı 5 sn içinde tamamlanmadı ve kabuğun kendi sert durdurması
+  süreci bitirdi (`process.exit-forced`, iki koşuda da `process.quit`'ten 5,3 sn sonra; 2. satırın kabuk serisinin sonundaki
+  `--quit` de 5 sn sonra bir süreç bırakmıştı). Ayrılış istenen sırada gitti ve sunucu aramayı ondan 11 ms sonra kapattı:
+  kullanıcının görebileceği bir sonucu yok. Etkileşimli bir masaüstünde de olup olmadığı gösterilmedi (geliştirme
+  makinesindeki düzenek koşularında süreç `process.exit` ile bitiyordu).
+
+**Kişiye kalanlar** (pilotta ya da CI koşucusunun etkileşimli oturumunda; burada denenmedi): Windows'un çizdiği gerçek zil
+bildirimi ve Yanıtla/Reddet düğmeleri; "Rahatsız etmeyin" altında zil; WebView2'nin ekran seçicisi ve kabuktan paylaşım (P54);
+kullanılmış bir tarayıcı profilinde ses (T13); pencere öndeyken sayfanın kendi zili (`call-front`); simge durumunda ve tepside
+sayfanın gizli olması; simge durumundan sonra arama sürerken pencerenin tepsiye gitmesi; çıkışın etkileşimli masaüstünde
+zorlamasız bitmesi; gerçek kamera, mikrofon ve Windows'un gizlilik ayarları.
+
+## 20. Laboratuvarın temizliği (2026-12-21, `m5-lab`, iki oturumun sonu)
+
+İki oturumun kurduğu her şey laboratuvar kurallarının sırasıyla kaldırıldı ve her adım ayrıca doğrulandı: kısıtlama kuralları
+(1. oturumda kaldırılmıştı; üç makinede 0), LiveKit servisi ve kuralları, klasörleri; ürünün servisi, klasörleri, olay
+kaynağı ve kuralı; çalışma klasörleri; sınama kökü düğüm ve istemci VM'lerinin güvenilen köklerinden (sayılar 19 ve 28'e
+döndü), düğümün HTTPS sertifikası anahtarıyla; istemci VM'inde araç klasörü ve sınama kullanıcısının profili; SQL VM'inde
+araç klasörü, veritabanı (iki dosyası da gitti), yedek geçmişi ve oluşturduğumuz oturum açma adı; dizinde üç kullanıcı, grup
+ve birim. Bitişteki durum denetimi ve laboratuvarın kendi temizlik denetimi geride bizden bir şey bulmadı; **üç makinenin
+güvenlik duvarı kural listeleri 1. oturumun başındaki listelerle birebir aynıdır** (338, 334 ve 326 kural, fark 0). Bir
+istisna: SQL VM'inin `LocalMachine\Root` ve `AuthRoot` depoları 1. oturumda birer sertifika kazandı ve öyle kaldı (16 → 17,
+3 → 4; bizim sertifikamız değil, büyük olasılıkla Edge'imizin tetiklediği kök güncellemesi; bölüm 16). Hiçbir
+makine yeniden başlatılmadı; düğüm VM'inin boyutu liderindir ve değişmedi. Ürünün kaldırma betiği `-File` ile çağrılınca
+(`ConfirmImpact` yüksek, `-Confirm:$false` geçirilemez) servisi kaldırmadı; `-Command` ile `-Confirm:$false` verilerek
+kaldırıldı (kılavuz betiği yükseltilmiş, etkileşimli bir oturumda çalıştırır; değişiklik gerekmedi).

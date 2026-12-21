@@ -423,6 +423,10 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
    | Warning: "runs LiveKit …, not the pinned 1.14.0" | Başka bir sürüm kurulmuş | Pilot yalnız sabitlenen sürümle yapılır: `Get-LiveKit.ps1`'i varsayılanıyla yeniden çalıştırın |
    | Warning: "No running api node received … webhook" | `webhook.urls` bu adresi ve düğüm adını göstermiyor, `webhook.api_key` girilen anahtar değil, ya da medya düğümü Yankı'nın sertifikasına güvenmiyor | Aramalar çalışır ama katılım ve ayrılışlar 30 sn'de bir mutabakatla görülür: pilottan önce düzeltin |
 
+   Medya düğümü, Yankı'nın HTTPS sertifikasının zincirine kendisi güvenmelidir (Yankı ile aynı sunucuda olsa da): sertifikayı
+   veren yetkilinin kökü o makinenin güvenilen köklerinde değilse LiveKit webhook'u reddeder ve son satır görülür
+   (`docs/operations.md` §4.2, "Webhook").
+
    Medya düğümünün kabul testi (`deploy\livekit\Test-LiveKitInstall.ps1`) hizmeti kurup kaldırır ve **yalnız atılabilir bir
    sanal makinede** çalışır (makinede LiveKit hizmeti, "LiveKit" güvenlik duvarı grubu ya da `livekit.yaml` olmamalıdır);
    pilot sunucusunda çalıştırmayın. Kurumun kendi Windows Server yapısını ve TURN sertifikasını önceden sınamak isteyen,
@@ -434,8 +438,11 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
    ```
 
    Her adımda PASS/FAIL basar, ilk başarısızlıkta 1 ile biter; ne sınadığı `docs/operations.md` §4.2 "Kabul testi"ndedir.
-   Laboratuvarda 1.14.0 ile bütün denetimler geçti (`docs/livekit-windows-spike.md` §1.9). Testin aralıklı şablonda yalnız UDP
-   7882'ye baktığını bilin (aralığın öteki portlarını denetlemez).
+   Laboratuvarda 1.14.0 ile bütün denetimler geçti (`docs/livekit-windows-spike.md` §1.9). Test `rtc.udp_port`'un bütün
+   aralığını port port okur: işlemci başına bir portun bağlı olduğunu, medya kuralının aralığın her portunu açtığını ve hiçbir
+   gelen engelleme kuralının aralıktan bir portu kapatmadığını (kapatan kuralı adıyla söyler; `docs/m5-measurements.md` §16).
+   Güvenlik duvarını etkin ilke deposundan okur: etki alanının grup ilkesindeki bir engelleme kuralını ve yerel kuralları
+   kapatan bir ilkeyi (`AllowLocalFirewallRules`) de görür.
 7. **İlk gerçek arama**: iki katılımcı bilgisayarından (biri masaüstü uygulaması, biri tarayıcı) bire bir arama, sonra üç
    kişilik bir toplantı ve bir ekran paylaşımı. Görüntü ve ses iki yönde gelmeli; gelmiyorsa önce `rtc.node_ip`'e ve ağ
    ekibinin açtığı portlara bakın ("bağlandı, medya yok"un en sık nedeni, şablonun kendi notu).
