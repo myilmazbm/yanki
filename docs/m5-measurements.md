@@ -751,8 +751,10 @@ derinliğini düğümün kendi yazıcısından sayar ve bir şey düşüp düşm
 --users 15000 --chat-rate 300 --fanout-rate 20 --warmup 30s --duration 120s --mesh-probe --wsload:reconnect-at 60s
 --wsload:reconnect-fraction 1 --wsload:reconnect-delay-max 0s` ve `--wsload:devices 1|2`: 15.000 kişi, bir cihazla 15.000,
 iki cihazla 30.000 bağlantı (kişinin iki cihazı iki düğüme düşer: ilk uç `o mod 2`); kararlı durumun 60. saniyesinde bütün
-bağlantılar denetimsiz düşürülür ve **beklemeden** (sıfır bekleme) döner. Sıra iki (kayıt dışı), bir, iki, iki, bir.
-Varlık çerçeveleri P22'den beri oturum kimliklerini de taşır: bu dalga onu içerir.
+bağlantılar denetimsiz düşürülür ve **beklemeden** (sıfır bekleme) döner. Sıra iki (kayıt dışı), bir, iki, iki, bir; ayrıca
+2026-12-21 07:57Z'de, bölüm 9'un B3'ünden hemen sonra, **ölçüsüz** bir iki cihazlı koşu (D3: aynı komut `--mesh-probe`'suz;
+düğümler ürünün `yanki.exe`'si, kuyruk ve bayt sayılmaz). Varlık çerçeveleri P22'den beri oturum kimliklerini de taşır: bu
+dalga onu içerir.
 
 | Koşu | Cihaz | Karar | Eş kuyruğunun en derini (n0→n1 / n1→n0) | Varlık çerçevesi, yön başına (adet; MB) | Bütün küme baytı, yön başına (MB) | Düşen küme çerçevesi, kuyruk taşması | `Welcome` p50 / p99 / en kötü (ms) | Sohbet ack p99 (kararlı) | Dalga dakikasında öteki göndericilerin sohbet ack p99 | İlk 15 sn işlemci sn: düğüm 0 / düğüm 1 / SQL |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -761,54 +763,68 @@ Varlık çerçeveleri P22'den beri oturum kimliklerini de taşır: bu dalga onu 
 | D1 | 2 | geçti | 4.045 / 238 | 60.001; 2,56 | 17,5 / 17,6 | 0, 0 | 3 / 227 / 331 | 29,2 | 175,4 | 52,4 / 53,8 / 56,1 |
 | D2 | 2 | kaldı (sohbet ack) | 4.063 / 143 | 60.001; 2,56 | 17,6 / 17,5 | 0, 0 | 3 / 319 / 394 | 33,0 | 146,3 | 51,8 / 49,0 / 55,2 |
 | D2 | 1 | geçti | 6.540 / 4.524 | 30.001; 1,85 | 16,8 / 16,9 | 0, 0 | 3 / 122 / 165 | 15,4 | 129,5 | 35,1 / 36,1 / 47,7 |
+| D3 (ölçüsüz) | 2 | kaldı (fan-out ve sohbet ack) | ölçülmedi | ölçülmedi | ölçülmedi | 0, 0 | 3 / 302 / 518 | 34,7 | 217,9 | 51,1 / 52,7 / 54,0 |
 
 Bayt protobuf boyutudur (çerçevenin kendi kodlaması; HTTP/2 ve TLS çerçevelemesi yok), MB = 10⁶ bayt, bütün koşu (rampa,
 ısınma, kararlı durum). Kuyruk derinliği yazıcının her alışında okunur (en derini). Üretecin zamanlayıcı gecikmesi p99 bir
 cihazla 0,38, iki cihazla 1,29–3,11 ms (kapı 5 ms); üreteç 8 çekirdeğin %21'ine kadar.
 
-**Geçerlilik.** Yabancı süreç kuralı: D1-bir ve D2-bir bölüm 8'in Defender kuralıyla temiz. İki cihazlı üç koşuda Defender'ın ağ denetimi (`NisSrv`
-2,0–2,3) ve tarama motoru (`MsMpEng` 1,1–1,2) 30.000 yeniden bağlanmanın ardından dalgadan sonraki 20–25 sn boyunca koşar:
-bölüm 8'in [−5, +15] sn'lik penceresini 5–10 sn aşar; ayrıca D2-iki'de `vmmem` ardışık iki örnekte 1,36 ve 1,19 (kuralın
-kendisiyle atılır), D0'da tek örnekte 1,11. Katı okumayla iki cihazlı koşuların üçü de atılır; Defender'ı koşunun kendi yükü
-sayan okumayla D0 ve D1-iki tutulur, D2-iki atılır. Sayılar bu ayrımla okunmalıdır; hepsi tanıdır. **Hangi koşunun geçerli
-olduğu liderin kararına bağlıdır**: bölüm 8'in Defender kuralı (onay bekliyor) [−5, +15] sn'lik penceresiyle kabul edilirse
-bile iki cihazlı koşuların hiçbiri onunla temiz değildir (20–25 sn); D1-iki yalnız pencerenin genişletilmesiyle tutulur.
-Kural penceresiyle kabul edilirse geçerli koşular bir cihazlı D1-bir ve D2-birdir (ikisi de yalnız bu kuralla temizdir: katı
-okumayla onlar da atılır); pencere genişletilirse D1-iki eklenir; kural reddedilirse bu bölümde geçerli koşu kalmaz. D0 her
-durumda kayıt dışıdır.
+**Geçerlilik** (kabul edilen kuralla: bölüm 8, lider, 2026-12-21, P69). İki cihazlı her koşuda Defender'ın ağ denetimi
+(`NisSrv` 2,0–2,4) ve tarama motoru (`MsMpEng` 1,1–1,2) 30.000 yeniden bağlanmanın ardından dalgadan sonraki 20–25 sn
+boyunca koşar, yani [−5, +15] sn'lik pencerenin dışında da ≥ 1'dir; kural pencereyle sınırlıdır, bu koşular atılır.
+Koşu koşu:
 
-**Ölçünün kendi bedeli.** Bütün koşular `--mesh-probe` ile alındı: sınama düğümünün ölçüsü küme bağlantısının yazıcısında, her
-çerçeve için yazmadan önce çalışır (`CalculateSize`, kuyruk sayacının yansımayla okunması, iki eşzamanlı sözlük güncellemesi).
-Yazıcıyı biraz yavaşlatır ve düğüme işlemci ekler: kuyruk derinliği ve düğüm işlemcisi ürüne göre biraz kötümser, aşağıdaki
-sohbet onayı da ölçü açıkken ölçüldü. Ölçüsüz iki cihazlı koşu alınmadı.
+- **D1-bir ve D2-bir: geçerli** (Defender yalnız pencerede; `vmmem` tek örneklerde en çok 0,97).
+- **D1-iki: bozulma altında tuttu** (geçti; Defender pencerenin dışında ≥ 1).
+- **D2-iki: bozulma altında kaldı** (sohbet onayıyla kaldı; Defender pencerenin dışında, ayrıca `vmmem` ardışık iki örnekte
+  1,36 ve 1,19).
+- **D0: kayıt dışı** (sıranın ilk koşusu; ayrıca kaldı ve Defender pencerenin dışında).
+- **D3 (ölçüsüz): bozulma altında kaldı** (fan-out ve sohbet onayıyla kaldı; `vmmem` dalgadan 37–12 sn önce ardışık altı
+  örnekte 1,10–1,48, Defender dalgadan 18 sn sonra `NisSrv` 2,42 ve `MsMpEng` 1,15). Tanıdır, hükme girmez.
+
+Böylece bu bölümde geçerli koşular yalnız bir cihazlı D1-bir ve D2-birdir; iki cihazlı bütün sayılar bozulma altındadır ve
+tanı olarak okunur. Sahibin sanal makineleri ve Defender'ın bu dalgadaki işi her iki cihazlı koşuda tekrarlandığından
+geçerli bir iki cihazlı koşu bu makinede rastlantıya kalır.
+
+**Ölçünün kendi bedeli.** D0–D2 `--mesh-probe` ile alındı: sınama düğümünün ölçüsü küme bağlantısının yazıcısında, her çerçeve
+için yazmadan önce çalışır (`CalculateSize`, kuyruk sayacının yansımayla okunması, iki eşzamanlı sözlük güncellemesi). Yazıcıyı
+biraz yavaşlatır ve düğüme işlemci ekler: kuyruk derinliği ve düğüm işlemcisi ürüne göre biraz kötümserdir. **Ölçüsüz D3**
+onayın ne kadarının ölçüye ait olduğunu sormak içindi: kararlı pencerenin sohbet ack p99'u 34,7 ms (ölçülü iki cihazlı
+koşularda 29,2–33,3), fan-out ack p99 31,9 (ölçülülerde 20,1–26,7), dalga dakikasında öteki göndericilerin sohbet ack p99'u
+217,9 (ölçülülerde 146–186); dalganın ilk 15 sn'sinde düğümler 51,1 ve 52,7, SQL 54,0 işlemci saniyesi (ölçülülerde 49–54
+ve 55–56). Ölçüyü kaldırmak onayı düşürmedi: dalga dakikasının onayı ölçüye ait görünmüyor. D3 bozulma altındadır (yukarıda;
+`vmmem` dalgadan önce, Defender dalgadan sonra), tek koşudur ve ölçülülerin üstünde kalması bu bozulmadan ayrılamaz: ölçünün
+bedeli için bir rakam söylemez, yalnız onayın büyük kısmının ölçüden gelmediğini düşündürür. Ölçüsüz koşuda kuyruk derinliği
+ve bayt sayılmaz (ürünün kuyruk göstergesi yok; yalnız ölçü okur); düşen küme çerçevesi ve kuyruk taşması iki düğümde de 0.
 
 **Okuma.**
 
-- **Eş kuyruğu sınıra varmadı, hiçbir şey düşmedi.** Kayda giren koşularda en derin kuyruk bir cihazla 6.540 (D2-bir;
-  16.384'ün %40'ı), iki cihazla 4.045 (D1-iki; %25; atılan D2-iki'de 4.063). Kayıt dışı D0'da (iki cihaz, sohbet onayıyla da
+- **Eş kuyruğu sınıra varmadı, hiçbir şey düşmedi.** Geçerli bir cihazlı koşularda en derin kuyruk 6.540 (D2-bir;
+  16.384'ün %40'ı); iki cihazla, bozulma altında, 4.045 (D1-iki; %25) ve 4.063 (D2-iki). Kayıt dışı D0'da (iki cihaz, sohbet onayıyla da
   kaldı) 11.216 (%68, düğüm 0'dan düğüm 1'e) görüldü; bu tek bir kayıt dışı koşunun değeridir. Hiçbir koşuda düşen küme
-  çerçevesi ve istemci kuyruğu taşması yok. Derinlik çerçeve sayısını izlemiyor (bir cihazlı koşuların tepesi kayda giren iki
-  cihazlı koşularınkinden büyük): onu çerçeve sayısından çok yazıcının o saniyelerdeki gecikmesi belirler (düğümler dalgada
+  çerçevesi ve istemci kuyruğu taşması yok. Derinlik çerçeve sayısını izlemiyor (bir cihazlı koşuların tepesi D1-iki ve D2-iki'ninkinden
+  büyük): onu çerçeve sayısından çok yazıcının o saniyelerdeki gecikmesi belirler (düğümler dalgada
   3,2–3,6 çekirdek kullanır; ölçünün kendisi de yazıcıdadır, yukarıda). Kayıt dışı koşunun %68'i, sıfır beklemeli bir dalgada
   16.384'ün yarıdan fazlasının kullanılabileceğini düşündürür; güvenli pay bu koşularla söylenemez.
 - **İki cihaz varlık çerçevelerini ikiye katlar, baytı 1,38 katına çıkarır.** Yön başına 30.001'e karşı 60.001 çerçeve,
   1,85'e karşı 2,56 MB (ortalama çerçeve 61,7'ye karşı 42,7 bayt: ikinci cihazın geçişi kişinin kendi geçişinden kısa bir
   oturum farkıyla gider). Bölüm 1'in hesabı (6.000 kişide ~0,73 MB) ölçülene uyar: 15.000 kişide bir cihazla 1,85 MB = 6.000
   kişide ~0,74 MB. Küme bağlantısının bütün baytını mesajların yayını (`Publish`, ~15 MB) belirler; varlık ondan küçüktür.
-- **İki cihazlı sıfır beklemeli dalga sohbet onayını sınıra getirir.** Kararlı pencerenin sohbet ack p99'u iki cihazla
-  29,2 (D1-iki) ve 33,0 ms (D2-iki, atıldı; kayıt dışı D0'da 33,3), bir cihazla 15,4–16,5 ms; fark dalga dakikasındadır (öteki göndericilerin p99'u
+- **İki cihazlı sıfır beklemeli dalga sohbet onayını sınıra getirir** (bozulma altında; tanı). Kararlı pencerenin sohbet ack
+  p99'u iki cihazla 29,2 (D1-iki) ve 33,0 ms (D2-iki; kayıt dışı D0'da 33,3; ölçüsüz D3'te 34,7), bir cihazla 15,4–16,5 ms; fark dalga dakikasındadır (öteki göndericilerin p99'u
   146–186'ya karşı 126–130 ms). Dalganın ilk 15 saniyesinde düğümlerin her biri 49–54 (bir cihazla 35–37), SQL 55–56 (bir
   cihazla 48–50) işlemci saniyesi kullanır (SQL'in 8 mantıksal işlemcisinin ~3,7'si); üreteç de 64–66 (bir cihazla 41–43) ve
   kendi gecikmesi büyür (p99 1,3–3,1 ms; onayın damgası alma döngüsünde atılır, tıkanan havuz onayı geç damgalar,
-  `docs/load-tools.md` "Doygunluk"). Hangisinin onayı uzattığı ayrılmadı; küme ölçüsü açıktı (yukarıda), onayın ne kadarının
-  ürüne ait olduğunu ölçüsüz bir iki cihazlı koşu söylerdi (alınmadı). Bu, 9. satırın yükü değildir (orada dalga yok;
+  `docs/load-tools.md` "Doygunluk"). Hangisinin onayı uzattığı ayrılmadı; ölçüsüz D3 onayı düşürmedi (yukarıda), yani onay
+  küme ölçüsünden gelmiyor görünür. Bu, 9. satırın yükü değildir (orada dalga yok;
   istemci gerçekte [0, 2 sn] bekler); kayda tanı olarak girer. İki cihaz kişi başına bir bağlantı, bir oynatma ve bir kurtarma
   `/sync`'i daha demektir: küme bağlantısının baytı bu işin küçük bir parçasıdır.
 
 **Göstermedikleri.** İstemcinin gerçek [0, 2 sn] beklemesiyle iki cihazlı dalga; üç ve daha çok düğüm; tam SQL Server; kuyruğun
 yazıcının alış anları dışındaki tepesi (alış olmayan anlarda kaçabilir, `docs/load-tools.md`).
 
-**Komut.** Yukarıdaki `wave` komutu; oturumlar önceden `yanki-seed sessions --devices 2` ile.
+**Komut.** Yukarıdaki `wave` komutu (D3'te `--mesh-probe`'suz, `--source-ports 32500-44999`); oturumlar önceden `yanki-seed
+sessions --devices 2` ile.
 
 ## 13. Onay almayan gönderimler, kaos raporunun izinli tekrarı ve düzenleme senaryosunun muafiyeti (2026-12-21, `m5-measure-load`)
 
