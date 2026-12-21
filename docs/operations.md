@@ -4141,7 +4141,8 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
   alır. Bitişi gelmemiş çalan aramanın yeniden duyurusu bu zincirde değildir (P70): her `api` düğümü üç saniyede bir çalan
   satırları SQL'den okur ve yalnız kendi bağlantılarına duyurur (ilk ipucu kaybolan cihaz da çalar, küme bağlantısı kopuk
   kalsa da); duyurduğu satır artık çalmıyorsa o kişinin güncel ipucunu bir kez gönderir (öteki cihazdaki kabul, iptal,
-  süre dolumu çalmayı durdurur). Bağlantısı olmayan ve boşaltılan düğüm okumaz. Olaylar 5014–5017.
+  süre dolumu çalmayı durdurur). Bir küme bağlantısı düşünce düğüm bu geçişi beklemeden bir kez daha koşar (bağlantıdan az önce
+  gelen çalma çalarken hatırlansın). Bağlantısı olmayan ve boşaltılan düğüm okumaz. Olaylar 5014–5017.
 - *Mutabakat* (`call-reconcile`, otuz saniyede bir): sağlıklı her medya düğümünün odaları ve katılımcıları kayıtlarla
   karşılaştırılır; kaybolan webhook'un yapacağı uygulanır (katılım, ayrılış), oturumu biten koltuk boşaltılır, çıkarılmış ama
   odaya dönmüş kişi ve aramanın konuşmasının artık üyesi olmayan kişinin koltuksuz bağlantısı iptal anı yazılarak yeniden
