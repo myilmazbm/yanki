@@ -1,5 +1,5 @@
 import { createAuthClient } from '@yanki/core';
-import type { AuthClient, HttpFetch, KvStore } from '@yanki/core';
+import type { AuthClient, HttpFetch, HttpRequestInitLike, KvStore } from '@yanki/core';
 import { createContext, use } from 'react';
 import type { ReactNode } from 'react';
 
@@ -53,13 +53,57 @@ function memoryKv(): KvStore {
   };
 }
 
+const SESSION_LOOKUP_PATH = '/api/v1/auth/session';
+/** How long one session lookup may take, its body included. */
+const SESSION_LOOKUP_LIMIT_MS = 15_000;
+
+/**
+ * Ends a session lookup that has no complete answer after {@link SESSION_LOOKUP_LIMIT_MS}: a request
+ * accepted and never answered would otherwise hold every later try (`ensureSession` shares the one
+ * that is out). The body is read here, inside the limit: a limit that fired while the auth client
+ * read it would come out as a broken answer (`protocol`, or a `401` without its reason), which
+ * nobody asks again. As it is, the limit always rejects the fetch itself: reason `transport`.
+ */
+function limitSessionLookup(fetch: HttpFetch): HttpFetch {
+  return async (url, init) => {
+    if (init.method !== 'GET' || new URL(url).pathname !== SESSION_LOOKUP_PATH) {
+      return fetch(url, init);
+    }
+    const controller = new AbortController();
+    const limited: HttpRequestInitLike & { signal: AbortSignal } = {
+      ...init,
+      signal: controller.signal,
+    };
+    const whole = async () => {
+      const response = await fetch(url, limited);
+      const body = response.text();
+      // A body that breaks off by itself stays the auth client's to judge, as without the limit.
+      await body.catch(() => undefined);
+      return { status: response.status, headers: response.headers, text: () => body };
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        // Rejected before the abort: what the abort does to the body cannot win the race.
+        reject(new Error('the session lookup exceeded its time limit'));
+        controller.abort();
+      }, SESSION_LOOKUP_LIMIT_MS);
+    });
+    try {
+      return await Promise.race([whole(), limit]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
 export function createAppServices(options: AppServicesOptions): AppServices {
   return {
     origin: options.origin,
     fetch: options.fetch,
     auth: createAuthClient({
       baseUrl: options.origin,
-      fetch: options.fetch,
+      fetch: limitSessionLookup(options.fetch),
       store: memoryKv(),
       delivery: 'cookie',
       allowInsecurePasswordOverHttp: isDevLoopback(options.origin),

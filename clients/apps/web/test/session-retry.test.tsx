@@ -2,14 +2,15 @@
 // screen around them.
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import { YankiAuthError } from '@yanki/core';
-import type { YankiAuthErrorReason } from '@yanki/core';
+import type { HttpFetch, HttpResponseLike, YankiAuthErrorReason } from '@yanki/core';
 import { createTranslator } from '@yanki/i18n';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { authMessages } from '../src/features/auth/messages.ts';
+import { createAppServices } from '../src/platform/services.tsx';
 import { resetSession } from '../src/platform/session.ts';
 import { shellMessages } from '../src/shell/messages.ts';
 import { retrySession } from '../src/shell/sessionRetry.ts';
-import { fakeNode, renderApp, respond } from './harness.tsx';
+import { fakeNode, renderApp, respond, SESSION } from './harness.tsx';
 
 const failure = (reason: YankiAuthErrorReason, retryAfterMs?: number) =>
   new YankiAuthError({ reason, retryAfterMs });
@@ -186,6 +187,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   window.sessionStorage.clear();
 });
@@ -231,4 +233,100 @@ test('a refusal at the first request shows the message without the promise to tr
   expect(screen.queryByText(new RegExp(shell('retryingItself')))).toBeNull();
   await new Promise((resolve) => setTimeout(resolve, 1_500));
   expect(node.calls.filter((call) => call === SESSION_PATH)).toHaveLength(1);
+});
+
+// ---- The lookup's own limit (platform/services.tsx) ----
+
+/** Settles after `ms`, or rejects when the request is aborted, as a browser's fetch and body do. */
+function after<T>(ms: number, value: T, signal: AbortSignal | undefined): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (ms !== Infinity) setTimeout(resolve, ms, value);
+    signal?.addEventListener('abort', () => {
+      reject(new DOMException('aborted', 'AbortError'));
+    });
+  });
+}
+
+/** A node whose answers to the session lookup take their time: headers, then the body. */
+function slowNode(...answers: { status: number; body?: unknown; headers: number; rest: number }[]) {
+  const signals: (AbortSignal | undefined)[] = [];
+  const fetch: HttpFetch = (url, init) => {
+    if (!url.endsWith('/api/v1/auth/session')) return Promise.resolve(respond(404));
+    const { signal } = init as { signal?: AbortSignal };
+    const answer = answers[Math.min(signals.length, answers.length - 1)];
+    if (answer === undefined) throw new Error('no answer scripted');
+    signals.push(signal);
+    const text = JSON.stringify(answer.body ?? {});
+    const response: HttpResponseLike = {
+      status: answer.status,
+      headers: { get: () => null },
+      text: () => after(answer.rest, text, signal),
+    };
+    return after(answer.headers, response, signal);
+  };
+  return { fetch, signals };
+}
+
+const SILENT = { status: 200, headers: Infinity, rest: Infinity };
+const SIGNED_OUT = { status: 401, headers: 0, rest: 0 };
+/** The start screen, not the live region that says the same. */
+const startScreen = () =>
+  screen.getByText(`${shell('serverUnreachable')} ${shell('retryingItself')}`, {
+    ignore: '[data-announcer]',
+  });
+const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+test('a lookup that is never answered ends after 15 s; the button pressed meanwhile asks again then', async () => {
+  vi.useFakeTimers();
+  const node = slowNode(SILENT, SILENT, SIGNED_OUT);
+  renderApp(node.fetch, '/chat');
+  await pass(14_900);
+  expect(screen.queryByRole('button', { name: shell('retry') })).toBeNull();
+  await pass(200);
+  startScreen();
+  await pass(1_500); // the loop's own try (1 s), silent again
+  expect(node.signals).toHaveLength(2);
+  act(() => {
+    screen.getByRole('button', { name: shell('retry') }).click();
+  });
+  await pass(10_000);
+  expect(node.signals).toHaveLength(2);
+  await pass(8_000);
+  expect(node.signals).toHaveLength(3);
+  expect(node.signals.map((signal) => signal?.aborted)).toEqual([true, true, false]);
+  screen.getByRole('heading', { name: auth('title') });
+});
+
+test.each([200, 401])(
+  'a body that never ends (%i) is cut by the same limit as a passing failure, and asked again',
+  async (status) => {
+    vi.useFakeTimers();
+    const stalled = { status, headers: 10_000, rest: Infinity };
+    const services = createAppServices({
+      origin: 'http://localhost',
+      fetch: slowNode(stalled).fetch,
+    });
+    const failed = services.auth.checkSession().catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await failed).toMatchObject({ reason: 'transport' });
+
+    const node = slowNode(stalled, SIGNED_OUT);
+    renderApp(node.fetch, '/chat');
+    await pass(15_100);
+    startScreen();
+    await pass(2_000);
+    expect(node.signals).toHaveLength(2);
+    screen.getByRole('heading', { name: auth('title') });
+  },
+);
+
+test('a slow answer inside the limit is not cut', async () => {
+  vi.useFakeTimers();
+  const node = slowNode({ status: 200, body: SESSION, headers: 10_000, rest: 4_900 });
+  const services = createAppServices({ origin: 'http://localhost', fetch: node.fetch });
+  const check = services.auth.checkSession();
+  await vi.advanceTimersByTimeAsync(14_900);
+  expect(await check).toEqual({ status: 'active', session: SESSION });
+  expect(vi.getTimerCount()).toBe(0);
+  expect(node.signals[0]?.aborted).toBe(false);
 });

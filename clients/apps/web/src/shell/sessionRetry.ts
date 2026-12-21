@@ -21,8 +21,8 @@ import { browserNetwork } from '../platform/webPlatform.ts';
  * - **Stops** at an answer (the page goes on) and at a refusal that asking again will not change
  *   (any other 4xx, an answer that is not the API's): the screen then only offers its button.
  *
- * Not covered: a lookup that is accepted and never answered. The request has no time limit of its
- * own, so until the browser gives it up no other try goes out, the button's included.
+ * A lookup that is accepted and never fully answered ends after 15 s as a passing failure (the limit
+ * is in `platform/services.tsx`). Until then it is the one try that is out, the button's included.
  */
 export const SESSION_RETRY_WAITS = { initialMs: 2_000, maxMs: 30_000, factor: 2, jitter: 0.5 };
 export const NETWORK_BACK_SPREAD_MS = 2_000;
