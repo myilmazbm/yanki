@@ -38,7 +38,7 @@ izlerini temizledi).
 | 6.1 | "Kayıp denetimi" ekranı (12 satır, 0 başarısız) | Evet | **Web oturumlarında Platform "unknown", Sürüm "—"** (SQL'de 0 ve boş; kusurdu, düzeltildi: kılavuzda kapanan A13) |
 | 6.3 | İstemci hataları (kayıt yok), Düğümler, Metrikler, Arama dizini, Medya düğümleri, Süren aramalar (boş); Uygulama ve Sistem günlükleri | Evet | Kendi başına sorun olmayan Warning'ler: 61496 (kurulum), 2302 (3.4'ten önce), **4303 her açılışta** (dosyasız düğüm: tarama açık, kanıt yok; tasarım gereği, `docs/operations.md` §14 ve §12.5'te vardı, dosyasız düğümdeki hâli artık `docs/pilot.md` §6.3'te) |
 | 6.4–6.6 | Kılavuzun SQL sorguları, logdaki arama olayları, LiveKit'in günlükleri | SQL'inki evet; **log komutu ve kişinin aranması hayır** | **6.5'in log komutu tek dosya adıyla günün hiçbir olayını bulmadı** (`*` gerekir); **6.6'da `user_name` UPN tutar**, kısa adla sorgu boş döner |
-| 7–9 | Okundu; yükseltme ve kaldırma yapılmadı (kurulum ayakta kalır) | — | 1. bölümün 10. maddesine güncelleme turunun eksiksiz listesi eklendi |
+| 7–9 | Okundu; kaldırma yapılmadı (kurulum ayakta kalır). §7 aynı gün sonra, ayrı bir koşuda yürütüldü: aşağıda "Yükseltme (§7)" | — | 1. bölümün 10. maddesine güncelleme turunun eksiksiz listesi eklendi |
 
 Bir yöneticiyi durduracak üç düzeltme: kurulumun sonundaki `doctor`'ın beklenen hatası (3.2), 6.5'in log komutunun tek
 dosyaya bakması ve 6.6'nın kısa adla kişi araması. Toplam on dört düzeltme (`docs/pilot.md`, bu dalın farkı) ve
@@ -87,7 +87,40 @@ süreçtir; ne görev ne servis): sahibin denemesinden önce durumu denetlenir v
 laboratuvarın devir notundadır). Sınama kullanıcılarının parolaları hiçbir yerde yazılı değildir; sahip girmek
 için kendi dizin araçlarıyla bir sınama kullanıcısına parola verir.
 
+## Yükseltme (§7)
+
+Aynı gün (17:52Z), provanın ayakta bıraktığı kurulum `docs/pilot.md` §7'nin yazdığı gibi, o günün `main`'ine yükseltildi
+(`m5-lab-upgrade`): yeni yayın §3.1'deki gibi kuruldu, `Stop-Service Yanki`, sonra yeni sürümün
+`.\deploy\windows\Install-Yanki.ps1 -SourceDir <yeni-yayın> -DataDir <veri klasörü>`. İki yapı arasında göç ve sunucu kodu
+farkı yoktu (fark: istemcinin kayıp denetimi raporları, A13); kılavuz yedek söylemediği için yedek alınmadı. Yükseltme
+boyunca bir bire bir arama sürdü: SQL VM'indeki tarayıcı yanıtlayan katılımcıyı aradı, iki sayfa da saniyede bir okundu
+(çözülen kare, ses örneği, bağlantıların durumu, sayfanın gösterdiği yazılar, sayfanın WebSocket açılış ve kapanışları).
+Düğümün `readyz`'i yarım saniyede bir yoklandı.
+
+| Ne | Görülen |
+| --- | --- |
+| Düğümün yokluğu | `Stop-Service` 30,1 sn (boşaltma; `readyz` 503); hiç yanıt yok ~5 sn; komut 11 sn, 0; `readyz` 200 `Stop-Service`'ten **36 sn** sonra (3857) |
+| `migrate` | "Database exists. Applied: 10, pending: 0. Nothing to do; the database is up to date." |
+| `doctor` (komutun sonunda ve sonra) | 23 denetim, 0 Error, 2 Warning (dosyasız düğümün `files-share` ve `files-scanner`'ı); `media-nodes` OK, webhook geldi; hata bayrağı TRUE |
+| Güvenlik duvarı | Var olan kural "updated"; üç makinenin kural listesi önce ve sonra aynı |
+| Süren arama: ses ve görüntü | İki yanda da hiç durmadı: yanıttan kapatmaya her saniye yeni kare ve yeni ses örneği; medya bağlantısı hep bağlı |
+| Süren arama: sayfalar | Boşaltmanın başında medya sinyali ve uygulama bağlantısı kapandı; arama penceresinde "Yeniden bağlanıyor…", üstte "Bağlanıyor…" (~40 sn, başka ileti yok). Medya sinyali her denemede 503 aldı, sekizinci deneme `readyz` 200'den 0–1,5 sn sonra tuttu; uygulama bağlantısı 4–6 sn sonra döndü, yazılar kalktı |
+| Süren arama: sunucu | Arama "sürüyor", iki koltuk "katıldı" kaldı, "ayrıldı" sayılan olmadı (5119 yok); kapatınca "tamamlandı" (koltuklar 155 ve 153 sn) |
+| Sonra | Yeni bir arama yanıtlayan katılımcıya gitti (ses 2,7 sn, görüntü 2,9 sn); admin panelinde düğümün "Başlama" zamanı yeni, sürümü yine "0.1.0" |
+| Eski sekme | Yeniden yüklenmeden Ayarlar ve Arama açıldı (parçaların adı değişmemişti): "parça yüklenemedi" iletisi çıkmadı |
+| Kayıp denetimi | Yükseltmeden sonra formla açılan üç web oturumunun satırı Platform "web", Sürüm "0.1.0"; önceki satırlar "unknown" / "—" kaldı |
+
+Kılavuzda düzeltilenler (`docs/pilot.md` §7, §0 A13, §6.1; `docs/operations.md` §6): pencereden önce veritabanı yedeği ve
+yeni sürümün `deploy\windows`'u (sessizdi); beklenen süreler, `migrate`'in göçsüz çıktısı, güvenlik duvarı satırı ve
+çıktının yığın yığın gelmesi (inceydi); **admin panelinin ve `doctor`'ın sürümü aynı numaralı iki yapıyı ayırmaz**, yapıyı
+`yanki.exe`'nin `ProductVersion`'ı söyler (yanlıştı: "sürüm yeni sürüm" denetlenemiyordu); **açık sekme eski kodu yeniden
+yüklenene kadar çalıştırır** ve yalnız değişmiş bir parçayı isteyince bir şey der, istemci düzeltmesi yeniden yüklemeyle gelir
+(yanlıştı); yükseltme günü açık oturumların kayıp denetimi satırı eski istemcinin değerleriyle kalır (sessizdi); süren arama
+cümlesinin yerine bu ölçüm, temkinli biçimde, ve medya istemcisinin yeniden deneme bütçesi (~45 sn) aşılırsa ne olacağının
+denenmediği; işletim kılavuzunun 6. adımındaki `doctor`'a `--data-dir` ve `ProductVersion`. Toplam sekiz düzeltme.
+
 ## Yapılamayanlar
 
 Kişi gerektiren her şey (yukarıdaki tablo); dosyalar (kapalı); push (kapalı); kurulu masaüstü uygulaması ve güncelleme turu;
-yükseltme ve kaldırma (kurulum pilot için ayakta).
+kaldırma (kurulum pilot için ayakta). Yükseltmede: göçlü bir yükseltme, ~45 sn'den uzun bir pencere, toplantı ve masaüstü
+uygulaması süren aramada, MSI yolu ve geri alma denenmedi.
