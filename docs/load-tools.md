@@ -1222,7 +1222,11 @@ sayıları, kararlı durumda saniyede bir örneklenen canlı arama sayısı (ba�
 ortalama, en çok), dağılımlar (p50, p95, p99, en büyük; kararlı pencerede amaçlanmış aramaların): `startMs` (amaçlanan an →
 `201`'in son baytı), `inviteToRingMs`, `acceptMs`, `hangUpMs` (kapatan yazmanın kendi süresi), `hangUpToEndHintMs` (kapatan
 yazmanın gönderilmesinden iki taraftaki bitiş ipucuna), `endToCardMs` (kapatan yazmadan, yanıtsızda ilk bitiş ipucundan iki
-taraftaki karta), hata kodları (`<adım>:<durum>`). **Geçersiz**: kararlı durumda boşta çift bulan başlatmaların hızı hedefin
+taraftaki karta), hata kodları (`<adım>:<durum>`), `hintsForAnotherCall` (koşunun DM'ine gelen ama başka bir aramanın
+ipucu: koşuya uygulanmaz; ilk beşi iki kimlikle `hintsForAnotherCallFirst`'te ve konsol satırında). Koşu ipuçlarını
+konuşmayla bulur, aramanın kimliğiyle süzer (`201`'den ya da ondan önce gelen ilk bitiş olmayan ipucundan): aynı DM'in önceki
+aramasının çalma durdurması (P70 b) sonraki arama başladıktan sonra gelebilir; `docs/m5-measurements.md` bölüm 24'ün ikinci
+denemesinde süzgeç yokken bu, yanıtlanan bir aramayı `MISSED` sonuçla `outcomeMismatch` ve `endedByServer` saydırdı. **Geçersiz**: kararlı durumda boşta çift bulan başlatmaların hızı hedefin
 `--rate-tolerance`'ı dışında (üreteç yükü uygulayamadı). **Başarısız denetimler**: `calls.startFailures`, `ringMissing`,
 `writeFailures`, `endHintMissing`, `cardMissing`, `outcomeMismatch`, `endedByServer`, koşu sonunda bitmemiş arama
 (`calls.unfinished`). Trafik durunca süren aramalar en çok 75 sn bitirilmeyi bekler, sonra `--settle`.
