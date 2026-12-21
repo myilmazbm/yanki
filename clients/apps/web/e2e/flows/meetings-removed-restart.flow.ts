@@ -216,7 +216,17 @@ test('a removed person whose old token works again after a media server restart 
   const fresh = await removed.newTab('/');
   const held = await holdPairInPage(fresh, lastPair, OUT_AGAIN + 15_000);
   await fresh.close();
-  const sessions = sessionsOf(liveKitLines(rig.runDir).slice(before), removed.userId);
+  // LiveKit's log reaches its file a moment after the event: read until the session's end is there
+  // (or the hold has passed for a session never removed).
+  const afterTry = () => sessionsOf(liveKitLines(rig.runDir).slice(before), removed.userId);
+  await expect
+    .poll(() => afterTry().some((session) => session.removed !== undefined), {
+      timeout: 15_000,
+      message: "LiveKit's log shows the old token's session and its removal",
+    })
+    .toBe(true)
+    .catch(() => undefined);
+  const sessions = afterTry();
   const outIn = sessions.map((session) =>
     session.removed === undefined ? null : session.removed - session.active,
   );
