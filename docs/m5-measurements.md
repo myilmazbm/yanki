@@ -470,9 +470,9 @@ kimlikleri, SQL görüntüleri sorgu metinleri taşır).
 |---|---|
 | Yapı | `main` `7f12cc08`, ürün kodu değişmeden; araçlar bu paketin dalında (`server/tools`), `dotnet build server/Yanki.slnx -c Release -m:1 -p:NodeReuse=false`, 0 uyarı 0 hata. Dal üstünde araçlara yapılan sonraki eklemeler (bölüm 11'in `--server-build`'i, zaman aşımına uğrayan gönderimin kaydı) ürünü değiştirmez |
 | Makine | 16 fiziksel çekirdek, 32 mantıksal işlemci, 127 GB bellek; Windows yapısı 10.0.26300.10253; .NET SDK 11.0.101, çalışma zamanı 10.0.16; güç planı "Yüksek performans" (okundu) |
-| Yanında çalışan | `machine-reserved.flag` liderin, bu paket için (2026-12-21 02:09Z'den); başka paket yoktu; `load-running.flag` bu pakette. Sahibin kendi programları ve sahibin laboratuvar sanal makineleri aynı ana makinede çalışıyordu (üç `vmmem` süreci); Windows Defender (`MsMpEng`, `NisSrv`) ve Windows Search açık. Hiçbiri durdurulmadı, sınırlanmadı |
+| Yanında çalışan | `machine-reserved.flag` liderin, bu paket için (2026-12-21 02:09Z'den); başka paket yoktu; `load-running.flag` bu pakette. Bölüm 9'un B2–B4'ü ve bölüm 12'nin D3'ü için makine 2026-12-21 07:06Z'den yeniden liderin ayırmasıyla (`m5-measure-load-more`), aynı koşullarda. Sahibin kendi programları ve sahibin laboratuvar sanal makineleri aynı ana makinede çalışıyordu (üç `vmmem` süreci); Windows Defender (`MsMpEng`, `NisSrv`) ve Windows Search açık. Hiçbiri durdurulmadı, sınırlanmadı |
 | SQL | Kümenin kendi LocalDB örneği (SQL Server 2025 Express LocalDB 17.0.4025.3), uyumluluk 170, RCSI, `SIMPLE` |
-| Tohum | `yanki-cluster up --name m5load --root <küme klasörü> --nodes 2 --users 15050 --gen-cores 0-3 --sql-cores 4-7 --node-cores 8-11/12-15 --seed:seed 1 --seed:dm-min 100 --seed:dm-max 2000 --seed:dm-alpha 1.1 --seed:groups 15000 --seed:channels 200 --seed:channel-max 2000 --seed:channels-1k 2 --seed:channels-5k 1 --seed:messages 50000000`: M3 madde 3'ün ölçeği (M3 kaydı 3.1 ve 5.1: 15.050 kullanıcı, 2.194.962 konuşma, 4.492.963 üyelik, 50.000.000 mesaj; son iki günde 555.124), tohumlama 11,1 dk. Veritabanı `yanki_m5load`, kümenin LocalDB örneği `YankiE2E-m5load`, dosyaları küme klasöründe sistem diskinde: veri 15,7 GB, günlük 1,2 GB (150 GB sınırının çok altında). Ölçümlerin sonunda 52,7M mesaj ve 7.798 arama satırı. Oturumlar: 02:38Z'den beri kullanıcı başına iki (`yanki-seed sessions --devices 2`; ikinci cihaz yalnız bölüm 12'de bağlanır) |
+| Tohum | `yanki-cluster up --name m5load --root <küme klasörü> --nodes 2 --users 15050 --gen-cores 0-3 --sql-cores 4-7 --node-cores 8-11/12-15 --seed:seed 1 --seed:dm-min 100 --seed:dm-max 2000 --seed:dm-alpha 1.1 --seed:groups 15000 --seed:channels 200 --seed:channel-max 2000 --seed:channels-1k 2 --seed:channels-5k 1 --seed:messages 50000000`: M3 madde 3'ün ölçeği (M3 kaydı 3.1 ve 5.1: 15.050 kullanıcı, 2.194.962 konuşma, 4.492.963 üyelik, 50.000.000 mesaj; son iki günde 555.124), tohumlama 11,1 dk. Veritabanı `yanki_m5load`, kümenin LocalDB örneği `YankiE2E-m5load`, dosyaları küme klasöründe sistem diskinde: veri 15,7 GB, günlük 1,2 GB (150 GB sınırının çok altında). İlk ölçümlerin sonunda (B2–B4'ten önce) 52,7M mesaj ve 7.798 arama satırı; B2–B4 koşu başına 6.600 arama ekledi. Oturumlar: 02:38Z'den beri kullanıcı başına iki (`yanki-seed sessions --devices 2`; ikinci cihaz yalnız bölüm 12'de bağlanır) |
 | İşlemci düzeni | M3 kaydının 5.1'i: üreteç 0-7 (`0xFF`), SQL 8-15 (`0xFF00`, iş nesnesiyle, koşunun sonunda geri okunur), tek düğüm 16-31 (`0xFFFF0000`); iki düğümde 16-23 ve 24-31. Düğümün çalışma zamanı: sunucu GC, 16 yığın, DATAS kapalı, 16 işlemci (raporun `server.runtime`'ı) |
 | Medya sunucusu | LiveKit 1.14.0, liderin doğruladığı resmî Windows ikilisinin kopyası (SHA-256 `648892a2…c8b5`, her koşuda özet dosyasıyla yeniden denetlendi), `load --media` / `wave --media` ile koşu başına: düz alt süreç, bütün dinleyicileri 127.0.0.1'de (TCP sinyal ve UDP medya kapısı; TURN ve ICE/TCP kapalı), anahtarlar koşu için bellekte üretildi, webhook düğüm 0'a, kurulumun oda kuralları; koşu sonunda durduruldu. Medyalı koşularda düğüm 0 medya düğümüyle, kendi kökeni `PublicUrl` olarak ve anahtar halkası bu hesaba korunmuş başlar |
 | Kaynak adresleri | 16 geri döngü adresi, araç portu kendisi seçer; ardışık koşular iki yarım aralığı sırayla kullanır (`20000-32499`, `32500-44999`): bir koşunun TIME_WAIT'te bıraktığı 4'lüler sonrakini `AddressAlreadyInUse` ile düşürüyordu (ilk deneme denemesinde 318 port tükenmesi; `m5-calls-finish`'in "dört dakika bekleme"sinin nedeni) |
@@ -510,34 +510,40 @@ Medya taşınmaz (P57 c): hiçbir koltuğun medya oturumu yoktur.
 | **A1 (aramasız)** | 06:26 | `load20261221062620`: **geçti** | **Geçerli.** 0,49 ms, %37,0, 0; `0xFF00`; 241 örnekte atılan yok (`vmmem` tek örneklerde 1,06 ve 1,15) |
 | A (aramasız) | 02:50 | `load20261221024951`: **geçti** | Üretecin kapısı tuttu (zamanlayıcı gecikmesi p99 0,49 ms, işlemci 8 çekirdeğin %38,9'u, port tükenmesi 0); SQL maskesi sonda `0xFF00`. **Yabancı süreç kuralıyla atıldı**: `vmmem` 02:58:37–02:58:47'de ardışık üç örnekte 1,23 / 2,09 / 1,92 mantıksal işlemci. Öteki `vmmem` örnekleri tek örnekte 1,18–1,35, `SearchIndexer` bir örnekte 1,00 |
 | B (saniyede 5 arama) | 03:13 | `load20261221031344`: **geçti** | Üretecin kapısı tuttu (0,55 ms, %36,6, 0); SQL maskesi sonda `0xFF00`. **Yabancı süreç kuralıyla atıldı**: `vmmem` 03:20:02–03:20:37'de ardışık sekiz örnekte 1,02–2,35 |
+| **B2 (saniyede 5 arama)** | 07:09 | `load20261221070837`: **geçti** | **Geçerli.** 0,56 ms, %37,4, 0; `0xFF00`; 240 örnekte atılan yok (`vmmem` beş tek örnekte 1,15–1,20) |
+| B3 (saniyede 5 arama) | 07:33 | `load20261221073303`: **geçti** | Üretecin kapısı tuttu (0,59 ms, %37,5, 0); SQL maskesi sonda `0xFF00`. **Yabancı süreç kuralıyla atıldı**: `SearchIndexer` 07:46:11'de tek örnekte 3,70; `vmmem` 07:53:21–07:53:26'da ardışık iki örnekte 1,22 / 1,05. Tekrarlandı (B4) |
+| **B4 (saniyede 5 arama)** | 08:03 | `load20261221080239`: **geçti** | **Geçerli.** 0,59 ms, %38,8, 0; `0xFF00`; 240 örnekte atılan yok (`vmmem` tek örneklerde 1,25 ve 1,07, `SearchIndexer` tek örnekte 1,09) |
 
-Hükmün çifti **B1 ve A1**'dir (aynı ağaç, aynı tohum, ardışık; önce aramalı). İlk çift (A, B) sahibin sanal makinelerinin
-etkinliğiyle atıldı (bölüm 8'in kuralı: üç `vmmem` süreci kararlı pencere boyunca düzensiz aralıklarla 0,5–2,4 mantıksal
-işlemci kullandı); sayıları **bozulma altında tuttu** sayılarıdır ve ikinci çifte çok yakındır. B1, aynı kümede tek düğümlü
-dalga koşularından (bölüm 11) sonraki ilk `load` koşusudur; M3'ün "durum değişikliğinden sonraki ilk koşu" kuralı tohumdan ya da
-yeniden başlatılmış örnekten sonraki ilk koşuyu sayar, burada ikisi de yoktu (lider ayrıca okuyabilir: ilk çiftin aynı
-sayıları bunu destekler).
+Önce/sonranın çifti **B1 ve A1**'dir (aynı ağaç, aynı tohum, ardışık; önce aramalı); A1 aramasız tarafın geçerli tabanıdır.
+İlk çift (A, B) sahibin sanal makinelerinin etkinliğiyle atıldı (bölüm 8'in kuralı: üç `vmmem` süreci kararlı pencere boyunca
+düzensiz aralıklarla 0,5–2,4 mantıksal işlemci kullandı); sayıları **bozulma altında tuttu** sayılarıdır ve ikinci çifte çok
+yakındır. B2, B3 ve B4 2026-12-21 07:08–08:26Z'de, makine liderin bu iş için yeniden ayırmasıyla (07:06Z'den), aynı ağaçta,
+tohumda ve kümede, yeniden tohumlamadan alındı; `--source-ports`: B2 `32500-44999` (A1 ile aynı yarım; A1 06:50Z'de bitmişti,
+B2 07:08Z'de başladı, TIME_WAIT çoktan bitmişti; port tükenmesi 0), B3 `20000-32499`, D3 (bölüm 12) `32500-44999`, B4
+`20000-32499`. B3 atıldı ve tekrarlandı,
+ortalamaya girmedi.
 
-**Hangi kuralla ölçüldü (liderin kararına).** Her koşunun geçerliliği M3 kaydının 8.1 ve 4.2 kurallarıyla okundu (bölüm 8).
-Hüküm kuralı ise karşılanmadı: M3'ün 4.2'si (lider, 2026-12-02) ve 8.1'in P20 (hi) 2'si bir satırın "tuttu" olması için üç
-geçerli geçen koşu ister; burada her tarafta **bir** geçerli koşu var (B1, A1; ilk çift bozulma altında tuttu). Paketin görevi
-"geçerli bir çift" istemişti; ikisi çelişir. Ya bir geçerli çiftin 9. satıra yettiği planda bir P kararıyla yazılır, ya da her
-taraf için iki geçerli koşu daha alınır (rig ve tohum duruyor; koşu başına ~25 dk, iki taraf için ~100 dk). Bu kayıt hüküm
-yazmaz.
+**Hangi kuralla ölçüldü (lider, 2026-12-21, `docs/m5-plan.md` P69).** Her koşunun geçerliliği M3 kaydının 8.1 ve 4.2
+kurallarıyla okundu (bölüm 8). **9. satır M3'ün hüküm kuralıyla, değiştirilmeden yargılanır**: aramalı yükle üç geçerli geçen
+koşu (M3 4.2, lider, 2026-12-02; 8.1'in P20 (hi) 2'si); bir çift yetmez ve kural sayılar görüldükten sonra gevşetilmez (P69
+2). Aramalı tarafın üç geçerli geçen koşusu **B1, B2 ve B4**'tür. Aramasız taraf için ek koşu gerekmez: A1 önce/sonranın geçerli
+tabanıdır, yükün kendisi M3'ün kayıtlı kalemidir (P69 2). **B1 sayılır** (P69 3): aynı kümede tek düğümlü dalga koşularından
+(bölüm 11) sonraki ilk `load` koşusuydu, ama yeniden tohumlama ve örneğin yeniden başlatılması olmadan; bu M3'ün anlamında
+durum değişikliği değildir. Hüküm liderindir; aşağıda ölçülen ve sınır yan yanadır.
 
 **Hükmün sayıları** (ms, kararlı pencere; ölçülen ve sınır yan yana):
 
-| Sayı | Sınır | **A1 (aramasız)** | **B1 (5 arama/sn, ~100 canlı)** | A (atıldı) | B (atıldı) |
-|---|---|---|---|---|---|
-| **Fan-out send→ack p99** | < 30 | **1,26** | **1,44** | 1,24 | 1,33 |
-| **Sohbet send→ack p99** | < 30 | **3,16** | **3,23** | 3,12 | 3,15 |
-| **Fan-out canlı teslim p99** | < 150 | **3,16** | **3,16** | 3,18 | 3,13 |
-| Sohbet canlı teslim p99 | – | 3,36 | 3,46 | 3,34 | 3,38 |
-| En yavaş alıcı p99 (fan-out) | – | 5,16 | 4,95 | 5,02 | 5,20 |
+| Sayı | Sınır | **A1 (aramasız)** | **B1** | **B2** | **B4** | **B1, B2, B4'ün en kötüsü** | A (atıldı) | B (atıldı) | B3 (atıldı) |
+|---|---|---|---|---|---|---|---|---|---|
+| **Fan-out send→ack p99** | < 30 | **1,26** | **1,44** | **1,41** | **1,45** | **1,45** | 1,24 | 1,33 | 1,48 |
+| **Sohbet send→ack p99** | < 30 | **3,16** | **3,23** | **3,23** | **3,27** | **3,27** | 3,12 | 3,15 | 3,50 |
+| **Fan-out canlı teslim p99** | < 150 | **3,16** | **3,16** | **3,23** | **3,25** | **3,25** | 3,18 | 3,13 | 3,34 |
+| Sohbet canlı teslim p99 | – | 3,36 | 3,46 | 3,47 | 3,43 | 3,47 | 3,34 | 3,38 | 3,67 |
+| En yavaş alıcı p99 (fan-out) | – | 5,16 | 4,95 | 5,39 | 5,42 | 5,42 | 5,02 | 5,20 | 5,27 |
 
-Ulaşılan hızlar 200,00 ve 500,00/sn (dört koşu); 15.000 istemcinin hepsi kararlı durum boyunca bağlı; kuyruk taşması, düşen
-çerçeve, `ResyncRequired`, `RATE_LIMITED`, hata, zaman aşımı, atlanan gönderim, tel çifti ve canlı yol dışı ilk geliş: ikisinde
-de 0.
+(B1, B2, B4 saniyede beş arama kurulurken, ~100 canlı arama; A1 aramasız.) Ulaşılan hızlar 200,00 ve 500,00/sn (yedi koşu);
+15.000 istemcinin hepsi kararlı durum boyunca bağlı; kuyruk taşması, düşen çerçeve, `ResyncRequired`, `RATE_LIMITED`, hata,
+zaman aşımı, atlanan gönderim, tel çifti ve canlı yol dışı ilk geliş: hepsinde 0.
 
 **Arama yükü (B1; B'nin sayıları ayraç içinde).** 6.600 arama başlatıldı (kararlı pencerede 5,00/sn; 2.166.434 aday DM
 çifti); plan ve sonuç birebir: 5.320 tamamlandı (5.262), 421 reddedildi (453), 468 iptal edildi (490), 391 cevapsız (395); paylar
@@ -556,6 +562,29 @@ sayılan canlı arama en az 87, ortalama 99,6, en çok 113 (B: 87 / 98,8 / 109).
 
 B'de davetten çalmaya p50 3,65, p95 4,45, en kötü 134,2 ms; ötekiler de B1'e ±0,2 ms (p95) yakın. B1'in kapatma tarafındaki
 ~206 ms'lik en kötü değerler tek bir anın üç yüzüdür (aynı aramanın yazması, ipucu ve kartı); p99'lar etkilenmedi.
+
+**B2 ve B4 (ve atılan B3), B1'in kaydettikleri.** Üçünde de 6.600 arama başlatıldı (kararlı pencerede 5,00/sn); plan ve sonuç
+birebir; başarısız başlatma, gelmeyen çalma, başarısız yazma, eksik bitiş ipucu, eksik kart, sonucu planından başka arama,
+sunucunun yükten önce bitirdiği ve koşu sonunda bitmemiş arama 0; 13.200 kart teslimi. Düğüm LiveKit'te 6.600 oda kurdu ve
+6.600 oda sildi (hepsi `ok`), 6.600'er `room_started` ve `room_finished` webhook'u işledi; koşu sonunda LiveKit'te oda,
+veritabanında çalan ya da süren arama kalmadı.
+
+| | B1 | B2 | B4 | B3 (atıldı) |
+|---|---|---|---|---|
+| Sonuç: tamamlanan / reddedilen / iptal / cevapsız | 5.320 / 421 / 468 / 391 | 5.295 / 431 / 476 / 398 | 5.237 / 461 / 491 / 411 | 5.249 / 511 / 450 / 390 |
+| Paylar | 0,806 / 0,064 / 0,071 / 0,059 | 0,802 / 0,065 / 0,072 / 0,060 | 0,793 / 0,070 / 0,074 / 0,062 | 0,795 / 0,077 / 0,068 / 0,059 |
+| Canlı arama (kararlı; en az / ortalama / en çok) | 87 / 99,6 / 113 | 87 / 99,4 / 109 | 84 / 98,5 / 113 | 84 / 98,5 / 113 |
+| **Davetten çalmaya p50 / p95 / en kötü (ms)** | **3,63 / 4,44 / 102,8** | **3,68 / 4,39 / 233,7** | **3,74 / 4,47 / 254,2** | 3,71 / 4,44 / 173,7 |
+| Davetten çalmaya p99 (ms) | 7,04 | 7,47 | 7,22 | 6,76 |
+| Oda kuruldu / silindi | 6.600 / 6.600 | 6.600 / 6.600 | 6.600 / 6.600 | 6.600 / 6.600 |
+| `media_gone` eylemi (P48) | 0 | 0 | 0 | 0 |
+| Mutabakatın "medyası yok" işareti | 26 | 16 | 20 | 14 |
+| Zil geçişi / mutabakat geçişi (düğümün ömrü) | 460 / 47 | 459 / 47 | 458 / 47 | 459 / 47 |
+| İşlemci, kararlı (çekirdek): düğüm / SQL / LiveKit / üreteç | 5,70 / 0,275 / 0,03 / 2,95 | 5,82 / 0,288 / 0,02 / 2,99 | 5,97 / 0,294 / 0,03 / 3,11 | 5,63 / 0,302 / 0,04 / 3,00 |
+
+Davetten çalmaya en kötü değer üç geçerli koşunun en kötüsü 254,2 ms'dir (B4; p99 7,2 ms); başlatmanın kendi en kötüsü de
+aynı büyüklüktedir (B2 233,8, B4 250,1 ms): gecikme çalmanın tesliminden çok başlatmanın kendisinde görünür (ayrılmadı). Düğümün işlemcisi aramalı üç koşuda 5,70–5,97, aramasız A1'de 5,69 çekirdek; aramaların payı bu yayılımın
+içindedir.
 
 **İşlemci** (çekirdek, kararlı pencere; süreç kimliğiyle, 250 ms'de bir): düğüm A1 5,69 / B1 5,70 (A 5,86 / B 5,53); SQL A1
 0,265 / B1 0,275 (0,29 / 0,33); LiveKit B1 0,03 (B 0,02); üreteç A1 2,96 / B1 2,95. Aramaların düğüme getirdiği iş bu ölçekte
@@ -603,7 +632,7 @@ yük; düğüm tarafında arama işlerinin işlemcisinin ayrı ölçüsü.
 
 **Komutlar.** `yanki-cluster load --name m5load --root <küme klasörü> --users 15000 --source-ports 20000-32499 --media
 <livekit-server.exe> --wsload:call-rate 5` (B1) ve aynısı `--source-ports 32500-44999` ile, `call-rate`'siz (A1); ilk çiftte
-A önce, B sonra; her birinin yanında
+A önce, B sonra; B2, B3 ve B4 B1'in komutuyla, yukarıdaki `--source-ports` yarımlarıyla; her birinin yanında
 `pwsh server/tools/Yanki.Cluster/scripts/sql-window.ps1 -Root <küme klasörü>` ve `sample-cpu.ps1 -PidFile <bizim süreçler>`
 (5 sn). `YANKILOAD_RUN_SECRET` tohumdaki sırdır.
 
