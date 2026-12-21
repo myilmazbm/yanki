@@ -37,6 +37,8 @@
     <Compile Include="..\Yanki.Cluster\ResyncRule.cs" Link="Cluster\ResyncRule.cs" />
     <!-- M4 line 8: the scan side of the file load's decision. -->
     <Compile Include="..\Yanki.Cluster\FilesRule.cs" Link="Cluster\FilesRule.cs" />
+    <!-- The cluster tool's argument parser (its flag set: a flag that takes no value). -->
+    <Compile Include="..\Yanki.Cluster\ClusterArguments.cs" Link="Cluster\ClusterArguments.cs" />
     <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\YankiDatabaseFixture.cs" Link="Data\YankiDatabaseFixture.cs" />
     <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\RequiresSqlServerFactAttribute.cs" Link="Data\RequiresSqlServerFactAttribute.cs" />
     <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\RequiresSqlServerTheoryAttribute.cs" Link="Data\RequiresSqlServerTheoryAttribute.cs" />
