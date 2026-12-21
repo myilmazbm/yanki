@@ -1292,7 +1292,11 @@ denetimleri onu saymaz.
 **Ağır koşuların koşulları.** Arka arkaya koşular `--source-ports`'u iki yarım aralık arasında değiştirmelidir (`20000-32499`,
 `32500-44999`): öncekinin TIME_WAIT'teki dörtlüleri aynı aralıkta yeni bağlantıyı `AddressAlreadyInUse` ile düşürür. Dalgalı
 koşularda Windows Defender'ın ağ denetimi (`NisSrv`) ve tarama motoru dalgadan sonraki birkaç saniyede 1–2,3 mantıksal işlemci
-kullanır (koşunun kendi yeniden bağlanmaları); yabancı süreç kuralı onu ayrıca okumalıdır (`docs/m5-measurements.md` bölüm 8).
+kullanır (koşunun kendi yeniden bağlanmaları); yabancı süreç kuralı onu dalganın [−5, +15] sn'sinde listeler, evreyi atmaz
+(`docs/m5-measurements.md` bölüm 8; lider, 2026-12-21, `docs/m5-plan.md` P69). Bütün bağlantıları düşüren bir dalga fan-out
+göndericilerini de düşürür: o saniyedeki gönderimleri atlanır (`skippedDisconnected`) ve üretecin hızını ±%1'in sınırında
+bırakır (5.000 kişilik dalgada 20/sn'lik fan-out bazı koşularda 19,78/sn'yle sınırın hemen dışında kaldı, koşu geçersiz). Kaos sürücüsünün hız kuralı atlananı sayar,
+dalga sürücüsününki henüz saymaz.
 
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 

@@ -481,15 +481,17 @@ kimlikleri, SQL görüntüleri sorgu metinleri taşır).
 tükenmesi 0, kararlı süre), SQL maskesinin sonda tutması, kararlı pencerede yabancı süreç kuralı (`sample-cpu.ps1`, 5 sn; bizim
 süreçler süreç kimliğiyle: düğüm, LiveKit, üreteç, LocalDB `sqlservr`): `vmmem` ve `SearchIndexer` ardışık iki örnekte ≥ 1 ya
 da tek örnekte ≥ 2 mantıksal işlemciyle evreyi atar, öteki her yabancı süreç tek örnekte ≥ 1 ile; atılan koşunun sayıları
-"bozulma altında tuttu" diye yazılır, karşılaştırmada kullanılmaz. **Bu paketin eklediği kural** (kuralın erişmediği yer;
-liderin onayına): dalgalı koşularda Defender'ın ağ denetimi (`NisSrv`, 1,1–1,5 mantıksal işlemci) ve tarama motoru
-(`MsMpEng`) **dalganın kendi 5 sn'lik örneğinde** her koşuda görünür (dalgadan 2–4 sn sonra; ayrıca rampada ve dalgadan ~27
-sn sonra, ikisi de 1'in altında): koşunun kendi 5.000–30.000 yeniden bağlanmasının denetimidir. M4'ün `MsMpEng` kararındaki
-gibi (yük koşunun kendisinindir, koşunun lehine değil aleyhine işler) dalganın [−5, +15] sn'sindeki bu iki süreç listelenir,
-evreyi atmaz. Katı okumayla her dalgalı koşu atılırdı. **Kural kabul edilmiş değildir**: bölüm 10, 11 ve 12'nin her geçerli
-dalgalı koşusu yalnız onunla geçerlidir (bölüm 9'un koşularında dalga yoktur, kurala dayanmaz). Lider kuralı penceresiyle
-kabul ederse M3 4.2'nin `vmmem` kararı gibi tarihli bir lider kuralı olarak buraya yazılır; reddederse bölüm 10–12'de geçerli
-koşu kalmaz ve sayıları "bozulma altında" okunur. Bölüm 12'nin iki cihazlı koşuları bu pencereyi de aşar (orada).
+"bozulma altında tuttu" diye yazılır, karşılaştırmada kullanılmaz.
+
+**Dalgalı koşularda Defender (lider, 2026-12-21, `docs/m5-plan.md` P69).** Yeniden bağlanma dalgası olan bir koşuda Windows
+Defender'ın ağ denetimi süreci (`NisSrv`) ve tarama motoru (`MsMpEng`) **dalganın kendi [−5, +15] sn'sinde** rakamlarıyla
+listelenir ve evreyi atmaz: o yük koşunun kendi yeniden bağlanmalarının denetimidir, koşunun lehine değil aleyhine işler ve
+her karşılaştırmanın iki kolunda da vardır. (Bu makinede iki süreç her dalgada görünür: `NisSrv` 1,1–1,5, iki cihazlı
+dalgada 2,0–2,3 mantıksal işlemci, dalgadan 2–4 sn sonra; ayrıca rampada ve dalgadan ~27 sn sonra 1'in altında.) M3 kaydı
+aynı süreci katı yargılamıştı (P20 (ho) 2), çünkü kuralsız üç geçerli dalga vardı; buradaki dalgalar üç ila altı kat büyüktür,
+süreç her birinde görünür ve katı kuralı bu makinede hiçbir dalga karşılayamaz. Yabancı süreç kuralının geri kalanı
+değişmez: iki süreçten biri **pencerenin dışında** tek örnekte ≥ 1 mantıksal işlemciyle görünen koşu eskisi gibi atılır,
+sayıları "bozulma altında tuttu"dur ve hiçbir karşılaştırmaya girmez. Kural pencereyle sınırlıdır, genişletilmez.
 
 ## 9. Sıcak yol aramalar kurulurken ve sürerken (9. satır; 2026-12-21, `m5-measure-load`)
 
@@ -593,7 +595,7 @@ oda hizmeti çağrısı yapar. İşlerin SQL deyimleri dakikada 0,01 işlemci sa
 girdiler pencerede yeniden derlendi, sayımları eksik kalır, aşağıda); düğüm tarafındaki işlemcisi düğümün toplamından
 ayrılamadı. Gözlem: mutabakatın eksik kart taraması (`IX_calls_uncarded`'ın deyimi) geçerli çiftte A1'de yürütme başına 539
 okuma yaptı ve pencerede onlarca kez yeniden derlendi (B1'in görüntüsünde girdisi yok; atılmış ilk çiftte B 410, A 47); toplam
-bedeli dakikada birkaç milisaniyedir, nedenine bakılmadı.
+bedeli dakikada birkaç milisaniyedir; olduğu gibi not edildi, nedenine bakılmadı (lider, 2026-12-21, P69 5).
 
 **Göstermedikleri.** Medya taşıyan aramalar (P57 c
 gereği yok); birden çok düğüm (aramanın ipucu ve kart küme bağlantısından geçmedi); grup aramaları ve toplantılar; push açıkken
@@ -640,9 +642,11 @@ ilk 15 saniyenin işlemci saniyesi − 15 × dalgadan önceki 10 saniyenin düze
 üretecin kendisindendir: dalga fan-out göndericilerinin 50'sini de düşürür ve o saniyedeki gönderimleri atlanır
 (`skippedDisconnected` 21–26); üretecin hız kuralı atlananı saymaz (kaos sürücüsünün kuralı sayar), hız %1'in hemen dışında
 kalır. Sayıları tanı olarak yazıldı; aşağıdaki karşılaştırmaya girmez. Geriye kalan karşılaştırma **bir geçerli okumalı
-koşuya (R2-http) karşı üç geçerli okumasız koşudur (R1-off, R2-off, R3-off)**; R0-off kayıt dışıdır. Geçerli koşuların
-yabancı süreç kuralı da yalnız bölüm 8'in liderin onayını bekleyen Defender kuralıyla temizdir; reddedilirse bu bölümün
-geçerli koşusu kalmaz.
+koşuya (R2-http) karşı üç geçerli okumasız koşudur (R1-off, R2-off, R3-off)**; R0-off kayıt dışıdır. Kabul edilen kuralla
+(bölüm 8, lider, 2026-12-21, P69) koşuların durumu: R1-off, R2-off, R3-off ve R2-http **geçerli** (Defender'ın iki süreci
+yalnız dalganın [−5, +15] sn'sinde, `NisSrv` en çok 1,47; pencere dışında ≥ 1 yok; `vmmem` en çok 0,65); R1-http ve R3-http
+yabancı süreç kuralıyla temiz ama üretecin hız kuralıyla **geçersiz** (tanı); R0-off yabancı süreç kuralıyla temiz,
+**kayıt dışı**. Lider bu bölüm için yeni koşu istemedi (P69 4): sayılar böyle kalır.
 
 **Okuma** (geçerli koşulardan; geçersiz iki okumalı koşu ayrıca, tanı olarak).
 
@@ -653,7 +657,7 @@ geçerli koşusu kalmaz.
   saniyesidir: tek koşu okumasızların aralığının içindedir; bir koşuya karşı üç koşuyla fark söylenemez. SQL'in işlemcisi
   aynıdır (R2-http 18,0; okumasız 16,9–18,2). Tanı: geçersiz R1-http ve R3-http'nin fazlası 20,1 ve 20,0, okumasızların
   üstünde; bir yön düşündürür ama kaydın kuralı onları dışlar. Farkı söylemek için en az iki geçerli okumalı koşu daha
-  gerekir (bu turda alınmadı; geçersizlik üretecin hız kuralının dalgada atlanan gönderimleri saymamasındandır, koşu tekrarı
+  gerekir (alınmadı: lider ek koşu istemedi, P69 4; geçersizlik üretecin hız kuralının dalgada atlanan gönderimleri saymamasındandır, koşu tekrarı
   rastlantıya kalır).
 - Kararlı pencerenin sohbet onayı R2-http'de 3,22, okumasız üç koşuda 2,60–3,08 ms (p99; tanı: geçersiz okumalılar 3,09 ve
   3,71); hepsi sınırın (30 ms) çok altındadır. Dalga dakikasındaki öteki göndericilerin onayı R2-http'de 23,3, okumasız üç
@@ -700,9 +704,10 @@ düzeyi (çekirdek, tabloda).
 | T6 | taban | geçersiz (fan-out hızı) | 28,6 | 1,13 | 11,6 | 1.034 / 2.269 | 2,55 |
 | B6 | baş | geçti | 20,6 | 0,27 | 16,6 | 1.008 / 2.158 | 2,48 |
 
-Yabancı süreç kuralı: hepsi temiz, ama yalnız bölüm 8'in Defender kuralıyla (`vmmem` tek örneklerde en çok 1,02). O kural
-liderin onayını bekler; reddedilirse bu bölümün koşularının hepsi atılır ve bölümün geçerli koşusu kalmaz. İki geçersiz koşu bölüm
-10'daki gibi üretecin kendi hız kuralındandır; işlemci sayıları tanı olarak gösterildi. 5.000 yeniden bağlanmanın hepsi
+Yabancı süreç kuralı, kabul edilen kuralla (bölüm 8, lider, 2026-12-21, P69): on iki koşunun hepsi temiz; Defender'ın iki
+süreci yalnız dalganın [−5, +15] sn'sinde (`NisSrv` en çok 1,6), pencere dışında ≥ 1 yok; `vmmem` tek örneklerde en çok
+1,02. Böylece T1, T3, T4, T5 ve B1–B6 **geçerli**; T2 ve T6 bölüm 10'daki gibi üretecin kendi hız kuralıyla **geçersiz**
+(işlemci sayıları tanı olarak gösterildi). Lider bu bölüm için yeni koşu istemedi (P69 4). 5.000 yeniden bağlanmanın hepsi
 `Welcome` ve `ReplayComplete` aldı, `/sync` p99 9,47–9,58 sn.
 
 **Okuma.**
@@ -713,7 +718,7 @@ liderin onayını bekler; reddedilirse bu bölümün koşularının hepsi atıl�
   p ≈ 0,11 (bu büyüklükte %5 için U ≤ 2 gerekir): **anlamlı değil**. Altı baş koşusunun beşi bütün geçerli taban koşularının
   üstündedir, yön düşündürücüdür; fazla kararlı pencerenin ortalamasından sayılınca da U = 4 (taban 12,5–13,9, baş 12,2–16,7).
   Geçersiz iki taban koşusu da sayılsaydı U = 5, n = 6 ve 6, p ≈ 0,04 çıkardı; bu, kaydın kendi kuralının dışladığı
-  koşulara dayanır ve hüküm sayılmaz. Farkı söylemek için en az iki geçerli taban koşusu daha gerekir (bu turda alınmadı).
+  koşulara dayanır ve hüküm sayılmaz. Farkı söylemek için en az iki geçerli taban koşusu daha gerekir (alınmadı: lider ek koşu istemedi, P69 4).
   Fark gerçekse 5.000 yeniden bağlanmada bağlantı başına ~0,6 ms işlemcidir. Düzeyi yüksek iki taban koşusu (T3, T6: düğüm dalgadan önce 1,1–1,2 çekirdekte; bölüm
   1'in "iki kademe" gözlemi) ham sayıyı büyütür, fazlayı büyütmez: karşılaştırma fazlayla okunmalıdır. `m5-calls-finish`'in
   34,0'ı bu kademeyle açıklanabilir; bu paket onu tekrar etmedi.
@@ -845,8 +850,8 @@ değil: tanı).
 | E2 (`load20261221052318`) | geçti | **0** | 0 | 8,0 / 10,9 |
 
 İki koşuda da muafiyetin muaf tutacağı tel çifti yoktu: dalganın bütün tekrarları izinli tekrar sınıfındadır. Muafiyet bu
-koşularda hiçbir şeyi gizlemedi; kaldırılırsa bu iki koşu aynı kararı verirdi. Kaldırmak (ve M3'ün kayıtlı `rev` kümesinin
-kuralını değiştirmek) liderin kararıdır; araç değişmedi. Patlama evresinde E1'de 500 WS `RATE_LIMITED` (sayılır,
+koşularda hiçbir şeyi gizlemedi; kaldırılırsa bu iki koşu aynı kararı verirdi. **Muafiyet kalır** (lider, 2026-12-21,
+`docs/m5-plan.md` P69 5: M3'ün kayıtlı kuralıdır); araç değişmedi. Patlama evresinde E1'de 500 WS `RATE_LIMITED` (sayılır,
 yargılanmaz; M3'ün kuralı).
 
 **Komutlar.** Kaos: `yanki-cluster chaos --users 3000 --warmup 20s --duration 4m --min-steady 4m --kills 1 --required-kills 1
