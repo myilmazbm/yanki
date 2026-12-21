@@ -65,12 +65,21 @@ export function texts(locale: Locale) {
 
 export type Texts = ReturnType<typeof texts>;
 
+/** A catalogue as `defineMessages` makes it: the Turkish source and its English translation. */
+export interface PhraseBundle {
+  readonly tr: object;
+  readonly en: object;
+}
+
 /**
  * Turkish texts of the app that differ from their English translation, cut at placeholders and
  * kept when a piece is long enough to be a phrase: none of them may show on an English screen.
+ * `extra` adds catalogues of the screens a flow checks beyond the shared ones (the calls' and the
+ * meetings', calls-keyboard.flow.ts).
  */
-export function turkishOnlyPhrases(): string[] {
-  const bundles = [
+export function turkishOnlyPhrases(extra: readonly PhraseBundle[] = []): string[] {
+  const bundles: PhraseBundle[] = [
+    ...extra,
     activityMessages,
     adminMessages,
     authMessages,
