@@ -895,7 +895,8 @@ MSI ile kurulmuş düğümde: `docs/operations.md` §6, "MSI ile kurulmuş düğ
 Açık sekmeler ne yapar:
 
 - Bağlantı pencere boyunca kopar ve kendiliğinden döner. Bu sırada yazılanlar tarayıcıda kuyrukta bekler ve bağlantı
-  dönünce gider; kaybolmaz. Provada sekmeler boşaltmanın başında "Bağlanıyor…" gösterdi; bağlantı `readyz` 200'den 4–6 sn
+  dönünce gider; kaybolmaz. Bu sırada yenilenen sayfa da kendiliğinden yeniden dener, 15 sn içinde yanıtlanmayan oturum
+  sorgusunu bırakıp yenisini gönderir. Provada sekmeler boşaltmanın başında "Bağlanıyor…" gösterdi; bağlantı `readyz` 200'den 4–6 sn
   sonra döndü ve yazı kalktı (boşaltmanın `Reconnect`'i ilk denemeyi 10 sn'ye kadar geciktirir, sonra sekme geri çekilerek
   dener).
 - **Açık sekme eski sürümün kodunu, yeniden yüklenene kadar çalıştırmayı sürdürür.** Yeni sürümü ancak henüz yüklemediği ve
