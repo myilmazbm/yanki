@@ -22,6 +22,24 @@ if (args.Length > 0 && args[0] == "search")
     return await SearchTraffic.RunAsync(args, searchSecret, Console.Out, searchCancellation.Token);
 }
 
+if (args.Length > 0 && args[0] == "drill")
+{
+    byte[]? drillSecret = LoadSessionTokens.ReadSecret();
+    if (drillSecret is null)
+    {
+        await Console.Error.WriteLineAsync($"{LoadSessionTokens.SecretVariable} must hold the seed's run secret.");
+        return 2;
+    }
+
+    using var drillCancellation = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        drillCancellation.Cancel();
+    };
+    return await DrillRunner.RunAsync(args, drillSecret, Console.Out, drillCancellation.Token);
+}
+
 if (args.Length == 0 || args.Contains("--help") || args.Contains("-h") || args.Contains("-?"))
 {
     await Console.Out.WriteLineAsync(LoadOptions.Usage);

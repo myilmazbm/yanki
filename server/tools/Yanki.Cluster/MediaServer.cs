@@ -25,7 +25,7 @@ namespace Yanki.Cluster;
 /// log or report.
 /// </summary>
 [SupportedOSPlatform("windows")]
-internal sealed class MediaServer : IAsyncDisposable
+internal sealed partial class MediaServer : IAsyncDisposable
 {
     /// <summary>The media node's name in the node's settings and in the webhook's path.</summary>
     public const string NodeName = "media-1";
@@ -308,11 +308,12 @@ internal sealed class MediaServer : IAsyncDisposable
             "      - 127.0.0.1/32",
             "turn:",
             "  enabled: false",
-            "webhook:",
-            $"  api_key: {_apiKey}",
-            "  urls:",
-            $"    - {webhook}",
         };
+        if (!WebhookOff)
+        {
+            lines.AddRange(["webhook:", $"  api_key: {_apiKey}", "  urls:", $"    - {webhook}"]);
+        }
+
         lines.AddRange(InstallationRules());
         lines.Add("logging:");
         lines.Add("  json: true");

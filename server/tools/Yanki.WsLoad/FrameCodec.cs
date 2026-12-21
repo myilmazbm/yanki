@@ -111,6 +111,12 @@ internal sealed class ServerFrameView
 
     /// <summary>M5: the call's outcome, as its wire number (0 while it lives).</summary>
     public int CallOutcome { get; set; }
+
+    /// <summary>M5 (the drill): <c>ringRemainingMs</c>, the ring's time left when the frame was built; -1 when absent.</summary>
+    public long CallRingRemainingMs { get; set; } = -1;
+
+    /// <summary>M5 (the drill): <c>seatRequestId</c>, the request that holds the recipient's seat; empty when absent.</summary>
+    public Guid CallSeatRequestId { get; set; }
 }
 
 /// <summary>
@@ -330,6 +336,8 @@ internal static class FrameCodec
         view.CallState = 0;
         view.CallOwnState = 0;
         view.CallOutcome = 0;
+        view.CallRingRemainingMs = -1;
+        view.CallSeatRequestId = Guid.Empty;
 
         var reader = new Utf8JsonReader(utf8);
         Expect(ref reader, JsonTokenType.StartObject);
@@ -458,6 +466,14 @@ internal static class FrameCodec
                 case FrameKind.CallHint when reader.ValueTextEquals("outcome"):
                     reader.Read();
                     view.CallOutcome = EnumNumber(ref reader, "CALL_OUTCOME_", CallOutcomes);
+                    break;
+                case FrameKind.CallHint when reader.ValueTextEquals("ringRemainingMs"):
+                    reader.Read();
+                    view.CallRingRemainingMs = ReadInt64(ref reader);
+                    break;
+                case FrameKind.CallHint when reader.ValueTextEquals("seatRequestId"):
+                    reader.Read();
+                    view.CallSeatRequestId = Guid.Parse(reader.GetString()!, CultureInfo.InvariantCulture);
                     break;
                 default:
                     reader.Read();
