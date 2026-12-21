@@ -1622,11 +1622,11 @@ sonunda LiveKit'te oda, veritabanında çalan ya da süren arama yok; `media_gon
 gördüğüne göre yanıtlanması planlanmış bir arama, yükün kapatmasından önce sunucudan `MISSED` sonuçlu bir bitiş aldı
 (üretecin sayımı: tamamlanan 5.279, cevapsız 384; plan 5.280 ve 383). Veritabanında o koşunun aramaları planla birebirdir:
 5.280 `COMPLETED` (hepsinin `answered_at`'i dolu, yanıt 3,2 sn'den kısa, süre 21,0–23,2 sn), 383 `MISSED` (süre 30,0–33,9 sn);
-tamamlanan aramaların 10.560 katılımcı satırının hepsi aynı durumda, hiçbiri cevapsız değil. Yani yanlış olan yazılan
-durum değil, bir cihaza giden ipucudur (ya da üretecin onu aramayla eşlemesi). Hangi arama olduğu üretecin raporunda
-yoktur; düğümün logunda o koşuda uyarı yok. Bu paket nedenine bakmadı (ürün ve araç kodu bu paketin değil); P70'in yeni
-yolu (duyurucunun "durdu" ipucu, bu koşuda 4.651 kez) ilk akla gelen adaydır, kanıtı yoktur. R1 ve R3'te bu sayı 0'dır;
-B1–B4'te de 0'dı.
+tamamlanan aramaların 10.560 katılımcı satırının hepsi aynı durumda, hiçbiri cevapsız değil. *Düzeltme, 2026-12-21
+(liderin incelemesi, `m5-wsload-call-id`):* yanlış olan ürün değil, üretecin eşlemesiydi: aynı DM'de önceki cevapsız bir
+aramanın geç gelen, doğru ve o aramanın kimliğini taşıyan çalma durdurma ipucu sonraki aramaya uygulandı (gerçek istemci
+onu arama kimliğinden ayırır); üreteç artık ipucunu yalnız arama kimliği tutunca alır ve ötekini `hintsForAnotherCall`
+olarak sayar. Çerçevenin kendisi loglanmadı; hüküm zamanlamaya ve koda dayanır. R1 ve R3'te bu sayı 0'dır; B1–B4'te de 0'dı.
 
 **Duyurucunun sayaçları** (düğümün ömrü, ~24 dk; P70'ten önceki tabloda zil zinciri yapıyordu):
 
@@ -1668,10 +1668,37 @@ R1'in fazla okuması durmanın ardındaki 984 yeniden eşitlemenin okumasıdır.
 5,93 (B1–B4 5,70–5,97), SQL 0,35 / 0,31 / 0,32 (B1–B4 0,275–0,294; R2 ve R3'te örnekleyicinin ~0,004'ü dahil), LiveKit
 0,01–0,03, üreteç 3,07–3,11.
 
-**Göstermedikleri.** Geçerli bir koşu: 9. satırın bugünün ağacındaki hükmü için sayı vermez. R1'deki üretecin durmasının
-nedeni (üretecin kendisi, işletim sistemi ya da ana makinedeki sanal makineler; ayrılmadı). R2'deki fazla bitiş ipucunun
-kaynağı. Düğüm tarafında duyurucu geçişinin süresi (yalnız SQL okumasının süresi ölçüldü). Bölüm 9'un öteki
-göstermedikleri aynen geçerlidir.
+**Göstermedikleri (ilk set).** Geçerli bir koşu: 9. satırın bugünün ağacındaki hükmü için sayı vermez. R1'deki üretecin durmasının
+nedeni (üretecin kendisi, işletim sistemi ya da ana makinedeki sanal makineler; ayrılmadı). Düğüm tarafında duyurucu
+geçişinin süresi (yalnız SQL okumasının süresi ölçüldü). Bölüm 9'un öteki göstermedikleri aynen geçerlidir.
+
+**İkinci deneme seti** (liderin kararı, 3. denemenin sonucu bilinmeden alınmış: ilk setin geçerli koşusu olmadığından başka
+bir saatte en çok üç denemelik bir set daha, aynı tarif ve aynı kural; bu set de geçerli koşu vermezse madde "paylaşılan
+makinede doğrulanmadı" diye biter). Ağaç `main` `3b28fe83`: ürün kodu `f5d9855c` ile aynı; üreteç tek noktada değişti
+(`m5-wsload-call-id`, yukarıdaki R2 düzeltmesi): bir arama koşusu çağrı ipucunu yalnız arama kimliği tutunca alır, aynı
+konuşmadaki başka bir aramanın ipucunu yeni özet sayısı `hintsForAnotherCall`'a sayar (ilk beşi iki kimlikle saklanır);
+gönderdiği ve ölçtüğü şey değişmedi. Release yapı 0 uyarı 0 hata; makine liderin yeniden ayırmasıyla (20:30Z'den), başka
+paket yoktu; sahibin kendi programları ve sahibin laboratuvar sanal makineleri aynı ana makinede çalışıyordu. Salt okunur
+SQL örnekleyicisi R2 ve R3'teki gibi koştu. Kural gereği ilk geçerli ve sınırların içindeki koşudan sonra deneme alınmadı.
+
+| Deneme | Başlangıç (UTC) | Rapor | Kendi denetimleri | Geçerlilik (bölüm 8) | Fan-out ack p99 | Sohbet ack p99 | Fan-out canlı p99 | `hintsForAnotherCall` |
+|---|---|---|---|---|---|---|---|---|
+| **S1** (`20000-32499`) | 20:33 | `load20261221203246` | **geçti** | **Geçerli.** Üretecin kapısı tuttu (zamanlayıcı gecikmesi p99 0,58 ms, en çok 28,8 ms; işlemci %38,9; port tükenmesi 0); SQL maskesi sonda `0xFF00`; kararlı pencerenin 241 örneğinde atılan yok (`vmmem` yalnız tek örneklerde 1,23–1,30) | **1,45 ms** | **3,22 ms** | **3,26 ms** | 0 |
+
+Sınırlar: send→ack p99 < 30 ms, fan-out canlı teslim p99 < 150 ms. **S1, görev dosyasında koşudan önce yazılmış kurala göre bir
+doğrulayan koşudur** (yeni bir hüküm seti değildir; hüküm liderindir). Ötekiler: sohbet canlı teslim p99 3,42,
+en yavaş alıcı p99 (fan-out) 4,80 ms; kuyruk taşması, düşen çerçeve, `ResyncRequired`, hata, zaman aşımı 0; 15.000 istemci
+kararlı durum boyunca bağlı. Arama yükü: 6.600 arama, plan ve sonuç birebir (tamamlanan 5.266, reddedilen 491, iptal 454,
+cevapsız 389), kararlı durumda canlı arama 87 / 98,8 / 111; davetten çalmaya p50 3,89, p95 4,59, p99 7,70, en kötü 68,0 ms;
+6.600 oda kuruldu ve silindi, 6.600'er webhook, 13.200 kart; `media_gone` 0; sonda oda ve açık arama yok.
+
+**S1'de duyurucu ve SQL.** Sayaçlar (düğümün ömrü): duyuru geçişi 463 `ok`, 0 `overrun`, 0 `failed`; yeniden duyuru 8.295;
+durdu ipucu 4.697; zil geçişi 459, süre dolumu 377; mutabakat 47. Duyurucunun sayfa okuması (kararlı pencere, kapsanan 18,5
+dk): 20,0/dk, okuma başına 19,5 satır (en çok 32), 157 mantıksal okuma, 0,90 ms işlemci ve geçen süre (en çok 1,29 ms); planı
+pencerede 8 kez yenilendi. Süre dolumu okuması 19,8/dk, 2,0 okuma, 0,03 ms. SQL'in pencereli toplamı (15 dk): mantıksal okuma
+1.427.916/dk (B1/B2/B4 1.429.396–1.432.663), yürütme 198.955/dk, işlemci 7,95 s/dk, örnekleyici (bu koşuda 0,352 s/dk; plan
+önbelleği büyüdükçe pahalanır) düşülünce 7,60 (B1/B2/B4 7,29–7,42). İşlemci (çekirdek, kararlı): düğüm 5,87 (B1–B4
+5,70–5,97), SQL 0,333 (örnekleyicinin ~0,006'sı dahil; B1–B4 0,275–0,294), LiveKit 0,03, üreteç 3,11.
 
 ### 24.2 Yayımlayan düğüm çalarken ölür (4 d; C4)
 
