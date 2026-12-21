@@ -9,8 +9,8 @@ namespace Yanki.TestNode;
 /// (<c>MeshFaults</c>; null in production) whose partition refuses and drops the links to a peer: the node's housekeeping
 /// drops a partitioned link at its next tick and the dialler does not dial it again (the integration tests' way). The
 /// switch installs it and watches the folder every 100 ms: while a file named <c>partition</c> exists every peer is
-/// partitioned, when it is gone every peer is healed. The node writes <c>partitioned-&lt;pid&gt;</c> into the folder while it
-/// holds the partition (removed on heal), so a driver knows when both nodes hold it. The seam is internal to
+/// partitioned, when it is gone every peer is healed. The node writes <c>partitioned-&lt;pid&gt;</c> into the folder once it
+/// holds the partition and every peer's link is gone (removed on heal), so a driver knows the links are really down. The seam is internal to
 /// <c>Yanki.Realtime</c>; it is reached by reflection, as <see cref="MeshMeasurement"/> does. Off unless the option is given;
 /// it cannot be combined with <c>--testnode-mesh-dump</c> (one seam, one owner).
 /// </summary>
@@ -23,6 +23,7 @@ internal sealed class MeshFaultSwitch(string folder)
     private object? _node;
     private FieldInfo? _peerArray;
     private PropertyInfo? _peerId;
+    private FieldInfo? _peerLink;
 
     /// <summary>The marker this node writes while it holds the partition.</summary>
     private string Marker => Path.Combine(folder, "partitioned-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
@@ -47,10 +48,16 @@ internal sealed class MeshFaultSwitch(string folder)
         _partition = faultsType.GetMethod("Partition", Instance)!;
         _heal = faultsType.GetMethod("Heal", Instance)!;
         _peerArray = _node.GetType().GetField("_peerArray", Instance)!;
-        _peerId = realtime.GetType("Yanki.Realtime.Cluster.MeshPeer", throwOnError: true)!.GetProperty("NodeId", Instance)!;
+        Type peerType = realtime.GetType("Yanki.Realtime.Cluster.MeshPeer", throwOnError: true)!;
+        _peerId = peerType.GetProperty("NodeId", Instance)!;
+        _peerLink = peerType.GetField("Link", Instance)!;
         _node.GetType().GetProperty("Faults", Instance)!.SetValue(_node, _faults);
         return true;
     }
+
+    /// <summary>True when no peer holds a link (read without the peer's lock: a diagnostic read, repeated every poll).</summary>
+    private bool LinksGone() =>
+        _peerArray!.GetValue(_node) is not Array peers || peers.Cast<object?>().All(p => p is null || _peerLink!.GetValue(p) is null);
 
     private List<string> Peers()
     {
@@ -78,28 +85,31 @@ internal sealed class MeshFaultSwitch(string folder)
         }
 
         bool held = false;
+        bool marked = false;
         using var timer = new PeriodicTimer(Poll);
         while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
         {
             bool wanted = File.Exists(Path.Combine(folder, "partition"));
-            if (wanted == held)
+            if (wanted != held)
             {
-                continue;
+                foreach (string peer in Peers())
+                {
+                    (wanted ? _partition : _heal)!.Invoke(_faults, [peer]);
+                }
+
+                held = wanted;
+                if (!held && marked)
+                {
+                    File.Delete(Marker);
+                    marked = false;
+                }
             }
 
-            foreach (string peer in Peers())
-            {
-                (wanted ? _partition : _heal)!.Invoke(_faults, [peer]);
-            }
-
-            held = wanted;
-            if (held)
+            // The marker says the links are down, not only that the partition is set: housekeeping drops them at its next tick.
+            if (held && !marked && LinksGone())
             {
                 await File.WriteAllTextAsync(Marker, DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture), stoppingToken).ConfigureAwait(false);
-            }
-            else
-            {
-                File.Delete(Marker);
+                marked = true;
             }
         }
     }

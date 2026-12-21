@@ -16,7 +16,8 @@ namespace Yanki.WsLoad;
 /// LiveKit sends no webhook) and <c>c2</c> a lost room end (the room deleted in LiveKit, no webhook) end the call;
 /// <c>d1</c> the node that published the ring dies (the driver kills node 0) and the callee on node 1 rings again;
 /// <c>d2</c> the mesh link is dropped (the test nodes' fault switch) before the call starts and the callee on the other
-/// node rings anyway. What the clients cannot do they ask of <c>yanki-cluster drill</c> through files in
+/// node rings anyway (<c>d2</c> the link stays down 20 s, <c>d3</c> it comes back at once); <c>d4</c> the callee rings, the
+/// link drops and the caller cancels: how long the callee's device rings on. What the clients cannot do they ask of <c>yanki-cluster drill</c> through files in
 /// <c>--control</c> (<see cref="Drill.AskAsync"/>). Exit 0 every step within its bound, 1 otherwise, 2 usage, 3 the drill
 /// could not be set up.
 /// </summary>
@@ -39,7 +40,7 @@ internal static class DrillRunner
         if (!values.TryGetValue("--endpoints", out string? endpointList) || !values.TryGetValue("--steps", out string? stepList)
             || !values.TryGetValue("--control", out string? control))
         {
-            await output.WriteLineAsync("drill needs --endpoints <ws node 0>,<ws node 1> --steps <a1,...> --control <folder> [--users 400] [--report <file>]");
+            await output.WriteLineAsync("drill needs --endpoints <ws node 0>,<ws node 1> --steps <a1,a2,b1,b2,c1,c2,d1,d2,d3,d4> --control <folder> [--users 400] [--report <file>]");
             return 2;
         }
 
@@ -81,6 +82,7 @@ internal static class DrillRunner
                     "d1" => await PublisherDiesAsync(context, caller, callee, cancellationToken),
                     "d2" => await LinkDropsAsync(context, caller, callee, TimeSpan.FromSeconds(20), cancellationToken),
                     "d3" => await LinkDropsAsync(context, caller, callee, TimeSpan.Zero, cancellationToken),
+                    "d4" => await CancelWhileLinkDownAsync(context, caller, callee, cancellationToken),
                     _ => new StepResult(steps[s], "unknown step", null, null, false),
                 };
             }
@@ -302,6 +304,20 @@ internal static class DrillRunner
             string b = await d.AskAsync($"joined {call:D} {callee.UserId:D}", ct);
             from = Answered(b);
             details["joinedPosted"] = a.Split(' ')[^1] + "/" + b.Split(' ')[^1];
+
+            // The route answers 200 once the event is queued: read the seats to see both hold the posted session.
+            string seats = "none";
+            for (int i = 0; i < 25 && !seats.EndsWith("posted 2", StringComparison.Ordinal); i++)
+            {
+                seats = (await d.AskAsync($"seats {call:D}", ct)).Split(' ', 3)[^1];
+                await Task.Delay(200, ct);
+            }
+
+            details["seatsAfterPost"] = seats;
+            if (!seats.EndsWith("posted 2", StringComparison.Ordinal))
+            {
+                return new StepResult(step, "the seats do not both hold the posted media session", null, 105_000, false, details);
+            }
         }
         else
         {
@@ -408,7 +424,7 @@ internal static class DrillRunner
             await Task.Delay(50, ct);
         }
 
-        // The housekeeping tick drops a partitioned link (about a second); wait past it.
+        // The markers mean both nodes hold the partition and their links are gone; the wait keeps the earlier runs' timing.
         await Task.Delay(TimeSpan.FromSeconds(3), ct);
         long start = Stopwatch.GetTimestamp();
         Guid call = await StartAsync(caller, d.DmOf(callerOrdinal, calleeOrdinal), ct);
@@ -443,6 +459,57 @@ internal static class DrillRunner
 
         double ms = ToMs(rang.Ticks - start);
         return new StepResult(step, "call start on node 0 (link down) to the callee's first ring on node 1", ms, 10_000, ms <= 10_000, details);
+    }
+
+    /// <summary>
+    /// (d) The callee rings, then the link between the nodes drops and the caller (node 0) cancels: the end cannot cross the
+    /// link, so the callee's device on node 1 rings on until its own ring end (rule 4) or until an end reaches it.
+    /// </summary>
+    private static async Task<StepResult> CancelWhileLinkDownAsync(Drill d, long callerOrdinal, long calleeOrdinal, CancellationToken ct)
+    {
+        await using DrillClient caller = await d.ConnectAsync("caller", callerOrdinal, 0, node: 0, ct);
+        await using DrillClient callee = await d.ConnectAsync("callee", calleeOrdinal, 0, node: 1, ct);
+        Guid call = await StartAsync(caller, d.DmOf(callerOrdinal, calleeOrdinal), ct);
+        if (await callee.WaitAsync(s => s.CallId == call && IsRinging(s), RingWait, ct) is null)
+        {
+            return new StepResult("d4", "the callee never rang", null, null, false);
+        }
+
+        string partition = Path.Combine(d.Control, "partition");
+        await File.WriteAllTextAsync(partition, DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture), ct);
+        long held = Stopwatch.GetTimestamp();
+        while (Directory.GetFiles(d.Control, "partitioned-*").Length < 2)
+        {
+            if (Stopwatch.GetElapsedTime(held) > TimeSpan.FromSeconds(10))
+            {
+                File.Delete(partition);
+                return new StepResult("d4", "the nodes did not take the partition (is the run started with --mesh-faults?)", null, null, false);
+            }
+
+            await Task.Delay(50, ct);
+        }
+
+        DateTime cancelled = DateTime.UtcNow;
+        long cancelTicks = Stopwatch.GetTimestamp();
+        HttpOutcome<Guid> cancel = await caller.WriteAsync($"api/v1/calls/{call:D}/cancel", null, ct);
+        List<CallSeen> before = [.. callee.Of(call).Where(static s => !s.FromList && IsRinging(s) && s.RemainingMs >= 0)];
+        DateTime ringEnd = before.Min(static s => s.Utc.AddMilliseconds(s.RemainingMs));
+        CallSeen? end = await callee.WaitAsync(s => s.Ticks > cancelTicks && s.CallId == call && s.State == Ended, ringEnd - DateTime.UtcNow + TimeSpan.FromSeconds(3), ct);
+        File.Delete(partition);
+        long healed = Stopwatch.GetTimestamp();
+        CallSeen? afterHeal = end ?? await callee.WaitAsync(s => s.Ticks > cancelTicks && s.CallId == call && s.State == Ended, TimeSpan.FromSeconds(10), ct);
+        await Task.Delay(TimeSpan.FromSeconds(10), ct);
+        DateTime stopped = end is not null && end.Utc < ringEnd ? end.Utc : ringEnd;
+        var details = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["cancelStatus"] = ((int)cancel.Status).ToString(CultureInfo.InvariantCulture),
+            ["ringLeftAtCancelMs"] = (ringEnd - cancelled).TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture),
+            ["stoppedBy"] = end is not null && end.Utc < ringEnd ? "an end reaching the device" : "the device's own ring end (rule 4)",
+            ["ringHintsAfterCancel"] = callee.Of(call).Count(s => !s.FromList && s.Ticks > cancelTicks && IsRinging(s)).ToString(CultureInfo.InvariantCulture),
+            ["endAfterLinkBack"] = afterHeal is null ? "none" : afterHeal.FromList ? "by a calls read" : "by a hint",
+            ["cardAfterLinkBackMs"] = callee.CardAfter(d.DmOf(callerOrdinal, calleeOrdinal), cancelTicks) is { } card ? Ms(card - healed, 0) : "none",
+        };
+        return new StepResult("d4", "cancel (link down) to the moment the callee's device stops ringing", (stopped - cancelled).TotalMilliseconds, null, cancel.Status == HttpStatusCode.OK, details);
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------

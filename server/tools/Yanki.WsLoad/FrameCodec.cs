@@ -473,7 +473,8 @@ internal static class FrameCodec
                     break;
                 case FrameKind.CallHint when reader.ValueTextEquals("seatRequestId"):
                     reader.Read();
-                    view.CallSeatRequestId = Guid.Parse(reader.GetString()!, CultureInfo.InvariantCulture);
+                    // Tolerant, as the field was before it was read: a malformed value counts as absent.
+                    view.CallSeatRequestId = Guid.TryParse(reader.GetString(), CultureInfo.InvariantCulture, out Guid seat) ? seat : Guid.Empty;
                     break;
                 default:
                     reader.Read();

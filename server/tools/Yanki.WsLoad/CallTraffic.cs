@@ -87,6 +87,14 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
 
     private long _ringGapsOver5s;
 
+    /// <summary>
+    /// <c>--call-ring-gaps</c>: from a call's last ring hint to its end hint on the callee's connection (a call whose
+    /// re-announces stopped for good shows here, not among the gaps); steady calls only.
+    /// </summary>
+    public Histogram LastRingToEndMs { get; } = new();
+
+    private long _lastRingToEndOver5s;
+
     /// <summary>The DM pairs found (both members are clients of this run).</summary>
     public int Pairs => _pairs.Length;
 
@@ -191,6 +199,15 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
 
         if (frame.CallState == StateEnded && Interlocked.CompareExchange(ref run.EndedAt[side], now, 0) == 0)
         {
+            if (options.CallRingGaps && run.Steady && side == CalleeSide && Volatile.Read(ref run.LastRingAt) is var last and > 0)
+            {
+                LastRingToEndMs.RecordTicks(now - last);
+                if (now - last > Ticks.Of(TimeSpan.FromSeconds(5)))
+                {
+                    Interlocked.Increment(ref _lastRingToEndOver5s);
+                }
+            }
+
             if (Interlocked.Exchange(ref run.LiveCounted, 2) == 1)
             {
                 Interlocked.Decrement(ref _live);
@@ -541,6 +558,8 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
         {
             WriteDist(json, "reannounceGapMs", RingGapMs);
             json.WriteNumber("reannounceGapsOver5s", _ringGapsOver5s);
+            WriteDist(json, "lastRingToEndMs", LastRingToEndMs);
+            json.WriteNumber("lastRingToEndOver5s", _lastRingToEndOver5s);
         }
 
         json.WriteNumber("cardsSeen", _cardsSeen);
@@ -564,7 +583,7 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
 
     /// <summary>One console line of the call load.</summary>
     public string Line(double steadySeconds) => string.Create(CultureInfo.InvariantCulture,
-        $"calls: {(steadySeconds > 0 ? (_steadyScheduled - _steadyNoPair) / steadySeconds : 0):F2}/s of {options.CallRate}/s, {_started} started, live {(_liveSamples == 0 ? 0 : _liveMin)}-{_liveMax} (avg {(_liveSamples == 0 ? 0 : _liveSum / (double)_liveSamples):F1}); invite to ring p50 {InviteToRingMs.PercentileMs(50):F1} / p99 {InviteToRingMs.PercentileMs(99):F1} / max {InviteToRingMs.MaxMs:F1} ms; failures: start {_startFailures}, ring {_ringMissing}, write {_writeFailures}, end {_endMissing}, card {_cardMissing}, outcome {_outcomeMismatch}, ended by server {_endedByServer}{(options.CallRingGaps ? string.Create(CultureInfo.InvariantCulture, $"; ring gaps p50 {RingGapMs.PercentileMs(50):F0} / p95 {RingGapMs.PercentileMs(95):F0} / max {RingGapMs.MaxMs:F0} ms, {_ringGapsOver5s} over 5 s") : string.Empty)}");
+        $"calls: {(steadySeconds > 0 ? (_steadyScheduled - _steadyNoPair) / steadySeconds : 0):F2}/s of {options.CallRate}/s, {_started} started, live {(_liveSamples == 0 ? 0 : _liveMin)}-{_liveMax} (avg {(_liveSamples == 0 ? 0 : _liveSum / (double)_liveSamples):F1}); invite to ring p50 {InviteToRingMs.PercentileMs(50):F1} / p99 {InviteToRingMs.PercentileMs(99):F1} / max {InviteToRingMs.MaxMs:F1} ms; failures: start {_startFailures}, ring {_ringMissing}, write {_writeFailures}, end {_endMissing}, card {_cardMissing}, outcome {_outcomeMismatch}, ended by server {_endedByServer}{(options.CallRingGaps ? string.Create(CultureInfo.InvariantCulture, $"; ring gaps p50 {RingGapMs.PercentileMs(50):F0} / p95 {RingGapMs.PercentileMs(95):F0} / max {RingGapMs.MaxMs:F0} ms, {_ringGapsOver5s} over 5 s; last ring to end max {LastRingToEndMs.MaxMs:F0} ms, {_lastRingToEndOver5s} over 5 s") : string.Empty)}");
 
     private static void WriteDist(Utf8JsonWriter json, string name, Histogram histogram)
     {

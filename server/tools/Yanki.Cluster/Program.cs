@@ -39,8 +39,8 @@ const string Usage = """
               bytes and peer queue depth) [--media <livekit-server.exe>] [--server-build <folder of another build's yanki.exe>];
               processor time of every process of the run
       drill   M5 exit line 4's drill: nodes 0 and 1, mesh on, --media <livekit-server.exe> (both configured), --steps
-              a1,a2,b1,b2,c1,c2,d1,d2 (yanki-wsload drill) [--users 400] [--media-webhook on|off] [--mesh-faults] (nodes
-              as yanki-testnode with the mesh fault switch); the clients' requests (kill, room, joined, delete-room) through
+              a1,a2,b1,b2,c1,c2,d1,d2,d3,d4 (yanki-wsload drill) [--users 400] [--media-webhook on|off] [--mesh-faults] (nodes
+              as yanki-testnode with the mesh fault switch); the clients' requests (kill, room, joined, delete-room, seats) through
               the run's control folder (docs/load-tools.md)
       chaos   §1.3 item 4: every node. Same traffic options, and [--kills 3] [--required-kills 3] [--seed <n>]
               [--canaries 30] [--canary-chat-rate 2] [--min-gap 10s] [--restart-delay 0s] [--recover-timeout 120s]

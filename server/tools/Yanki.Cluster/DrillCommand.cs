@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 
 namespace Yanki.Cluster;
 
@@ -13,10 +14,13 @@ namespace Yanki.Cluster;
 /// &lt;reason&gt;"): <c>kill &lt;node index&gt;</c> (TerminateProcess, as <c>kill</c> does), <c>room &lt;call id&gt;</c> (the
 /// call room's LiveKit id, or "none"), <c>joined &lt;call id&gt; &lt;user id&gt;</c> (a signed <c>participant_joined</c> to
 /// node 0, <see cref="MediaServer.PostParticipantJoinedAsync"/>), <c>delete-room &lt;call id&gt;</c> (LiveKit's
-/// <c>DeleteRoom</c>). <c>--media-webhook off</c> runs LiveKit without a webhook (every webhook lost, step c);
+/// <c>DeleteRoom</c>), <c>seats &lt;call id&gt;</c> (from SQL: how many seats are joined and how many hold a media session
+/// the driver posted; no ids). <c>--media-webhook off</c> runs LiveKit without a webhook (every webhook lost, step c);
 /// <c>--mesh-faults</c> runs both nodes as <c>yanki-testnode --testnode-mesh-faults &lt;control&gt;</c>, so a client drops the
 /// mesh link by creating <c>control\partition</c> (step d's second case). The report (<c>yanki-e2e-drill/1</c>) carries the
-/// clients' step report, the driver's actions with their times, the conditions and what LiveKit saw. Exit 0 every step
+/// clients' step report, the driver's actions with their times, the conditions, what LiveKit saw and each node's call-job
+/// and mesh-link counters from its dump (<c>nodeCounters</c>); each node's log is copied into the run folder
+/// (<c>node-logs-&lt;i&gt;</c>). Exit 0 every step
 /// within its bound, 1 a step outside it or failed, 3 the run could not be made.
 /// </summary>
 [SupportedOSPlatform("windows")]
@@ -25,7 +29,7 @@ internal static class DrillCommand
     public static async Task<int> RunAsync(ClusterArguments arguments, CancellationToken cancellationToken)
     {
         ClusterDescription cluster = ClusterCommands.Load(arguments);
-        string steps = arguments.String("--steps") ?? throw new UsageException("drill needs --steps (a1,a2,b1,b2,c1,c2,d1,d2).");
+        string steps = arguments.String("--steps") ?? throw new UsageException("drill needs --steps (a1,a2,b1,b2,c1,c2,d1,d2,d3,d4).");
         int users = arguments.Int("--users", 400);
         string webhook = arguments.String("--media-webhook") ?? "on";
         bool meshFaults = arguments.Has("--mesh-faults");
@@ -88,7 +92,7 @@ internal static class DrillCommand
                 Task<int> exited = generator.WaitAsync(cancellationToken);
                 while (!exited.IsCompleted)
                 {
-                    await AnswerAsync(control, cluster, nodes, media, actions, cancellationToken);
+                    await AnswerAsync(control, cluster, nodes, media, actions, SqlSide.ConnectionString(cluster.Database), cancellationToken);
                     await Task.WhenAny(exited, Task.Delay(50, cancellationToken));
                 }
 
@@ -96,7 +100,9 @@ internal static class DrillCommand
             }
 
             await media.ReadRoomsAsync(cancellationToken);
+            DateTime runStarted = Directory.GetCreationTimeUtc(folder);
             await ClusterCommands.StopAllAsync(cluster, cancellationToken);
+            CopyLogs(nodes, folder, runStarted);
             string verdict = wsExit switch { 0 => "passed", 1 => "failed", _ => "invalid" };
             await using (FileStream file = File.Create(reportPath))
             await using (var json = new Utf8JsonWriter(file, new JsonWriterOptions { Indented = true }))
@@ -122,6 +128,13 @@ internal static class DrillCommand
 
                 json.WriteEndArray();
                 media.Write(json);
+                json.WriteStartObject("nodeCounters");
+                foreach (NodeInfo node in nodes)
+                {
+                    WriteCounters(json, node);
+                }
+
+                json.WriteEndObject();
                 RunSupport.CopyFrom(json, wsReport, "steps");
                 json.WriteEndObject();
             }
@@ -138,7 +151,7 @@ internal static class DrillCommand
 
     /// <summary>Answers every request file in <paramref name="control"/>, oldest first.</summary>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A failed action is answered as an error to the step that asked; the drill goes on.")]
-    private static async Task AnswerAsync(string control, ClusterDescription cluster, List<NodeInfo> nodes, MediaServer media, List<(string, string)> actions, CancellationToken cancellationToken)
+    private static async Task AnswerAsync(string control, ClusterDescription cluster, List<NodeInfo> nodes, MediaServer media, List<(string, string)> actions, string connection, CancellationToken cancellationToken)
     {
         foreach (string path in Directory.GetFiles(control, "*.req").OrderBy(static p => p, StringComparer.Ordinal))
         {
@@ -153,6 +166,7 @@ internal static class DrillCommand
                     ["room", var call] => await media.RoomSidAsync(call, cancellationToken) ?? "none",
                     ["joined", var call, var user] => await Joined(media, nodes[0], call, Guid.Parse(user, CultureInfo.InvariantCulture), cancellationToken),
                     ["delete-room", var call] => await DeleteRoom(media, call, cancellationToken),
+                    ["seats", var call] => await Seats(connection, Guid.Parse(call, CultureInfo.InvariantCulture), cancellationToken),
                     _ => throw new InvalidOperationException("unknown request"),
                 };
                 answer = string.Create(CultureInfo.InvariantCulture, $"ok {DateTime.UtcNow:O} {result}");
@@ -168,6 +182,82 @@ internal static class DrillCommand
             File.Delete(path);
             actions.Add((request, answer));
             Console.WriteLine($"  drill: {request} -> {answer}");
+        }
+    }
+
+    /// <summary>The call's joined seats and how many of them hold a media session this driver posted (<c>PA_drill_</c>).</summary>
+    private static async Task<string> Seats(string connection, Guid call, CancellationToken cancellationToken)
+    {
+        await using var sql = new SqlConnection(connection);
+        await sql.OpenAsync(cancellationToken);
+        await using SqlCommand command = sql.CreateCommand();
+        command.CommandText =
+            "SELECT COUNT(*), ISNULL(SUM(CASE WHEN media_session_id LIKE 'PA[_]drill[_]%' THEN 1 ELSE 0 END), 0) " +
+            "FROM dbo.call_participants WHERE call_id = @call AND state = 2;";
+        command.Parameters.AddWithValue("@call", call);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        int joined = reader.GetInt32(0);
+        int posted = reader.GetInt32(1);
+        return string.Create(CultureInfo.InvariantCulture, $"joined {joined} posted {posted}");
+    }
+
+    /// <summary>Copies each node's log files written since the run began into <c>node-logs-&lt;i&gt;</c> of the run folder.</summary>
+    private static void CopyLogs(List<NodeInfo> nodes, string folder, DateTime since)
+    {
+        foreach (NodeInfo node in nodes)
+        {
+            string logs = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(node.DataDirectory)) ?? node.DataDirectory, "logs");
+            if (!Directory.Exists(logs))
+            {
+                continue;
+            }
+
+            string target = Path.Combine(folder, "node-logs-" + node.Index.ToString(CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(target);
+            foreach (string file in Directory.GetFiles(logs).Where(f => File.GetLastWriteTimeUtc(f) >= since))
+            {
+                File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
+            }
+        }
+    }
+
+    /// <summary>The node's dump entries of the call jobs (<c>yanki.calls.jobs.*</c>) and the mesh links (<c>yanki.cluster.*</c>).</summary>
+    private static void WriteCounters(Utf8JsonWriter json, NodeInfo node)
+    {
+        json.WriteStartArray(node.NodeId);
+        if (node.DumpPath is { } path && File.Exists(path))
+        {
+            using JsonDocument dump = JsonDocument.Parse(File.ReadAllBytes(path));
+            Walk(dump.RootElement, json);
+        }
+
+        json.WriteEndArray();
+    }
+
+    private static void Walk(JsonElement element, Utf8JsonWriter json)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            string? name = element.TryGetProperty("name", out JsonElement n) && n.ValueKind == JsonValueKind.String ? n.GetString()
+                : element.TryGetProperty("instrument", out JsonElement i) && i.ValueKind == JsonValueKind.String ? i.GetString() : null;
+            if (name is not null && (name.StartsWith("yanki.calls.jobs.", StringComparison.Ordinal) || name.StartsWith("yanki.cluster.", StringComparison.Ordinal)))
+            {
+                element.WriteTo(json);
+                return;
+            }
+
+            foreach (JsonProperty property in element.EnumerateObject())
+            {
+                Walk(property.Value, json);
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in element.EnumerateArray())
+            {
+                Walk(item, json);
+            }
         }
     }
 
