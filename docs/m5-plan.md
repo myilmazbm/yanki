@@ -1110,6 +1110,26 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   (d) Okuma bütün çalan aramaları kapsar; 2.000 sınırı duyuruyu aç bırakmaz. (e) Tel biçimi ve şema değişmez. (f)
   Kapsanmayan, adlı: bağlantı kopukken oturmuş kişi öteki değişiklikleri geç öğrenir; kart ve mesajlar bağlantı dönünce
   gelir (M2'den beri sohbetin özelliği). Paket `m5-ring-own-node`; (e) için akış `m5-e2e-api-restart`.
+- **P71. 4. satırın hükmü; çalma onarımının ölçüsü ve adlı kalanlar (2026-12-21).** `m5-ring-own-node` birleşti
+  (`5cf46700`; bağımsız okuma ve düzeltme turuyla). Önce/sonra (kayıt bölüm 14–15): bağlantı 20 sn kopukken öteki
+  düğümdeki aranan üç denemenin üçünde çalmıyordu, şimdi 2,84–2,89 sn'de çalıyor (sınır 10). Kopukken iptal edilen arama
+  29,8 sn çalmaya devam ediyordu, şimdi 2,9 sn'de susuyor. Yeniden duyuru aralığı 1.900 çalan aramada en kötü 3,05 sn,
+  3.150'de 3,09 sn (önce 16,6; sınır 5). Bedel: boşta bağlantısı olan her düğüm dakikada 20 deyim, 0 okuma; 1.900 çalan
+  aramada geçiş başına yaklaşık 12.550 okuma ve 7,5 ms SQL işlemcisi, küme bağlantısına 0 çerçeve (önce geçiş başına
+  1.900). Kabul ettiklerim: (a) paketin eklediği "bağlantı düşünce hemen bir geçiş" (P70 b'nin sözünün ötesinde;
+  kopuştan önce bağlantıdan gelmiş çalmayı hatırlamak için gerekti). (b) Kapanmayan pencere: bağlantıdan gelen çalma
+  düğümün kendi geçişinden önce (en çok 3 sn) durur ve durmanın ipucu da kaybolursa (sessizce ölen bağlantı) cihaz kendi
+  süresinin sonuna dek çalar, sonra aramayı okur. Kapatmak teslim yoluna dokunmayı gerektirirdi; protokole yazıldı. (c)
+  Bağlantı kopukken başka düğümdeki kabul öteki cihazı bir geçişte (yaklaşık 3 sn) susturur; 4 (b)'nin bir saniyesi
+  olağan işleyiştir. (d) Son çalma ipucundan bitiş ipucuna süre 7 sn'ye kadar çıkar (duyuru ve süre dolumu artık ayrı
+  takvimlerde); cihaz kendi süresinde durduğu için kişi fark görmez; ölçüm aracının eşiği 8 sn oldu. **(e) ayağı:** D11
+  akışı (`calls-node-restart.flow.ts`; düzgün durdurma ve öldürme, onar koşu, 20/20): düğüm 2,5–4,9 sn yokken
+  görüntüde en uzun boşluk 0,54 sn (izin 1 sn), sayfalar en geç 5,7 sn'de kendiliğinden bağlandı, arama 80 sn sonra da
+  sürüyordu. **Hüküm: 4. satır tutar** ((c)'nin sınırı P48 ile 105 sn'dir; kapanışta sahibe söylenir). Ayrıca: CI'da
+  bir akış düşünce sonraki medya akışlarının da düşmesinin nedeni bulundu ve onarıldı (akışın yeniden başlattığı medya
+  sunucusu test sürecine bağlı kalıyordu; `8fe660d3`). İlk düşüşün kendisi koşucunun yavaşlığıydı: bir sayfanın oturum
+  sorgusu 2 sn sınırını aştı ve sayfa "Sunucuya ulaşılamıyor" ekranında tıklama bekledi (sonraki UX listesine: ekran
+  kendiliğinden yeniden denesin).
 
 ## 4. İş paketleri
 
@@ -2371,6 +2391,10 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   kayıt bölüm 8–13, ürün kodu değişmedi): P69. Tatbikat koştu: P70. Araçları bağımsız okunuyor, ardından birleşir;
   `m5-ring-own-node` (ürün) ve `m5-e2e-api-restart` (akış) 4. satırın (d) ve (e) ayaklarını kapatır. 4. satırın hükmü
   onlardan sonradır.
+- **4. satır tuttu; ölçüm dalgası bitti (2026-12-21).** P71. Tatbikat (`872ebcd1`), D11 akışı (`719ab379`), düzenek
+  onarımı (`8fe660d3`), çalma onarımı (`5cf46700`) ve küçük ek işler (`63d08545`) birleşti. Çalma onarımıyla birleşik
+  ağaç tam denetimden geçti: 69 web akışı (medyalı), birim 997, bütünleştirme 1.066, sözleşme 173, kabuk. Sırada
+  laboratuvar günü (`m5-lab`).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
