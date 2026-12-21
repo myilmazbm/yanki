@@ -282,6 +282,9 @@ döngüye sırayla arayan ve yanıtlayan); iki pencere kapanır. Her bitişten s
 `CALL_OUTCOME_COMPLETED` tutar, iki kişinin `GET /api/v1/calls`'u boştur, düğümün veritabanında açık arama (`calls.state <
 2`) yoktur, LiveKit'in oda listesinde odası ve `ListParticipants`'ında katılımcısı yoktur, iki sayfada zil ve arama penceresi
 kalmamıştır. Her adımın sınırı 30 sn; bir hata koşuyu durdurur. Koşullar bölüm 4'tekilerdir (koşular aynıdır).
+Beş iyi saniyeden önce boş saniyesi olan aramalar (sürücünün `callsWithMediaStall`'ı, bütün döngüler; *ekleme, 2026-12-21,
+kapanış denetimi:* ilk yazım sayıyı vermiyordu): `web2` 100'ün 24'ü, `shellans4` 100'ün 0'ı, `shellcalls2` 55'in 9'u; her
+birinde boş saniye en çok 1'dir (`cycles.jsonl`'deki `secondsBeforeGoodRun`).
 Kabuk yanıtlarken zil sayfada değil kabuğun bildirimindedir: hüküm koşuları her kabuk-yanıtlar döngüsünden sonra bildirimin
 geri çekildiğini de denetler (`2515f8cb`, `seam.ring-withdraw`); önceki koşular yalnız "Yanıtla" eylemini (`ring.action`)
 bekliyordu, yani kabukta asılı kalan bir zil onları düşürmezdi.
@@ -290,7 +293,7 @@ bekliyordu, yani kabukta asılı kalan bir zil onları düşürmezdi.
 | --- | --- | --- | --- | --- |
 | Web–web (`web2`) | 100 / 100 | 0 | 105 / 119 / 130 ms | **geçti** |
 | Kabuk–web, kabuk yanıtlar (`shellans4`) | 100 / 100 | 0 | 101 / 112 / 119 ms | **geçti** |
-| Kabuk–web, kabuk arar (`shellcalls2`) | 55 / 55 | 0 | 100 / 112 / 115 ms | **geçti** |
+| Kabuk–web, kabuk arar (`shellcalls2`) | 55 / 55 | 0 | 100 / 112 / 115 ms | hatasız; 55 döngülük 2. satır koşusudur, 3. satırın yüzlük koşularından değil (*düzeltme, 2026-12-21, kapanış denetimi:* ilk yazım "geçti" diyordu) |
 | _Önceki:_ kabuk yanıtlar (`shellans3`) | 10 / 100 | 1 | 95 / 99 / 99 ms (5 sayılan döngü) | düştü (11. döngü; aşağıda) |
 | _Önceki:_ web–web (`web1`) | 100 / 100 | 0 | 107 / 120 / 129 ms | geçti (adla ayrılmış; P63 b ile `web2` yerine geçti) |
 | _Önceki:_ kabuk yanıtlar (`shellans1`) | 86 / 100 | 1 | 103 / 113 / 140 ms | düştü (87. döngü; dökümsüz) |
@@ -399,7 +402,8 @@ medya sunucusunun 25 tam izleyiciye dağıtımını Spike A'nın sayıları ve p
 Düzeneğin kendi süreçleri bekleyişlerde 5,6–13,5 mantıksal işlemci kullandı (katılım sırasında en çok 29); başkalarının
 süreçleri ortanca 1,2–1,3, en çok 6,6 (bozulmuş örnek bekleyişlerde H 1/212, Y 1/211). Bu geçerlilik sayıları süreçleri
 **adla** ayıran sürücüdendir (bölüm 4) ve öyle işaretli kalır: bellek sayısı başkalarının işlemci kullanımına dayanmadığından
-toplantı koşuları kimlikle ayıran sürücüyle yinelenmedi (P63 c).
+toplantı koşuları kimlikle ayıran sürücüyle yinelenmedi (P74; *düzeltme, 2026-12-21, kapanış denetimi:* ilk yazım P63 c'yi
+gösteriyordu, o karar bu sapmayı söylemez).
 
 **Okuma.** 25 kişi varken ızgara 16 karo gösterir ve yalnız gösterdiğini çözer, konuşmacı görünümü 7 kamera ve büyük karoyu
 720p'de çözer, tarayıcıdan paylaşım kabukta büyük gösterilir ve çözülür, sahip denetimleri (susturma, ortak sahip yapma ve
@@ -625,6 +629,19 @@ girdiler pencerede yeniden derlendi, sayımları eksik kalır, aşağıda); dü�
 ayrılamadı. Gözlem: mutabakatın eksik kart taraması (`IX_calls_uncarded`'ın deyimi) geçerli çiftte A1'de yürütme başına 539
 okuma yaptı ve pencerede onlarca kez yeniden derlendi (B1'in görüntüsünde girdisi yok; atılmış ilk çiftte B 410, A 47); toplam
 bedeli dakikada birkaç milisaniyedir; olduğu gibi not edildi, nedenine bakılmadı (lider, 2026-12-21, P69 5).
+
+**Durum yolu** (9. satırın son cümlesi; *ekleme, 2026-12-21, kapanış denetimi*). M5 durum yolunun kodunu değiştirdi: P22 ile
+düğümler arası durum bilgisi oturum kimliklerini de taşır (`PresenceDirectory`, `m5-push-presence`); satırın "değişirse bu
+satıra girer" cümlesi bu değişikliği kapsar. Bu bölümün yükü durum yolunu ölçmez: M3'ün üreteci (`docs/load-tools.md`,
+`server/tools/Yanki.WsLoad`) hiçbir bağlantıda durum aboneliği açmaz (`PresenceSubscribe` göndermez), koşu tek düğümlüdür ve
+kararlı pencerede kopuş yoktur; durum dizininin geçişleri yalnız rampada koşar, abonelere `PresenceUpdate` dağıtımı ve küme
+yayını hiç koşmaz. Değişikliğin önce/sonrası bölüm 1'dedir: T1 (P22'den hemen önceki `main`) ile TB (P22 içinde, M5 modülleri
+kayıtsız) ve TH aynı üreteçle (TH'nin aracı), iki düğümlü kümede, 6.000 istemcinin yeniden bağlanma dalgasıyla; varlık
+çerçeveleri düğüm başına üç ağaçta da 12.001, dalganın işlemci süresi ve gönderim yolu koşudan koşuya değişimin içinde. O
+bölüm paylaşılan makinededir ve tanıdır, bir çıkış satırını kapatmaz. Bölüm 11'in tabanı P22'den ve M5'in öteki
+modüllerinden önceki ağaçtır (yalnız P22'yi ayırmaz): fark geçerli koşularla anlamlı değil, yön başın aleyhine. Kişi başına
+iki cihazlı dalganın (bölüm 12) geçerli koşusu yoktur, M7'ye kaldı. Gösterilmeyenler: durum aboneliği olan istemcilerle yük
+(abonelere dağıtım) ve kişi başına birden çok oturumla geçerli bir dalga.
 
 **Göstermedikleri.** Medya taşıyan aramalar (P57 c
 gereği yok); birden çok düğüm (aramanın ipucu ve kart küme bağlantısından geçmedi); grup aramaları ve toplantılar; push açıkken
@@ -1248,7 +1265,10 @@ sertifikasında yoktur; denetimi ağdan getirme gerektirmedi); düğümün sın�
 webhook'un geldiği bir kurulum (2. oturumda geldi, bölüm 17); istemci olarak bir masaüstü işletim sistemi; Edge'in yönetici
 olmayan bir oturumda ölçülmesi (kabuk yönetici olmayan oturumdaydı); iki makinenin saati (bu satır tek saatle ölçüldü);
 kısıtlı istemcinin gönderdiği medyanın karşı uçtaki ilk karesi (yukarı yön, TURN/TLS üzerinden; yukarıdaki adlı seçim). Ham
-günlükler depo dışındadır.
+günlükler depo dışındadır. *Ekleme, 2026-12-21, kapanış denetimi:* laboratuvarı süren sürücü (makineleri yöneten betikler,
+kaydedicinin sayfalara konması, özetler) ve ham günlükler laboratuvarı adlandırdıkları için depo dışındadır; depoda ölçünün
+tanımı (`clients/apps/desktop/harness/measure-calls/probe.ts`) ve bu bölümün metni vardır. Gerçek donanım koşusundan (M7) önce
+depoda tutulan bir sürücü istenir.
 
 **Gönderen yön sonradan ölçüldü** (bölüm 21, `m5-pilot-rehearsal`): kısıtlı istemcinin kamerası açık, karşı uçta ilk çözülen
 kare; p95 Edge'de 390 ms, kabukta 536 ms, en kötü 556 ms; sayılan her katılım TLS üzerinden aktarımda.
@@ -1339,7 +1359,12 @@ geçen süre. İki çift: Edge ile Edge, kabuk (sınama derlemesi) ile Edge. Her
 
 **Göstermedikleri.** Fiziksel bir ağ (gidiş-dönüş ~1 ms); masaüstü işletim sistemi ve ekranda bir kişi; Windows'un kendi
 bildirim teslimi (kabukta zil kaydedilir, bölüm 4); gerçek kamera ve mikrofon; yönetici olmayan bir oturumda Edge; kabuğun
-araması (yalnız kabuk yanıtladı). Ham günlükler depo dışındadır.
+araması (yalnız kabuk yanıtladı). Ham günlükler depo dışındadır. *Ekleme, 2026-12-21, kapanış denetimi:* (1) iki makineyi
+süren sürücü (kaydedicinin DevTools'la sayfalara konması, PowerShell Direct'ten saat okumaları, en kısa gidiş-dönüşlü
+okumanın seçimi, 5 ms kuralı, saat düzeltmesi ve özetler) ve ham günlükler laboratuvarı adlandırdıkları için depo dışındadır;
+depoda ölçünün tanımı (`clients/apps/desktop/harness/measure-calls/probe.ts`) ve bu bölümün metni vardır. Gerçek donanım
+koşusundan (M7) önce depoda tutulan bir sürücü istenir. (2) Çizim kipi okunmadı; sanal makinelerde ekran kartı yoktur (adlı
+boşluk: laboratuvarın günlüklerinde tarayıcıların çizim kipine dair bir okuma yok; bölüm 4 ve 7 kipi DevTools'tan okur).
 
 ## 19. Gerçek WebView2 istemcisi (8. satırın laboratuvar ayağı; 2026-12-21, `m5-lab`, 2. oturum)
 
@@ -1466,4 +1491,75 @@ böylece kanıtlanmış olmaz.
 
 **Bu bölümün göstermedikleri.** Gerçek ağ (gidiş-dönüş ~1 ms); yük altında gönderen yön (yük yoktu); masaüstü işletim sistemi ve
 ekranda bir kişi; gerçek kamera (sahte kamera saniyede 20 kare); kısıtlı istemcinin arayan olduğu yön (istemci hep yanıtladı).
-Ham günlükler depo dışındadır.
+Ham günlükler depo dışındadır. *Ekleme, 2026-12-21, kapanış denetimi:* bölüm 18'in sürücüsü (saat okumaları ve düzeltmesi,
+özetler) ve ham günlükler laboratuvarı adlandırdıkları için depo dışındadır; depoda ölçünün tanımı
+(`clients/apps/desktop/harness/measure-calls/probe.ts`) ve bu bölümün metni vardır. Gerçek donanım koşusundan (M7) önce depoda
+tutulan bir sürücü istenir.
+
+## 22. İnceleme paketlerinden plana alınan sayılar (2026-12-21, kapanış denetimi)
+
+**Ne.** Plan P66, P67 ve P68'in sayıları üç inceleme paketinin koşularındandır (`m5-call-first-frames`, `m5-tab-lock-alone`,
+`m5-missed-frame-confirm`); hiçbiri bir çıkış satırının hükmüne girmez, hepsi tanıdır. Bu bölüm, paketlerin depo dışında kalan
+sonuç dosyalarında ve notlarında bulunanları koşullarıyla yazar. P71'in bedeli (dakikada 20 deyim, geçiş başına ~12.550 okuma ve
+7,5 ms SQL işlemcisi) buraya değil, koşullarıyla `docs/data-model.md`'ye yazılmıştır (Aramalar (M5), "Her düğümün yeniden
+duyurusu").
+
+**Ortak koşullar.** Geliştirme makinesi, 32 mantıksal işlemci, **paylaşılır** (makine ayrılmamıştı); düğüm Release ve tek;
+LiveKit 1.14.0 yalnız loopback'te; kurulu Edge 159.0.4402.72, sahte aygıtlar, ses kapalı; kabuk yok.
+
+**P66: ilk karede duraksama** (`node harness/main.ts measure-calls-web`, web–web, 2026-12-20/21; donma bölüm 4'ün kuralıyla:
+ilk çözülen kareden sonraki 3 sn'de 500 ms ya da daha uzun yeni kare yok; bütün aramalar, ilk beş dahil). "Önce" kitaplığın
+varsayılanı (tek eş bağlantısı), "sonra" denenen iki bağlantılı kip; aynı sürücü, ardışık. Sürücünün yabancı süreç kuralı dört
+koşunun hepsini "geçerli değil" saydı (bozulmuş örnek 97'de 59, 93'te 82, 27'de 15 ve 5): kurulum süreleri burada yalnız yön
+gösterir; donma sayısının farkı (66'ya 0) bunun çok ötesindedir.
+
+| Koşu | Arama | Yanıtlayanda donan görüntü | Aramadaki en uzun boşluk p50 / p95 / en kötü | Yanıtlayanın ilk sesi p50 / p95 | Ses ve görüntü, iki yan p50 / p95 | Kabulden yanıtlayanın kamerasına p50 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Önce, tek bağlantı | 100 | **66** | 1.258 / 1.368 / 1.413 ms | 266 / 389 ms | 427 / 525 ms | 105 ms |
+| Sonra, iki bağlantı | 100 | **0** | 109 / 123 / 124 ms | 381 / 409 ms | 399 / 482 ms | 89 ms |
+| Kamera 5. saniyede, tek bağlantı | 20 | 0 | (geç kamerada en uzun boşluk 205 ms) | 276 / 390 ms | — | 5.030 ms |
+| Kamera 5. saniyede, iki bağlantı | 20 | 0 | (geç kamerada en uzun boşluk 121 ms) | 378 / 407 ms | — | 5.027 ms |
+
+- P66'nın "yaklaşık 1,3 sn" duraksaması ilk satırın boşluğudur; "yanıtlayanın ilk sesini yaklaşık 115 ms geciktirir" ilk iki
+  satırın p50'lerinin farkıdır (266 → 381 ms). "Kamerayı kabulden yaklaşık 85 ms sonra açar": sonuç dosyalarında p50 105 ms
+  (önce) ve 89 ms (sonra); paketin notu donan aramalarda 83, ötekilerde 105 ms yazar.
+- İki bağlantılı kipin kitaplık hataları: `meetings-share.flow.ts`'in tam yeniden bağlanma adımı iki yakalanmayan kitaplık
+  reddiyle üç denemede üç kez düştü; varsayılan kipte üçte üç geçti.
+- **Göstermedikleri.** Kabuk; iki makine; gerçek kamera; ön denetimden kamerası açık katılan kişi (P66'nın açık kalanı).
+
+**P67: yalnız sekmeye "başka sekmede açık" ekranı** (2026-12-21; koşuların adları ve paketin notları onarımdan önceki kodu
+söyler, 2.000'lik koşunun ağacı notta ayrıca yazılmamıştır). Sekmenin belgesini yeniden yükleme ya da adres değişimiyle
+değiştiren geçici bir akışla (depoya girmedi) gerçek uygulamada: paylaşılan bir tarayıcıda 2.000 açılış (üç paralel), ikinci bir
+kipte 400, ve yeni belgenin kilit isteğini yarıştıran dört koşu (oturum yanıtından hemen sonra; uygulamanın kendi isteğinde,
+iki biçimde; istek gezinmeye 0–19 ms geciktirilerek), her biri 200: **3.200 açılışta 0 ret**. Ürün kodu olmayan
+çıplak bir sayfada (başsız Edge, Playwright): belge kilit isteği açıkken değiştirilince 300'de 7 ve 400'de 10, yani **700'de 17**
+ret; 400'lük koşunun on retinde kilit retten 0,3–13 ms sonra boştu (300'lük koşuda bu süre
+okunmadı). Eski belge `pagehide`'da ya da `unload`'da 300–600 ms meşgul tutulunca ret yok (380'de 0). **Göstermedikleri.** CI
+koşucusundaki düşüşün bu olduğu (çıkarımdır, P67); onarımın etkisi (yalnız koşucu gösterir). P67'nin "0,04–0,6 sn" aralığı
+CI'ın düğüm kaydındandır ve bu dosyalarda yoktur.
+
+**P68: "canlı mesaj ulaşmadı" doğrulaması** (2026-12-20 22:56Z – 2026-12-21 01:25Z; eski kod, onarımdan önce, düğüm kaydını
+açan geçici bir yamayla, yama depoya girmedi). Masaüstü senaryosunun Edge yanını yalnız tarayıcılarla yineleyen araç: arayan
+(A) konuşmayı açık tutar, yanıtlayan (B) ana sayfadadır, biri ayrılır, iki sayfa kartı 60 sn bekler. Her koşu taze bir düğümle
+üç döngü, her döngü yeni bir DM'de (her arama konuşmanın ilk araması); süreç iki mantıksal işlemciye sabitlendi. İki biçim sırayla:
+S1 (A ayrılır) 73 düğümde 218 döngü, S2 (B ayrılır ve sayfası başka adrese gider) 72 düğümde 216 döngü (bir koşunun aracı 2.
+döngüden sonra çöktü, onun iki döngüsü bu sayıya girmez): **434 döngüde A kartın çerçevesini 0 kez kaçırdı**, kartın toplu işi 0
+kez kesildi. S2'de iki kez B'nin ayrılış isteği ~100 ms sonra, medya adımında kesildi: kart hiç yazılmadı, uzlaştırma ayrılıştan
+**18,4 ve 38,1 sn** sonra yazıp duyurdu (iki sayfa da o zaman aldı). Planın "218'i CI'ın biçiminde" dediği S1'in sayısıdır;
+dosyalar hangi biçimin CI'ınki olduğunu yazmaz. **Göstermedikleri.** Kabuk ve CI koşucusu; onarımdan sonraki kod.
+
+## 23. Boyut bütçeleri (11. satır; 2026-12-21, kapanış denetimi)
+
+Denetlenen commit `ae3aa7f7`, liderin birleşik ağaçtaki denetimi (`clients/`'ta `pnpm size`: önce derler, sonra gzip boyutunu
+sınar). Planın daha önceki sayıları yazıldıkları gün doğruydu ve yerinde kalır.
+
+| Parça | gzip, kB | Sınır, kB |
+| --- | --- | --- |
+| İlk yük | 244,24 | 250 |
+| Medya kitaplığı | 149,46 | 150 |
+| Aramaların boşta parçası | 24,30 | 25 |
+| Arama penceresi | 17,63 | 20 |
+| Toplantı görünümleri | 12,35 | 14 |
+| Toplantı bağlantısı | 4,06 | 4,5 |
+| Push hizmet çalışanı | 7,73 | 9 |
+| Çekirdek (`@yanki/core`) | 35,75 | 36 |
