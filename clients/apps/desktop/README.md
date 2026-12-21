@@ -751,11 +751,18 @@ sunucuda oturum açmış ikinci bir cihaz (tarayıcı yeterli), iki kullanıcı 
 6. Windows'ta "Rahatsız etmeyin"i açın (Ayarlar > Sistem > Bildirimler) ve pencere küçültülmüşken arayın: "Aramalar ve
    anımsatıcılar" seçiliyse bildirim yine çıkmalı, değilse yalnız bildirim merkezine düşmeli. Ne olduğunu yazın, sonra
    ayarı eski haline getirin.
-7. Arama sürerken tepsiden "Çık": "Aramadasınız; ayrılıp çıkılsın mı?" bir kez sorulur; "Hayır"da hiçbir şey olmaz, "Evet"te
-   uygulama aramadan ayrılıp kapanır.
+7. Arama sürerken pencereyi simge durumuna küçültün, 10 saniye bekleyin, geri getirin: arama sürer, ses kesilmez, görüntü
+   hemen gelir. Küçükken sayfa gizlidir: `shell.jsonl`'de `webview.visible` `false`, geri gelince `true`.
+8. Arama sürerken pencereyi simge durumuna küçültün, sonra geri getirmeden kapatın (görev çubuğundaki simgede sağ tık,
+   "Pencereyi kapat"): pencere tepsiye gider, arama sürer, sayfa yine gizlidir (`webview.visible` `false`); tepsiden
+   açınca görüntü hemen gelir. 3. adımda da (pencere tepside) sayfa zilden önce gizli olmalıdır.
+9. Arama sürerken tepsiden "Çık": "Aramadasınız; ayrılıp çıkılsın mı?" bir kez sorulur; "Hayır"da hiçbir şey olmaz, "Evet"te
+   uygulama aramadan ayrılıp kapanır. `shell.jsonl`'de `process.quit`'ten sonra `process.exit` görünmeli, kabuğun sert
+   durdurması `process.exit-forced` değil (laboratuvarda, ekranında kimse olmayan oturumda, süreç 5,3 sn sonra zorla
+   bitti).
 
-Her adımda görüleni ve `%LOCALAPPDATA%\Yanki\Desktop\logs\shell.jsonl`'deki `ring.*` satırlarını not edin (satırlarda kişi
-adı yoktur).
+Her adımda görüleni ve `%LOCALAPPDATA%\Yanki\Desktop\logs\shell.jsonl`'deki `ring.*`, `presence`, `webview.visible` ve
+`process.*` satırlarını not edin (satırlarda kişi adı yoktur). Pencere öndeyken sayfanın kendi zili 5. adımdadır.
 
 ## Gerçek arama (`harness/call.ts`, M5)
 
