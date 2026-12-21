@@ -513,6 +513,13 @@ dalga koşularından (bölüm 11) sonraki ilk `load` koşusudur; M3'ün "durum d
 yeniden başlatılmış örnekten sonraki ilk koşuyu sayar, burada ikisi de yoktu (lider ayrıca okuyabilir: ilk çiftin aynı
 sayıları bunu destekler).
 
+**Hangi kuralla ölçüldü (liderin kararına).** Her koşunun geçerliliği M3 kaydının 8.1 ve 4.2 kurallarıyla okundu (bölüm 8).
+Hüküm kuralı ise karşılanmadı: M3'ün 4.2'si (lider, 2026-12-02) ve 8.1'in P20 (hi) 2'si bir satırın "tuttu" olması için üç
+geçerli geçen koşu ister; burada her tarafta **bir** geçerli koşu var (B1, A1; ilk çift bozulma altında tuttu). Paketin görevi
+"geçerli bir çift" istemişti; ikisi çelişir. Ya bir geçerli çiftin 9. satıra yettiği planda bir P kararıyla yazılır, ya da her
+taraf için iki geçerli koşu daha alınır (rig ve tohum duruyor; koşu başına ~25 dk, iki taraf için ~100 dk). Bu kayıt hüküm
+yazmaz.
+
 **Hükmün sayıları** (ms, kararlı pencere; ölçülen ve sınır yan yana):
 
 | Sayı | Sınır | **A1 (aramasız)** | **B1 (5 arama/sn, ~100 canlı)** | A (atıldı) | B (atıldı) |
@@ -563,21 +570,27 @@ ve B'de 0; yükün yanıtlanmış aramalarından hiçbiri yükün kapatmasından
 (B'de 18) koltuğu "medyası yok" diye işaretledi (hiç medya oturumu açmayan koltuk alındığı andan sayılır); hiçbiri 45 saniyeye varmadı (yanıtlanan arama
 ~22 sn yaşar).
 
-**Kartın yazılması gönderimin yanında** (SQL, A ve B'nin kararlı penceresinin 15 dakikası, `sql-window.ps1`; yürütme başına
-mantıksal okuma ve işlemci; deyim deyim okuma ilk çifttendir, ikinci çiftin toplamları aynı yöndedir). Sıradan gönderim dört deyimdir: tekrarı arayan okuma (4 okuma, 0,036 ms), mesajın yazılması
-(12,9; 0,056 ms), gönderenin okuma imleci (8,1; 0,024 ms), konuşmanın `last_seq`'i (3,0; 0,023 ms): ~28 okuma. Kart aynı
-mesaj yazma ve `last_seq` deyimlerini kullanır (okuma imlecine dokunmaz, tekrar okuması yoktur) ve üç kendi deyimini ekler:
-uygunluk (2 okuma, 0,015 ms), aramanın kart durumu ve konuşmanın üyelik sürümü (6; 0,052 ms), aramanın satırına kartın
-kimliği (4,1; 0,022 ms): ~28 okuma, gönderimle aynı mertebe. Bütün SQL deyimleri A1'de dakikada 6,93, B1'de 7,32 (A 6,52, B 7,05) işlemci saniyesi;
-aramaların kendi deyimleri (kurma, katılımcı satırları, yerleşim, geçişler, kart) B'de dakikada ~0,1 saniye. Yükün yanında
-yazılan kart sohbet onayını ölçülebilir biçimde değiştirmedi (p99 3,16 → 3,23 ms; ilk çiftte 3,12 → 3,15) ve iki tarafa
-kapatmadan p99 4,5 ms'de ulaştı (sohbetin canlı teslimi p99 3,5 ms).
+**Kartın yazılması gönderimin yanında** (SQL, geçerli çiftin kararlı penceresinin 15 dakikası, `sql-window.ps1`, B1
+06:06:33–06:21:33Z ve A1 06:30:56–06:45:56Z; yürütme başına mantıksal okuma ve işlemci, B1'den; A1'in sıradan gönderim
+deyimleri ±0,07 okuma ve ±0,001 ms içinde aynıdır). Sıradan gönderim dört deyimdir: tekrarı arayan okuma (4 okuma, 0,037 ms),
+mesajın yazılması (13,4; 0,063 ms), gönderenin okuma imleci (8,05; 0,026 ms), konuşmanın `last_seq`'i (3,04; 0,024 ms): ~28,5
+okuma, ~0,15 ms. Kart kendi toplu işidir (`SqlCallCardWriter`, gönderim yolunda değil) ve altı deyimdir; aynı tablolara
+yazar ama metinleri gönderiminkinden ayrıdır (SQL görüntüsünde ayrı girdiler): uygunluk (3 okuma, 0,015 ms), türetilmiş
+anahtarın tekrar denetimi (`IF EXISTS`, 4; 0,044 ms), `last_seq` (3,04; 0,025 ms), aramanın satırına kartın kimliği (5,07;
+0,022 ms), mesajın yazılması (16,9; 0,126 ms), kart durumu, üyelik sürümü ve kartın geri okunması (7; 0,053 ms): **~39 okuma,
+~0,29 ms**, sıradan gönderimin ~1,4 katı okuma ve ~1,9 katı işlemci. Saniyede beş kartla bu dakikada ~0,09 işlemci saniyesidir.
+Bütün SQL deyimleri A1'de dakikada 6,93, B1'de 7,32 işlemci saniyesi; aramaların kendi deyimleri (kurma, katılımcı satırları,
+durum geçişleri, yerleşim, işler, kart) B1'de dakikada ~0,3 saniye (geri kalan fark koşudan koşuya yayılımdır). Yükün
+yanında yazılan kart sohbet onayını ölçülebilir biçimde değiştirmedi (p99 3,16 → 3,23 ms) ve iki tarafa kapatmadan p99
+4,5 ms'de ulaştı (sohbetin canlı teslimi p99 3,5 ms). (Atılmış ilk çiftin deyim değerleri bunlara ±0,1 ms ve ±2 okuma içinde
+yakındır; karşılaştırmaya girmez.)
 
 **Arama işlerinin dakikalık bedeli (~100 canlı arama).** Zil geçişi dakikada ~19,5, mutabakat ~2; bir mutabakat geçişi ~92
 oda hizmeti çağrısı yapar. İşlerin SQL deyimleri dakikada 0,01 işlemci saniyesinin altındadır (SQL görüntüsünden; bazı
 girdiler pencerede yeniden derlendi, sayımları eksik kalır, aşağıda); düğüm tarafındaki işlemcisi düğümün toplamından
-ayrılamadı. Gözlem: mutabakatın eksik kart taraması (`IX_calls_uncarded`'ın deyimi) B'de yürütme başına 410 okuma yaptı (A'da
-47) ve neredeyse her geçişte yeniden derlendi; toplam bedeli dakikada milisaniyenin altındadır, nedenine bakılmadı.
+ayrılamadı. Gözlem: mutabakatın eksik kart taraması (`IX_calls_uncarded`'ın deyimi) geçerli çiftte A1'de yürütme başına 539
+okuma yaptı ve pencerede onlarca kez yeniden derlendi (B1'in görüntüsünde girdisi yok; atılmış ilk çiftte B 410, A 47); toplam
+bedeli dakikada birkaç milisaniyedir, nedenine bakılmadı.
 
 **Göstermedikleri.** Medya taşıyan aramalar (P57 c
 gereği yok); birden çok düğüm (aramanın ipucu ve kart küme bağlantısından geçmedi); grup aramaları ve toplantılar; push açıkken
