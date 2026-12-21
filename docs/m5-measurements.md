@@ -1250,6 +1250,9 @@ olmayan bir oturumda ölçülmesi (kabuk yönetici olmayan oturumdaydı); iki ma
 kısıtlı istemcinin gönderdiği medyanın karşı uçtaki ilk karesi (yukarı yön, TURN/TLS üzerinden; yukarıdaki adlı seçim). Ham
 günlükler depo dışındadır.
 
+**Gönderen yön sonradan ölçüldü** (bölüm 21, `m5-pilot-rehearsal`): kısıtlı istemcinin kamerası açık, karşı uçta ilk çözülen
+kare; p95 Edge'de 390 ms, kabukta 536 ms, en kötü 556 ms; sayılan her katılım TLS üzerinden aktarımda.
+
 ## 17. Laboratuvarda webhook (2026-12-21, `m5-lab`, 2. oturum)
 
 **Ne gösterildi.** Bölüm 16'nın adlı sapması kapatıldı: medya düğümünün webhook'u Yankı'ya ulaşır ve katılım ile ayrılış
@@ -1394,3 +1397,73 @@ istisna: SQL VM'inin `LocalMachine\Root` ve `AuthRoot` depoları 1. oturumda bir
 makine yeniden başlatılmadı; düğüm VM'inin boyutu liderindir ve değişmedi. Ürünün kaldırma betiği `-File` ile çağrılınca
 (`ConfirmImpact` yüksek, `-Confirm:$false` geçirilemez) servisi kaldırmadı; `-Command` ile `-Confirm:$false` verilerek
 kaldırıldı (kılavuz betiği yükseltilmiş, etkileşimli bir oturumda çalıştırır; değişiklik gerekmedi).
+
+## 21. Kısıtlı ağın gönderen yönü (7. satır), kabul testinin bugünkü biçimi ve SQL VM'inin kök deposu (2026-12-21, `m5-pilot-rehearsal`)
+
+**Ne ölçüldü.** Plan P72 (a), (d) ve (e). (a) Bölüm 16'nın ölçmediği yön: medya düğümüne yalnız TURN/TLS kapısından (TCP 443)
+ulaşabilen, UDP'si kapalı istemci **kamerası açık** katılır; sayılan, istemcinin medyasının **karşı uçta** ilk çözülen sesi ve
+ilk çözülen görüntü karesidir (ikisinin geç geleni), istemcinin kabul isteğinden. (e) `Test-LiveKitInstall.ps1`'in inceleme
+sonrası biçimi (etkin güvenlik duvarı deposu, yerel kuralları kapatan ilke, bağlı port denetimi yalnız `rtc.udp_port` ile).
+(d) İkinci ucun makinesinde kök deposunun sayımı.
+
+**Koşullar ve adlı sapmalar.**
+- Laboratuvar bölüm 16'daki gibidir: geliştirme makinesinin üstünde üç Hyper-V sanal makinesi, aynı sanal anahtar, gerçek ağ
+  kartı yok; **istemciler sunucu işletim sistemidir (Windows Server 2025) ve hiçbir makinenin ekranında kimse yoktu**. Düğüm
+  VM'i sekiz işlemci ve 16 GB, SQL VM'i sekiz işlemci ve 16 GB, istemci VM'i dört işlemci ve 6 GB. Geliştirme makinesinde
+  kayıtlı bir ölçüm koşmadı.
+- Kurulum pilot provasınındır (`docs/m5-pilot-rehearsal.md`): `docs/pilot.md` ile, ürün ve medya düğümü aynı makinede, Yankı
+  8443'te, TURN/TLS aynı adresin 443'ünde (`docs/pilot.md` §1 madde 9, seçenek b-ii), `turn.domain` düğümün adresi, webhook
+  geliyor (sınama kökü düğümün güvenilen köklerinde: bölüm 17'deki gibi). Sinyalleşme ikilinin vekilinden.
+- **Kısıtlama** bölüm 16'nınkiyle aynıdır (istemci VM'inde iki giden `Yanki lab:` kuralı: etki alanı denetleyicisi dışındaki her
+  adrese UDP kapalı; medya düğümünün 443 ve 8443 dışındaki bütün TCP kapıları kapalı). Seriler boyunca açıktı, sonra kaldırıldı.
+- **Yöntem** bölüm 18'inkidir (aynı sürücü ve kaydedici; `clients/apps/desktop/harness/measure-calls/probe.ts`'in 50 ms'lik
+  okumaları): karşı uç (SQL VM'inde başsız Edge) arar, kendi kamerası çalarken açılır; istemci (istemci VM'inde başsız Edge, ya da
+  kabuğun sınama derlemesi, bölüm 18'deki oturumlarla) yanıtlar ve **arama penceresi basış alır almaz kamerasını açar** (kabulden
+  basışa p50 23–25 ms, en çok 30 ms). Başlangıç istemcinin kabul isteğinin `fetch`'i, bitiş karşı uçtaki sayfanın istemciden
+  aldığı ilk çözülen ses ve ilk çözülen görüntü. Karşı ucun anları istemcinin saatine bölüm 18'deki kuralla taşınır.
+- **Kural, hiçbir sayı görülmeden önce yazıldı**: saat farkı her serinin önünde ve sonunda bölüm 18'deki gibi okunur, önceki ve
+  sonraki ortanca 5 ms'den çok ayrılırsa seri yinelenir; sayılan katılım, ilk beşten sonraki ve istemcinin **bütün** seçili
+  çiftlerinde yerel adayı `relay` ve `relayProtocol` `tls` olan katılımdır; başka yoldan geçen katılım sayılmaz ve yazılır.
+  Seri başına 35 katılım. Başlangıçlar en az 8 sn arayla (ürünün sınırı dakikada 10, ani 5).
+
+**Sonuç** (kabulden, ms; p50 / p95 / en kötü; her seride 30 sayılan katılım, hata 0):
+
+| Seri | İstemci | **Karşı uçta istemcinin sesi ve görüntüsü** | Karşı uçta ses | Karşı uçta görüntü | İstemcinin aldığı (ses; görüntü) | İstemcide seçilen yol (sayılan 30) | Saat farkı önce → sonra (çeyrekler arası) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `l7s-edge` | Edge | 326 / **390** / 522 | 318 / 373 / 384 | 326 / 390 / 522 | 236 / 292 / 298; 229 / 268 / 270 | 30 × `relay`/`tls` | −0,26 → −0,24 ms (1,01; 2,30); 0,02 ms oynadı |
+| `l7s-shell` | kabuk (WebView2) | 320 / **536** / 556 | 307 / 348 / 379 | 320 / 536 / 556 | 232 / 260 / 282; 232 / 252 / 260 | 30 × `relay`/`tls` | 3,04 → −0,29 ms (4,77; 1,33); 3,33 ms oynadı |
+
+- **7. satırın kuralı 3 sn'dir**: gönderen yönde en kötü katılım 556 ms, iki seride de sayılan her katılım TLS üzerinden
+  aktarmadaydı; ilk beş dahil hiçbir katılım başka yoldan geçmedi. Uzak uç her seferinde düğümün aralığındaki bir UDP portuydu
+  (7882, 7884, 7886, 7888). Sayılmayan ilk katılımlar 815 ve 896 ms (serinin ilk bağlantısı), sonraki dördü 258–489 ms.
+- **Saat farkı sonucu açıklayamaz**: düzeltme en çok 1,4 ms, oynama en çok 3,3 ms (kuralın sınırı 5 ms); sayılar yüzlerce
+  milisaniyedir. Kabuk serisinin önceki okumasının çeyrekler arası açıklığı 4,77 ms ile sınırın altındaydı ve yeniden alınmadı.
+- Gönderen yön alan yönden (aynı katılımlarda istemcinin aldığı, p95 252–292 ms; bölüm 16'da 272–320 ms) bir miktar yavaştır:
+  karşı uçta son gelen hep istemcinin kabulden sonra açtığı kameradır (bölüm 18'deki gibi). Kabukta 430 ms'yi geçen yedi katılımın
+  (438–556 ms) hepsinde geç gelen görüntüdür; ses 379 ms'yi geçmedi.
+- Edge serisinin sırasında düğümün logunda bir 5402 vardı (bir sinyal isteğinin bağlantısı kesildi, istek 3,99 sn sonra 101
+  ile yanıtlandı); aynı serinin 35 katılımının 35'i başarılı ve en kötüsü 522 ms: kesilen istek bir katılımın yolunda değildi ya
+  da katılımı süreye yansımadan yeniden kuruldu; hangisi olduğu ayrılmadı.
+
+**Kabul testinin bugünkü biçimi** (`deploy/livekit/Test-LiveKitInstall.ps1`, düğüm VM'inde, gerçek kurulumdan önce, Windows
+PowerShell 5.1, `-SourceDir`, TURN adı düğümün adresi; bölüm 16'daki koşuların yerine geçmez, yanına eklenir):
+
+| Koşu (UTC) | Sonuç |
+| --- | --- |
+| 1 (16:00) | **132 PASS, 0 FAIL**, çıkış 0, 287 sn. Beş denetim noktasının her birinde dört aralık satırı: `livekit-server.exe bound 8 port(s) (7882-7889); expected 8 (one per processor, 8 processors, range of 16)`, `local rules (the LiveKit group's) apply on the active profile(s) Domain (switched off by policy on: none)`, `every port of UDP 7882-7897 allowed by an enabled LiveKit rule`, `no enabled inbound block rule closes a port` |
+| 2 (16:05), aralığın bağlı olmayan bir portunu (UDP 7890) kapatan `Yanki lab:` gelen engelleme kuralıyla | ilk kurulumdan sonraki denetimde **FAIL**: `firewall: no enabled inbound block rule closes a port of UDP 7882-7897 (closed: 7890 by 'Yanki lab: block UDP 7890 (acceptance check)')`; çıkış 1, 135 sn. Kural koşudan sonra kaldırıldı; testin ilk başarısızlıkta bıraktığı hizmet ve altı kural `Install-LiveKitService.ps1 -Remove` ile kaldırıldı |
+
+Kural yerel depodaydı ve etkin depodan okundu; makinede güvenlik duvarına dokunan bir grup ilkesi kuralı ya da yerel kuralları
+kapatan bir ilke yoktu: o iki dal (grup ilkesinden gelen engelleme, `AllowLocalFirewallRules` kapalı) bu koşularda
+gösterilmedi.
+
+**SQL VM'inin kök deposu** (plan P72 d). İkinci uç Edge'leri bu kez `--disable-background-networking --disable-component-update
+--no-pings --disable-sync --disable-domain-reliability --disable-client-side-phishing-detection --disable-default-apps
+--disable-extensions --disable-breakpad` ile başladı (gönderen yönün iki serisi, provanın akışları ve sınama köküne güvenmeyen
+bir Edge dahil). `LocalMachine\Root` 17, `AuthRoot` 4, `CA` 4, `Disallowed` 0: ilk tarayıcıdan önce (16:15) ve sonuncusu
+kapandıktan sonra (16:47) aynı. Bölüm 16'daki artışın yinelenmediği bu koşullar içindir; nedeni (Windows'un kök güncellemesi)
+böylece kanıtlanmış olmaz.
+
+**Bu bölümün göstermedikleri.** Gerçek ağ (gidiş-dönüş ~1 ms); yük altında gönderen yön (yük yoktu); masaüstü işletim sistemi ve
+ekranda bir kişi; gerçek kamera (sahte kamera saniyede 20 kare); kısıtlı istemcinin arayan olduğu yön (istemci hep yanıtladı).
+Ham günlükler depo dışındadır.

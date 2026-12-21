@@ -1,6 +1,8 @@
 # Yankı pilot kılavuzu (M5: mesajlaşma, aramalar ve toplantılar)
 
-Durum: M5 (2026-12-20). M3'te yazıldı, M4'te genişledi; bu sürüm aramaları, toplantıları ve medya sunucusunu ekler. Pilotun
+Durum: M5 (2026-12-21). M3'te yazıldı, M4'te genişledi; bu sürüm aramaları, toplantıları ve medya sunucusunu ekler. 2026-12-21'de
+laboratuvarda bu kılavuzla baştan sona bir pilot provası kuruldu ve kılavuz eksik ya da yanlış bulunan yerlerinde düzeltildi
+(`docs/m5-pilot-rehearsal.md`); "provada" diye anılan sayılar oradandır. Pilotun
 yeri, katılımcıları, tarihi ve tarayıcıları hâlâ sahibin kararıdır (`docs/m5-plan.md` K10: "yerini ve kişilerini sahip
 söyler"); bu belge o kararlara bağlı olmayan her şeyi yazar.
 
@@ -17,7 +19,7 @@ arar. Ayrıntısı başka belgede olan her adım oraya işaret eder; tekrar edil
 ## 0. Önce okuyun: bugünkü sürümde pilotu durduran ve zorlaştıran açıklar
 
 Kılavuz ürünü bugünkü hâliyle anlatır. Aşağıdakiler ürünün eksikleri ve henüz kimsenin görmediği şeylerdir; her biri lidere
-bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürümle kurulmuş düğümde geçerlidir); A5–A12 M5'indir.
+bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürümle kurulmuş düğümde geçerlidir); A5–A13 M5'indir.
 
 | # | Açık | Sonucu | Ne zamana kadar |
 |---|---|---|---|
@@ -33,6 +35,7 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
 | A10 | **Masaüstünde çöken sayfa aramaya kendiliğinden dönmez** (P55): sayfa yaklaşık bir saniyede geri gelir, kişi 1:1 ve grup aramasına konuşmanın bandından, bağlantıyla girdiği toplantıya bağlantıyı yeniden açarak döner. "Yanıt vermeyen sayfa" yolu ölçülmedi (P56). | Kişi bir tıklama yapar (§5). | Pilot çöküş görürse sonraki iyileştirmenin girdisidir (P55); her çöküş kaydedilir (§6.7). |
 | A11 | **Aramaların ölçüleri admin panelinin "Metrikler" ekranında yoktur.** Dakikalık seriler (`metrics_1m`) aramaların ve medya düğümlerinin sayaçlarını taşımaz; bu sayaçlar (`yanki.calls.jobs.actions` vb., `docs/operations.md` §20) yalnız sürecin içindedir. | Sabah okuması aramalar için düğüm logundaki olaylardan, iki admin ekranından ve SQL'den yapılır (§6.5). | Pilotu durdurmaz. |
 | A12 | **Medya düğümünün anahtarı görüşme sürerken değiştirilemez**; M5'in kuralı değişimi o düğümde arama yokken ve sakin bir saatte yapmaktır (`docs/operations.md` §18, "Anahtar değişimi"; sıra §4.2, "Anahtarlar ve değişimi"). | Değişimden sonra görüşmedeki istemcinin sinyali bir sonraki yeniden bağlanmada kurulamaz. | Pilot boyunca anahtar değiştirilmez. |
+| A13 | **Kayıp denetiminde web oturumunun platformu ve sürümü boştur**: provada her web satırı Platform "unknown", Sürüm "—" gösterdi (SQL'de `loss_audits.platform` 0, `app_version` boş). | Sabah okumasında oturum platformdan değil, kullanıcı ve oturum kimliğinden tanınır (§6.1, §6.4). | Pilotu durdurmaz. |
 
 ## 1. Sahibin kararları ve tedarik edilecekler (yöneticinin karşılaştığı sırayla)
 
@@ -90,7 +93,13 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
     madde 12, `docs/operations.md` §15.2). Ön koşulu: güncelleme anahtarı ve düğümde `Yanki:Updates:TrustedKeyIds`
     (`docs/operations.md` §15.1); katılımcılara dağıtılan sürümün içine derlenmiş açık anahtar, yeni sürümü imzalayan
     anahtarla eşleşmelidir. Pilotta hangi anahtarın (M4'ün deneme anahtarı ya da başkası) kullanılacağı pilottan önce
-    kararlaştırılır.
+    kararlaştırılır. Güncelleme turunun eksiksiz listesi: (1) bir güncelleme anahtarı (ECDSA P-256, sunucuda değil, imzalayanın
+    makinesinde; `docs/operations.md` §15.1) ve onun `keyId`'si düğümde `Yanki:Updates:TrustedKeyIds`'te; (2) katılımcılara
+    kurulan sürüm **ve** yayımlanacak sürüm bu anahtarın açık anahtarıyla (`YANKI_UPDATE_KEYS`) ve paketi Authenticode ile
+    imzalayan sertifikanın SubjectPublicKeyInfo'sunun SHA-256'sıyla (`YANKI_UPDATE_SIGNERS`; sertifikanın parmak izi ya da
+bütün sertifikanın özeti değil) derlenir (`clients/apps/desktop/README.md`); (3) iki paket de o
+    sertifikayla imzalanır ve sertifikanın zinciri istemcilerde geçerlidir; (4) daha yüksek sürümlü ikinci paket
+    `docs/operations.md` §15.2'deki sırayla (`updates list`, `sign`, `publish`) yayımlanır. Provada (1) yapıldı; (2)–(4) pilot haftasının işidir.
 11. **Push kapalı kalır** (A5, K4). Açmak ayrı bir karardır: tarayıcı push'u her zaman tarayıcı üreticisinin internetteki
     hizmetinden geçer ve DMZ'de bir aktarıcı ister (`docs/operations.md` §19 ve §21). Bu kılavuz push'u açmaz.
 12. **Bakım penceresi**: sunucu ve medya düğümü güncellemeleri ve BT'nin masaüstü uygulaması dağıtımları için mesai dışı bir
@@ -122,7 +131,9 @@ Kurulumdan önce, düğümde yükseltilmiş PowerShell'de:
     -CertificateThumbprint <parmak-izi> -DataDir D:\YankiData
 ```
 
-`Fail` satırı varsa durun ve onu giderin.
+`Fail` satırı varsa durun ve onu giderin. `Warn` satırları kurulumu durdurmaz, her birini okuyun. Gerçek bir pilotta hizmet
+hesabı için Warn çıkmamalıdır (gMSA, LocalSystem değil) ve SQL Server 2025 önerilir. Betik medya düğümünü denetlemez: onun ön koşulları §3.7'nin 1. adımında ve
+§3.8'in 2. adımındadır.
 
 ## 3. Kurulum (tek düğüm, bütün roller)
 
@@ -164,8 +175,16 @@ tek komut her şeyi yapar ve sonunda `yanki doctor`'ı çalıştırır.
     -WhatIf
 ```
 
-Çıktı beklediğiniz gibiyse aynı komutu `-WhatIf` olmadan çalıştırın. Betiğin yaptıkları `docs/operations.md` §4.1
-"Betik yolu"ndadır. Pilot için önemli olanlar:
+Çıktı beklediğiniz gibiyse aynı komutu `-WhatIf` olmadan çalıştırın (kuru çalıştırmanın çıktısı birkaç `What if: Performing
+the operation "Set Alias"` satırıyla başlayabilir: Windows PowerShell'in kendi modül yüklemesidir, yok sayın). Betiğin
+yaptıkları `docs/operations.md` §4.1 "Betik yolu"ndadır. Pilot için önemli olanlar:
+
+- **Betiğin sonundaki `doctor` bu noktada sağlıklı değildir ve bu beklenir.** Kurulum §3.4–3.7'den önce biter: `keyring`
+  Error (anahtar halkasının tanımı §3.4'te yazılır), `oidc` ve `media-nodes` (§3.7) Warning, dosyasız pilotta `files-share`
+  ve `files-scanner` Warning. Betik "WARNING: yanki doctor exited with 1. The node is installed but not healthy" yazar,
+  sonra "Install complete: the node answers ready." der ve **0** ile biter: kurulum tamamdır, §3.3'le sürün. `keyring` ve
+  `oidc` §3.4'ten, `media-nodes` §3.7'den sonra OK olur (provada 2026-12-21: kurulumdan sonra 1 Error ve 4 Warning,
+  §3.7'nin sonunda 0 Error ve 2 Warning).
 
 - **Komuttan önce DBA veritabanını boş olarak kurar ve gMSA'ya kullanıcı verir** (`docs/operations.md` §4.1 "Önce
   veritabanı ve servis hesabı": `CREATE DATABASE`, gMSA'nın girişi ve kullanıcısı, `db_datareader` + `db_datawriter`,
@@ -236,6 +255,10 @@ Restart-Service Yanki
 Select-String -Path D:\YankiData\logs\yanki*.log -Pattern '"Id":3805' | Select-Object -Last 1   # "The loss audit is on"
 ```
 
+`Restart-Service`, kimse bağlı değilken de yaklaşık 30 sn sürer: düğüm durmadan önce boşaltır (`Yanki:Server:DrainSeconds`,
+§7) ve Windows PowerShell bu sürede "Waiting for service 'Yanki (Yanki)' to stop..." satırları basar (provada 31 sn). Arama
+`yanki*.log` ile yapılır, tek bir dosya adıyla değil: bir günün logu birden çok dosyadadır (§6.4).
+
 3805 satırı yoksa kayıp denetimi kapalıdır. Admin panelinin "Kayıp denetimi" ekranı da yanıtlayan düğüm için "kayıp
 denetimi yanıtlayan düğümde açık" ya da "kapalı" der. Tarayıcılar seçeneği bağlantı açılırken öğrenir: hizmetin yeniden
 başlatılması bağlantıları düşürür, yeniden bağlanan açık sekmeler de denetlemeye başlar; sayfayı yenilemek gerekmez.
@@ -261,7 +284,11 @@ yazılmamışken (dosyalar kapalı) bile görünür: `files-share` Warning ("Sha
 on this node … Run 'yanki doctor --prove-scanner'"); ikisi de dosyasız bir pilotta beklenir. Pilot dosyalarla yapılacaksa
 pay §13.1'deki gibi yazılır: 3.2'deki komuta `-FileShare \<sunucu>\<pay>` eklenir (ya da sonradan `appsettings.json`'da
 `Yanki:Files:ShareUnc`, ardından `Restart-Service Yanki`), sonra `doctor`'ın `files-share` satırı `serviceIdentity` ile OK
-olmalıdır. Pay yazılınca, düğümün geçerli kanıtı yoksa `files-scanner` Error olur. Kanıt (`docs/operations.md` §14.2)
+olmalıdır. Yapılandırma tek düğümde pay yerine düğümün yerel bir klasörünü de kabul eder (`docs/configuration.md`,
+`Yanki:Files:ShareUnc`: tam bir yerel yol; kök klasörünü siz açarsınız ve servis hesabına değiştirme hakkı verirsiniz), ama
+**bu biçim provada denenmedi** (prova dosyasızdı) ve sınırları vardır: yalnız tek düğümde olur, ikinci düğüm eklenince
+dosyalar paya taşınmalıdır; dosyalar düğümün birimindedir (§3.3'teki şifreleme ile §8'deki yedek onları da kapsamalıdır);
+tarama kanıtının bıraktığı Defender algılaması dosya sunucusunda değil düğümün kendisindedir. Pay yazılınca, düğümün geçerli kanıtı yoksa `files-scanner` Error olur. Kanıt (`docs/operations.md` §14.2)
 standart sınama metninin kendisidir (68 bayt, tek başına bütün arabellek); dosya sınırıyla ilgisi yoktur, sınır
 yükseltilince düşmez. `worker` düğümü onu kendisi yapar ve yeniler (`Yanki:Files:ScannerProofAutomatic`, varsayılan açık;
 sağlayıcının kimliği ya da sürümü değişince ve kanıt ömrünün sonuna yaklaşınca, hizmet yalnız açıldı diye değil); kurum
@@ -293,6 +320,15 @@ Neyin kanıtlandığı:
 | Düğüm bilerek 4 koduyla düşer | Bu geliştirme makinesinde, düğüm sıradan bir süreç olarak `--set Yanki:Operations:FaultDrillAfterSeconds=3` ile çalıştırıldı: 3 sn sonra olay 3853 ve 3851 (`FaultDrillService`), çıkış kodu 4. Bir entegrasyon testi aynı yolu sınar. Laboratuvarda kurulu serviste de görüldü. |
 | Kendini durduran servis yeniden başlatılır | Görüldü (2026-12-08, laboratuvar): üç tatbikatta (betik yolu, MSI yolu, kılavuzun yoluyla kurulmuş düğüm) SCM 1067'yi kaydetti, servis 5 sn sonra yeni bir süreçte yeniden çalıştı, log tatbikatı adlandırdı (`docs/m4-measurements.md` §9.2, §9.3). |
 
+**Pilot düğümünde nasıl denetlenir.** Kurulumdan sonra `sc.exe qfailureflag Yanki` `TRUE`, `sc.exe qfailure Yanki` 5000, 10000
+ve 30000 ms'lik üç `RESTART` göstermelidir (provada ikisi de böyleydi). Kendini durdurma yolu (kod 4) yalnız tatbikat
+ayarıyla sınanır ve pilot düğümünde o ayar yapılmaz (A2). Yeniden başlatmayı pilot düğümünde görmek isterseniz bunu bakım
+penceresinde çökme yoluyla, servisin kendi sürecini öldürerek yapın (adla öldürmek açık bir `yanki` komutunu, örneğin bir göçü,
+de bitirir): `Stop-Process -Id (Get-CimInstance Win32_Service -Filter "Name='Yanki'").ProcessId -Force`. Sistem günlüğünde Service Control Manager'ın 7031'i
+("... The following corrective action will be taken in 5000 milliseconds: Restart the service."), 5 sn sonra 7036 ("entered
+the running state") görülür ve `/readyz` yeniden 200 olur (provada süreç öldürüldükten 6,9 sn sonra). Bu yolda 3851 ve 7023
+yazılmaz (düğüm kendini durdurmadı); açık sekmeler bağlantının kopup döndüğünü görür.
+
 Bir yeniden başlatma olduğunda iz şuradadır (laboratuvarda görülen gerçek satırlar, 2026-12-08):
 
 - Düğüm logunda olay **3851** (JSON logda düzey `Fatal`, logging düzeyi adıyla Critical; hangi hizmetin düştüğünü adlandırır): *"The host stops because "FaultDrillService"
@@ -317,7 +353,8 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
 
 1. **Sertifika ve ad hazır olsun** (§1, madde 9): TURN adı medya düğümünün adresine çözülür; sertifika ve özel anahtarı PEM
    dosyalarıdır (yetkiliden gelen PFX bir kez PEM'e çevrilir; sertifika dosyası ara sertifikaları da taşır;
-   `docs/operations.md` §3, "TURN/TLS sertifikası"). Dosyaları ör. `C:\Program Files\LiveKit\` altına koyun.
+   `docs/operations.md` §3, "TURN/TLS sertifikası"). Dosyaları ör. `C:\Program Files\LiveKit\` altına koyun; o klasörü
+   2. adımdaki `Get-LiveKit.ps1` açar, dosyaları 2. adımdan sonra, 3. adımdan önce koyun.
 2. **İkiliyi alın ve hizmeti durmuş olarak kurun** (medya düğümünde, deponun kökünden):
 
    ```powershell
@@ -329,7 +366,7 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
    `-SignalRemoteAddress` TCP 7880'e (oda hizmeti ve sinyal vekili) kimin ulaşacağıdır: yalnız Yankı sunucusu; medya düğümü
    Yankı ile aynı sunucudaysa o sunucunun kendi adresi. İnternetsiz sunucuda iki betiğe de `-SourceDir <klasör>` verilir
    (`docs/operations.md` §4.2). İlk çalıştırma şablonu `C:\Program Files\LiveKit\livekit.yaml` olarak kopyalar ve
-   doldurmanızı söyler. **Depodaki `deploy\livekit\livekit.yaml`'ı hiçbir zaman doldurmayın**: o şablondur.
+   doldurmanızı söyler; hizmeti durmuş olarak kaydeder ve altı güvenlik duvarı kuralını da şimdiden açar (provada böyle). **Depodaki `deploy\livekit\livekit.yaml`'ı hiçbir zaman doldurmayın**: o şablondur.
 3. **`C:\Program Files\LiveKit\livekit.yaml`'ı doldurun** (dosya kısıtlıdır: yükseltilmiş bir düzenleyiciyle açılır). Her
    `"<...>"` yer tutucusu değişir, tırnaklar kalır:
 
@@ -359,7 +396,7 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
    anahtar halkası; hiçbir belgeye, bilete ya da e-postaya yazılmaz.
 4. **Hizmeti başlatın**: 2. adımdaki komutu `-NoStart` olmadan yeniden çalıştırın. Betik servis hesabına TURN dosyalarını okuma
    izni verir, özel anahtarı genel gruplara kapatır, altı güvenlik duvarı kuralını (medya kuralı `LiveKit - media (UDP
-   7882-7897)` adıyla) açar ve hizmeti başlatır; `turn.domain` `.local` ile bitiyorsa uyarır. Başlatma tutmazsa betik
+   7882-7897)` adıyla) günceller ve hizmeti başlatır; `turn.domain` `.local` ile bitiyorsa uyarır. Başlatma tutmazsa betik
    nedeni ve log klasörünü söyler; LiveKit başlangıç hatasını `%ProgramData%\Yanki\logs\livekit\livekit-service.out.log`'a
    tek satır olarak yazar (`docs/operations.md` §4.2, §8).
 5. **Yankı'ya medya düğümünü yazın** (Yankı sunucusunda). `D:\YankiData\appsettings.Local.json`'a (§3.4) bir bölüm eklenir;
@@ -425,7 +462,8 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
 
    Medya düğümü, Yankı'nın HTTPS sertifikasının zincirine kendisi güvenmelidir (Yankı ile aynı sunucuda olsa da): sertifikayı
    veren yetkilinin kökü o makinenin güvenilen köklerinde değilse LiveKit webhook'u reddeder ve son satır görülür
-   (`docs/operations.md` §4.2, "Webhook").
+   (`docs/operations.md` §4.2, "Webhook"). Provada kök medya hizmeti başlamadan oradaydı: ilk `doctor` `webhook: received`
+   dedi.
 
    Medya düğümünün kabul testi (`deploy\livekit\Test-LiveKitInstall.ps1`) hizmeti kurup kaldırır ve **yalnız atılabilir bir
    sanal makinede** çalışır (makinede LiveKit hizmeti, "LiveKit" güvenlik duvarı grubu ya da `livekit.yaml` olmamalıdır);
@@ -615,7 +653,8 @@ Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" al
 - Satır başına (oturum başına bir satır; aynı kişinin iki tarayıcısı ya da iki girişi iki satırdır): **Sonuç**, kullanıcı,
   oturum, platform, sürüm, ilk görülme, son denetim, denetimler / özet istekleri, denetlenen konuşma, **uyuşmazlık**, **kalıcı
   hatalı işlem**. Sonuç "Tamam" ise satır temizdir; öteki üç değer ("Tamamlanmadı", "Uyuşmazlık", "Kalıcı hatalı işlem")
-  günü başarısız yapar (§6.2). Saatler tarayıcının saat dilimindedir (ekranın üstünde yazar); gün UTC günüdür.
+  günü başarısız yapar (§6.2). Saatler tarayıcının saat dilimindedir (ekranın üstünde yazar); gün UTC günüdür. Provada
+  web oturumlarının satırında Platform "unknown", Sürüm "—" göründü (A13): oturumu kullanıcı ve oturum kimliğinden tanıyın.
 
 Satırı o oturumun o günkü ilk başarılı eşitlemesi (ya da ilk denetimi) doğurur. O gün hiç bağlanmayan kişinin satırı yoktur;
 bu bir eksik değildir.
@@ -669,13 +708,19 @@ Sunucuda: `Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderNam
 (Yankı'nın Warning ve üzeri satırları ile Warning'leri kapatan iki Information satırı: 3855'i 3857, 4000'i 4001 kapatır, 3857 her açılışta da bir kez, 4001 pay ayarlıysa ve düğüm `api` ya da `worker` rolündeyse her açılışta da bir kez yazılır; `docs/operations.md` §12.5) ve Sistem günlüğünde Service Control Manager'ın `Yanki` servisiyle ilgili olayları
 (beklenmeyen yeniden başlatmalar).
 
+Provada bu günlükte görülen ve kendi başına sorun olmayan satırlar: kurulum günü `yanki migrate`'ten iki **61496** Warning (bir
+göç adımı işlem içinde koşamaz: kurulumun kendi uyarısıdır), §3.4'ten önce bir **2302** Warning (OIDC kapalı: anahtar halkası
+yok), dosyasız düğümün **her açılışında** bir **4303** Warning ("No valid scanner proof on this node": pay yokken de yazılır) ve
+her açılışta olay numarası 0 olan "Service started successfully." Information satırı. Tek tük **5402** Warning (vekil medya
+düğümüne bir sinyal isteğinde bağlantı kesildi) §6.5'teki gibi okunur.
+
 ### 6.4 Bir sorun olduğunda toplanacaklar
 
 Gönderilecekler (mesaj içeriği hiçbirinde yoktur; kullanıcı kimlikleri GUID'dir):
 
 | Ne | Nerede | Nasıl |
 |---|---|---|
-| Düğüm logları | `D:\YankiData\logs\yanki<yyyyMMdd>.log` (JSON, gün başına bir dosya), `D:\YankiData\logs\yanki-startup.log` | Olayın günü ve bir önceki günün dosyaları |
+| Düğüm logları | `D:\YankiData\logs\yanki<yyyyMMdd>*.log` (JSON; bir günün birden çok dosyası olur: `yanki20261207.log`, `yanki20261207_001.log`, …), `D:\YankiData\logs\yanki-startup.log` | Olayın günü ve bir önceki günün **bütün** dosyaları. Her `yanki` komutu (`migrate`, `doctor`, `config validate`, `set-key` …) de bu klasöre yazar; çalışan servisin tuttuğu dosyanın yanında yeni bir ek açılır ve servisin satırları bu dosyaların herhangi birinde olabilir (provada bir günde dört dosya, servisin satırları en büyüğündeydi) |
 | Windows günlükleri | Uygulama (kaynak `Yanki`), Sistem (Service Control Manager) | `wevtutil epl Application yanki-app.evtx /q:"*[System[Provider[@Name='Yanki']]]"` ve `wevtutil epl System yanki-sys.evtx /q:"*[System[Provider[@Name='Service Control Manager']]]"` |
 | Kayıp denetimi satırları | Admin paneli, ya da veritabanından (salt okunur) | Aşağıdaki sorgu |
 | İstemci hata raporları | Admin paneli → İstemci hataları, ya da veritabanından | Aşağıdaki sorgu |
@@ -700,7 +745,8 @@ WHERE received_at >= CAST(@day AS datetime2) AND received_at < DATEADD(day, 1, C
 ORDER BY received_at;
 ```
 
-`platform` sayıdır: 1 web (`docs/data-model.md`, `DevicePlatform`).
+`platform` sayıdır (`docs/data-model.md`, `DevicePlatform`: 0 bilinmiyor, 1 web, 2 Windows); provada web oturumlarının
+`loss_audits` satırında 0 vardı (A13).
 
 ### 6.5 Aramalar için her sabah (beş dakika daha)
 
@@ -727,10 +773,11 @@ asılı kalan var mı, medya düğümü sağlıklı kaldı mı. Arama ölçüler
    `state` 0 ya da 1 olan dünkü bir arama (Süren aramalar ekranında da görünür) asılı kalmış olabilir: mutabakat 30 sn'de bir
    koştuğu için birkaç dakikadan eski canlı bir arama, kimse içinde değilse, bir kusurdur.
 2. **Kuralla bitenler (düğüm logu).** Aramaların olayları düğümün JSON logundadır (`docs/operations.md` §20); Information
-   olanlar Uygulama günlüğüne gitmez:
+   olanlar Uygulama günlüğüne gitmez. Günün **bütün** dosyaları okunur (`*`; §6.4): provada yalnız `yanki<yyyyMMdd>.log`'u
+   okuyan komut günün hiçbir arama olayını bulmadı, servisin satırları `_002` ekli dosyadaydı:
 
    ```powershell
-   Select-String -Path D:\YankiData\logs\yanki<yyyyMMdd>.log `
+   Select-String -Path D:\YankiData\logs\yanki<yyyyMMdd>*.log `
        -Pattern '"Id":(5119|5114|5306|5301|5300|5105|5121|5402|5100|5101|5110|5120|5000)\b' |
        Select-Object -ExpandProperty Line
    ```
@@ -758,7 +805,8 @@ Günün notuna bir satır: dünün arama sayıları (türe ve sonuca göre), ba�
 1. **Katılımcıdan** (§5'in son maddesi): saat, aramada kimler vardı, masaüstü mü tarayıcı mı, nereden bağlandı, ne görüp ne
    duydu. Masaüstündeyse `shell.jsonl` dosyası (§6.4).
 2. **Aramayı bulun**: admin paneli → **Süren aramalar** yalnız süreni gösterir; bitmiş arama SQL'den saat ve kişiyle bulunur
-   (`@user` kişinin kimliğidir: `SELECT id FROM dbo.users WHERE user_name = N'<giriş adı>'`):
+   (`@user` kişinin kimliğidir: `SELECT id FROM dbo.users WHERE user_name = N'<kullanici@corp.example>'`; `user_name` giriş adını UPN biçiminde tutar,
+   kısa ad hiçbir satır bulmaz):
 
    ```sql
    SELECT c.id, c.kind, c.outcome, c.started_at, c.answered_at, c.ended_at, c.participant_count, c.media_node

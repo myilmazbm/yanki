@@ -825,7 +825,10 @@ da gruptan olursa olsun hiçbir engelleme kuralının (programı "Any" ya da `li
 şablonla laboratuvarda (8 işlemcili düğüm, 7882–7897'nin 7882–7889'u bağlı) 127 denetimin hepsi geçti; aralığın bağlı
 olmayan bir portunu (7890) kapatan bir engelleme kuralıyla test o denetimde FAIL verip kuralın adını söyledi
 (`docs/m5-measurements.md` §16). O koşu güvenlik duvarını yalnız yerel depodan okuyordu; etkin depodan okuma ve profil
-denetimi incelemeden sonra eklendi ve laboratuvarda henüz koşmadı.
+denetimi incelemeden sonra eklendi. Bugünkü biçimiyle 2026-12-21'de pilot provasında aynı düğümde iki kez koştu
+(`docs/m5-measurements.md` §21): olduğu gibi **132 denetimin hepsi geçti** (beş denetim noktasının her birinde etkin profilde
+yerel kuralların geçerli olduğu satırı da), 287 sn; aralığın bağlı olmayan bir portunu (7890) kapatan yerel bir engelleme
+kuralıyla ilk kurulumdan sonraki denetimde FAIL verdi, kapatan kuralı adıyla söyledi ve 1 ile çıktı (135 sn).
 
 `Invoke-LiveKitLoadTest.ps1` odayı kendisi oluşturur (`room.auto_create: false`) ve
 sonra siler; anahtar ve sır `lk`'ya yalnızca ortam değişkenleriyle (`LIVEKIT_URL`,
