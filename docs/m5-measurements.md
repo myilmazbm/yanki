@@ -595,7 +595,9 @@ A önce, B sonra; her birinin yanında
 /api/v1/calls` ister (`docs/protocol.md` "Arama ipucu" kural 6). Aynı ağaçta ve aynı tohumda dalga bu okumayla (`--calls http`)
 ve onsuz (`--calls off`) karşılaştırıldı. Arama yükü yoktu (liste boş döner; okumanın bedeli boş listenin bedelidir: kişinin
 konuşmalarındaki canlı aramaları arayan sorgu). "M5'in aramalarından önceki son ağaç"a karşı önce/sonra bölüm 11'dedir (o
-ağaçta M5 modülleri kayıtlı değildir ve P22 yoktur); bölüm 1 modüllerin kayıtlı ve boşta olmasının dalgayı değiştirmediğini
+ağaçta M5 modülleri kayıtlı değildir ve P22 yoktur), ama orada iki ağaç da okumasız koştu: bağlantı açılışının M5'teki tam
+önce/sonrası bu iki karşılaştırmanın toplamıdır (bölüm 11: modüller ve P22; bu bölüm: okuma, başın kendi içinde) ve
+hiçbiri tabana karşı okumalı başı tek başına ölçmez. Bölüm 1 modüllerin kayıtlı ve boşta olmasının dalgayı değiştirmediğini
 zaten göstermişti.
 
 **Koşullar.** Bölüm 8; `yanki-cluster wave --nodes 1 --users 5000 --chat-rate 300 --fanout-rate 20 --warmup 30s --duration
@@ -621,30 +623,39 @@ ilk 15 saniyenin işlemci saniyesi − 15 × dalgadan önceki 10 saniyenin düze
 çekirdek, ötekilerde 0,17–0,29: bölüm 1'in gözlemi, düzey koşudan koşuya iki kademede oynar). İki koşunun geçersizliği
 üretecin kendisindendir: dalga fan-out göndericilerinin 50'sini de düşürür ve o saniyedeki gönderimleri atlanır
 (`skippedDisconnected` 21–26); üretecin hız kuralı atlananı saymaz (kaos sürücüsünün kuralı sayar), hız %1'in hemen dışında
-kalır. Sayıları tanı olarak yazıldı.
+kalır. Sayıları tanı olarak yazıldı; aşağıdaki karşılaştırmaya girmez. Geriye kalan karşılaştırma **bir geçerli okumalı
+koşuya (R2-http) karşı üç geçerli okumasız koşudur (R1-off, R2-off, R3-off)**; R0-off kayıt dışıdır. Geçerli koşuların
+yabancı süreç kuralı da yalnız bölüm 8'in liderin onayını bekleyen Defender kuralıyla temizdir; reddedilirse bu bölümün
+geçerli koşusu kalmaz.
 
-**Okuma.**
+**Okuma** (geçerli koşulardan; geçersiz iki okumalı koşu ayrıca, tanı olarak).
 
 - **Aramaların okuması dalgaya pahalı değil.** Okuma `Welcome`'dan sonra gecikmesiz gider ve yanıtı `Welcome`'dan p50'de
-  1–4 ms sonra gelir (okuma ile `Welcome` p50'lerinin farkı 1,0 / 4,1 / 1,0 ms); `Welcome` ve oynatma süreleri iki kipte aynıdır
-  (p50 ve p99'u üretecin 0–2 sn'lik gecikmesi belirler).
-- Düğümün ilk 15 saniyedeki fazlası okumayla 16,0–20,1, okumasız 13,8–19,1 işlemci saniyesidir: aralıklar örtüşür, okuma
-  aralığın üst yarısına doğru kayar (5.000 ek HTTP isteği iki saniyeye yayılır; üç koşuya karşı dört koşuyla fark
-  söylenemez). SQL'in işlemcisi aynıdır (16,5–18,2).
-- Kararlı pencerenin sohbet onayı okumayla 3,09–3,71, okumasız 2,54–3,08 ms (p99); ikisi de sınırın (30 ms) çok altındadır ve
-  dalga dakikasındaki öteki göndericilerin onayı iki kipte aynı aralıktadır (9,3–23,3 ms).
+  birkaç ms sonra gelir (R2-http'de okuma ile `Welcome` p50'lerinin farkı 4,1 ms; geçersiz R1-http ve R3-http'de 1,0 ms);
+  `Welcome` ve oynatma süreleri iki kipte aynıdır (p50 ve p99'u üretecin 0–2 sn'lik gecikmesi belirler).
+- **Düğümün işlemcisinde fark gösterilemedi.** İlk 15 saniyenin fazlası R2-http'de 16,0, okumasız üç koşuda 13,8–19,1 işlemci
+  saniyesidir: tek koşu okumasızların aralığının içindedir; bir koşuya karşı üç koşuyla fark söylenemez. SQL'in işlemcisi
+  aynıdır (R2-http 18,0; okumasız 16,9–18,2). Tanı: geçersiz R1-http ve R3-http'nin fazlası 20,1 ve 20,0, okumasızların
+  üstünde; bir yön düşündürür ama kaydın kuralı onları dışlar. Farkı söylemek için en az iki geçerli okumalı koşu daha
+  gerekir (bu turda alınmadı; geçersizlik üretecin hız kuralının dalgada atlanan gönderimleri saymamasındandır, koşu tekrarı
+  rastlantıya kalır).
+- Kararlı pencerenin sohbet onayı R2-http'de 3,22, okumasız üç koşuda 2,60–3,08 ms (p99; tanı: geçersiz okumalılar 3,09 ve
+  3,71); hepsi sınırın (30 ms) çok altındadır. Dalga dakikasındaki öteki göndericilerin onayı R2-http'de 23,3, okumasız üç
+  koşuda 9,3–17,0 ms (tanı: geçersiz okumalılar 11,4 ve 9,5): tek koşunun yüksek değeri okumalı koşuların kendi yayılımından
+  ayrılamaz, fark gösterilmiş sayılmaz.
 
 **Göstermedikleri.** Canlı aramalar varken okuma (boş liste; dolu listenin bedeli `m5-calls-finish`'in ölçüsüdür: 1.000
-kişide 39 okuma, 0,03 ms); birden çok düğüm; 15.000 istemcilik dalga.
+kişide 39 okuma, 0,03 ms); okumanın işlemci bedelinin bir koşudan fazlasıyla ölçüsü; aramalardan önceki ağaca karşı okumalı
+baş (yukarıda: bölüm 11 ile bu bölümün toplamı); birden çok düğüm; 15.000 istemcilik dalga.
 
 **Komut.** Yukarıdaki `wave` komutu, `--source-ports` koşudan koşuya yarım aralık değiştirerek ve `--wsload:calls off|http`.
 
 ## 11. Kopuştan sonraki 15 saniyede düğümün işlemcisi: M5'in aramalarından önceki ağaca karşı (2026-12-21, `m5-measure-load`)
 
 **Ne soruldu.** `m5-calls-finish`'in dalga çiftinde kopuştan sonraki 15 saniyede düğümün işlemci süresi tabanda 27,7 ve 25,9
-sn, başta 27,3 ve 34,0 sn çıkmıştı (paylaşılan makine; sonuç kesin değildi). Makine ayrılmışken taban ve baş yeniden, farkı
-söyleyecek kadar çiftle ölçüldü. Aynı karşılaştırma bölüm 10'un sorduğu "aramalardan önceki son ağaca karşı bağlantı
-açılışı"dır.
+sn, başta 27,3 ve 34,0 sn çıkmıştı (paylaşılan makine; sonuç kesin değildi). Makine ayrılmışken taban ve baş yeniden, altışar
+koşuyla ölçüldü (geçerli koşular farkı söylemeye yetmedi: aşağıda). Aynı karşılaştırma bölüm 10'un sorduğu "aramalardan önceki son ağaca karşı bağlantı
+açılışı"nın aramaların okuması dışındaki parçasıdır (iki ağaç da okumasız; okuma bölüm 10'dadır, aşağıdaki son madde).
 
 **Ağaçlar.** Taban = `cc137202` (`m5-calls-finish`'in tabanı): M5 modülleri ürüne kayıtlı değil (`m5-integration` sonradır),
 P22 yok, arama uçları yok. Baş = bu paketin `main`'i (`7f12cc08`): M5'in hepsi kayıtlı, P22'nin oturum kaydı, medya düğümü
@@ -673,26 +684,36 @@ düzeyi (çekirdek, tabloda).
 | T6 | taban | geçersiz (fan-out hızı) | 28,6 | 1,13 | 11,6 | 1.034 / 2.269 | 2,55 |
 | B6 | baş | geçti | 20,6 | 0,27 | 16,6 | 1.008 / 2.158 | 2,48 |
 
-Yabancı süreç kuralı: hepsi temiz (bölüm 8'in Defender kuralıyla; `vmmem` tek örneklerde en çok 1,02). İki geçersiz koşu bölüm
+Yabancı süreç kuralı: hepsi temiz, ama yalnız bölüm 8'in Defender kuralıyla (`vmmem` tek örneklerde en çok 1,02). O kural
+liderin onayını bekler; reddedilirse bu bölümün koşularının hepsi atılır ve bölümün geçerli koşusu kalmaz. İki geçersiz koşu bölüm
 10'daki gibi üretecin kendi hız kuralındandır; işlemci sayıları tanı olarak gösterildi. 5.000 yeniden bağlanmanın hepsi
 `Welcome` ve `ReplayComplete` aldı, `/sync` p99 9,47–9,58 sn.
 
 **Okuma.**
 
-- **Küçük ve tutarlı bir fark var: baş kopuştan sonraki 15 saniyede ~3 işlemci saniyesi fazla harcar.** Fazla tabanda
-  11,6–16,1 (ortanca 14,3), başta 13,6–19,5 (ortanca 17,5); altı tabana karşı altı baş koşusunda Mann–Whitney U = 5
-  (iki yönlü %5'in sınırında; altı baş koşusunun beşi bütün taban koşularının üstündedir; fazla kararlı pencerenin
-  ortalamasından sayılınca da U = 5). 5.000 yeniden bağlanmada bu bağlantı başına ~0,6 ms işlemcidir. Düzeyi yüksek iki taban koşusu (T3, T6: düğüm dalgadan önce 1,2–1,3 çekirdekte; bölüm
+- **Yön başın aleyhine, fark geçerli koşularla anlamlı değil.** Teste yalnız geçerli koşular girer: taban T1, T3, T4, T5
+  (dört), baş B1–B6 (altı); T2 ve T6 üretecin hız kuralıyla geçersizdir ve dışarıda kalır. Fazla geçerli tabanda 13,9–15,9
+  (ortanca 14,3), başta 13,6–19,5 (ortanca 17,5; fark ~3 işlemci saniyesi); Mann–Whitney U = 4, n = 4 ve 6, kesin iki yönlü
+  p ≈ 0,11 (bu büyüklükte %5 için U ≤ 2 gerekir): **anlamlı değil**. Altı baş koşusunun beşi bütün geçerli taban koşularının
+  üstündedir, yön düşündürücüdür; fazla kararlı pencerenin ortalamasından sayılınca da U = 4 (taban 12,5–13,9, baş 12,2–16,7).
+  Geçersiz iki taban koşusu da sayılsaydı U = 5, n = 6 ve 6, p ≈ 0,04 çıkardı; bu, kaydın kendi kuralının dışladığı
+  koşulara dayanır ve hüküm sayılmaz. Farkı söylemek için en az iki geçerli taban koşusu daha gerekir (bu turda alınmadı).
+  Fark gerçekse 5.000 yeniden bağlanmada bağlantı başına ~0,6 ms işlemcidir. Düzeyi yüksek iki taban koşusu (T3, T6: düğüm dalgadan önce 1,1–1,2 çekirdekte; bölüm
   1'in "iki kademe" gözlemi) ham sayıyı büyütür, fazlayı büyütmez: karşılaştırma fazlayla okunmalıdır. `m5-calls-finish`'in
   34,0'ı bu kademeyle açıklanabilir; bu paket onu tekrar etmedi.
 - **Bağlantı açılışının süresi değişmedi.** `Welcome` p50 iki ağaçta ~1,0 sn (üretecin 0–2 sn'lik gecikmesi), p99 tabanda
   2,00–2,40, başta 1,99–2,25 sn; sohbet onayı p99 iki ağaçta 2,5–3,0 ms.
 - Farkı hangi parçanın yaptığı (M5 modüllerinin bağlantı açılışındaki işi, P22'nin oturum kaydı, öteki değişiklikler)
-  ayrılmadı; iz alınmadı. Fark sınırların çok altındadır ama gerçektir: 15.000 istemcilik bir dalgada (bölüm 9'un ölçeği) ~9
+  ayrılmadı; iz alınmadı. Fark, gerçekse, sınırların çok altındadır: 15.000 istemcilik bir dalgada (bölüm 9'un ölçeği) ~9
   işlemci saniyesi eder.
+- **Bu bölüm bağlantı açılışının M5'teki tam önce/sonrası değildir.** İki ağaç da `--calls off` ile koştu: baş, M5 istemcisinin
+  her `Welcome`'dan sonra yaptığı aramaların okuması olmadan ölçüldü. Tam önce/sonra iki karşılaştırmanın toplamıdır: bu bölüm
+  (M5 modülleri ve P22) ile bölüm 10 (aramaların okuması, başın kendi içinde); aramalardan önceki ağaca karşı okumalı baş
+  tek başına ölçülmedi.
 
-**Göstermedikleri.** Fazlanın nedeni; birden çok düğüm (küme bağlantısının varlık bedeli bölüm 12'dedir); medya düğümü
-yapılandırılmışken taban (tabanda medya yok).
+**Göstermedikleri.** Fazlanın nedeni; farkın anlamlı olup olmadığı (geçerli koşularla p ≈ 0,11); aramaların okumasıyla baş
+(bölüm 10); birden çok düğüm (küme bağlantısının varlık bedeli bölüm 12'dedir); medya düğümü yapılandırılmışken taban (tabanda
+medya yok).
 
 **Komut.** Yukarıdaki `wave` komutu; taban için ayrıca `--server-build <taban ağacının server/src/Yanki.Server/bin/Release/net10.0
 klasörü>` (taban `git archive cc137202 server api deploy .editorconfig global.json .config` ile çıkarılıp `dotnet build
