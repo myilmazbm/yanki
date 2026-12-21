@@ -1076,6 +1076,40 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   medya adımında kesilince kart hiç yazılmıyor, uzlaştırma 18–38 sn sonra yazıyordu; P65 b bunu kapatır. Hüküm: onarım,
   okunan mekanizmayı ve gözlenen gecikmeyi kapatır; CI'daki tek görülüş "yinelenemedi, açık" olarak kalır. Masaüstü
   senaryosunun dökümü, yeniden olursa mesajın sayfaya ulaşıp ulaşmadığını gösterir; düğüm tarafına kayıt o zaman eklenir.
+- **P69. Yük ölçümünün kuralları ve 9. satırın hükmü (2026-12-21).** (1) *Dalgalı koşuda Defender:* yeniden bağlanma
+  dalgası olan koşuda Defender'ın ağ denetimi ve tarama motoru, dalganın kendi [−5, +15] sn'sinde rakamlarıyla listelenir,
+  evreyi atmaz. Yük koşunun kendi bağlantılarının denetimidir, koşunun aleyhine işler ve karşılaştırmanın iki kolunda da
+  vardır. M3 aynı süreci katı yargılamıştı (P20 (ho) 2); buradaki dalgalar üç–altı kat büyük ve süreç her birinde
+  görünüyor. Pencere genişletilmez: iki cihazlı dalgalar onu aşar ve "bozulma altında" okunur. (2) *Hüküm kuralı
+  değişmez:* 9. satır M3'ün kuralıyla, aramalı üç geçerli geçen koşuyla yargılanır. Paket bir çiftle dönmüştü; sayılar
+  görüldükten sonra kural gevşetilmedi, iki koşu daha alındı. (3) İlk aramalı koşu sayılır (dalga koşularından sonraki
+  ilk `load`; tohum ve örnek değişmemişti). (4) Üretecin hız kuralı değişmedi, kaydın 10. ve 11. bölümü için koşu
+  eklenmedi: tam dalga fan-out göndericilerini de düşürür ve atlanan gönderimler hızı %1'in kenarında bırakır (dalga
+  sürücüsü bunu henüz saymıyor). (5) **9. satır tutar.** Saniyede beş arama kurulurken ve yaklaşık yüz arama sürerken üç
+  geçerli koşunun en kötüsü: fan-out onayı p99 1,45 ms, sohbet onayı 3,27 ms (sınır 30), canlı teslim 3,25 ms (sınır
+  150); aramasız 1,26 / 3,16 / 3,16. Önce/sonra: kart kendi toplu işinde yazılır (yaklaşık 39 okuma, sıradan gönderimin
+  1,4 katı) ve sohbet onayını ölçülebilir değiştirmedi; bağlantı açılışındaki okuma dalgada fark göstermedi (bir geçerli
+  okumalı koşuya karşı üç okumasız); aramalardan önceki ağaca karşı kopuş sonrası düğüm işlemcisi geçerli koşularla
+  anlamlı değil (U = 4, n = 4/6). Yön gerçekse yeniden bağlanma başına yaklaşık 0,6 ms düğüm işlemcisidir: arama
+  modüllerinin bedeli sayılır, izlenmez. (6) *Devredilenler:* kişi başına iki cihazla küme bağlantısında düşen çerçeve ve
+  taşma 0, kuyruk tepesi sayılan koşularda %25–40. 30.000 bağlantının beklemesiz dalgasında sohbet onayının pencere
+  p99'u 29–35 ms (sonda kapalıyken de); o koşuların hiçbiri geçerli değil: M7'nin gerçek donanım koşusuna. Onay almayan
+  gönderimler aracın kendi kopardığı bağlantılardadır. Düzenleme senaryosunun dalga içi muafiyeti kalır.
+- **P70. Tatbikatın bulduğu: çalma yayına dayanıyordu; her düğüm kendi bağlantılarını SQL'den çaldırır (2026-12-21).**
+  Tatbikatta (kayıt bölüm 14–15) sınırın içinde kalanlar: kabul öteki cihazı 25 ms'de durdurdu (1 sn); kayıp ayrılış 85
+  sn'de, kayıp oda bitişi 90 sn'de kapandı (koddaki sınır 105 sn); yayımlayan düğüm ölünce aranan 1,5 sn'de yeniden çaldı
+  (10 sn); yeniden duyuru aralığı 1.890 çalan aramada en kötü 3,4 sn (5 sn). Üç bulgu: (1) düğümler arası bağlantı 20 sn
+  kopuk kalınca öteki düğümdeki aranan üç denemenin ikisinde hiç çalmadı. Zil geçişini tek düğüm üstlenir ve küme
+  bağlantısıyla duyurur; bağlantı dönünce çalışan onarım da bağlantıya muhtaçtır. Kopukken iptal edilen arama arananı
+  uyarmaz. (2) 2.000'den çok arama aynı anda çalarken geçiş en erken biten 2.000'i okur, yenileri 11–16 sn bekler
+  (ürünün ölçeğinin çok üstü, ama yapısal). (3) (e) ayağının kanıtı yoktu: akışlar medya sunucusunu yeniden başlatıyor,
+  `api` düğümünü değil; görev dosyasına yanlış yazmıştım. Kararlar: (a) protokolün sunucu kuralı (i)'yi her `api`
+  düğümü kendi bağlantıları için SQL'den yürütür: üç saniyede bir çalan satırları okur, yalnız kendi bağlantılarına
+  duyurur; üstlenme ve küme yayını yok. (b) Düğüm, duyurduğu satır artık çalmıyorsa o kişinin güncel ipucunu bir kez
+  gönderir: kopukken iptal ve başka cihazdaki kabul de çalmayı durdurur. (c) Üstlenilen geçiş yalnız süre dolumunu yapar.
+  (d) Okuma bütün çalan aramaları kapsar; 2.000 sınırı duyuruyu aç bırakmaz. (e) Tel biçimi ve şema değişmez. (f)
+  Kapsanmayan, adlı: bağlantı kopukken oturmuş kişi öteki değişiklikleri geç öğrenir; kart ve mesajlar bağlantı dönünce
+  gelir (M2'den beri sohbetin özelliği). Paket `m5-ring-own-node`; (e) için akış `m5-e2e-api-restart`.
 
 ## 4. İş paketleri
 
@@ -2333,6 +2367,10 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   Sürücünün yeni sayımı: yanıtlayan kabukta 100 aramanın 35'inde 0,5–0,7 sn duran görüntü (P66'daki düzenek etkisinin
   kısa biçimi). İkinci ölçüm paketi tek oturumda bitsin diye ikiye bölündü (P62): `m5-measure-load` (9. satır ve
   dalga ölçümleri) koşuyor; 4. satırın tatbikatı ve yeniden duyuru aralığı ardından `m5-measure-drill`.
+- **9. satır tuttu; tatbikat üç iş açtı (2026-12-21).** Yük paketi birleşti (`f3a32960`; araçlar `server/tools`'ta,
+  kayıt bölüm 8–13, ürün kodu değişmedi): P69. Tatbikat koştu: P70. Araçları bağımsız okunuyor, ardından birleşir;
+  `m5-ring-own-node` (ürün) ve `m5-e2e-api-restart` (akış) 4. satırın (d) ve (e) ayaklarını kapatır. 4. satırın hükmü
+  onlardan sonradır.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
