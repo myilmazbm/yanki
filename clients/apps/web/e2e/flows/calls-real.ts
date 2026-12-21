@@ -14,7 +14,7 @@ import type { Person, PersonOptions } from './fixtures.ts';
 import type { Texts } from './text.ts';
 
 /**
- * The people of these flows (91-110 and 131-138; the meetings' flows have 111-130): each flow its
+ * The people of these flows (91-110 and 131-140; the meetings' flows have 111-130): each flow its
  * own, so a flow can run alone and sees no other flow's calls.
  */
 export const PEOPLE_CALLS_REAL = {
@@ -44,6 +44,8 @@ export const PEOPLE_CALLS_REAL = {
   nodeRestart: [135, 136],
   /** D11: the node is killed and starts again under a 1:1 call. */
   nodeKill: [137, 138],
+  /** D12 (m5-audit-tests): the one who works by keyboard alone, in English, and the other. */
+  keyboard: [139, 140],
 } as const;
 
 /** A real join's first steps take seconds on a shared machine: wait long, fail only when it never comes. */

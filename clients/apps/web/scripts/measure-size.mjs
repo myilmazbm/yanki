@@ -72,9 +72,9 @@ const LAZY_BUDGETS = [
   },
   // The call's media (docs/m5-plan.md T13; docs/spike-media.md §4; m5-web-call): the media
   // library with the wrapper of ours (`room/media.ts`, `callMedia.ts`), loaded when a call opens.
-  // The study measured the library's part at 145.59 kB; 148.53 kB with the wrapper; 149.42 kB with
-  // screen sharing and the subscriptions of what is on screen (m5-web-meeting). A version
-  // change of the library measures this line again.
+  // Its measured size is not kept here (it ages with every change): `pnpm size` prints it, and
+  // the size of a recorded commit is in the record (docs/m5-measurements.md). A version change of
+  // the library measures this line again.
   {
     label: 'calls: media library',
     chunks: /^assets\/media-[\w-]+\.js$/,

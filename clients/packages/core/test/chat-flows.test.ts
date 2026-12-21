@@ -12,9 +12,10 @@ import { runClientFlow } from './flow-client-runner.js';
 import type { FlowRun } from './flow-client-runner.js';
 
 /**
- * The flows of the contract (`api/fixtures/chat`, M2 and M3) replayed by the real chat client as
- * each flow's `clientActor` (docs/protocol.md "Koşucular", "M3 ekleri"). Flows without one are
- * server-side only and listed as skipped. After a flow, a few of them also pin the state the
+ * The flows of the contract (`api/fixtures/chat`, M2 to M5) replayed by the real chat client as
+ * each flow's `clientActor` (docs/protocol.md "Koşucular", "M3 ekleri", "M4 ekleri", "M5 ekleri").
+ * Flows without one are server-side only and listed as skipped: the M5 flows (calls, meetings,
+ * push) have none today. After a flow, a few of them also pin the state the
  * client must have reached.
  *
  * The last test is the client half of the v1 freeze (`api/fixtures/v1.lock.json`, T15): every
