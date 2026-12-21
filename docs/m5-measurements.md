@@ -762,25 +762,37 @@ cihazla 0,38, iki cihazla 1,29–3,11 ms (kapı 5 ms); üreteç 8 çekirdeğin %
 2,0–2,3) ve tarama motoru (`MsMpEng` 1,1–1,2) 30.000 yeniden bağlanmanın ardından dalgadan sonraki 20–25 sn boyunca koşar:
 bölüm 8'in [−5, +15] sn'lik penceresini 5–10 sn aşar; ayrıca D2-iki'de `vmmem` ardışık iki örnekte 1,36 ve 1,19 (kuralın
 kendisiyle atılır), D0'da tek örnekte 1,11. Katı okumayla iki cihazlı koşuların üçü de atılır; Defender'ı koşunun kendi yükü
-sayan okumayla D0 ve D1-iki tutulur, D2-iki atılır. Sayılar bu ayrımla okunmalıdır; hepsi tanıdır.
+sayan okumayla D0 ve D1-iki tutulur, D2-iki atılır. Sayılar bu ayrımla okunmalıdır; hepsi tanıdır. **Hangi koşunun geçerli
+olduğu liderin kararına bağlıdır**: bölüm 8'in Defender kuralı (onay bekliyor) [−5, +15] sn'lik penceresiyle kabul edilirse
+bile iki cihazlı koşuların hiçbiri onunla temiz değildir (20–25 sn); D1-iki yalnız pencerenin genişletilmesiyle tutulur. Kural
+reddedilir ya da pencere genişletilmezse bu bölümde geçerli koşu yalnız bir cihazlı D1-bir ve D2-birdir. D0 her durumda kayıt
+dışıdır.
+
+**Ölçünün kendi bedeli.** Bütün koşular `--mesh-probe` ile alındı: sınama düğümünün ölçüsü küme bağlantısının yazıcısında, her
+çerçeve için yazmadan önce çalışır (`CalculateSize`, kuyruk sayacının yansımayla okunması, iki eşzamanlı sözlük güncellemesi).
+Yazıcıyı biraz yavaşlatır ve düğüme işlemci ekler: kuyruk derinliği ve düğüm işlemcisi ürüne göre biraz kötümser, aşağıdaki
+sohbet onayı da ölçü açıkken ölçüldü. Ölçüsüz iki cihazlı koşu alınmadı.
 
 **Okuma.**
 
-- **Eş kuyruğu sınıra varmadı, hiçbir şey düşmedi.** En derin kuyruk 11.216 çerçeve (16.384'ün %68'i; D0'da düğüm 0'dan düğüm
-  1'e), öteki iki cihazlı koşularda 4.045–4.063; bir cihazla 4.524–6.540. Hiçbir koşuda düşen küme çerçevesi ve istemci kuyruğu
-  taşması yok. Kuyruğun derinliği koşudan koşuya çok oynar (bir cihazlı koşuların tepesi iki cihazlı iki koşununkinden büyük):
-  derinliği çerçeve sayısından çok yazıcının o saniyelerdeki gecikmesi belirler (düğümler dalgada 3,2–3,6 çekirdek kullanır).
-  Tek ölçümle %68 güvenli bir pay değildir; 16.384'ün yarıdan fazlası sıfır beklemeli bir dalgada kullanılabiliyor.
+- **Eş kuyruğu sınıra varmadı, hiçbir şey düşmedi.** Kayda giren koşularda en derin kuyruk bir cihazla 6.540 (D2-bir;
+  16.384'ün %40'ı), iki cihazla 4.045 (D1-iki; %25; atılan D2-iki'de 4.063). Kayıt dışı D0'da (iki cihaz, sohbet onayıyla da
+  kaldı) 11.216 (%68, düğüm 0'dan düğüm 1'e) görüldü; bu tek bir kayıt dışı koşunun değeridir. Hiçbir koşuda düşen küme
+  çerçevesi ve istemci kuyruğu taşması yok. Derinlik çerçeve sayısını izlemiyor (bir cihazlı koşuların tepesi kayda giren iki
+  cihazlı koşularınkinden büyük): onu çerçeve sayısından çok yazıcının o saniyelerdeki gecikmesi belirler (düğümler dalgada
+  3,2–3,6 çekirdek kullanır; ölçünün kendisi de yazıcıdadır, yukarıda). Kayıt dışı koşunun %68'i, sıfır beklemeli bir dalgada
+  16.384'ün yarıdan fazlasının kullanılabileceğini düşündürür; güvenli pay bu koşularla söylenemez.
 - **İki cihaz varlık çerçevelerini ikiye katlar, baytı 1,38 katına çıkarır.** Yön başına 30.001'e karşı 60.001 çerçeve,
   1,85'e karşı 2,56 MB (ortalama çerçeve 61,7'ye karşı 42,7 bayt: ikinci cihazın geçişi kişinin kendi geçişinden kısa bir
   oturum farkıyla gider). Bölüm 1'in hesabı (6.000 kişide ~0,73 MB) ölçülene uyar: 15.000 kişide bir cihazla 1,85 MB = 6.000
   kişide ~0,74 MB. Küme bağlantısının bütün baytını mesajların yayını (`Publish`, ~15 MB) belirler; varlık ondan küçüktür.
 - **İki cihazlı sıfır beklemeli dalga sohbet onayını sınıra getirir.** Kararlı pencerenin sohbet ack p99'u iki cihazla
-  29,2–33,3 ms (iki koşuda 30 ms'nin üstü), bir cihazla 15,4–16,5 ms; fark dalga dakikasındadır (öteki göndericilerin p99'u
+  29,2 (D1-iki) ve 33,0 ms (D2-iki, atıldı; kayıt dışı D0'da 33,3), bir cihazla 15,4–16,5 ms; fark dalga dakikasındadır (öteki göndericilerin p99'u
   146–186'ya karşı 126–130 ms). Dalganın ilk 15 saniyesinde düğümlerin her biri 49–54 (bir cihazla 35–37), SQL 55–56 (bir
   cihazla 48–50) işlemci saniyesi kullanır (SQL'in 8 mantıksal işlemcisinin ~3,7'si); üreteç de 64–66 (bir cihazla 41–43) ve
   kendi gecikmesi büyür (p99 1,3–3,1 ms; onayın damgası alma döngüsünde atılır, tıkanan havuz onayı geç damgalar,
-  `docs/load-tools.md` "Doygunluk"). Hangisinin onayı uzattığı ayrılmadı. Bu, 9. satırın yükü değildir (orada dalga yok;
+  `docs/load-tools.md` "Doygunluk"). Hangisinin onayı uzattığı ayrılmadı; küme ölçüsü açıktı (yukarıda), onayın ne kadarının
+  ürüne ait olduğunu ölçüsüz bir iki cihazlı koşu söylerdi (alınmadı). Bu, 9. satırın yükü değildir (orada dalga yok;
   istemci gerçekte [0, 2 sn] bekler); kayda tanı olarak girer. İki cihaz kişi başına bir bağlantı, bir oynatma ve bir kurtarma
   `/sync`'i daha demektir: küme bağlantısının baytı bu işin küçük bir parçasıdır.
 
