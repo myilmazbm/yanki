@@ -9,7 +9,7 @@ namespace Yanki.Cluster;
 /// </summary>
 internal sealed class ClusterArguments
 {
-    private static readonly HashSet<string> Flags = ["--no-seed", "--no-start", "--keep-database", "--insecure", "--yes", "--search", "--files", "--help", "--mesh-probe"];
+    private static readonly HashSet<string> Flags = ["--no-seed", "--no-start", "--keep-database", "--insecure", "--yes", "--search", "--files", "--help", "--mesh-probe", "--mesh-faults"];
 
     private readonly Dictionary<string, List<string>> _values = new(StringComparer.Ordinal);
     private readonly HashSet<string> _used = new(StringComparer.Ordinal);
