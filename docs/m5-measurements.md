@@ -501,67 +501,77 @@ Medya taşınmaz (P57 c): hiçbir koltuğun medya oturumu yoktur.
 
 | Koşu | Başlangıç (UTC) | Rapor | Geçerlilik |
 |---|---|---|---|
+| **B1 (saniyede 5 arama)** | 06:02 | `load20261221060158`: **geçti** | **Geçerli.** Üretecin kapısı tuttu (zamanlayıcı gecikmesi p99 0,62 ms, işlemci %36,8, port tükenmesi 0); SQL maskesi sonda `0xFF00`; kararlı pencerenin 240 örneğinde yabancı süreç kuralı hiçbir şey atmadı (en büyük: `vmmem` tek örnekte 1,07) |
+| **A1 (aramasız)** | 06:26 | `load20261221062620`: **geçti** | **Geçerli.** 0,49 ms, %37,0, 0; `0xFF00`; 241 örnekte atılan yok (`vmmem` tek örneklerde 1,06 ve 1,15) |
 | A (aramasız) | 02:50 | `load20261221024951`: **geçti** | Üretecin kapısı tuttu (zamanlayıcı gecikmesi p99 0,49 ms, işlemci 8 çekirdeğin %38,9'u, port tükenmesi 0); SQL maskesi sonda `0xFF00`. **Yabancı süreç kuralıyla atıldı**: `vmmem` 02:58:37–02:58:47'de ardışık üç örnekte 1,23 / 2,09 / 1,92 mantıksal işlemci. Öteki `vmmem` örnekleri tek örnekte 1,18–1,35, `SearchIndexer` bir örnekte 1,00 |
 | B (saniyede 5 arama) | 03:13 | `load20261221031344`: **geçti** | Üretecin kapısı tuttu (0,55 ms, %36,6, 0); SQL maskesi sonda `0xFF00`. **Yabancı süreç kuralıyla atıldı**: `vmmem` 03:20:02–03:20:37'de ardışık sekiz örnekte 1,02–2,35 |
 
-İki koşu da sahibin sanal makinelerinin etkinliğiyle atıldı (bölüm 8'in kuralı). Üç `vmmem` süreci kararlı pencere boyunca
-düzensiz aralıklarla 0,5–2,4 mantıksal işlemci kullandı; 20 dakikalık bir pencerenin bu makinede temiz çıkması nadirdir (M3
-kaydının 4.2'si aynı şeyi 10 dakika için söyler). Aşağıdaki sayılar bu yüzden **bozulma altında tuttu** sayılarıdır: mutlak
-sınırın altında kaldıklarına kanıttır; aralarındaki fark tanıdır, bir karşılaştırma değildir.
+Hükmün çifti **B1 ve A1**'dir (aynı ağaç, aynı tohum, ardışık; önce aramalı). İlk çift (A, B) sahibin sanal makinelerinin
+etkinliğiyle atıldı (bölüm 8'in kuralı: üç `vmmem` süreci kararlı pencere boyunca düzensiz aralıklarla 0,5–2,4 mantıksal
+işlemci kullandı); sayıları **bozulma altında tuttu** sayılarıdır ve ikinci çifte çok yakındır. B1, aynı kümede tek düğümlü
+dalga koşularından (bölüm 11) sonraki ilk `load` koşusudur; M3'ün "durum değişikliğinden sonraki ilk koşu" kuralı tohumdan ya da
+yeniden başlatılmış örnekten sonraki ilk koşuyu sayar, burada ikisi de yoktu (lider ayrıca okuyabilir: ilk çiftin aynı
+sayıları bunu destekler).
 
-**Hükmün iki sayısı** (ms, kararlı pencere):
+**Hükmün sayıları** (ms, kararlı pencere; ölçülen ve sınır yan yana):
 
-| Sayı | Sınır | A (aramasız) | B (5 arama/sn, ~100 canlı) |
-|---|---|---|---|
-| Fan-out send→ack p99 | < 30 | 1,24 | 1,33 |
-| Sohbet send→ack p99 | < 30 | 3,12 | 3,15 |
-| Fan-out canlı teslim p99 | < 150 | 3,18 | 3,13 |
-| Sohbet canlı teslim p99 | – | 3,34 | 3,38 |
-| En yavaş alıcı p99 (fan-out) | – | 5,02 | 5,20 |
+| Sayı | Sınır | **A1 (aramasız)** | **B1 (5 arama/sn, ~100 canlı)** | A (atıldı) | B (atıldı) |
+|---|---|---|---|---|---|
+| **Fan-out send→ack p99** | < 30 | **1,26** | **1,44** | 1,24 | 1,33 |
+| **Sohbet send→ack p99** | < 30 | **3,16** | **3,23** | 3,12 | 3,15 |
+| **Fan-out canlı teslim p99** | < 150 | **3,16** | **3,16** | 3,18 | 3,13 |
+| Sohbet canlı teslim p99 | – | 3,36 | 3,46 | 3,34 | 3,38 |
+| En yavaş alıcı p99 (fan-out) | – | 5,16 | 4,95 | 5,02 | 5,20 |
 
-Ulaşılan hızlar 200,00 ve 500,00/sn (iki koşu); 15.000 istemcinin hepsi kararlı durum boyunca bağlı; kuyruk taşması, düşen
+Ulaşılan hızlar 200,00 ve 500,00/sn (dört koşu); 15.000 istemcinin hepsi kararlı durum boyunca bağlı; kuyruk taşması, düşen
 çerçeve, `ResyncRequired`, `RATE_LIMITED`, hata, zaman aşımı, atlanan gönderim, tel çifti ve canlı yol dışı ilk geliş: ikisinde
 de 0.
 
-**Arama yükü (B).** 6.600 arama başlatıldı (kararlı pencerede 5,00/sn; 2.166.434 aday DM çifti); plan ve sonuç birebir:
-5.262 tamamlandı, 453 reddedildi, 490 iptal edildi, 395 cevapsız; başarısız başlatma, gelmeyen çalma, başarısız yazma, eksik
+**Arama yükü (B1; B'nin sayıları ayraç içinde).** 6.600 arama başlatıldı (kararlı pencerede 5,00/sn; 2.166.434 aday DM
+çifti); plan ve sonuç birebir: 5.320 tamamlandı (5.262), 421 reddedildi (453), 468 iptal edildi (490), 391 cevapsız (395); paylar
+0,806 / 0,064 / 0,071 / 0,059; başarısız başlatma, gelmeyen çalma, başarısız yazma, eksik
 bitiş ipucu, eksik kart, sonucu planından başka arama, sunucunun yükten önce bitirdiği arama: 0. Kararlı durumda saniyede bir
-sayılan canlı arama en az 87, ortalama 98,8, en çok 109. Her aramanın kartı iki tarafa da geldi (13.200 kart teslimi).
+sayılan canlı arama en az 87, ortalama 99,6, en çok 113 (B: 87 / 98,8 / 109). Her aramanın kartı iki tarafa da geldi (13.200 kart teslimi).
 
 | Süre (ms; kararlı pencerede amaçlanmış aramalar) | sayı | p50 | p95 | p99 | en kötü |
 |---|---|---|---|---|---|
-| **Davetten karşı cihazda çalmaya** (amaçlanan an → arananın çalma ipucunun çözümlenmesi) | 6.000 | **3,65** | **4,45** | 7,61 | **134,2** |
-| Başlatma (amaçlanan an → `201`'in son baytı) | 6.000 | 3,73 | 4,52 | 7,26 | 133,6 |
-| Kabul (`accept`) | 4.774 | 1,84 | 2,81 | 3,52 | 84,5 |
-| Kapatan yazma (`leave`, `decline`, `cancel`) | 5.645 | 2,56 | 3,54 | 5,23 | 79,7 |
-| Kapatan yazmadan iki taraftaki bitiş ipucuna | 11.290 | 1,32 | 2,57 | 3,19 | 72,7 |
-| Kapatan yazmadan (yanıtsızda ilk bitiş ipucundan) iki taraftaki karta | 12.000 | 2,44 | 3,55 | 4,60 | 80,0 |
+| **Davetten karşı cihazda çalmaya** (amaçlanan an → arananın çalma ipucunun çözümlenmesi) | 6.000 | **3,63** | **4,44** | 7,04 | **102,8** |
+| Başlatma (amaçlanan an → `201`'in son baytı) | 6.000 | 3,72 | 4,54 | 7,10 | 102,1 |
+| Kabul (`accept`) | 4.836 | 1,85 | 2,83 | 3,57 | 50,6 |
+| Kapatan yazma (`leave`, `decline`, `cancel`) | 5.648 | 2,56 | 3,54 | 4,85 | 206,9 |
+| Kapatan yazmadan iki taraftaki bitiş ipucuna | 11.296 | 1,29 | 2,56 | 3,26 | 206,0 |
+| Kapatan yazmadan (yanıtsızda ilk bitiş ipucundan) iki taraftaki karta | 12.000 | 2,47 | 3,56 | 4,46 | 206,0 |
 
-**İşlemci** (çekirdek, kararlı pencere; süreç kimliğiyle, 250 ms'de bir): düğüm A 5,86 / B 5,53; SQL A 0,29 / B 0,33;
-LiveKit B 0,02; üreteç A 3,11 / B 2,93. Düğümün farkı koşudan koşuya yayılımın içindedir (bölüm 1'in gözlemi: aynı iş yükünde
-düğümün kararlı işlemcisi koşudan koşuya oynar); aramaların düğüme getirdiği iş bu ölçekte ayırt edilemedi.
+B'de davetten çalmaya p50 3,65, p95 4,45, en kötü 134,2 ms; ötekiler de B1'e ±0,2 ms (p95) yakın. B1'in kapatma tarafındaki
+~206 ms'lik en kötü değerler tek bir anın üç yüzüdür (aynı aramanın yazması, ipucu ve kartı); p99'lar etkilenmedi.
 
-**Medya sunucusunun gördüğü (B).** Düğüm LiveKit'in oda hizmetinde 6.600 oda kurdu ve 6.600 oda sildi (hepsi `ok`), 6.600
-`room_started` ve 6.600 `room_finished` webhook'u aldı ve işledi (LiveKit'in kendi logu da 6.600'er satır yazar); koşu sonunda
-LiveKit'te oda kalmadı, veritabanında çalan ya da süren arama kalmadı (önce ve sonra 0). Arama işleri düğümün ömrü boyunca
-(~24 dk) 459 zil geçişi ve 47 mutabakat geçişi yaptı: zil geçişi 8.240 yeniden duyuru ve 377 süre dolumu, mutabakat geçiş
-başına bir `ListRooms` ve odası olan her arama için bir `ListParticipants` (4.329; geçiş başına ~92). A'da işler aynı sıklıkta
-koştu (452 ve 46 geçiş), bir şey bulmadı.
+**İşlemci** (çekirdek, kararlı pencere; süreç kimliğiyle, 250 ms'de bir): düğüm A1 5,69 / B1 5,70 (A 5,86 / B 5,53); SQL A1
+0,265 / B1 0,275 (0,29 / 0,33); LiveKit B1 0,03 (B 0,02); üreteç A1 2,96 / B1 2,95. Aramaların düğüme getirdiği iş bu ölçekte
+ayırt edilemedi (geçerli çiftte fark 0,01 çekirdek; ilk çiftte düğüm aramalıda daha azdı: koşudan koşuya yayılım, bölüm 1);
+SQL'e getirdiği ~0,01 çekirdektir (aşağıda, dakikada ~0,4 işlemci saniyesi).
 
-**P48: hiçbir koltuk 45 saniye kuralıyla bitmedi.** Kuralın uygulanma sayısı `yanki.calls.jobs.actions{action=media_gone}` B'de
-0; yükün yanıtlanmış aramalarından hiçbiri yükün kapatmasından önce bitmedi (`endedByServer` 0). Mutabakat 18 koltuğu "medyası
-yok" diye işaretledi (hiç medya oturumu açmayan koltuk alındığı andan sayılır); hiçbiri 45 saniyeye varmadı (yanıtlanan arama
+**Medya sunucusunun gördüğü (B1; B aynı).** Düğüm LiveKit'in oda hizmetinde 6.600 oda kurdu ve 6.600 oda sildi (hepsi `ok`),
+6.600 `room_started` ve 6.600 `room_finished` webhook'u aldı ve işledi (LiveKit'in kendi logu da 6.600'er satır yazar; logda
+tek bir hata satırı: başlangıçta "bu platformda işlemci izleme yok", Windows ikilisinde her koşuda); koşu sonunda LiveKit'te oda kalmadı, veritabanında çalan ya da süren arama
+kalmadı (önce ve sonra 0). Arama işleri düğümün ömrü boyunca (~24 dk) 460 zil geçişi ve 47 mutabakat geçişi yaptı: zil geçişi
+8.184 yeniden duyuru ve 365 süre dolumu (B: 8.240 ve 377), mutabakat geçiş başına bir `ListRooms` ve odası olan her arama için
+bir `ListParticipants` (4.372; geçiş başına ~93). A1'de işler aynı sıklıkta koştu (453 ve 46 geçiş, 45 `ListRooms`), bir şey
+bulmadı.
+
+**P48: hiçbir koltuk 45 saniye kuralıyla bitmedi.** Kuralın uygulanma sayısı `yanki.calls.jobs.actions{action=media_gone}` B1'de
+ve B'de 0; yükün yanıtlanmış aramalarından hiçbiri yükün kapatmasından önce bitmedi (`endedByServer` 0). Mutabakat B1'de 26
+(B'de 18) koltuğu "medyası yok" diye işaretledi (hiç medya oturumu açmayan koltuk alındığı andan sayılır); hiçbiri 45 saniyeye varmadı (yanıtlanan arama
 ~22 sn yaşar).
 
-**Kartın yazılması gönderimin yanında** (SQL, iki koşunun kararlı penceresinin 15 dakikası, `sql-window.ps1`; yürütme başına
-mantıksal okuma ve işlemci). Sıradan gönderim dört deyimdir: tekrarı arayan okuma (4 okuma, 0,036 ms), mesajın yazılması
+**Kartın yazılması gönderimin yanında** (SQL, A ve B'nin kararlı penceresinin 15 dakikası, `sql-window.ps1`; yürütme başına
+mantıksal okuma ve işlemci; deyim deyim okuma ilk çifttendir, ikinci çiftin toplamları aynı yöndedir). Sıradan gönderim dört deyimdir: tekrarı arayan okuma (4 okuma, 0,036 ms), mesajın yazılması
 (12,9; 0,056 ms), gönderenin okuma imleci (8,1; 0,024 ms), konuşmanın `last_seq`'i (3,0; 0,023 ms): ~28 okuma. Kart aynı
 mesaj yazma ve `last_seq` deyimlerini kullanır (okuma imlecine dokunmaz, tekrar okuması yoktur) ve üç kendi deyimini ekler:
 uygunluk (2 okuma, 0,015 ms), aramanın kart durumu ve konuşmanın üyelik sürümü (6; 0,052 ms), aramanın satırına kartın
-kimliği (4,1; 0,022 ms): ~28 okuma, gönderimle aynı mertebe. Bütün SQL deyimleri A'da dakikada 6,52, B'de 7,05 işlemci saniyesi;
+kimliği (4,1; 0,022 ms): ~28 okuma, gönderimle aynı mertebe. Bütün SQL deyimleri A1'de dakikada 6,93, B1'de 7,32 (A 6,52, B 7,05) işlemci saniyesi;
 aramaların kendi deyimleri (kurma, katılımcı satırları, yerleşim, geçişler, kart) B'de dakikada ~0,1 saniye. Yükün yanında
-yazılan kart sohbet onayını ölçülebilir biçimde değiştirmedi (p99 3,12 → 3,15 ms) ve iki tarafa kapatmadan p99 4,6 ms'de
-ulaştı (sohbetin canlı teslimi p99 3,4 ms).
+yazılan kart sohbet onayını ölçülebilir biçimde değiştirmedi (p99 3,16 → 3,23 ms; ilk çiftte 3,12 → 3,15) ve iki tarafa
+kapatmadan p99 4,5 ms'de ulaştı (sohbetin canlı teslimi p99 3,5 ms).
 
 **Arama işlerinin dakikalık bedeli (~100 canlı arama).** Zil geçişi dakikada ~19,5, mutabakat ~2; bir mutabakat geçişi ~92
 oda hizmeti çağrısı yapar. İşlerin SQL deyimleri dakikada 0,01 işlemci saniyesinin altındadır (SQL görüntüsünden; bazı
@@ -569,12 +579,13 @@ girdiler pencerede yeniden derlendi, sayımları eksik kalır, aşağıda); dü�
 ayrılamadı. Gözlem: mutabakatın eksik kart taraması (`IX_calls_uncarded`'ın deyimi) B'de yürütme başına 410 okuma yaptı (A'da
 47) ve neredeyse her geçişte yeniden derlendi; toplam bedeli dakikada milisaniyenin altındadır, nedenine bakılmadı.
 
-**Göstermedikleri.** Geçerli bir çift (iki koşu da atıldı; yeniden alınması bölüm 13'te); medya taşıyan aramalar (P57 c
+**Göstermedikleri.** Medya taşıyan aramalar (P57 c
 gereği yok); birden çok düğüm (aramanın ipucu ve kart küme bağlantısından geçmedi); grup aramaları ve toplantılar; push açıkken
 yük; düğüm tarafında arama işlerinin işlemcisinin ayrı ölçüsü.
 
 **Komutlar.** `yanki-cluster load --name m5load --root <küme klasörü> --users 15000 --source-ports 20000-32499 --media
-<livekit-server.exe>` (A) ve aynısı `--source-ports 32500-44999 --wsload:call-rate 5` ile (B); her birinin yanında
+<livekit-server.exe> --wsload:call-rate 5` (B1) ve aynısı `--source-ports 32500-44999` ile, `call-rate`'siz (A1); ilk çiftte
+A önce, B sonra; her birinin yanında
 `pwsh server/tools/Yanki.Cluster/scripts/sql-window.ps1 -Root <küme klasörü>` ve `sample-cpu.ps1 -PidFile <bizim süreçler>`
 (5 sn). `YANKILOAD_RUN_SECRET` tohumdaki sırdır.
 

@@ -1194,7 +1194,7 @@ penceresindeki düğüm işlemcisini (çekirdek) ve saniyedeki gönderilen push'
 ### M5 eklemeleri (`m5-measure-load`, 2026-12-21)
 
 9. satırın ve devredilen ölçümlerin araçları (`docs/m5-plan.md` 1.3 satır 9, P39 b, P57 c; kayıt `docs/m5-measurements.md`
-bölüm 8–12).
+bölüm 8–13).
 
 **Arama yükü** (`yanki-wsload --call-rate n`). Saniyede `n` arama açık döngüyle kurulur; her biri iki üyesi de koşunun bağlı
 istemcisi olan bir DM'dedir ve bir cihazın telde yaptığını medyasız yapar:
@@ -1282,6 +1282,17 @@ işlemci saniyesi, yürütme başına işlemci ve okuma). Yalnız okur.
 çizelgesi tel çiftleri gibi geliş dilimine göre aralıklara yerleştirilir ve aralık başına (`inInterval.replayBoundRepeats`) ve
 aralıklar dışında (`outsideIntervals.replayBoundRepeats`) yazılır; yargılanmaz. Bu alanı taşımayan eski bir olay dosyasında
 değer `null`'dur.
+
+**Zaman aşımına uğrayan gönderim** (`generator.timedOutSends`, en çok 100; sayaç `streams.<akış>.timeouts` değişmedi): 15 sn'de
+onay almayan her kararlı durum gönderimi akışıyla, amaçlanan anıyla, metadata sıra numarasıyla (`n`; SQL'de
+`dbo.messages.metadata` ile bulunur) ve yazıldığı bağlantının o ana kadar gidip gitmediğiyle (`connectionGone`) yazılır.
+Dalgada bağlantısı giden bir gönderim üreteçte yeniden denenmez (giden kutusu kuralı yok); M2'den beri dalga ve kaos
+denetimleri onu saymaz.
+
+**Ağır koşuların koşulları.** Arka arkaya koşular `--source-ports`'u iki yarım aralık arasında değiştirmelidir (`20000-32499`,
+`32500-44999`): öncekinin TIME_WAIT'teki dörtlüleri aynı aralıkta yeni bağlantıyı `AddressAlreadyInUse` ile düşürür. Dalgalı
+koşularda Windows Defender'ın ağ denetimi (`NisSrv`) ve tarama motoru dalgadan sonraki birkaç saniyede 1–2,3 mantıksal işlemci
+kullanır (koşunun kendi yeniden bağlanmaları); yabancı süreç kuralı onu ayrıca okumalıdır (`docs/m5-measurements.md` bölüm 8).
 
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
