@@ -486,7 +486,10 @@ liderin onayına): dalgalı koşularda Defender'ın ağ denetimi (`NisSrv`, 1,1�
 (`MsMpEng`) **dalganın kendi 5 sn'lik örneğinde** her koşuda görünür (dalgadan 2–4 sn sonra; ayrıca rampada ve dalgadan ~27
 sn sonra, ikisi de 1'in altında): koşunun kendi 5.000–30.000 yeniden bağlanmasının denetimidir. M4'ün `MsMpEng` kararındaki
 gibi (yük koşunun kendisinindir, koşunun lehine değil aleyhine işler) dalganın [−5, +15] sn'sindeki bu iki süreç listelenir,
-evreyi atmaz. Katı okumayla her dalgalı koşu atılırdı.
+evreyi atmaz. Katı okumayla her dalgalı koşu atılırdı. **Kural kabul edilmiş değildir**: bölüm 10, 11 ve 12'nin her geçerli
+dalgalı koşusu yalnız onunla geçerlidir (bölüm 9'un koşularında dalga yoktur, kurala dayanmaz). Lider kuralı penceresiyle
+kabul ederse M3 4.2'nin `vmmem` kararı gibi tarihli bir lider kuralı olarak buraya yazılır; reddederse bölüm 10–12'de geçerli
+koşu kalmaz ve sayıları "bozulma altında" okunur. Bölüm 12'nin iki cihazlı koşuları bu pencereyi de aşar (orada).
 
 ## 9. Sıcak yol aramalar kurulurken ve sürerken (9. satır; 2026-12-21, `m5-measure-load`)
 
@@ -758,15 +761,16 @@ Bayt protobuf boyutudur (çerçevenin kendi kodlaması; HTTP/2 ve TLS çerçevel
 ısınma, kararlı durum). Kuyruk derinliği yazıcının her alışında okunur (en derini). Üretecin zamanlayıcı gecikmesi p99 bir
 cihazla 0,38, iki cihazla 1,29–3,11 ms (kapı 5 ms); üreteç 8 çekirdeğin %21'ine kadar.
 
-**Geçerlilik.** Yabancı süreç kuralı: D1-bir ve D2-bir temiz. İki cihazlı üç koşuda Defender'ın ağ denetimi (`NisSrv`
+**Geçerlilik.** Yabancı süreç kuralı: D1-bir ve D2-bir bölüm 8'in Defender kuralıyla temiz. İki cihazlı üç koşuda Defender'ın ağ denetimi (`NisSrv`
 2,0–2,3) ve tarama motoru (`MsMpEng` 1,1–1,2) 30.000 yeniden bağlanmanın ardından dalgadan sonraki 20–25 sn boyunca koşar:
 bölüm 8'in [−5, +15] sn'lik penceresini 5–10 sn aşar; ayrıca D2-iki'de `vmmem` ardışık iki örnekte 1,36 ve 1,19 (kuralın
 kendisiyle atılır), D0'da tek örnekte 1,11. Katı okumayla iki cihazlı koşuların üçü de atılır; Defender'ı koşunun kendi yükü
 sayan okumayla D0 ve D1-iki tutulur, D2-iki atılır. Sayılar bu ayrımla okunmalıdır; hepsi tanıdır. **Hangi koşunun geçerli
 olduğu liderin kararına bağlıdır**: bölüm 8'in Defender kuralı (onay bekliyor) [−5, +15] sn'lik penceresiyle kabul edilirse
-bile iki cihazlı koşuların hiçbiri onunla temiz değildir (20–25 sn); D1-iki yalnız pencerenin genişletilmesiyle tutulur. Kural
-reddedilir ya da pencere genişletilmezse bu bölümde geçerli koşu yalnız bir cihazlı D1-bir ve D2-birdir. D0 her durumda kayıt
-dışıdır.
+bile iki cihazlı koşuların hiçbiri onunla temiz değildir (20–25 sn); D1-iki yalnız pencerenin genişletilmesiyle tutulur.
+Kural penceresiyle kabul edilirse geçerli koşular bir cihazlı D1-bir ve D2-birdir (ikisi de yalnız bu kuralla temizdir: katı
+okumayla onlar da atılır); pencere genişletilirse D1-iki eklenir; kural reddedilirse bu bölümde geçerli koşu kalmaz. D0 her
+durumda kayıt dışıdır.
 
 **Ölçünün kendi bedeli.** Bütün koşular `--mesh-probe` ile alındı: sınama düğümünün ölçüsü küme bağlantısının yazıcısında, her
 çerçeve için yazmadan önce çalışır (`CalculateSize`, kuyruk sayacının yansımayla okunması, iki eşzamanlı sözlük güncellemesi).
