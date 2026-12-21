@@ -1306,14 +1306,16 @@ dalga sürücüsününki henüz saymaz.
 **Yeniden duyuru aralığı** (`yanki-wsload --call-ring-gaps`; `yanki-cluster wave` ile `--wsload:call-ring-gaps -`). Arama
 yükünde arananın bağlantısına gelen ve kendi durumu `RINGING` olan iki ardışık ipucu arasındaki süre (ilk çalma dahil;
 kararlı pencerede amaçlanmış aramalar): `generator.calls.reannounceGapMs` (p50, p95, p99, en büyük) ve 5 sn'yi
-(`CallContract.MaxReannounceSeconds`) aşanların sayısı `reannounceGapsOver5s`. Yargılanmaz. Binlerce çalan arama için
+(`CallContract.MaxReannounceSeconds`) aşanların sayısı `reannounceGapsOver5s`; ayrıca her aramanın son çalma ipucundan bitiş
+ipucuna süre `lastRingToEndMs` ve 5 sn'yi aşanlar `lastRingToEndOver5s` (yeniden duyurusu büsbütün duran arama aralık
+bırakmaz, burada görünür). Yargılanmaz. Binlerce çalan arama için
 yalnız yanıtsız plan seçilir (`--call-miss-share 1 --call-decline-share 0 --call-cancel-share 0`): saniyede `n` aramada
 yaklaşık `30·n` arama çalar.
 
 **Tatbikat** (`yanki-cluster drill`). Kümenin 0. ve 1. düğümü (`api`, küme bağlantısı açık), `--media <livekit-server.exe>`
 `load`'daki gibi ve iki düğüm de medya düğümüyle yapılandırılmış, trafik `yanki-wsload drill`: birkaç istemci, her adım bir
 kez, her adımda yeni kişiler (tohumdaki bir DM'nin iki üyesi; arayan düğüm 0'da, aranan düğüm 1'de). Seçenekler: `--steps`
-(`a1,a2,b1,b2,c1,c2,d1,d2,d3`), `--users 400` (çiftlerin arandığı ilk kullanıcılar), `--media-webhook on|off` (`off`: LiveKit'in
+(`a1,a2,b1,b2,c1,c2,d1,d2,d3,d4`), `--users 400` (çiftlerin arandığı ilk kullanıcılar), `--media-webhook on|off` (`off`: LiveKit'in
 yapılandırmasında webhook yok, hiçbir oda bitişi ve ayrılış düğüme ulaşmaz), `--mesh-faults` (iki düğüm de
 `yanki-testnode --testnode-mesh-faults`, aşağıda). İstemci bir aygıtın telde yaptığını yapar: oturumuyla `Hello`, `Welcome`,
 duyurulan aralıkta ping, gelen her arama ipucunu iki saatle damgalar, `GET /api/v1/calls`'u protokolün 6. kuralındaki gibi
@@ -1331,21 +1333,27 @@ Kopuş, kapanış el sıkışması olmadan bırakılan sokettir. Adımlar:
 | `d1` | Aranan çalarken sürücü düğüm 0'ı (aramayı yayımlayan) öldürür | Öldürmeden arananın düğüm 1'deki sonraki çalma ipucuna (sınır 10 sn) |
 | `d2` | Küme bağlantısı düşürülür, sonra arama düğüm 0'da başlar; bağlantı 20 sn düşük kalır | Başlatmadan arananın düğüm 1'deki ilk çalmasına (sınır 10 sn; 20 sn'ye kadar beklenir) |
 | `d3` | Aynısı, bağlantı başlatmanın yanıtından hemen sonra geri bırakılır (çevirici kendi beklemesiyle döner) | Aynı |
+| `d4` | Aranan çalar, sonra bağlantı düşer ve arayan iptal eder | İptalden arananın cihazının susmasına (kendi çalma bitişi ya da ona ulaşan bitiş) |
 
-`c1` ve `c2` `--media-webhook off` ile, `d2` ve `d3` `--mesh-faults` ile koşar; `d1` düğüm 0'ı öldürdüğü için grubunun sonuncusudur.
+`c1` ve `c2` `--media-webhook off` ile, `d2`, `d3` ve `d4` `--mesh-faults` ile koşar; `c1` gönderimden sonra iki koltuğun
+da gönderilen oturumu tuttuğunu SQL'den okur (rota olayı kuyruğa alınca 200 döner); `d1` düğüm 0'ı öldürdüğü için grubunun sonuncusudur.
 İstemcinin yapamadığını sürücüden koşunun `control` klasöründeki dosyalarla ister (`<n>.req` tek satır, yanıtı `<n>.done`):
 `kill <düğüm>` (`kill` gibi TerminateProcess, damgası çağrıdan hemen önce), `room <arama>` (aramanın odasının LiveKit kimliği),
 `joined <arama> <kişi>` (LiveKit'in imzaladığı gibi, koşunun sırrıyla HS256 ve gövdenin SHA-256'sı, düğüm 0'ın webhook ucuna;
-odanın gerçek LiveKit kimliğiyle), `delete-room <arama>` (oda hizmetinin `DeleteRoom`'u). Yük aracının aramaları medya taşımaz
+odanın gerçek LiveKit kimliğiyle), `delete-room <arama>` (oda hizmetinin `DeleteRoom`'u), `seats <arama>` (SQL'den oturan
+koltuk sayısı ve sürücünün gönderdiği oturumu tutanlar; kimlik yok). Yük aracının aramaları medya taşımaz
 (P57 c): `joined` bir cihazın medya oturumunun doğuracağı tek anı yerine koyar; adı geçen oturum LiveKit'te olmadığından
 katılımcı o andan beri gitmiştir ve ayrılışı hiç duyurulmaz. Rapor `yanki-e2e-drill/1`: adım başına ölçülen, sınır (satırın
-sınır vermediği yerde yok), içinde mi ve ayrıntılar; sürücünün eylemleri zamanlarıyla; koşulları; LiveKit'in gördüğü. Çıkış 0
+sınır vermediği yerde yok), içinde mi ve ayrıntılar; sürücünün eylemleri zamanlarıyla; koşulları; LiveKit'in gördüğü; her
+düğümün dökümünden arama işlerinin ve küme bağlantısının sayaçları (`nodeCounters`: `yanki.calls.jobs.*`, `yanki.cluster.*`;
+öldürülen düğümün dökümü yoktur). Düğümlerin logları koşu klasörüne kopyalanır (`node-logs-<i>`). Çıkış 0
 her adım sınırında, 1 değil, 3 kurulamadı. Anahtar, sır ve belirteç hiçbir dosyaya yazılmaz.
 
 **Küme bağlantısını bilerek düşürmek** (`yanki-testnode --testnode-mesh-faults <klasör>`). Ürünün küme bağlantısındaki hata
 enjeksiyonu dikişi (`MeshFaults`; üretimde boş) yansımayla kurulur; klasörde `partition` adlı dosya varken bütün eşler
 bölünür (düğümün temizlik turu bağlantıyı bir sonraki tıkta düşürür, çevirici yeniden aramaz; bütünleştirme testlerinin
-yolu), dosya silinince iyileşir. Bölünmeyi tutan düğüm klasöre `partitioned-<pid>` yazar. `--testnode-mesh-dump` ile
+yolu), dosya silinince iyileşir. Düğüm bölünmeyi tutup bütün eşlerinin bağlantısı gidince klasöre `partitioned-<pid>` yazar.
+Yansımayla ulaşılan üyeleri `MeshFaultSwitchTests` sabitler. `--testnode-mesh-dump` ile
 birleşmez (tek dikiş, tek sahip).
 
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)

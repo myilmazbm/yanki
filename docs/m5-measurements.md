@@ -925,18 +925,27 @@ boyunca: **A2, C2, D2, D3, D4** yabancı süreç kuralıyla temiz (yalnız tek �
 C1 (`vmmem` ardışık örneklerde 1,01–1,13; sayıları C2 ile aynı çıktı: 85,2 ve 90,4 sn), A1 (bu işin kendi derlemesi koşunun
 yanında çalıştı), S1 (ilk deneme, aracın eski hâli, `vmmem` 2,5'e kadar). Atılan koşular tekrarlandı, ortalamaya girmedi.
 
+**Düzeltme turu (2026-12-21 09:56–10:06Z).** İncelemeden sonra aracın işlenmiş hâliyle (`d2`'nin bağlantıyı tutup ilk
+çalmayı 20 sn'ye kadar beklediği, sürücünün düğüm sayaçlarını ve loglarını sakladığı, `c1`'in koltukları SQL'den okuduğu,
+bölünme işaretinin bağlantılar gidince yazıldığı hâl) aynı ölçekte yeni bir kümede iki koşu daha alındı: **C3** (`c1`, `c2`)
+ve **D5** (üç `d2` denemesi ve `d4`). Makine bu kez ayrılmış değildi: liderin `main` doğrulaması ve bir başka iş aynı
+makineyi kullandı; koşular `load-running.flag` tutularak, başka iş koşmuyorken alındı. İkisi de yabancı süreç kuralıyla
+temiz (tek örnekler; en büyüğü `vmmem` 1,09). **D2, D3 ve D4 aracın daha önceki hâlleriyle alındı** (D2 ilk hâl, D3 ve D4 ara
+hâller; ayrıntı anahtarları farklı, D2 ve D3 ilk çalmayı 15 sn bekledi); satırları kalır, kaynak koşu her satırda yazılıdır.
+
 | Ayak | Ne zamanlandı | Ölçülen | Sınır | Koşu |
 |---|---|---|---|---|
 | (a) dönüşte çalan arama | Aranan çalarken 10 sn kesilir, aynı düğüme döner; `Welcome`'dan çalan aramanın görülmesine | **12,8 ms** (`Welcome`'dan hemen sonraki okumayla; çalmanın kalan süresi 19,9 sn; dönüşten `Welcome`'a 3,0 ms) | Satır süre vermez: dönüşte görür (6. kuralın okuması) | A2 |
 | (a) dönüşte biten arama | Aynısı, arayan kesintinin 2. saniyesinde iptal eder; `Welcome`'dan aramayı artık listelemeyen okumaya | **1,2 ms** (istemci susar ve aramayı kapatır) | Aynı | A2 |
 | (b) öteki cihazda çalmanın durması | Arananın iki cihazı (düğüm 1 ve 0) çalar, düğüm 1'deki kabul eder; kabulün gönderilmesinden öteki cihazın durduran ipucuna (`ownState` `JOINED`, koltuk o kabulün isteği) | **25 ms** (kabulün yanıtı 32,6 ms) | 1 sn | A2 |
 | (b) sunucunun verdiği süre | İki cihaz çalar, kimse yanıtlamaz; cihazın kendi çalma bitişi (4. kural: ilk ipucunun gelişi + `ringRemainingMs`) − `ringDeadline`, kötü cihaz | **0,5 ms** (sonraki ipuçlarının en geç bitişi 1,5 ms; bitiş ipucu `MISSED` süreden 1,2 sn sonra geldi, cihaz o arada kendisi susmuştur) | 2 sn | A2 |
-| (c) kaybolan ayrılış | Kabulden sonra iki koltuğa birer medya oturumu (`participant_joined`), o oturumlar LiveKit'te yok, ayrılış hiç duyurulmaz; gönderimden bitiş ipucuna | **85,2 sn** (sonuç `COMPLETED`, LiveKit'te oda kalmadı) | Kodda 30 + 45 + 30 = 105 sn (aşağıda) | C2 |
-| (c) kaybolan oda bitişi | Kabulden sonra oda LiveKit'te silinir, `room_finished` gelmez; silmeden bitiş ipucuna | **90,4 sn** (oda silmeden 31,2 sn sonra yeniden kuruldu; sonuç `COMPLETED`) | Kodda 30 + 45 + 30 = 105 sn | C2 |
-| (d) yayımlayan düğüm ölür | Aranan çalarken düğüm 0 (aramayı başlatan istek orada) TerminateProcess ile öldürülür; ölümden arananın düğüm 1'deki sonraki çalma ipucuna | **1,53 sn** (ölümün iki yanındaki çalma ipuçlarının aralığı 3,08 sn; kalan çalma 26,9 sn) | 10 sn | A2 |
-| (d) bağlantı düşer, kısa | Küme bağlantısı düşürülür, arama düğüm 0'da başlar, bağlantı hemen geri bırakılır; başlatmadan arananın ilk çalmasına | **1,58 sn** (çalma ipucuyla) | 10 sn | D3 |
-| (d) bağlantı düşer, uzun | Aynısı, bağlantı başlatmadan sonra 20 sn düşük kalır | **Üç denemede: 20 sn içinde çalmadı (D2, D4); 15–20 sn arasında çaldı (D3)** | 10 sn | D2, D3, D4 |
-| (e) `api` düğümü arama sürerken yeniden başlar | – | **Ölçülmedi** (aşağıda) | Medya kesilmez | – |
+| (c) kaybolan ayrılış | Kabulden sonra iki koltuğa birer medya oturumu (`participant_joined`), o oturumlar LiveKit'te yok, ayrılış hiç duyurulmaz; gönderimden bitiş ipucuna | **85,2 sn** (C2; sonuç `COMPLETED`, LiveKit'te oda kalmadı); **85,0 sn** (C3: gönderimden sonra SQL'de iki oturan koltuğun ikisi de gönderilen oturumu tutuyordu) | Kodda 30 + 45 + 30 = 105 sn (aşağıda) | C2, C3 |
+| (c) kaybolan oda bitişi | Kabulden sonra oda LiveKit'te silinir, `room_finished` gelmez; silmeden bitiş ipucuna | **90,4 sn** (oda silmeden en geç 31,2 sn sonra yeniden kurulmuştu: oda ~2 sn'de bir sorulur, değer ~2 sn çözünürlüklü bir üst sınırdır; sonuç `COMPLETED`); C3'te 90,5 sn (oda en geç 31,3 sn'de) | Kodda 30 + 45 + 30 = 105 sn | C2, C3 |
+| (d) yayımlayan düğüm ölür | Aranan çalarken düğüm 0 (aramayı başlatan istek orada) TerminateProcess ile öldürülür; ölümden arananın düğüm 1'deki sonraki çalma ipucuna | **1,53 sn** (ölümün iki yanındaki çalma ipuçlarının aralığı 3,08 sn; kalan çalma 26,9 sn; ölüm iki zil geçişinin arasına düştü, sonraki geçişi düğüm 1 aldı: ölen düğümün bir geçişin talebini tutarken öldüğü yavaş yol, en çok 6 + 2 + 1 = 9 sn, sınanmadı) | 10 sn | A2 |
+| (d) bağlantı düşük, aramanın başlangıcından sayılır | Küme bağlantısı düşürülür, arama düğüm 0'da başlar, bağlantı başlatmadan sonra 20 sn düşük kalır; başlatmadan arananın düğüm 1'deki ilk çalmasına | **D5'in üç denemesi: üçünde de 20 sn içinde çalma yok.** Önceki hâllerle: D2 ve D4 20 sn içinde yok, D3 15–20 sn arasında | 10 sn | D5; D2, D3, D4 (önceki hâller) |
+| (d) bağlantının dönüşünden sayılır | Bağlantı düşükken arama düğüm 0'da başlar, bağlantı başlatmanın yanıtından hemen sonra geri bırakılır; başlatmadan arananın ilk çalmasına (dönüşteki onarımla; ürünün kendi bütünleştirme testinin okuması) | **1,58 sn** (çalma ipucuyla) | 10 sn | D3 (önceki hâl) |
+| (d) bağlantı düşükken iptal | Aranan çalar, bağlantı düşer, arayan iptal eder; iptalden arananın cihazının susmasına | **29,8 sn** (bitiş ipucu ulaşmadı; cihaz kendi çalma bitişinde, 4. kural, susar; iptal anında 29,8 sn çalma kalmıştı) | Satır süre vermez | D5 |
+| (e) `api` düğümü arama sürerken yeniden başlar | – | Bu bölümde ölçülmedi: akışı `m5-e2e-api-restart` kuruyor, satırı lider ekler | Medya kesilmez | – |
 
 **(c)'nin koddaki sınırları.** Kaybolan ayrılış: mutabakat (her 30 sn'de bir, 2 sn'lik yoklama, geçiş en çok 25 sn)
 LiveKit'in listesinde olmayan oturumu bir geçişte görür ve koltuğu "medyası şu andan beri yok" diye işaretler
@@ -947,32 +956,38 @@ andan "medyası yok" işaretler (P46), gelen olmazsa aynı 45 sn ve bir geçiş:
 silmeden 31,2 sn sonra yeniden kuruldu (bir geçiş), bitiş ondan 59 sn sonra (45 sn + sonraki geçiş). Medyasız koltuğun
 kendi yolu (alındıktan 30 sn sonra işaret) da aynı süreye düşer; iki adımın ayrımı yolu, süreyi değil gösterir.
 
-**(d) uzun kopuş: sınırın dışında.** Bağlantı 20 sn düşük kaldığında aranan üç denemenin ikisinde hiç çalmadı, birinde
-15–20 sn arasında çaldı. Kanıt düğümlerin dökümlerinden: D2 ve D4'te bütün zil geçişlerini düğüm 0 yaptı (16'şar geçiş,
-aramanın 7'şer yeniden duyurusu, hepsi düşük bağlantıya gitti), düğüm 1 hiç yapmadı; D3'te düğüm 1 de geçiş aldı (7) ve
-aranan o geçişlerden çaldı. Sunucunun kuralındaki üç yoldan (`docs/protocol.md` "Arama ipucu", sunucunun kuralı) yayın
+**(d) bağlantı düşükken: iki okuma, rakamlar yan yana.** Satır "çalarken düğümler arası bağlantı kopunca karşı taraf on
+saniye içinde çalar" der. Aramanın başlangıcından sayınca (bağlantı düşük kalır): D5'in üç denemesinde aranan 20 sn içinde
+çalmadı (sınır 10 sn); önceki hâllerle alınan D2 ve D4'te de çalmadı, D3'te 15–20 sn arasında çaldı. Bağlantının dönüşünden
+sayınca (ürünün bütünleştirme testi `CallNodeTests` böyle sayar): 1,58 sn (sınır 10 sn). Hangi okumanın satırın okuması
+olduğu liderindir. **Neden** (D5'in raporundaki düğüm sayaçlarından, `nodeCounters`, ve koşu klasörüne kopyalanan düğüm
+loglarından): D5'te bütün zil geçişlerini düğüm 0 yaptı (63 geçiş, 19 yeniden duyuru), düğüm 1 hiç yapmadı; iki düğümde de
+`link_lost` 4 ve `link_restored` 4 (dört bölünme: üç `d2`, bir `d4`), bağlantı yokken `peer_unreachable` yakalaması 19.
+Önceki hâllerin sayıları silinen loglardan okunmuştu (D2 ve D4'te düğüm 0 16'şar geçiş ve 7'şer yeniden duyuru, düğüm 1
+hiç; D3'te düğüm 1 de 7 geçiş ve aranan onlardan çaldı); kopyaları yoktur. Sunucunun kuralındaki üç yoldan (`docs/protocol.md` "Arama ipucu", sunucunun kuralı) yayın
 bağlantının düşük olduğu yöne gitmez, bağlantının yeniden kurulduğundaki onarım bağlantı dönmeden çalışmaz, zil geçişi
 ise iki düğümden hangisi zinciri alırsa onun bağlantılarına duyurur: geçişi aranan tarafı almadıkça aranan çalmaz. Kısa
-kopuşta (bağlantı kendiliğinden döner) aranan onarımla 1,58 sn'de çaldı. Ayrıca: uzun kopuşta iptal edilen aramanın bitiş
-ipucu arananın cihazına hiç gelmedi (bağlantı dönünce onarım yalnız canlı aramaları okur); arama kartı bağlantının dönüşündeki
-yakalamayla, iptalden ve bağlantının serbest bırakılmasından ~0,9 sn sonra geldi (bağlantı yokken düğümün 5 sn'lik dönemsel
-yakalaması o kartı okumadı: kayıtta `peer_unreachable` yakalamaları 0, `link_restored` 1 mesaj); aranan cihaz kendi çalma
-bitişinde zaten susar. Ürünün kusuru olarak lidere raporlandı,
-onarılmadı (bu paketin işi değil).
+kopuşta (bağlantı kendiliğinden döner) aranan onarımla 1,58 sn'de çaldı. **Bağlantı düşükken iptal** (D5'in `d4`'ü): bitiş
+ipucu arananın cihazına hiç gelmedi (bağlantı dönünce onarım yalnız canlı aramaları okur) ve cihaz iptalden sonra 29,8 sn,
+kendi çalma bitişine dek çaldı. Arama kartı ise düğüm 1'in bağlantı yokken 5 sn'de bir yaptığı yakalamayla iptalden ~4,9 sn
+sonra geldi (düğüm logu: o yakalama 1 mesaj okudu); D5'in `d2` denemelerinde kart iptalden 0,3–2,3 sn sonra, D4'te bağlantının dönüşündeki
+yakalamayla geldi. Kart çalmayı durdurmaz (protokolde çalmayı `ownState` ve `state` durdurur). Lider onarımı kararlaştırdı
+(`docs/m5-plan.md` P70: her `api` düğümü kendi bağlantılarına SQL'den duyurur); ürün paketi bu bölüme kendi sonrası
+satırlarını ekler.
 
-**(e) ölçülmedi.** Web akışlarında arama sürerken bir `api` düğümünü yeniden başlatan akış yok: `calls-restart.flow.ts`
-(D6–D8) medya sunucusunu (LiveKit) yeniden başlatır, `calls-reconnect.flow.ts` (D10) bir tarafın bağlantısını keser;
-bütünleştirme testlerindeki "yeniden başlama"lar da medya düğümünündür (`CallLocateTests`). Görevin varsaydığı akış
-bulunmadığından koşulmadı; gereken akış (düzeneğin medya düğümünü arama sürerken durdurup başlatması) web düzeneğinin
-işidir ve lidere raporlandı.
+**(e) bu bölümde ölçülmedi.** Web akışlarında arama sürerken bir `api` düğümünü (`yanki.exe`) yeniden başlatan akış
+yoktu: `calls-restart.flow.ts` (D6–D8) medya sunucusunu (LiveKit) yeniden başlatır, `calls-reconnect.flow.ts` (D10) bir
+tarafın bağlantısını keser; bütünleştirme testlerindeki "yeniden başlama"lar da medya düğümünündür (`CallLocateTests`).
+Eksik olan, düzeneğin arama sürerken `api` düğümünü durdurup başlatan akışıdır; onu ayrı bir iş kuruyor
+(`m5-e2e-api-restart`) ve (e)'nin satırını lider o işin koşusuyla ekler.
 
 **Göstermedikleri.** Gerçek medyalı aramalar (yük aracı medya taşımaz; (c)'nin oturumları sürücünün imzalı
 `participant_joined`'ıdır, LiveKit'te katılımcı yoktur); ikiden çok düğüm; ayrı makineler; yük altında tatbikat (her adım
 boş bir kümede tek arama); (b)'nin süresinin istemcinin kendi saatiyle uygulanması (ölçülen, telde verilen bitiştir).
 
 **Komutlar.** `yanki-cluster drill --name <küme> --root <küme klasörü> --media <livekit-server.exe> --steps a1,a2,b1,b2,d1`
-(A2); aynısı `--steps c1,c2 --media-webhook off` (C2); `--steps d2,d3 --mesh-faults` (D3) ve `--steps d2 --mesh-faults` (D2,
-D4). Küme `yanki-cluster up --nodes 2 --users 10050` ve `yanki-seed sessions --devices 2` ile.
+(A2); aynısı `--steps c1,c2 --media-webhook off` (C2, C3); `--steps d2,d2,d2,d4 --mesh-faults` (D5, işlenmiş araç); önceki
+hâllerle `--steps d2,d3 --mesh-faults` (D3) ve `--steps d2 --mesh-faults` (D2, D4). Küme `yanki-cluster up --nodes 2 --users 10050` ve `yanki-seed sessions --devices 2` ile.
 
 ## 15. Çok düğümlü yeniden duyuru aralığı (2026-12-21, `m5-measure-drill`)
 
@@ -996,17 +1011,22 @@ işlemci %7,8–8,4; yabancı süreç kuralıyla temiz, en büyüğü `vmmem` te
 | G2 | 08:46 | `wave20261221084543` | 1.802–1.985 | 3.088 ms | 3.115 ms | 3.295 ms | 3.380 ms | 0 |
 | G3 | 08:51 | `wave20261221085031` | 1.802–1.988 | 3.086 ms | 3.107 ms | 3.295 ms | 3.372 ms | 0 |
 | **Üçün en kötüsü** | | | | **3,09 sn** | **3,13 sn** | 3,30 sn | **3,38 sn** | 0 |
-| GX (tanı, atıldı) | 08:56 | `wave20261221085517` | 3.005–3.307 | 3.115 ms | 15.409 ms | 16.163 ms | 16.592 ms | 11.994 |
 
 Sınır 5 sn. Davetten çalmaya p99 G1–G3'te 6,7–8,8 ms.
 
-**GX: 2.000'den çok çalan aramada sınır tutmuyor (tanı).** Saniyede 100 arama, ~3.150 çalan arama; koşu yabancı süreç
-kuralıyla atıldı (`vmmem` ardışık 1,24 ve 1,02), ama aralığın biçimi bozulmadan gelmez: 5 sn'yi aşan aralıkların sayısı
+**GX: ~3.150 çalan aramada aralık (tanı; atılmış koşu, sonuç tablosunda değil).** `wave20261221085517`, 08:56; saniyede 100
+arama, kararlı durumda 3.005–3.307 çalan arama; koşu yabancı süreç kuralıyla atıldı (`vmmem` ardışık 1,24 ve 1,02). Aralık p50
+3.115, p95 15.409, p99 16.163, en kötü 16.592 ms (sınır 5 sn); aralığın biçimi bozulmadan gelmez: 5 sn'yi aşan aralıkların sayısı
 kararlı penceredeki arama sayısına eşittir (11.994; arama başına bir uzun aralık), en uzunu 16,6 sn. Zil geçişi bir geçişte en çok `MaxCallsPerPass` = 2.000 aramayı, en erken
 bitişten başlayarak okur (`CallRingPass`); 2.000'in üstündeki yeni arama, eskileri bitip okunanlar arasına girene dek
 (~1.150 arama / 100 arama/sn ≈ 11,5 sn) yeniden duyurulmaz, sonra 3 sn'de bir duyurulur. İlk çalma yine yayınla gelir
-(davetten çalmaya p99 7,3 ms); yalnız ilk ipucunu kaçıran cihaz etkilenir. Ürünün sınırı olarak lidere raporlandı; bu
-paket ürünü değiştirmez.
+(davetten çalmaya p99 7,3 ms); yalnız ilk ipucunu kaçıran cihaz etkilenir. Lidere raporlandı; bu paket ürünü değiştirmez ve
+bu büyüklük yeniden koşulmadı (onarımdan sonra ürün paketi ölçer).
+
+**Ölçünün sınırı.** Aralık yalnız iki çalma ipucu arasında sayılır: yeniden duyuruları büsbütün duran bir arama uzun aralık
+bırakmaz. Bu turdan sonra araç kararlı penceredeki her arama için son çalma ipucundan bitiş ipucuna süreyi de yazar
+(`lastRingToEndMs`, `lastRingToEndOver5s`); G1–G3 o eklemeden önce alındı. G1–G3'te 7.200'er aramanın hepsinin bitiş ipucu
+geldi ve hiçbirinde 5 sn'yi aşan aralık yok; GX'te geç duyurular geldiği için uzun aralıklar göründü.
 
 **Göstermedikleri.** Ayrı makinelerde saat farkı; ikiden çok düğüm; 2.000 ile 3.000 arasındaki geçiş noktası; tam SQL Server;
 medyalı aramalar.
