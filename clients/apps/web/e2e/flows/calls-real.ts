@@ -2,20 +2,13 @@
 // window and ring, what the server holds, what the page's own WebRTC statistics say (audio heard,
 // video decoded, the codec in use), and the media server's restart. Kept apart from the shared rig
 // files; the meetings' flows have their own.
-import { spawn } from 'node:child_process';
-import { createHash, createHmac } from 'node:crypto';
-import { closeSync, createReadStream, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Locator, Page } from '@playwright/test';
-import { LIVEKIT_VARIABLE, nonLoopbackSockets } from '../rig/media.ts';
-import {
-  isAlive,
-  killNode,
-  MEDIA_LIVEKIT_FOLDER,
-  readState,
-  updateState,
-} from '../rig/run-state.ts';
+import { launchLiveKit, LIVEKIT_VARIABLE, verifyDigest } from '../rig/media.ts';
+import { isAlive, killNode, MEDIA_LIVEKIT_FOLDER, readState } from '../rig/run-state.ts';
 import { expect } from './fixtures.ts';
 import type { Person, PersonOptions } from './fixtures.ts';
 import type { Texts } from './text.ts';
@@ -396,12 +389,6 @@ export async function mediaPerson(
 
 // ---- the media server's restart (P29, P46) --------------------------------------------------
 
-async function sha256Of(path: string): Promise<string> {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  return hash.digest('hex');
-}
-
 /** LiveKit's HTTP address and the run's key pair (rig/media.ts writes them for the run). */
 function liveKitKeys(runDir: string): { url: string; apiKey: string; secret: string } {
   return JSON.parse(
@@ -421,55 +408,24 @@ export async function stopLiveKit(runDir: string): Promise<void> {
 }
 
 /**
- * Starts the run's LiveKit again as the rig started it (rig/media.ts): the same verified binary
- * (its digest checked again), the same configuration and ports (all on 127.0.0.1), the same key
- * in its environment, its output appended to the run's log. Returns when it answers over HTTP;
- * refuses (and stops it) when it holds a socket beyond loopback. The run's state and media.json
- * name the new process, so every clean-up path stops it.
+ * Starts the run's LiveKit again as the rig started it, through the rig's own start
+ * (rig/media.ts, `launchLiveKit`: detached, so it outlives this worker like the first one): the
+ * same verified binary (its digest checked again), the same configuration and ports (all on
+ * 127.0.0.1), the same key. The run's state and media.json name the new process, so every
+ * clean-up path stops it.
  */
 export async function startLiveKitAgain(runDir: string): Promise<number> {
   const binary = process.env[LIVEKIT_VARIABLE] ?? '';
-  const want = readFileSync(`${binary}.sha256`, 'utf8').trim().toLowerCase();
-  if ((await sha256Of(binary)) !== want)
-    throw new Error(`${LIVEKIT_VARIABLE} does not match its recorded digest`);
-  const folder = join(runDir, MEDIA_LIVEKIT_FOLDER);
+  await verifyDigest(binary);
   const { url, apiKey, secret } = liveKitKeys(runDir);
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env))
-    if (!key.toUpperCase().startsWith('YANKI')) env[key] = value;
-  env.LIVEKIT_KEYS = `${apiKey}: ${secret}`;
-  const out = openSync(join(folder, 'livekit.log'), 'a');
-  const child = spawn(binary, ['--config', join(folder, 'livekit.yaml')], {
-    env,
-    cwd: folder,
-    windowsHide: true,
-    stdio: ['ignore', out, out],
+  const pid = await launchLiveKit(runDir, binary, {
+    port: Number(new URL(url).port),
+    apiKey,
+    secret,
   });
-  closeSync(out);
-  if (child.pid === undefined) throw new Error('livekit-server.exe did not start');
-  const pid = child.pid;
-  updateState(runDir, { liveKitPid: pid });
   const mediaFile = join(runDir, 'media.json');
   const info = JSON.parse(readFileSync(mediaFile, 'utf8')) as Record<string, unknown>;
   writeFileSync(mediaFile, JSON.stringify({ ...info, liveKitPid: pid }, null, 2));
-  child.unref();
-  const deadline = Date.now() + 30_000;
-  for (;;) {
-    if (!isAlive(pid)) throw new Error(`livekit-server.exe exited; see ${folder}`);
-    try {
-      const response = await fetch(`${url}/`, { signal: AbortSignal.timeout(2_000) });
-      if (response.ok) break;
-    } catch {
-      // Not listening yet.
-    }
-    if (Date.now() > deadline) throw new Error('livekit-server.exe was not ready in 30 s');
-    await sleep(100);
-  }
-  const outside = await nonLoopbackSockets(pid);
-  if (outside.length > 0) {
-    await killNode(pid, 'livekit-server.exe');
-    throw new Error(`livekit-server.exe opened sockets beyond loopback (${outside.join(', ')})`);
-  }
   return pid;
 }
 

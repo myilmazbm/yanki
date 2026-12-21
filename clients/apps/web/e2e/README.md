@@ -136,7 +136,8 @@ silinir.
   alınan ses enerjisi, çözülen kare, sesin kodeki), pencere, zil, kart ve bant bulucuları ve **medya sunucusunun yeniden
   başlaması**: `restartLiveKit(runDir, kesinti)` koşunun kendi LiveKit'ini (durum dosyasındaki süreç kimliğiyle, başka hiçbir
   şeye dokunmadan) çöker gibi durdurur, istenen süre bekler ve aynı ikiliyi (özeti yeniden denetlenir), yapılandırmayı,
-  kapıları ve anahtarı kullanarak yeniden başlatır; yeni süreç durum dosyasına ve `media.json`'a yazılır, böylece kapanış,
+  kapıları ve anahtarı kullanarak, ilk başlatmanın aynı işleviyle (`rig/media.ts`, `launchLiveKit`: ayrık, yani yeniden
+  başlatmayı yapan işçi düştüğünde de yaşar) yeniden başlatır; yeni süreç durum dosyasına ve `media.json`'a yazılır, böylece kapanış,
   bekçi ve süpürme onu da durdurur; loopback dışında soket açarsa durdurulur. Fikstürün `media.node()`'u LiveKit'in o anki
   sürecini verir.
 
