@@ -13,7 +13,9 @@
     not the Spike A hardware measurement. The whole-range checks were added on 2026-12-21
     and run on an 8 vCPU lab node with the range template: 127 checks passed; with an
     inbound block rule on UDP 7890 the range check failed and named the rule
-    (docs/m5-measurements.md, section 16).
+    (docs/m5-measurements.md, section 16). After that run the firewall checks were moved
+    to the active policy store (group-policy rules included) and the profile check was
+    added (one more check per node checkpoint); that form has not run in the lab yet.
 
     It installs and removes the LiveKit service and its firewall rules, so run it only on
     a throw-away VM, elevated, with -AcknowledgeServiceInstall. The machine must not
@@ -40,10 +42,12 @@
     put back and the next install must remove it -> install as LocalSystem -> service Running, Automatic (Delayed Start),
     restart after 5 s / 10 s / 30 s with reset 86400 s, livekit-server.exe a High-priority
     child of the wrapper under InstallDir, TCP 7880/7881/443 listening, UDP 3478 bound by
-    it, the whole UDP media range of livekit.yaml's rtc.udp_port read port by port (bound:
-    one port per processor from the start of the range, on the node's address or all
-    addresses; firewall: every port of the range allowed by the LiveKit media rule and none
-    closed by an enabled inbound block rule of any group), GET http://127.0.0.1:7880/
+    it, the whole UDP media range of livekit.yaml's rtc.udp_port read port by port (bound,
+    when rtc.udp_port is set: one port per processor from the start of the range, on the
+    node's address or all addresses; firewall, read from the active policy store so that
+    group-policy rules count: every port of the range allowed by an enabled LiveKit rule,
+    local rules not switched off by policy on an active profile, and no port closed by an
+    enabled inbound block rule of any store or group), GET http://127.0.0.1:7880/
     returns 200 "OK", six enabled rules in the
     "LiveKit" firewall group, livekit.yaml not readable by Users / Authenticated Users /
     Everyone, none of the five groups left on the key, the default log directory with
@@ -240,16 +244,18 @@ function Get-ConfigSetting {
 
 # The UDP media ports the node's livekit.yaml gives LiveKit, read as Install-LiveKitService.ps1
 # reads them for the media rule: rtc.udp_port (a port or a range), else
-# rtc.port_range_start-port_range_end, else LiveKit's default 50000-60000.
+# rtc.port_range_start-port_range_end, else LiveKit's default 50000-60000. Mux is true only for
+# rtc.udp_port: LiveKit binds those ports at start (UDP mux); in port-range mode it binds a port
+# per connection when the connection comes, so nothing is bound at start.
 function Get-MediaPortRange {
     $udp = Get-ConfigSetting -Section 'rtc' -Key 'udp_port'
     $from = Get-ConfigSetting -Section 'rtc' -Key 'port_range_start'
     $to = Get-ConfigSetting -Section 'rtc' -Key 'port_range_end'
-    if ($udp -match '^\d+$') { return [pscustomobject]@{ From = [int]$udp; To = [int]$udp } }
-    if ($udp -match '^(?<a>\d+)\s*-\s*(?<b>\d+)$') { return [pscustomobject]@{ From = [int]$Matches['a']; To = [int]$Matches['b'] } }
+    if ($udp -match '^\d+$') { return [pscustomobject]@{ From = [int]$udp; To = [int]$udp; Mux = $true } }
+    if ($udp -match '^(?<a>\d+)\s*-\s*(?<b>\d+)$') { return [pscustomobject]@{ From = [int]$Matches['a']; To = [int]$Matches['b']; Mux = $true } }
     if ($udp) { throw "rtc.udp_port '$udp' in $ConfigPath is neither a port nor a range." }
-    if ($from -match '^\d+$' -and $to -match '^\d+$') { return [pscustomobject]@{ From = [int]$from; To = [int]$to } }
-    return [pscustomobject]@{ From = 50000; To = 60000 }
+    if ($from -match '^\d+$' -and $to -match '^\d+$') { return [pscustomobject]@{ From = [int]$from; To = [int]$to; Mux = $false } }
+    return [pscustomobject]@{ From = 50000; To = 60000; Mux = $false }
 }
 
 # True when a firewall port specification (Get-NetFirewallPortFilter's LocalPort: 'Any',
@@ -279,36 +285,50 @@ function Format-PortList {
     return ($parts -join ', ')
 }
 
-# The whole UDP media range, port by port. LiveKit opens one UDP mux per port of the range up
-# to its processor count, from the start of the range; the firewall must let every port of
-# the range in (the next start may use more of them), so an inbound block rule of any group
-# on one port fails the check by name.
+# The whole UDP media range, port by port. With rtc.udp_port LiveKit opens one UDP mux per port
+# of the range up to its processor count, from the start of the range; the firewall must let
+# every port of the range in (the next start may use more of them), so an inbound block rule on
+# one port fails the check by name. The firewall is read from the active policy store (what
+# Windows enforces: local rules and group-policy rules together); the local persistent store
+# alone would miss a domain policy's block rule and a policy that switches local rules off,
+# which voids the LiveKit rules.
 function Test-MediaPortRange {
     param([Parameter(Mandatory)][int] $ServerPid)
     $range = Get-MediaPortRange
     $label = if ($range.From -eq $range.To) { "$($range.From)" } else { "$($range.From)-$($range.To)" }
     $size = $range.To - $range.From + 1
-    $expected = [Math]::Min($size, [Environment]::ProcessorCount)
-    $bound = @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue |
-        Where-Object { $_.OwningProcess -eq $ServerPid -and $_.LocalPort -ge $range.From -and $_.LocalPort -le $range.To })
-    $ports = @($bound | ForEach-Object { [int]$_.LocalPort } | Sort-Object -Unique)
-    $want = @($range.From..($range.From + $expected - 1))
-    $missing = @($want | Where-Object { $_ -notin $ports })
-    $elsewhere = @($bound | Where-Object { $_.LocalAddress -notin $NodeIp, '0.0.0.0', '::' } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" })
-    Write-Check ($missing.Count -eq 0 -and $ports.Count -eq $expected -and $elsewhere.Count -eq 0) `
-        ("UDP media range {0}: livekit-server.exe bound {1} port(s) ({2}); expected {3} (one per processor, {4} processors, range of {5}) on {6} or all addresses (missing: {7}; other addresses: {8})" -f
-        $label, $ports.Count, (Format-PortList $ports), $expected, [Environment]::ProcessorCount, $size, $NodeIp, (Format-PortList $missing), $(if ($elsewhere) { $elsewhere -join ', ' } else { 'none' }))
+    if ($range.Mux) {
+        $expected = [Math]::Min($size, [Environment]::ProcessorCount)
+        $bound = @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue |
+            Where-Object { $_.OwningProcess -eq $ServerPid -and $_.LocalPort -ge $range.From -and $_.LocalPort -le $range.To })
+        $ports = @($bound | ForEach-Object { [int]$_.LocalPort } | Sort-Object -Unique)
+        $want = @($range.From..($range.From + $expected - 1))
+        $missing = @($want | Where-Object { $_ -notin $ports })
+        $elsewhere = @($bound | Where-Object { $_.LocalAddress -notin $NodeIp, '0.0.0.0', '::' } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" })
+        Write-Check ($missing.Count -eq 0 -and $ports.Count -eq $expected -and $elsewhere.Count -eq 0) `
+            ("UDP media range {0}: livekit-server.exe bound {1} port(s) ({2}); expected {3} (one per processor, {4} processors, range of {5}) on {6} or all addresses (missing: {7}; other addresses: {8})" -f
+            $label, $ports.Count, (Format-PortList $ports), $expected, [Environment]::ProcessorCount, $size, $NodeIp, (Format-PortList $missing), $(if ($elsewhere) { $elsewhere -join ', ' } else { 'none' }))
+    }
+    else {
+        Write-Host "info  UDP media range ${label}: no rtc.udp_port, so LiveKit binds a port per connection and none at start; bound ports not checked"
+    }
 
     $active = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { if ("$($_.NetworkCategory)" -eq 'DomainAuthenticated') { 'Domain' } else { "$($_.NetworkCategory)" } } | Sort-Object -Unique)
-    $allowSpec = @(Get-NetFirewallRule -Group 'LiveKit' -Direction Inbound -Action Allow -ErrorAction SilentlyContinue |
+    $localOff = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
+        Where-Object { "$($_.Name)" -in $active -and "$($_.AllowLocalFirewallRules)" -eq 'False' } | ForEach-Object { "$($_.Name)" })
+    Write-Check ($localOff.Count -eq 0) "firewall: local rules (the LiveKit group's) apply on the active profile(s) $(if ($active) { $active -join ', ' } else { 'none' }) (switched off by policy on: $(if ($localOff) { $localOff -join ', ' } else { 'none' }))"
+    $allowSpec = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group 'LiveKit' -Direction Inbound -Action Allow -ErrorAction SilentlyContinue |
         Where-Object { "$($_.Enabled)" -eq 'True' } | Get-NetFirewallPortFilter | Where-Object { $_.Protocol -eq 'UDP' } | ForEach-Object { $_.LocalPort })
-    $blocks = @(Get-NetFirewallRule -Direction Inbound -Action Block -ErrorAction SilentlyContinue | Where-Object {
+    $blocks = @(Get-NetFirewallRule -PolicyStore ActiveStore -Direction Inbound -Action Block -ErrorAction SilentlyContinue | Where-Object {
             $ruleProfile = "$($_.Profile)"
             "$($_.Enabled)" -eq 'True' -and ($ruleProfile -eq 'Any' -or @($active | Where-Object { $ruleProfile -match $_ }).Count -gt 0)
         } | ForEach-Object {
             $portFilter = $_ | Get-NetFirewallPortFilter
             $program = [Environment]::ExpandEnvironmentVariables("$(($_ | Get-NetFirewallApplicationFilter).Program)")
-            if ($portFilter.Protocol -in 'UDP', 'Any' -and ($program -eq 'Any' -or $program -eq $ServerExe)) {
+            # Windows' service-hardening blocks are limited to one service each: only a rule for
+            # any service or for LiveKit's own can close the media ports.
+            $service = "$(($_ | Get-NetFirewallServiceFilter).Service)"
+            if ($portFilter.Protocol -in 'UDP', 'Any' -and ($program -eq 'Any' -or $program -eq $ServerExe) -and $service -in 'Any', 'LiveKit') {
                 [pscustomobject]@{ Name = $_.DisplayName; Spec = @($portFilter.LocalPort) }
             }
         })

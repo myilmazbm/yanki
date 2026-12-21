@@ -813,13 +813,19 @@ onu kaldırmasını bekler; TCP 443'ün LiveKit tarafından dinlendiğini denetl
 2026-11-25'te bir laboratuvar VM'inde (Windows Server 2025) LiveKit 1.13.6 ve 1.13.11 ile, 2026-12-14'te bugünkü
 haliyle LiveKit 1.14.0 ile tüm denetimler geçti (`docs/livekit-windows-spike.md` §1.5 ve §1.9); o koşularda şablon tek
 UDP portuydu (7882). **2026-12-21'den beri test medya aralığının tamamını okur** (`rtc.udp_port`; yoksa
-`port_range_start`–`port_range_end`, o da yoksa 50000–60000, kurulum betiğinin medya kuralı için okuduğu gibi): aralığın
-başından işlemci sayısı kadar portun (aralık daha kısaysa aralığın hepsinin) `livekit-server.exe` tarafından düğümün
-adresinde ya da bütün adreslerde bağlı olduğunu, aralığın her portunun "LiveKit" grubunun etkin bir UDP kuralınca açıldığını
-ve etkin, gelen, herhangi bir gruptan hiçbir engelleme kuralının (programı "Any" ya da `livekit-server.exe` olan, etkin bir
-profilde) aralıktan bir portu kapatmadığını; kapatan kuralı port ve adıyla basar. Aralıklı şablonla laboratuvarda (8
-işlemcili düğüm, 7882–7897'nin 7882–7889'u bağlı) 127 denetimin hepsi geçti; aralığın bağlı olmayan bir portunu (7890)
-kapatan bir engelleme kuralıyla test o denetimde FAIL verip kuralın adını söyledi (`docs/m5-measurements.md` §16).
+`port_range_start`–`port_range_end`, o da yoksa 50000–60000, kurulum betiğinin medya kuralı için okuduğu gibi).
+`rtc.udp_port` yazılıysa aralığın başından işlemci sayısı kadar portun (aralık daha kısaysa aralığın hepsinin)
+`livekit-server.exe` tarafından düğümün adresinde ya da bütün adreslerde bağlı olduğunu denetler; `rtc.udp_port` yoksa
+LiveKit portu bağlantı başına açar, başlangıçta hiçbirini bağlamaz ve test bağlı portları denetlemediğini yazar. Güvenlik
+duvarını Windows'un uyguladığı etkin ilke deposundan okur (yerel kurallar ve grup ilkesinin kuralları birlikte): etkin
+profilde grup ilkesinin yerel kuralları kapatmadığını (`AllowLocalFirewallRules`; kapatılmışsa "LiveKit" grubunun kuralları
+geçersizdir), aralığın her portunun "LiveKit" grubunun etkin bir UDP kuralınca açıldığını ve etkin, gelen, hangi depodan ya
+da gruptan olursa olsun hiçbir engelleme kuralının (programı "Any" ya da `livekit-server.exe`, hizmeti "Any" ya da
+`LiveKit` olan, etkin bir profilde) aralıktan bir portu kapatmadığını; kapatan kuralı port ve adıyla basar. Aralıklı
+şablonla laboratuvarda (8 işlemcili düğüm, 7882–7897'nin 7882–7889'u bağlı) 127 denetimin hepsi geçti; aralığın bağlı
+olmayan bir portunu (7890) kapatan bir engelleme kuralıyla test o denetimde FAIL verip kuralın adını söyledi
+(`docs/m5-measurements.md` §16). O koşu güvenlik duvarını yalnız yerel depodan okuyordu; etkin depodan okuma ve profil
+denetimi incelemeden sonra eklendi ve laboratuvarda henüz koşmadı.
 
 `Invoke-LiveKitLoadTest.ps1` odayı kendisi oluşturur (`room.auto_create: false`) ve
 sonra siler; anahtar ve sır `lk`'ya yalnızca ortam değişkenleriyle (`LIVEKIT_URL`,

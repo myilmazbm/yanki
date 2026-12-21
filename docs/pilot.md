@@ -441,6 +441,8 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
    Laboratuvarda 1.14.0 ile bütün denetimler geçti (`docs/livekit-windows-spike.md` §1.9). Test `rtc.udp_port`'un bütün
    aralığını port port okur: işlemci başına bir portun bağlı olduğunu, medya kuralının aralığın her portunu açtığını ve hiçbir
    gelen engelleme kuralının aralıktan bir portu kapatmadığını (kapatan kuralı adıyla söyler; `docs/m5-measurements.md` §16).
+   Güvenlik duvarını etkin ilke deposundan okur: etki alanının grup ilkesindeki bir engelleme kuralını ve yerel kuralları
+   kapatan bir ilkeyi (`AllowLocalFirewallRules`) de görür.
 7. **İlk gerçek arama**: iki katılımcı bilgisayarından (biri masaüstü uygulaması, biri tarayıcı) bire bir arama, sonra üç
    kişilik bir toplantı ve bir ekran paylaşımı. Görüntü ve ses iki yönde gelmeli; gelmiyorsa önce `rtc.node_ip`'e ve ağ
    ekibinin açtığı portlara bakın ("bağlandı, medya yok"un en sık nedeni, şablonun kendi notu).
