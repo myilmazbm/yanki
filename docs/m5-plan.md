@@ -1268,6 +1268,27 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   günlükte yoktu. Araç onarıldı (`m5-wsload-call-id`, `3b28fe83`): kimliği tutmayan ipucu uygulanmaz,
   `hintsForAnotherCall` diye sayılır ve ilk beşi iki kimlikle yazılır; doğrulama koşusunda 0'dı. Kusur olasılığı
   kapanmıştır.
+- **P76. Pilot öncesi iki iyileştirme (2026-12-22).** `m5-pilot-polish` üç oturumda birleşti (`61f18159`; her
+  oturumda yazan, bağımsız okuyucu ve düzeltme; üçüncü oturumun okuması bulgusuz). (a) **Masaüstü oturumu ayırt
+  edilir**: kabuğun içindeki sayfa kendini `Hello`'da `desktop`, hata ve kayıp denetimi bildirimlerinde `windows`
+  diye tanıtır; tarayıcı sekmesi değişmedi. Sunucuda bu değere göre davranan kural, sınır, push, durum ya da ölçü
+  etiketi yoktur (değer saklanır ve iki yönetim ekranında gösterilir); tel, şema ve dondurulmuş akış değişmedi. P73'ün
+  adlı kalanı kapandı. Kalan: yönetim panelinin Oturumlar listesi masaüstünü ayırt edemez (kabuğun User-Agent'ına ad ve
+  sürüm eklemek gerekir: sonraki listeye); laboratuvarda gerçek bir masaüstü oturumunun satırına bir kez bakılır. (b)
+  **Başlangıç ekranı oturum sorgusunu kendiliğinden yineler** (P71'in sonraki-UX maddesi): 2, 4, 8, 16, sonra 30 sn,
+  her biri 0,5–1,5 arası rastgele çarpanla (sunucu dönünce bekleyen sekmeler 30 sn'ye yayılır); gizli sekmede deneme
+  yok, görünür olunca hemen; `Retry-After`'a uyar; 429 dışındaki 4xx ve Yankı'ya ait olmayan tam bir yanıt döngüyü
+  bitirir, ileti ve düğme kalır. Kararlarım: ağ dönünce deneme 2 sn içinde rastgele bir andadır ("hemen" yerine: bir
+  binadaki sekmeler o sinyali birlikte alır; protokolün soket kuralıyla aynı); oturum sorgusuna yalnız web
+  uygulamasında 15 sn'lik sınır (başlık ve gövde birlikte; çekirdeğin açık tipi değişmedi), çünkü yanıtsız kalan sorgu
+  yinelemeyi de düğmeyi de kilitliyordu; gövdesi yarıda kesilen yanıt taşıma hatasıdır ve yinelenir (yükseltme anının
+  durumu). Kanıt: birim testleri karşı denemeleriyle, kurulu Edge'de ham yanıtlarla bir yoklama, sunucu yokken açılan
+  sayfanın tıklamasız girdiği A19 akışı. Ayırt edilemeyen tek durum adıyla kalır: uzunluğu bildirilmemiş bir yanıtın
+  akışı hatasız biterse yarım gövde tam sayılır ve kalıcı rettir. İlk yük 244,24 → 245,71 kB (sınır 250). **Yeni Opus
+  üzerine ilk gözlem** (sahibin isteği, 2026-12-22): üç oturum toplam 1,19 milyon token ve 46 dakika sürdü (önceki
+  Opus'la benzer tek oturumlu paketler 0,7–0,9 milyon token ve bir saatten uzundu). Yazanlar görevin durma noktalarında
+  durdu, sığmayanı bildirdi, karşı deneme ve gerçek tarayıcı yoklaması yaptı; okuyucular çoğunlukla okuyarak denetledi
+  ve az test koştu, ama bir davranış açığını buldular. Tek paket bir yargı değildir; izlenir.
 
 ## 4. İş paketleri
 
@@ -2547,6 +2568,9 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   sahibin kendi denemesi, push ayağı, gerçek kişilerle pilot, denetimin ikinci bölümü.
 - **9. satır doğrulandı; denetimin birinci bölümünün iki açığı kapandı (2026-12-21).** P75. Kalan: sahibin kendi
   denemesi, push ayağı (sahibin çıkış yanıtı), gerçek kişilerle pilot, denetimin ikinci bölümü (8, 10 b, 13).
+- **Pilot öncesi iyileştirmeler birleşti (2026-12-22).** P76. `m5-pilot-polish` (`61f18159`). Kalan: sahibin kendi
+  denemesi, push ayağı (sahibin çıkış yanıtı), gerçek kişilerle pilot (öncesinde laboratuvar kurulumu yükseltilir),
+  denetimin ikinci bölümü (8, 10 b, 13).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
