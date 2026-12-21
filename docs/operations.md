@@ -771,6 +771,15 @@ uç olay kimliğine (`id`) göre yinelemeyi tanımalıdır. Katılım bundan etk
 uyarısı yazar; zararsızdır. **Webhook gövdesi odanın TURN parolasını taşır** (`room.turnPassword`): gövde günlüğe
 yazılmaz.
 
+**Medya düğümü Yankı'nın HTTPS sertifikasının zincirine güvenmelidir.** LiveKit webhook'u HTTPS ile gönderir ve Yankı'nın
+sertifikasını medya düğümünün kendi Windows deposuna (makinenin güvenilen kökleri) karşı denetler; medya düğümü Yankı ile
+aynı sunucuda olsa da böyledir. Sertifikayı veren yetkilinin kökü o makinede güvenilir değilse LiveKit her olayı
+`x509: certificate signed by unknown authority` ile bırakır: aramalar yine kurulur ve medya akar, ama katılım ve ayrılışlar
+Yankı'ya yalnız 30 sn'lik mutabakatla ulaşır ve `yanki doctor`'ın `media-nodes` satırı Warning verir (`webhook: not
+received`, bölüm 20). Kurumun yetkilisi etki alanının makinelerine zaten dağıtılmışsa bir şey gerekmez; değilse kökü medya
+düğümünün `LocalMachine\Root`'una koymak yeter. Laboratuvarda LiveKit yeniden başlatılmadan bir sonraki olayda kabul etti ve
+ayrılış Yankı'ya yarım saniye içinde ulaştı (`docs/m5-measurements.md` bölüm 17).
+
 **Kabul testi.** `deploy\livekit\Test-LiveKitInstall.ps1` bir medya düğümünün kurulumunu
 baştan sona sınar; servis kurup kaldırdığı için yalnızca atılabilir bir VM'de çalıştırın:
 

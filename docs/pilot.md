@@ -423,6 +423,10 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
    | Warning: "runs LiveKit …, not the pinned 1.14.0" | Başka bir sürüm kurulmuş | Pilot yalnız sabitlenen sürümle yapılır: `Get-LiveKit.ps1`'i varsayılanıyla yeniden çalıştırın |
    | Warning: "No running api node received … webhook" | `webhook.urls` bu adresi ve düğüm adını göstermiyor, `webhook.api_key` girilen anahtar değil, ya da medya düğümü Yankı'nın sertifikasına güvenmiyor | Aramalar çalışır ama katılım ve ayrılışlar 30 sn'de bir mutabakatla görülür: pilottan önce düzeltin |
 
+   Medya düğümü, Yankı'nın HTTPS sertifikasının zincirine kendisi güvenmelidir (Yankı ile aynı sunucuda olsa da): sertifikayı
+   veren yetkilinin kökü o makinenin güvenilen köklerinde değilse LiveKit webhook'u reddeder ve son satır görülür
+   (`docs/operations.md` §4.2, "Webhook").
+
    Medya düğümünün kabul testi (`deploy\livekit\Test-LiveKitInstall.ps1`) hizmeti kurup kaldırır ve **yalnız atılabilir bir
    sanal makinede** çalışır (makinede LiveKit hizmeti, "LiveKit" güvenlik duvarı grubu ya da `livekit.yaml` olmamalıdır);
    pilot sunucusunda çalıştırmayın. Kurumun kendi Windows Server yapısını ve TURN sertifikasını önceden sınamak isteyen,
