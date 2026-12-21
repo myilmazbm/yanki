@@ -281,11 +281,9 @@ jobs:
       - name: The shell in a real call
         id: calls
         if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
-        # NOT COUNTED (2026-12-20): green once on a runner, then call-real failed once (the call's card was not shown
-        # within a minute; cause not found yet). A failure shows in the step, in the annotations, in the log and in its
-        # summary, and the job's conclusion stays what the other steps make it. The lead removes the next line after
-        # three green runs in a row.
-        continue-on-error: true
+        # Counts since 2026-12-21: green on a runner three times in a row after its one failure (call-real, the call's
+        # card not shown within a minute; not reproduced since, and a failure now dumps what the page, its realtime
+        # frames and the server held).
         timeout-minutes: 25
         working-directory: clients/apps/desktop
         env:
