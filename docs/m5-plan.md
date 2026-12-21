@@ -1058,6 +1058,24 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   (`wp/m5-call-first-frames`, gönderilmez). Açık kalan, sonraki UX listesinde: toplantıya ya da süren aramaya ön
   denetimden kamerası açık katılan kişi ilk saniyede öbürlerinin görüntüsünü durmuş görebilir (denenmedi). 2. satırın
   hükmü değişmez.
+- **P67. Yalnız sekmeye "başka sekmede açık" ekranı: hafifletme (2026-12-21).** `8d83c947`'nin CI'ında ve tek
+  yeniden koşusunda aynı akış aynı adımda düştü: sekmenin ikinci belgesi (ilk yüklemeden 0,04–0,6 sn sonra yeniden
+  yükleme ya da adres değişimi) kilidi dolu buldu. Burada gerçek uygulamayla 3.200 denemede yinelenmedi; çıplak bir
+  sayfada, değiştirilmekte olan belgeye kilidin verildiği ve 0,3–13 ms sonra bırakıldığı görüldü (700'de 17). CI'daki
+  düşüşün bu olduğu çıkarımdır. İlk onarımı (sayfa giderken bırakılan iz) okuyucu reddetti: iz geç kalır ve gerçek
+  ikinci sekmeyi bekletirdi. Karar: (a) belge, kilidi istemeden önce ve alınca sekmenin oturum deposuna kayıt yazar.
+  Kilidi dolu bulan yeni belge, kayıt yoksa ekranı hemen gösterir; kayıt varsa en çok 3 sn gerçek bir istekle bekler ve
+  tutana yaşayıp yaşamadığını sorar: yanıt gelirse ekran hemen (kopya sekme de böyle), kilit gelirse etkin olur. 3 sn'yi
+  yalnız donmuş tutucu, eski sürümün tutucusu ve yayın kanalı olmayan tarayıcı bekler. T13'ün kuralları durur: iki
+  motor hiçbir an birlikte çalışmaz, yalnız sekme ek bekleme ödemez. (b) Bir belgenin ilk isteği açıkken gelen ikinci
+  isteği onu paylaşır (ayrı, gerçek bir kusurdu; CI'ın nedeni değil). (c) Düşen akış, açık her sayfanın kilit durumunu
+  yazar: koşucudaki bir sonraki düşüş kendini açıklar. Etkiyi yalnız koşucu gösterir.
+- **P68. "Canlı mesaj ulaşmadı" doğrulaması (2026-12-21).** Eski kodda, düğüm kaydıyla, her biri yeni konuşmada ve taze
+  düğümde 434 ilk arama (218'i CI'ın biçiminde): kusur bir kez bile görülmedi; kartın yazımı, duyurusu ve iki üyenin
+  bağlantılarına yazılışı her döngüde kayıtta. Gözlenen başka bir biçim: kapatırken başka yere giden sayfanın isteği
+  medya adımında kesilince kart hiç yazılmıyor, uzlaştırma 18–38 sn sonra yazıyordu; P65 b bunu kapatır. Hüküm: onarım,
+  okunan mekanizmayı ve gözlenen gecikmeyi kapatır; CI'daki tek görülüş "yinelenemedi, açık" olarak kalır. Masaüstü
+  senaryosunun dökümü, yeniden olursa mesajın sayfaya ulaşıp ulaşmadığını gösterir; düğüm tarafına kayıt o zaman eklenir.
 
 ## 4. İş paketleri
 
@@ -2305,6 +2323,10 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   masaüstü işi yeşil (gerçek arama adımı art arda ikinci yeşil).
 - **İlk kare araştırması kapandı (2026-12-21).** P66. Ürün kodu değişmedi; sürücü, ilk kareden sonra donan görüntüyü
   kuralla sayıyor (`pictureFrozenAtCallee`, `pictureFrozenAtCaller`).
+- **Sekme hafifletmesi birleşti (2026-12-21; `f5b42611`).** P67. Düzeltme turlarını yazan yaptı, aynı okuyucu iki
+  kez okudu (P62'nin denemesi: toplam yaklaşık 560 bin token, üç ajanlı paketlerle aynı düzey; iki okuma turu sığdı).
+  Birleşik ağaçta istemci zinciri, 67 web akışı (medyalı), sunucu derlemesi ve birim testleri, kabuk: hepsi geçti; ilk
+  yük 244,25 / 250 kB.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
