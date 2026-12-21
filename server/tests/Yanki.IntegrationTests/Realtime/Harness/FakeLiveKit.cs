@@ -210,6 +210,14 @@ public sealed class FakeLiveKitNode
     public bool IsDead { get; private set; }
 
     /// <summary>
+    /// The version the node's signalling (<c>/rtc</c>) reports in its first message, a <c>SignalResponse.join</c> with
+    /// <c>server_info.version</c> (what <c>yanki doctor</c> reads); null: the signalling is not served (a 404), as before.
+    /// The join's token is checked as a room service call's is, and its room must exist; the socket then sends that one
+    /// message and nothing more.
+    /// </summary>
+    public string? ServerVersion { get; set; }
+
+    /// <summary>
     /// Run with the method's name and the request's cancellation before a room service call is answered (a test's way to
     /// commit something between a reader's SQL read and its listing, or to make the node slow).
     /// </summary>
@@ -408,6 +416,11 @@ public sealed class FakeLiveKitNode
     {
         const string prefix = "/twirp/livekit.RoomService/";
         string path = request.RequestUri!.AbsolutePath;
+        if (request.Method == HttpMethod.Get && path == "/rtc" && ServerVersion is not null)
+        {
+            return Signal(request);
+        }
+
         if (request.Method != HttpMethod.Post || !path.StartsWith(prefix, StringComparison.Ordinal))
         {
             return Error(HttpStatusCode.NotFound, "bad_route");
@@ -466,6 +479,55 @@ public sealed class FakeLiveKitNode
         // The webhooks are posted before the call is answered, so a test sees them handled when its call returns.
         await SendAsync([.. events]);
         return answer;
+    }
+
+    private HttpResponseMessage Signal(HttpRequestMessage request)
+    {
+        string? token = null;
+        foreach (string pair in request.RequestUri!.Query.TrimStart('?').Split('&'))
+        {
+            if (pair.StartsWith("access_token=", StringComparison.Ordinal))
+            {
+                token = Uri.UnescapeDataString(pair["access_token=".Length..]);
+            }
+        }
+
+        JsonObject? claims = token is null ? null : FakeLiveKit.Verify(token, Key, _owner.Time.GetUtcNow(), out _);
+        if (claims is null)
+        {
+            return Error(HttpStatusCode.Unauthorized, "unauthenticated");
+        }
+
+        string room = (claims["video"] as JsonObject)?["room"]?.GetValue<string>() ?? string.Empty;
+        lock (_gate)
+        {
+            if (!_rooms.ContainsKey(room))
+            {
+                return Error(HttpStatusCode.NotFound, "requested room does not exist");
+            }
+        }
+
+        if (!request.Headers.TryGetValues("Sec-WebSocket-Key", out IEnumerable<string>? keys))
+        {
+            return Error(HttpStatusCode.BadRequest, "not a websocket request");
+        }
+
+        // SignalResponse { join (1): JoinResponse { server_info (12): ServerInfo { version (2) } } }, protobuf.
+        byte[] version = Encoding.ASCII.GetBytes(ServerVersion!);
+        byte[] info = [0x12, (byte)version.Length, .. version];
+        byte[] join = [0x62, (byte)info.Length, .. info];
+        byte[] signal = [0x0A, (byte)join.Length, .. join];
+
+        // One unmasked binary frame (FIN, opcode 2) of under 126 bytes.
+        byte[] frame = [0x82, (byte)signal.Length, .. signal];
+#pragma warning disable CA5350 // RFC 6455 defines Sec-WebSocket-Accept with SHA-1; nothing here protects anything.
+        string accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(keys.Single() + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+#pragma warning restore CA5350
+        var response = new HttpResponseMessage(HttpStatusCode.SwitchingProtocols) { Content = new UpgradedContent(frame) };
+        response.Headers.TryAddWithoutValidation("Connection", "Upgrade");
+        response.Headers.TryAddWithoutValidation("Upgrade", "websocket");
+        response.Headers.TryAddWithoutValidation("Sec-WebSocket-Accept", accept);
+        return response;
     }
 
     private HttpResponseMessage CreateRoom(string name, JsonObject input, List<FakeWebhook> events)
@@ -797,6 +859,76 @@ public sealed class FakeLiveKitNode
     {
         Content = new StringContent(new JsonObject { ["code"] = code, ["msg"] = code }.ToJsonString(), Encoding.UTF8, "application/json"),
     };
+
+    /// <summary>An upgraded connection's stream: reads what the node sent, then the end; whatever the client writes is dropped.</summary>
+    private sealed class UpgradedContent(byte[] sent) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+            stream.WriteAsync(sent).AsTask();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+
+        protected override Stream CreateContentReadStream(CancellationToken cancellationToken) => new UpgradedStream(sent);
+
+        protected override Task<Stream> CreateContentReadStreamAsync() => Task.FromResult<Stream>(new UpgradedStream(sent));
+
+        protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<Stream>(new UpgradedStream(sent));
+    }
+
+    private sealed class UpgradedStream(byte[] sent) : Stream
+    {
+        private readonly MemoryStream _sent = new(sent, writable: false);
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => true;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => _sent.Read(buffer, offset, count);
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            _sent.ReadAsync(buffer, cancellationToken);
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+
+        public override void Flush()
+        {
+        }
+
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _sent.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
 
     private sealed class FakeRoom(string name, string sid)
     {
