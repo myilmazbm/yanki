@@ -143,7 +143,7 @@ RED **görüşülüyor ve kullanılıyor**: kitaplık RED isteyince LiveKit yan�
 katı). İstatistiğin yük türü RED'in sarmaladığı birincil kodeki (Opus) gösterir; yalnız ona bakan önceki okuma ("kullanılmıyor")
 yanlıştı. T17'nin cümlesi değişmez.
 
-## 4. 1:1 kurulum süresi ve çalma (2. satır; 2026-12-20, `m5-measure-calls`)
+## 4. 1:1 kurulum süresi ve çalma (2. satır; 2026-12-20 ve 21, `m5-measure-calls`)
 
 **Ne ölçüldü.** Planın 1.3'ünün 2. satırı ve §6'nın kuralı: yanıtlayanın kabul isteğinin tarayıcıdan çıkışından **iki yanda
 da** ilk çözülen ses ve ilk çözülen görüntü karesine kadar geçen süre; aynı koşularda davetin çıkışından karşı cihazda zilin
@@ -155,15 +155,15 @@ görünmesine kadar geçen süre. Ölçüm sürücüsü masaüstü düzeneğinin
 - **Bitiş**: iki sayfanın kendi `RTCPeerConnection` istatistiğinde sesin gizleme dışı ilk çözülen örneği
   (`totalSamplesReceived − concealedSamples > 0`) ve görüntünün ilk çözülen karesi (`framesDecoded > 0`). İstatistik bir
   önceki okuma bittikten **50 ms** sonra yeniden okunur; yazılan an koşulun ilk görüldüğü okumanın bitişidir (üst sınır).
-  İki okuma arasında görülen en büyük boşluk hüküm koşularında 82 ms'dir (sayılan bütün aramalarda; her aramanınki ham
-  dosyadadır; önceki koşularda 83 ms). Tek saat:
+  İki okuma arasında görülen en büyük boşluk hüküm koşularında 83 ms'dir (sayılan bütün aramalarda; her aramanınki ham
+  dosyadadır; önceki koşularda da 83 ms). Tek saat:
   iki sayfa da bu makinededir. **Hüküm sayısı "ses ve görüntü, iki yan"dır**: dört andan (iki yanda ses, iki yanda görüntü)
   en geç geleni.
 - **Kamera.** Çalan arama kamera kapalı bağlanır (P40 c): "iki yanda ilk görüntü" kişinin kamerayı açmasını ister.
   Arayanın kamerası çalarken açılır (yanıtlayan kabulünden itibaren arayanın görüntüsünü çözebilir); yanıtlayanın kamerasını
   düzenek arama penceresi gelir gelmez açar (düğme "açılıyor" demiyorsa; o sırada basışı ürün bilerek yok sayar). Arayanın
   yanındaki ilk görüntü bu yüzden düzeneğin basışını, kameranın açılışını ve yayınını içerir; kabulden yanıtlayanın kamera
-  istemesine kadar geçen süre ayrıca yazılır (p50 78–86 ms).
+  istemesine kadar geçen süre ayrıca yazılır (p50 77–86 ms).
 - **Çalma**: arayanın davet isteğinin (`POST /api/v1/conversations/{id}/calls`) `fetch`'inden karşı cihazda zilin görünmesine
   kadar: web'de gelen arama kutusunun belgeye girdiği an; kabukta zil kabuğun bildirimidir (pencere hiç önde değildir, T14 a)
   ve an kabuğun kaydettiği bildirimin anıdır.
@@ -190,13 +190,17 @@ sonra değişmez. 2026-12-20'nin ilk koşuları "bizim" ve "başkalarının" sü
 WebView2, node, `sqlservr`, PowerShell, `conhost`, `WmiPrvSE` adlı her süreç düzeneğin sayıldı; sahibin aynı adlı süreçleri
 başkalarının yükünden eksik düşmüş olabilir ve ham dosyalar süreç kimliği taşımadığından yeniden hesaplanamaz). Bu yüzden
 üç çift de süreç kimliğiyle ayıran sürücüyle (`6661492e`) yeniden koşturuldu: hükmün dayandığı hiçbir koşu kuralından eski
-değildir. Hüküm koşuları (`web2`, `shellans3`, `shellcalls2`) düzeneğin `2bdd22b3`'ünde, 2026-12-20 akşamı, art arda koştu.
+değildir. Hüküm koşuları `web2` ve `shellcalls2` düzeneğin `2bdd22b3`'ünde, 2026-12-20 akşamı koştu; kabuk yanıtlarken
+hüküm koşusu `shellans4`, 2026-12-21 gecesi, makine yeniden ayrılmışken `3e79eaf0`'da (sürücü düşen döngünün aygıt
+olaylarını yazıyor ve donan görüntüyü kuralla sayıyor; aradaki ürün değişiklikleri, P65 a ve b ile P67, aramanın kurulum
+yolunda değil: biri bitişten sonrasını, biri mesaj listesini, biri sayfanın açılışındaki sekme kilidini değiştirir).
 
 | Çift (koşu) | Sayılan | **Ses ve görüntü, iki yan** p50 / **p95** / en kötü | Ses, iki yan p50 / p95 / en kötü | Görüntü, iki yan p50 / p95 / en kötü | Çalma p50 / p95 / en kötü | Hata | En büyük okuma boşluğu | Başkalarının işlemcisi, ortanca | Bozulmuş örnek | Yakınındaki sayılan arama | Geçerli |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Web → web (`web2`, 100 arama) | 95 | 356 / **507** / 544 | 279 / 394 / 407 | 294 / 507 / 544 | 6 / 7 / 2.854 | 0 | 82 ms | 0,91 | 2 / 97 | 2 / 95 | **evet** |
-| Web → kabuk, kabuk yanıtlar (`shellans3`, 100 istendi; **11. döngüde düştü**) | 5 | 295 / 552 / 552 | 281 / 367 / 367 | 295 / 552 / 552 | 6 / 6 / 6 | 1 | 80 ms | 1,35 | 2 / 13 | 2 / 5 | **hayır** (ve düştü) |
+| Web → kabuk, kabuk yanıtlar (`shellans4`, 100 arama) | 95 | 482 / **585** / 628 | 287 / 379 / 397 | 482 / 585 / 628 | 7 / 8 / 13 | 0 | 83 ms | 0,89 | 0 / 95 | 0 / 95 | **evet** |
 | Kabuk → web, kabuk arar (`shellcalls2`, 55) | 50 | 288 / **479** / 527 | 278 / 320 / 397 | 288 / 479 / 527 | 9 / 10 / 10 | 0 | 78 ms | 1,20 | 1 / 54 | 2 / 50 | **evet** |
+| _Önceki:_ web → kabuk (`shellans3`, 100 istendi; 11. döngüde düştü) | 5 | 295 / 552 / 552 | 281 / 367 / 367 | 295 / 552 / 552 | 6 / 6 / 6 | 1 | 80 ms | 1,35 | 2 / 13 | 2 / 5 | hayır (ve düştü) |
 | _Önceki:_ web → web (`web1`, 100) | 95 | 302 / 502 / 1.808 | 285 / 383 / 417 | 288 / 502 / 1.808 | 6 / 7 / 152 | 0 | 82 ms | ada göre | 3 / 99 | 4 / 95 | ada göre |
 | _Önceki:_ web → kabuk (`shellans1`, 87.'de düştü) | 81 | 490 / 564 / 3.966 | 288 / 383 / 397 | 490 / 564 / 3.966 | 7 / 8 / 21 | 1 | 81 ms | ada göre | 1 / 87 | 2 / 81 | düştü |
 | _Önceki:_ web → kabuk (`shellans2`, 100) | 95 | 496 / 565 / 614 | 285 / 380 / 421 | 496 / 565 / 614 | 7 / 8 / 9 | 0 | 83 ms | ada göre | 0 / 96 | 0 / 95 | ada göre |
@@ -206,18 +210,19 @@ Süreler milisaniyedir; işlemci mantıksal işlemcidir. Önceki satırlar hükm
 `shellcalls1` süreçleri adla ayıran sürücüyle koştu (P63 b onları kimlikle ayıran koşularla değiştirdi); `shellans1`
 87. döngüde düştü (bölüm 5) ve 81 sayılan araması yalnız bilgi içindir (en kötüsü 3.966 ms, 85. döngüde: kabuk kamerasını
 kabulden 3,5 sn sonra istedi, o anın örneğinde başkalarının süreçleri 7,7 işlemci kullanıyordu); `shellans2` P63 a'ya göre
-kayıtta önceki bir koşu olarak kalır.
+kayıtta önceki bir koşu olarak kalır; `shellans3` 11. döngüde düştü (bölüm 5) ve 5 sayılan aramasıyla kuralla da
+geçersizdi.
 
-**Kabuk yanıtlarken hüküm koşusu yok.** `shellans3` 11. döngüde düştü (bölüm 5); öncesinde yalnız 5 sayılan araması vardır ve
-kuralla da geçersizdir (iki bozulmuş örnek, 5 sayılan aramanın 2'si yakınında). Bu çiftin 2. satır sayısı bu paketin
-koşularından gelmez; `shellans2`'nin sayıları (p95 565 ms) önceki bir koşunun, adla ayrılmış sayılarıdır. Ne yapılacağı
-liderindir.
+**Kabuk yanıtlarken hüküm koşusu `shellans4`'tür.** P64 b'nin kuralıyla, makine ayrılmışken bir kez alındı: 100 döngünün
+100'ü hatasız (bölüm 5), 95 sayılan arama, kurala göre geçerli (95 makine örneğinin hiçbiri bozulmamış; başkalarının
+süreçlerinin en yoğun örneği 3,44 işlemci; hiçbir sayılan arama bozulmuş bir örneğin yakınında değil). Ses ve görüntü, iki
+yan: p50 482, **p95 585**, en kötü 628 ms. Sayılar adla ayrılmış önceki `shellans2`'ninkilerle yayılım içindedir (p95 565).
 
 Yan yan (p50 / p95). `web2`: arayanda ses 272 / 299, yanıtlayanda 270 / 394; arayanda görüntü 294 / 507, yanıtlayanda
 168 / 221. `shellcalls2`: kabukta (arayan) ses 276 / 306, web yanıtlayanda 220 / 302; kabuğun gördüğü görüntü 288 / 479, web
-yanıtlayanın gördüğü 170 / 221. `shellans3`'ün 5 aramasında Edge'in (arayan) gördüğü görüntü 295 / 552, kabuğun gördüğü
-213 / 228. Kabulden yanıtlayanın kamera istemesine p50 78–86 ms. Kayıt dışı ilk aramalar 1,6–2,1 sn'dir (ilk arama: medya
-bağlantısının ve kodlayıcının ilk açılışı).
+yanıtlayanın gördüğü 170 / 221. `shellans4`: Edge'de (arayan) ses 272 / 316, kabukta (yanıtlayan) 274 / 379; Edge'in
+gördüğü görüntü 482 / 585 (en kötü 628), kabuğun gördüğü 174 / 227. Kabulden yanıtlayanın kamera istemesine p50 77–86 ms.
+Kayıt dışı ilk aramalar 1,6–2,1 sn'dir (ilk arama: medya bağlantısının ve kodlayıcının ilk açılışı).
 
 **Öncekilerle fark.** Web–web'in p95'i (507'ye 502) ve bileşenleri önceki koşuyla 10 ms içindedir; **p50'si 54 ms
 yüksektir (356'ya 302)**. Arayanın gördüğü görüntü iki kümelidir (~250 ms ya da ~500 ms) ve "iki yan"ın ortancası bu iki
@@ -227,20 +232,31 @@ değiştiği ölçülmedi. Kabuk ararken sayılar önceki koşuyla yayılım iç
 
 **Okuma.**
 
-- **Ölçülen p95 (ses ve görüntü, iki yan), geçerli hüküm koşularında: web–web 507 ms, kabuk ararken 479 ms. Kabuk
-  yanıtlarken geçerli koşu yok** (`shellans3` 11. döngüde düştü; önceki `shellans2` 565 ms). Hüküm liderindir. Yalnız ses:
-  p95 320–394 ms.
-- Kabuk yanıtlarken iki yön 100 ms'den fazla ayrılabilir (`shellans2`'de p50 496'ya 295): fark kabuğun kendi kamerasının
-  açılıp yayınlanmasıdır (kabuk yanıtlayınca arayanın son beklediği şey kabuğun görüntüsüdür); ses iki yönde aynıdır.
+- **Ölçülen p95 (ses ve görüntü, iki yan), geçerli hüküm koşularında: web–web 507 ms, kabuk ararken 479 ms, kabuk
+  yanıtlarken 585 ms** (`shellans4`). Hüküm liderindir. Yalnız ses: p95 320–394 ms.
+- Kabuk yanıtlarken iki yön 100 ms'den fazla ayrılır (`shellans4`'te görüntü p50 482'ye 174; `shellans2`'de 496'ya 295):
+  fark kabuğun kendi kamerasının açılıp yayınlanmasıdır (kabuk yanıtlayınca arayanın son beklediği şey kabuğun
+  görüntüsüdür); ses iki yönde aynıdır.
 - `web2`'de 1 sn'yi geçen kurulum yok (en kötü 544 ms). Çalmanın en kötüsü 2.854 ms'dir (57. döngü; öteki 94 aramada en çok
   8 ms): 7 sn sonraki makine örneğinde başkalarının süreçleri 12,8 işlemci kullanıyordu (koşunun en yoğun örneği).
-- **İlk kareden hemen sonraki duraklama:** web yanıtlayanda ilk çözülen kareden sonraki ilk tam saniyede arayandan hiç yeni
-  görüntü karesi çözülmedi: `web2`'de 24/100 aramada, `shellcalls2`'de 9/55; `shellans3`'ün 10 aramasında 0 (kabuk
-  yanıtlayan). Duraklama yalnız web yanıtlayanın yanında görüldü, sonraki saniyelerde saniyede ~20 kare; ses hiçbir aramada
-  durmadı. Önceki koşularda 41/100 (`web1`), 16/55 (`shellcalls1`), 0/100 (`shellans2`): **web–web'de 41'den 24'e düşüş, yüz
-  aramalık iki koşudan beklenecek yayılımdan büyüktür; nedeni ölçülmedi.** Kişi bunu açılışta bir saniyelik donmuş ilk kare
-  olarak görür; 2. satırın bitiş noktası (ilk çözülen kare) bunu görmez. **Karar (`docs/m5-plan.md` P63 d):** 2. satırın
-  hükmü metniyle durur; küçük bir inceleme işi ayrıca açılır ve sahibe 2. satırın sayılarıyla birlikte söylenir.
+- **İlk kareden sonra donan görüntü.** 2026-12-20 koşularında yanıtlayanın ilk çözülen karesinden sonraki ilk tam saniyede
+  arayandan hiç yeni kare çözülmeyen arama sayılmıştı: `web2` 24/100, `shellcalls2` 9/55, `shellans3` 0/10 (öncekiler
+  `web1` 41/100, `shellcalls1` 16/55, `shellans2` 0/100); ses hiçbir aramada durmadı. **Neden bulundu (`docs/m5-plan.md`
+  P66):** medya kitaplığı varsayılan olarak tek eş bağlantısı kullanır; yanıtlayan kamerasını katıldığı anda yayınlayınca
+  aynı bağlantının yeniden pazarlığı gelen ilk karelerden birini düşürür ve anahtar kare isteği ancak yaklaşık bir saniye
+  sonra yinelenir: yanıtlayanın gördüğü görüntü bu arada durur. Bunu düzenek üretiyor: yanıtlayanın kamerasını kabulden
+  yaklaşık 85 ms sonra açar (bu koşularda p50 77–86 ms). Kamera aramanın 5. saniyesinde açılınca duraksama tek bağlantıda
+  da iki bağlantıda da görülmedi (her kipte 20 aramada 0); kişi yanıtladığı aramaya kamerası kapalı bağlanır (P40 c) ve bu
+  kadar çabuk basamaz. Tanı sayıları (web yanıtlayanda 100 aramanın 66'sı, yaklaşık 1,3 sn; 20'de 0) paylaşılan makinede
+  alındı, kayıt koşusu değildir. Kitaplığın varsayılanı kalır, ürün kodu değişmedi; 2. satırın hükmü değişmez. **Açık
+  kalan** (denenmedi): toplantıya ya da süren bir aramaya ön denetimden kamerası açık katılan kişi ilk saniyede öbürlerinin
+  görüntüsünü durmuş görebilir; sonraki UX listesindedir.
+- **Kuralla sayım (`shellans4`).** Sürücü artık donmayı kuralla sayar: ilk çözülen kareden sonraki 3 sn içinde çözülen kare
+  sayısının 500 ms ya da daha uzun artmadığı arama (`pictureFrozenAtCallee`, `pictureFrozenAtCaller`; ilk beş arama da
+  sayılır). `shellans4`'te **kabukta (yanıtlayan) 100 aramanın 35'i**, aralık p50 538 / p95 708 / en kötü 715 ms, hiçbiri
+  1 sn'ye varmadı (28 arama daha 400–500 ms arasında); **Edge'de (arayan) 0**. Eski ölçü bu çiftte bu yüzden 0 sayıyordu:
+  kabuktaki duraksama bir tam saniyeden kısadır. Bu, P66'nın anlattığı yanıtlayan yanındaki duraksamadır, daha kısa
+  biçimiyle; öteki iki çift bu kuralla koşmadı (P66'nın tanı sayıları dışında).
 - Çalma: davetten zile p95 7–10 ms; davetin yanıtı arayana zil karşıda görünürken ya da ondan sonra ulaşır (sunucu ipucunu
   HTTP yanıtından önce yollar).
 
@@ -248,15 +264,16 @@ değiştiği ölçülmedi. Kabuk ararken sayılar önceki koşuyla yayılım iç
 hemen hazırdır; gerçek kameranın açılışı yüzlerce milisaniye ekleyebilir ve P40 c ile kişinin basışından sonra gelir);
 kabukta sayfanın kendi zili (pencere hiç önde değil); **Windows'un kendi bildirim teslimi**: kabuğun sınama derlemesi
 zilin bildirimini yalnız kaydeder (`seam.ring`, `RecordedRinger`), Windows hiçbir bildirim çizmez ve "Yanıtla" basışı
-benzetilmiş bir etkinleştirmedir; kabuğun çalma süresi (`shellans3`, 5 aramada 6 ms; `shellans2`, p95 8 ms) Windows'un bildirimi göstermesini içermez; yazılım
+benzetilmiş bir etkinleştirmedir; kabuğun çalma süresi (`shellans4`, p95 8 ms) Windows'un bildirimi göstermesini içermez; yazılım
 çizimiyle kurulum (yalnız toplantıda ölçüldü, bölüm 7).
 
 **Komut.** `clients/apps/desktop`'tan, README'deki ortamla: `node harness/main.ts measure-calls-web`,
 `measure-calls-shell-answers`, `measure-calls-shell-calls` (`MEASURE_CYCLES=55`, varsayılanı da 55). Özet ham dosyalardan
 yeniden: `node harness/measure-calls/summary.ts <koşunun klasörü>` (üç hüküm koşusunda da koşunun kendi özetiyle aynı).
-Düzenek: hüküm koşuları `2bdd22b3`'te; önceki koşulardan `web1` `655a6d9e`'de, ötekiler `1941c229`'da.
+Düzenek: `web2` ve `shellcalls2` `2bdd22b3`'te, `shellans4` `3e79eaf0`'da; önceki koşulardan `shellans3` `2bdd22b3`'te,
+`web1` `655a6d9e`'de, ötekiler `1941c229`'da.
 
-## 5. Art arda yüz arama (3. satır; 2026-12-20, `m5-measure-calls`)
+## 5. Art arda yüz arama (3. satır; 2026-12-20 ve 21, `m5-measure-calls`)
 
 **Ne ölçüldü.** Tek koşu yüz tam döngüdür: arayan arar; karşıda çalar; yanıtlanır; iki yan kamerasını açar; **art arda beş
 saniyenin her birinde iki yan da ötekinden görüntü karesi ve ses örneği çözer** (sayfaların kendi istatistiğinden; bu beş
@@ -272,8 +289,9 @@ bekliyordu, yani kabukta asılı kalan bir zil onları düşürmezdi.
 | Koşu | Döngü | Hata | Kapatmadan "hiçbir şey kalmadı"ya p50 / p95 / en kötü | Sonuç |
 | --- | --- | --- | --- | --- |
 | Web–web (`web2`) | 100 / 100 | 0 | 105 / 119 / 130 ms | **geçti** |
-| Kabuk–web, kabuk yanıtlar (`shellans3`) | 10 / 100 | 1 | 95 / 99 / 99 ms (5 sayılan döngü) | **düştü (11. döngü), aşağıda** |
+| Kabuk–web, kabuk yanıtlar (`shellans4`) | 100 / 100 | 0 | 101 / 112 / 119 ms | **geçti** |
 | Kabuk–web, kabuk arar (`shellcalls2`) | 55 / 55 | 0 | 100 / 112 / 115 ms | **geçti** |
+| _Önceki:_ kabuk yanıtlar (`shellans3`) | 10 / 100 | 1 | 95 / 99 / 99 ms (5 sayılan döngü) | düştü (11. döngü; aşağıda) |
 | _Önceki:_ web–web (`web1`) | 100 / 100 | 0 | 107 / 120 / 129 ms | geçti (adla ayrılmış; P63 b ile `web2` yerine geçti) |
 | _Önceki:_ kabuk yanıtlar (`shellans1`) | 86 / 100 | 1 | 103 / 113 / 140 ms | düştü (87. döngü; dökümsüz) |
 | _Önceki:_ kabuk yanıtlar (`shellans2`) | 100 / 100 | 0 | 104 / 115 / 116 ms | geçti (nedeni bulunmadan yapılmış yineleme; P63 a ile önceki koşu) |
@@ -295,13 +313,21 @@ hiçbir şey ona dokunmaz; tarayıcının o anda onu neden "kullanımda" saydı�
 sakindi (başkalarının süreçleri 0,1 ve 0,3 işlemci), yani makinenin yoğunluğu bu düşüşü açıklamaz. Gözlem, kanıt değil:
 iki düşüş de (87. ve 11.) bir önceki döngüyü kabuğun kapattığı döngülerdedir, ama sıra döndüğü için döngülerin yarısı öyledir.
 `shellans1`'in de aynı yoldan düştüğü kanıtlanamaz (dökümü yok), belirtisi aynıdır. Sahte aygıtla ilk denemelerde görülen
-benzeri: bir Edge sürecinin 16. bağlamı mikrofonunu aynı cümleyle alamamıştı (bölüm 6). Bu bir ürün kusuru mu, sahte aygıtın
-ya da tarayıcının bir sınırı mı, bu kayıt söyleyemez; ne yapılacağı liderindir.
+benzeri: bir Edge sürecinin 16. bağlamı mikrofonunu aynı cümleyle alamamıştı (bölüm 6).
 
-**Okuma.** Web–web'de ve kabuk ararken bütün döngüler hatasız; asılı kalan zil, kapanmayan oda, yetim katılımcı yok: her
-bitişte sunucu, veritabanı ve LiveKit ~0,1 sn içinde boştu. Kabuk yanıtlarken 3. satır bu koşuyla **karşılanmadı**: 10 döngü
-hatasız, 11.'de arayanın kamerası açılamadı (yukarıda). Önceki koşularla birlikte bu çiftte 198 döngüden 2'si aynı
-belirtiyle düştü.
+**Kameranın açılmaması: aranan neden bulunmadı.** Bir araştırma işi bu çiftin 708 döngüsünü ve bizim kodumuz olmadan çıplak
+bir tarayıcı sayfasında 2.900 kamera açılışını koşturdu; belirti bir kez bile yinelenmedi, nedeni bulunmadı. Sürücü artık
+düşen döngünün dökümüne iki sayfanın aygıt olaylarını da yazar (tarayıcının `getUserMedia` hata adı ve iletisi, her
+`MediaStreamTrack.stop` çağrısı ve geldiği kod, kendiliğinden biten izler). **Kural koşudan önce kondu
+(`docs/m5-plan.md` P64 b):** koşu makine ayrılmışken bir kez daha alınır; kamera başlamazsa koşu düşer; sonrasını dökümün
+adlandırdığı neden belirler (izi bizim kodumuz durdurduysa ürün hatasıdır ve onarılır; tarayıcı sahte aygıtı kendisi
+reddettiyse test aracının sınırıdır ve 3. satır bu çiftte pilotta gerçek kamerayla gösterilir). **Sonuç: `shellans4`
+(`3e79eaf0`, 2026-12-21) 100 döngünün 100'ünü hatasız geçti**; kamera her döngüde açıldı, döküm gerekmedi. Neden açık
+kalır; bu çiftte bütün koşularda 298 kayıtlı döngüden 2'si düştü (deneme döngüleri dışında).
+
+**Okuma.** Üç çiftte de hüküm koşusunun bütün döngüleri hatasız; asılı kalan zil (kabukta bildirimin geri çekilişi
+denetlendi), kapanmayan oda, yetim katılımcı yok: her bitişte sunucu, veritabanı ve LiveKit ~0,1 sn içinde boştu. Kabuk
+yanıtlarken 3. satır `shellans4` ile **karşılandı**; önceki iki düşüşün (`shellans1`, `shellans3`) nedeni bulunmadı.
 
 **Göstermedikleri.** İki makine; uzun süren aramalar (her döngüde medya ~5–6 sn); kabuğun bildirimle değil sayfasıyla
 yanıtlaması; ağ kesintisi (4. satırın tatbikatı `m5-measure-load`'da).
