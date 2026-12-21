@@ -319,7 +319,8 @@ Neyin kanıtlandığı:
 **Pilot düğümünde nasıl denetlenir.** Kurulumdan sonra `sc.exe qfailureflag Yanki` `TRUE`, `sc.exe qfailure Yanki` 5000, 10000
 ve 30000 ms'lik üç `RESTART` göstermelidir (provada ikisi de böyleydi). Kendini durdurma yolu (kod 4) yalnız tatbikat
 ayarıyla sınanır ve pilot düğümünde o ayar yapılmaz (A2). Yeniden başlatmayı pilot düğümünde görmek isterseniz bunu bakım
-penceresinde çökme yoluyla yapın: `Stop-Process -Name yanki -Force`. Sistem günlüğünde Service Control Manager'ın 7031'i
+penceresinde çökme yoluyla, servisin kendi sürecini öldürerek yapın (adla öldürmek açık bir `yanki` komutunu, örneğin bir göçü,
+de bitirir): `Stop-Process -Id (Get-CimInstance Win32_Service -Filter "Name='Yanki'").ProcessId -Force`. Sistem günlüğünde Service Control Manager'ın 7031'i
 ("... The following corrective action will be taken in 5000 milliseconds: Restart the service."), 5 sn sonra 7036 ("entered
 the running state") görülür ve `/readyz` yeniden 200 olur (provada süreç öldürüldükten 6,9 sn sonra). Bu yolda 3851 ve 7023
 yazılmaz (düğüm kendini durdurmadı); açık sekmeler bağlantının kopup döndüğünü görür.
