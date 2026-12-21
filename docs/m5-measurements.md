@@ -914,7 +914,7 @@ düğüm 0'da, aranan düğüm 1'de. Düzeneğin yapamadığı iki şey için: k
 (`--media-webhook off`) ve yük aracının medyasız aramalarında bir medya oturumunun yerine sürücünün imzalı
 `participant_joined`'ı ile; küme bağlantısının bilerek düşürülmesi sınama düğümünün yeni dikişiyle
 (`--testnode-mesh-faults`, ürünün `MeshFaults` bölünmesi; bu adımda düğümler `yanki-testnode`'dur, öteki adımlarda
-`yanki.exe`). (e) ayağı bu bölümde ölçülmedi (aşağıda).
+`yanki.exe`). (e) ayağı bu düzenekte ölçülmedi; web akışı D11 ile ölçüldü (aşağıda).
 
 **Koşullar.** Bölüm 8'in makinesi ve işlemci düzeni (üreteç 0-7, SQL 8-15, düğümler 16-23 ve 24-31). Makine 2026-12-21
 08:32Z'den liderin bu iş için ayırmasıyla; başka paket yoktu. Sahibin kendi programları ve sahibin laboratuvar sanal
@@ -945,7 +945,7 @@ hâller; ayrıntı anahtarları farklı, D2 ve D3 ilk çalmayı 15 sn bekledi); 
 | (d) bağlantı düşük, aramanın başlangıcından sayılır | Küme bağlantısı düşürülür, arama düğüm 0'da başlar, bağlantı başlatmadan sonra 20 sn düşük kalır; başlatmadan arananın düğüm 1'deki ilk çalmasına | **D5'in üç denemesi: üçünde de 20 sn içinde çalma yok.** Önceki hâllerle: D2 ve D4 20 sn içinde yok, D3 15–20 sn arasında | 10 sn | D5; D2, D3, D4 (önceki hâller) |
 | (d) bağlantının dönüşünden sayılır | Bağlantı düşükken arama düğüm 0'da başlar, bağlantı başlatmanın yanıtından hemen sonra geri bırakılır; başlatmadan arananın ilk çalmasına (dönüşteki onarımla; ürünün kendi bütünleştirme testinin okuması) | **1,58 sn** (çalma ipucuyla) | 10 sn | D3 (önceki hâl) |
 | (d) bağlantı düşükken iptal | Aranan çalar, bağlantı düşer, arayan iptal eder; iptalden arananın cihazının susmasına | **29,8 sn** (bitiş ipucu ulaşmadı; cihaz kendi çalma bitişinde, 4. kural, susar; iptal anında 29,8 sn çalma kalmıştı) | Satır süre vermez | D5 |
-| (e) `api` düğümü arama sürerken yeniden başlar | – | Bu bölümde ölçülmedi: akışı `m5-e2e-api-restart` kuruyor, satırı lider ekler | Medya kesilmez | – |
+| (e) `api` düğümü arama sürerken yeniden başlar | Gerçek medyalı 1:1 arama sürerken düzeneğin düğümü bir kez düzenli (kendi konsolunda Ctrl+C), bir kez öldürülerek durdurulur ve aynı veritabanı ve portlarla yeniden başlar; LiveKit ayakta kalır. Her test on koşu | Düğümün yokluğu (en az / ortanca / en çok) düzenli **4,64 / 4,73 / 4,91 sn**, öldürülünce **2,52 / 2,61 / 2,97 sn**; düğüm hazır olduktan sonra iki sayfanın da yeniden bağlanması en kötü **5,71 sn** (düzenli) ve **3,58 sn** (öldürülünce); çözülen iki kare arasındaki en uzun boşluk en kötü **540 ms** (düzenli) ve **500 ms** (öldürülünce); 20 koşunun 20'si geçti | Medya kesilmez; akışın sınırı: iki kare arası en çok 1.000 ms | D11 (web akışı) |
 
 **(c)'nin koddaki sınırları.** Kaybolan ayrılış: mutabakat (her 30 sn'de bir, 2 sn'lik yoklama, geçiş en çok 25 sn)
 LiveKit'in listesinde olmayan oturumu bir geçişte görür ve koltuğu "medyası şu andan beri yok" diye işaretler
@@ -975,11 +975,23 @@ yakalamayla geldi. Kart çalmayı durdurmaz (protokolde çalmayı `ownState` ve 
 (`docs/m5-plan.md` P70: her `api` düğümü kendi bağlantılarına SQL'den duyurur); ürün paketi bu bölüme kendi sonrası
 satırlarını ekler.
 
-**(e) bu bölümde ölçülmedi.** Web akışlarında arama sürerken bir `api` düğümünü (`yanki.exe`) yeniden başlatan akış
-yoktu: `calls-restart.flow.ts` (D6–D8) medya sunucusunu (LiveKit) yeniden başlatır, `calls-reconnect.flow.ts` (D10) bir
-tarafın bağlantısını keser; bütünleştirme testlerindeki "yeniden başlama"lar da medya düğümünündür (`CallLocateTests`).
-Eksik olan, düzeneğin arama sürerken `api` düğümünü durdurup başlatan akışıdır; onu ayrı bir iş kuruyor
-(`m5-e2e-api-restart`) ve (e)'nin satırını lider o işin koşusuyla ekler.
+**(e) web akışıyla (D11, `calls-node-restart.flow.ts`; 2026-12-21, `m5-e2e-api-restart`).** Tatbikat düzeneği arama
+sürerken `api` düğümünü yeniden başlatamaz; bu ayak web akışıyla ölçüldü. Akışın iki testi aynı şeyi sınar: biri düğümü
+düzenli durdurur (kendi konsolunda Ctrl+C: boşaltma, sonra çıkış), öteki öldürür; düğüm aynı veritabanı, klasörler ve
+portlarla yeniden başlar, LiveKit ayakta kalır. **Medya kesilmez:** iki sayfa da öteki tarafın görüntüsünü duruştan önceden
+iki sayfa düğüme yeniden bağlanana dek kendi 20 ms'lik zamanlayıcısıyla izler; çözülen iki kare arası en çok 1.000 ms,
+hiçbir eş bağlantısı `connected` hâlinden çıkmaz, yenisi kurulmaz, görüntü öğesi değişmez; medya sunucusunun logunda
+aramada kişi başına tek medya oturumu vardır (tam yeniden bağlanma ikincisini açardı). **Sinyalleşme kendiliğinden döner:**
+iki sayfa da yeniden yüklenmeden uygulama soketini ve medya sinyal soketini düğüme yeniden açar, arama penceresi durur,
+uygulama çevrimdışı demez. Düzenli duruşta düğüm boşaltır (loglarında uygulama bağlantılarına "yeniden bağlan" ve sinyal
+bağlantılarının kapanışı), öldürülünce boşaltma yoktur. **Arama sunucunundur:** düğüm döndükten 80 sn sonra (bir mutabakat
+geçişi, P48'in 45 sn'si ve pay) arama `ACTIVE`, iki koltuk `JOINED`, görüntü iki yanda da çözülür; sonra arayan kapatır,
+öteki bitişi görür, kart iki zaman akışında da vardır, sonuç `COMPLETED`. Düzenli duruşta yeniden bağlanmanın uzunluğu
+boşaltmadandır: boşaltma her sayfaya 10 sn'ye kadar rastgele bir gecikmeyle dönmesini söyler.
+
+Koşullar: bu makinede her test on kez, Debug yapı, sahte cihazlarla başsız Edge, loopback'te LiveKit 1.14.0. Sahibin kendi
+programları ve sanal makineleri aynı makinede çalışıyordu. Düğümün yokluğu duruştan düğümün hazır olmasına, yeniden bağlanma
+düğümün hazır olduğu andan iki soketin de ilk çerçevesine sayılır; ortanca, on değerin ortadaki ikisinin ortalamasıdır.
 
 **Göstermedikleri.** Gerçek medyalı aramalar (yük aracı medya taşımaz; (c)'nin oturumları sürücünün imzalı
 `participant_joined`'ıdır, LiveKit'te katılımcı yoktur); ikiden çok düğüm; ayrı makineler; yük altında tatbikat (her adım
@@ -1057,7 +1069,7 @@ bu büyüklük yeniden koşulmadı (onarımdan sonra ürün paketi ölçer).
 
 **Ölçünün sınırı.** Aralık yalnız iki çalma ipucu arasında sayılır: yeniden duyuruları büsbütün duran bir arama uzun aralık
 bırakmaz. Bu turdan sonra araç kararlı penceredeki her arama için son çalma ipucundan bitiş ipucuna süreyi de yazar
-(`lastRingToEndMs`, `lastRingToEndOver5s`); G1–G3 o eklemeden önce alındı. G1–G3'te 7.200'er aramanın hepsinin bitiş ipucu
+(`lastRingToEndMs` ve sınırı aşanların sayısı; sınır P70'ten sonra 8 sn, aşağıda); G1–G3 o eklemeden önce alındı. G1–G3'te 7.200'er aramanın hepsinin bitiş ipucu
 geldi ve hiçbirinde 5 sn'yi aşan aralık yok; GX'te geç duyurular geldiği için uzun aralıklar göründü.
 
 **Göstermedikleri.** Ayrı makinelerde saat farkı; ikiden çok düğüm; 2.000 ile 3.000 arasındaki geçiş noktası; tam SQL Server;
@@ -1087,7 +1099,10 @@ aralığı değildir: bu yükteki aramalar yanıtsız biter, cihaz kendi çalma 
 süre dolumunu yapan zil zinciri getirir. Düğümün son duyurusu bitişten en çok 3 sn önce gelir (bitişi geçmiş satır
 duyurulmaz), zincirin süre dolumu bitişten en çok 3 sn + 1 sn'lik yoklama + geçiş sonra; ikisi artık ayrı takvimdedir, toplam
 en çok ~7 sn. Duyuru zincirdeyken ikisi aynı takvimdeydi (son duyuru ile süre dolumu ardışık iki geçiş, ~3–4 sn); önceki
-yapıyla bu alan ölçülmedi.
+yapıyla bu alan ölçülmedi. **Bu yüzden göstergenin sınırı 8 sn'dir** (lider kararı: 3 sn duyuru + 3 sn zil aralığı + 1 sn
+yoklama + bir geçiş; alan `lastRingToEndOver8s`, önceki adı `lastRingToEndOver5s`). R1–R4 5 sn'lik eski sınırla alındı; en
+kötüleri 6,03–6,11 sn olduğundan 8 sn'yi aşan yoktur. Cihaz kendi çalma bitişinde susar (4. kural): kişinin gördüğü bir şey
+değişmedi; gösterge yalnız yeniden duyurusu büsbütün duran aramayı ayırmak içindir.
 
 **Komut.** `yanki-cluster wave --name <küme> --root <küme klasörü> --nodes 2 --users 10000 --chat-rate 300 --fanout-rate 20
 --warmup 30s --duration 120s --media <livekit-server.exe> --source-ports <yarım aralık> --wsload:call-rate 60

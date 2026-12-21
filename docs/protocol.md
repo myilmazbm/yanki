@@ -2359,7 +2359,12 @@ sıralayıcıdan geçmez, kaçırılan ipucu yeniden gönderilmez; doğrusu `GET
   kişilerin canlı aramalarını SQL'den okur ve kişiye ait ipuçlarını yeniden gönderir. Bu yüzden istemci aynı ipucunu iki kez
   almaya hazırdır (kural 1). Kapsanmayan (P70 f): bağlantı kopuk kaldıkça oturmuş kişi öteki değişiklikleri geç öğrenir;
   örneğin bir ret arayanın istemcisine kendi çalma süresi bitip aramayı okuduğunda ulaşır, arama kartı ve sohbet mesajları
-  bağlantı dönünce gelir (M2'den beri sohbetin özelliği).
+  bağlantı dönünce gelir (M2'den beri sohbetin özelliği). Bağlantıdan gelip cihazın düğümü onu kendi geçişinde okumadan
+  (gelişinden sonra en çok 3 sn) duran bir çalma da, durmanın kendi ipucu kaybolduysa (sessizce ölen, kalp atışı süresi dolunca
+  fark edilen bağlantı ya da durmayı atlayan bir boşluk) kapsanmaz: o satırı hiçbir şey hatırlamaz, cihaz kendi çalma bitişine
+  kadar çalar ve aramayı sonra okur (kural 4). Bağlantı kopukken başka düğümdeki bir kabul kişinin öteki cihazını o cihazın
+  düğümünün bir geçişi içinde (~3 sn) susturur; `docs/m5-plan.md` 1.3 satır 4 (b)'nin bir saniyesi, yazmanın kendi ipucunun
+  ulaştığı olağan işleyişindir.
 - Süren aramada medya bağlantısı ikinci tanıktır (T1 e): oda kapanınca istemci bunu LiveKit'ten de görür ve aramayı okur.
 
 ### Arama uçları (T2, T3, T5, T6)

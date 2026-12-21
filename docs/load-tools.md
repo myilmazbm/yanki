@@ -1307,8 +1307,12 @@ dalga sürücüsününki henüz saymaz.
 yükünde arananın bağlantısına gelen ve kendi durumu `RINGING` olan iki ardışık ipucu arasındaki süre (ilk çalma dahil;
 kararlı pencerede amaçlanmış aramalar): `generator.calls.reannounceGapMs` (p50, p95, p99, en büyük) ve 5 sn'yi
 (`CallContract.MaxReannounceSeconds`) aşanların sayısı `reannounceGapsOver5s`; ayrıca her aramanın son çalma ipucundan bitiş
-ipucuna süre `lastRingToEndMs` ve 5 sn'yi aşanlar `lastRingToEndOver5s` (yeniden duyurusu büsbütün duran arama aralık
-bırakmaz, burada görünür). Yargılanmaz. Binlerce çalan arama için
+ipucuna süre `lastRingToEndMs` ve 8 sn'yi aşanlar `lastRingToEndOver8s` (yeniden duyurusu büsbütün duran arama aralık
+bırakmaz, burada görünür). Sınır 8 sn'dir, 5 değil: P70'ten beri duyuru (her düğüm, 3 sn'de bir) ve süre dolumu (zil zinciri:
+3 sn aralık, 1 sn içinde talep, artı geçiş) ayrı takvimdedir, olağan işleyişte son çalma ipucu bitiş ipucundan ~7 sn'ye kadar
+önce gelebilir (ölçülen p95 ~5,2, en kötü 6,1 sn; `docs/m5-measurements.md` bölüm 15). Ürünün sabitleri araç tarafından
+okunamaz (`Yanki.Realtime`, `Yanki.Server`), sınır araçta sayıyla yazılıdır. Cihaz kendi çalma bitişinde susar: kişinin
+gördüğü değişmedi. Yargılanmaz. Binlerce çalan arama için
 yalnız yanıtsız plan seçilir (`--call-miss-share 1 --call-decline-share 0 --call-cancel-share 0`): saniyede `n` aramada
 yaklaşık `30·n` arama çalar.
 
