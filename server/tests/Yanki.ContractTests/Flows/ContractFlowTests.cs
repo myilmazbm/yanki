@@ -3,8 +3,10 @@ using Yanki.ContractTests.Flows.Runner;
 namespace Yanki.ContractTests.Flows;
 
 /// <summary>
-/// The contract half of the exit criteria (docs/m2-plan.md §1.3 item 1, docs/m3-plan.md §1.3 item 1): every flow of
-/// <c>api/fixtures/chat</c> a server can replay, M2 and M3, unchanged, on the real composition root of <c>yanki.exe</c>
+/// The contract half of the exit criteria (docs/m2-plan.md §1.3 item 1, docs/m3-plan.md §1.3 item 1, docs/m5-plan.md
+/// line 1): every flow of <c>api/fixtures/chat</c> a server can replay, of every feature level up to the one
+/// the node announces (<c>NodeFeatureLevel.Current</c>: the M2 to M5 flows, calls, meetings and push included), unchanged,
+/// on the real composition root of <c>yanki.exe</c>
 /// over real SQL (<see cref="ServerFlowHostBuilder"/>, seeded by <see cref="SqlFlowSeeder"/>; the search role only for
 /// a flow with <c>index-sync</c>). One database for the class; each flow seeds fresh users. Client-only flows are
 /// reported as skipped rows with the reason (<see cref="FlowServerSupport"/>): the client core's harness runs them.
