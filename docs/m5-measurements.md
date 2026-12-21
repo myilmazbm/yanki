@@ -594,20 +594,20 @@ kendi [0, 2 sn] gecikmesiyle ve 50 konuşmalık resume kümesiyle döner); sıra
 değişikliğinden sonraki koşu, kayıt dışı). Tek düğümde P22'nin bağlantı açılışındaki oturum kaydı dalganın içindedir; küme
 bağlantısının varlık çerçeveleri (oturum kimlikleriyle) bölüm 12'dedir.
 
-| Koşu | Karar | `Welcome` p50 / p99 / en kötü (ms, dalga) | Aramaların okuması p50 / p99 (ms, düşürmeden yanıtın son baytına) | Düğüm işlemcisi, dalganın ilk 15 sn'si (işlemci sn) | aynı sürede kararlı düzeyin üstü | SQL, ilk 15 sn | Sohbet ack p99 (kararlı) | Dalga dakikasında öteki göndericilerin sohbet ack p99 |
+| Koşu | Karar | `Welcome` p50 / p99 / en kötü (ms, dalga) | Aramaların okuması p50 / p99 (ms, düşürmeden yanıtın son baytına) | Düğüm işlemcisi, dalganın ilk 15 sn'si (işlemci sn) | dalgadan önceki düzeyin üstü | SQL, ilk 15 sn | Sohbet ack p99 (kararlı) | Dalga dakikasında öteki göndericilerin sohbet ack p99 |
 |---|---|---|---|---|---|---|---|---|
-| R0-off (kayıt dışı) | geçti | 1.001 / 2.159 / 2.283 | – | 21,3 | 15,5 | 17,5 | 2,54 | 9,8 |
-| R1-off | geçti | 994 / 2.130 / 2.258 | – | 23,0 | 16,9 | 16,9 | 3,08 | 9,3 |
-| R1-http | geçersiz (fan-out hızı 19,78/sn) | 1.020 / 1.986 / 2.027 | 1.021 / 1.989 | 28,9 | 17,7 | 16,5 | 3,71 | 11,4 |
-| R2-http | geçti | 1.021 / 1.989 / 2.034 | 1.025 / 1.989 | 20,0 | 14,4 | 18,0 | 3,22 | 23,3 |
-| R2-off | geçti | 994 / 2.011 / 2.110 | – | 28,3 | 13,2 | 17,5 | 2,62 | 17,0 |
-| R3-off | geçti | 1.035 / 1.997 / 2.043 | – | 21,1 | 14,8 | 18,2 | 2,60 | 10,6 |
-| R3-http | geçersiz (fan-out hızı 19,78/sn) | 1.056 / 1.991 / 2.015 | 1.057 / 1.994 | 22,6 | 17,1 | 17,0 | 3,09 | 9,5 |
+| R0-off (kayıt dışı) | geçti | 1.001 / 2.159 / 2.283 | – | 21,3 | 16,9 | 17,5 | 2,54 | 9,8 |
+| R1-off | geçti | 994 / 2.130 / 2.258 | – | 23,0 | 19,1 | 16,9 | 3,08 | 9,3 |
+| R1-http | geçersiz (fan-out hızı 19,78/sn) | 1.020 / 1.986 / 2.027 | 1.021 / 1.989 | 28,9 | 20,1 | 16,5 | 3,71 | 11,4 |
+| R2-http | geçti | 1.021 / 1.989 / 2.034 | 1.025 / 1.989 | 20,0 | 16,0 | 18,0 | 3,22 | 23,3 |
+| R2-off | geçti | 994 / 2.011 / 2.110 | – | 28,3 | 13,8 | 17,5 | 2,62 | 17,0 |
+| R3-off | geçti | 1.035 / 1.997 / 2.043 | – | 21,1 | 17,5 | 18,2 | 2,60 | 10,6 |
+| R3-http | geçersiz (fan-out hızı 19,78/sn) | 1.056 / 1.991 / 2.015 | 1.057 / 1.994 | 22,6 | 20,0 | 17,0 | 3,09 | 9,5 |
 
 Her koşuda 5.000 yeniden bağlanmanın hepsi `Welcome` ve `ReplayComplete` aldı (p99 1,99–2,16 sn) ve eşitlendi (`/sync` p99
-9,47–9,60 sn: üretecin [0, 8 sn] bekleme kuralı); aramaların okuması hiç başarısız olmadı. "Kararlı düzeyin üstü" = ilk 15
-saniyenin işlemci saniyesi − 15 × dalgadan önceki kararlı düzey (düğümün kararlı düzeyi R1-http'de 0,75, R2-off'ta 1,01
-çekirdek, ötekilerde 0,37–0,42: bölüm 1'in gözlemi, düzey koşudan koşuya iki kademede oynar). İki koşunun geçersizliği
+9,47–9,60 sn: üretecin [0, 8 sn] bekleme kuralı); aramaların okuması hiç başarısız olmadı. "Dalgadan önceki düzeyin üstü" =
+ilk 15 saniyenin işlemci saniyesi − 15 × dalgadan önceki 10 saniyenin düzeyi (düğümün o düzeyi R1-http'de 0,59, R2-off'ta 0,97
+çekirdek, ötekilerde 0,17–0,29: bölüm 1'in gözlemi, düzey koşudan koşuya iki kademede oynar). İki koşunun geçersizliği
 üretecin kendisindendir: dalga fan-out göndericilerinin 50'sini de düşürür ve o saniyedeki gönderimleri atlanır
 (`skippedDisconnected` 21–26); üretecin hız kuralı atlananı saymaz (kaos sürücüsünün kuralı sayar), hız %1'in hemen dışında
 kalır. Sayıları tanı olarak yazıldı.
@@ -617,8 +617,9 @@ kalır. Sayıları tanı olarak yazıldı.
 - **Aramaların okuması dalgaya pahalı değil.** Okuma `Welcome`'dan sonra gecikmesiz gider ve yanıtı `Welcome`'dan p50'de
   1–4 ms sonra gelir (okuma ile `Welcome` p50'lerinin farkı 1,0 / 4,1 / 1,0 ms); `Welcome` ve oynatma süreleri iki kipte aynıdır
   (p50 ve p99'u üretecin 0–2 sn'lik gecikmesi belirler).
-- Düğümün ilk 15 saniyedeki fazlası okumayla 14,4–17,7, okumasız 13,2–16,9 işlemci saniyesidir: aralıklar örtüşür, okuma
-  aralığın üst yarısına doğru kayar (5.000 ek HTTP isteği iki saniyeye yayılır). SQL'in işlemcisi aynıdır (16,5–18,2).
+- Düğümün ilk 15 saniyedeki fazlası okumayla 16,0–20,1, okumasız 13,8–19,1 işlemci saniyesidir: aralıklar örtüşür, okuma
+  aralığın üst yarısına doğru kayar (5.000 ek HTTP isteği iki saniyeye yayılır; üç koşuya karşı dört koşuyla fark
+  söylenemez). SQL'in işlemcisi aynıdır (16,5–18,2).
 - Kararlı pencerenin sohbet onayı okumayla 3,09–3,71, okumasız 2,54–3,08 ms (p99); ikisi de sınırın (30 ms) çok altındadır ve
   dalga dakikasındaki öteki göndericilerin onayı iki kipte aynı aralıktadır (9,3–23,3 ms).
 
@@ -626,6 +627,65 @@ kalır. Sayıları tanı olarak yazıldı.
 kişide 39 okuma, 0,03 ms); birden çok düğüm; 15.000 istemcilik dalga.
 
 **Komut.** Yukarıdaki `wave` komutu, `--source-ports` koşudan koşuya yarım aralık değiştirerek ve `--wsload:calls off|http`.
+
+## 11. Kopuştan sonraki 15 saniyede düğümün işlemcisi: M5'in aramalarından önceki ağaca karşı (2026-12-21, `m5-measure-load`)
+
+**Ne soruldu.** `m5-calls-finish`'in dalga çiftinde kopuştan sonraki 15 saniyede düğümün işlemci süresi tabanda 27,7 ve 25,9
+sn, başta 27,3 ve 34,0 sn çıkmıştı (paylaşılan makine; sonuç kesin değildi). Makine ayrılmışken taban ve baş yeniden, farkı
+söyleyecek kadar çiftle ölçüldü. Aynı karşılaştırma bölüm 10'un sorduğu "aramalardan önceki son ağaca karşı bağlantı
+açılışı"dır.
+
+**Ağaçlar.** Taban = `cc137202` (`m5-calls-finish`'in tabanı): M5 modülleri ürüne kayıtlı değil (`m5-integration` sonradır),
+P22 yok, arama uçları yok. Baş = bu paketin `main`'i (`7f12cc08`): M5'in hepsi kayıtlı, P22'nin oturum kaydı, medya düğümü
+yapılandırılmamış (arama işleri dinlenir). Taban kendi kaynağından `git archive` ile çıkarılıp Release derlendi; iki tarafı da
+bu paketin aynı aracı, aynı kümede ve tohumda sürdü (`wave --server-build <tabanın yanki.exe klasörü>`). Tabanın ikilisi bugünün
+şemasında açıldı ve koştu (aradaki iki göç yalnız arama tablolarına sütun ekler; taban o tablolara dokunmaz).
+
+**Koşullar.** Bölüm 8; `yanki-cluster wave --nodes 1 --users 5000 --chat-rate 300 --fanout-rate 20 --warmup 30s --duration 120s
+--wsload:reconnect-at 60s --wsload:reconnect-fraction 1` (tek düğüm, medya yok, aramaların okuması yok: `--calls off`); sıra
+(ilk koşu kayıt dışı, baş) T B B T T B, sonra T B B T T B (T = taban, B = baş). İşlemci süresi düğüm sürecinin
+`TotalProcessorTime`'ından, 250 ms'de bir; "fazla" = ilk 15 saniyenin işlemci saniyesi − 15 × dalgadan önceki 10 saniyenin
+düzeyi (çekirdek, tabloda).
+
+| Koşu | Ağaç | Karar | İlk 15 sn işlemci sn | Dalgadan önceki düzey (çekirdek) | Fazla | `Welcome` p50 / p99 (ms) | Sohbet ack p99 (ms) |
+|---|---|---|---|---|---|---|---|
+| T1 | taban | geçti | 19,7 | 0,25 | 15,9 | 987 / 2.234 | 2,87 |
+| B1 | baş | geçti | 17,5 | 0,26 | 13,6 | 1.007 / 2.018 | 2,71 |
+| B2 | baş | geçti | 24,6 | 0,34 | 19,5 | 1.019 / 2.031 | 2,48 |
+| T2 | taban | geçersiz (fan-out hızı) | 19,6 | 0,23 | 16,1 | 988 / 2.404 | 2,71 |
+| T3 | taban | geçti | 31,8 | 1,18 | 14,1 | 1.040 / 2.004 | 3,03 |
+| B3 | baş | geçti | 22,4 | 0,21 | 19,3 | 999 / 2.247 | 2,58 |
+| T4 | taban | geçti | 17,5 | 0,20 | 14,5 | 1.027 / 2.332 | 2,54 |
+| B4 | baş | geçti | 21,3 | 0,28 | 17,2 | 1.020 / 2.044 | 2,60 |
+| B5 | baş | geçti | 22,5 | 0,31 | 17,8 | 1.013 / 1.988 | 2,78 |
+| T5 | taban | geçti | 18,9 | 0,33 | 13,9 | 1.009 / 2.224 | 2,70 |
+| T6 | taban | geçersiz (fan-out hızı) | 28,6 | 1,13 | 11,6 | 1.034 / 2.269 | 2,55 |
+| B6 | baş | geçti | 20,6 | 0,27 | 16,6 | 1.008 / 2.158 | 2,48 |
+
+Yabancı süreç kuralı: hepsi temiz (bölüm 8'in Defender kuralıyla; `vmmem` tek örneklerde en çok 1,02). İki geçersiz koşu bölüm
+10'daki gibi üretecin kendi hız kuralındandır; işlemci sayıları tanı olarak gösterildi. 5.000 yeniden bağlanmanın hepsi
+`Welcome` ve `ReplayComplete` aldı, `/sync` p99 9,47–9,58 sn.
+
+**Okuma.**
+
+- **Küçük ve tutarlı bir fark var: baş kopuştan sonraki 15 saniyede ~3 işlemci saniyesi fazla harcar.** Fazla tabanda
+  11,6–16,1 (ortanca 14,3), başta 13,6–19,5 (ortanca 17,5); altı tabana karşı altı baş koşusunda Mann–Whitney U = 5
+  (iki yönlü %5'in sınırında; altı baş koşusunun beşi bütün taban koşularının üstündedir; fazla kararlı pencerenin
+  ortalamasından sayılınca da U = 5). 5.000 yeniden bağlanmada bu bağlantı başına ~0,6 ms işlemcidir. Düzeyi yüksek iki taban koşusu (T3, T6: düğüm dalgadan önce 1,2–1,3 çekirdekte; bölüm
+  1'in "iki kademe" gözlemi) ham sayıyı büyütür, fazlayı büyütmez: karşılaştırma fazlayla okunmalıdır. `m5-calls-finish`'in
+  34,0'ı bu kademeyle açıklanabilir; bu paket onu tekrar etmedi.
+- **Bağlantı açılışının süresi değişmedi.** `Welcome` p50 iki ağaçta ~1,0 sn (üretecin 0–2 sn'lik gecikmesi), p99 tabanda
+  2,00–2,40, başta 1,99–2,25 sn; sohbet onayı p99 iki ağaçta 2,5–3,0 ms.
+- Farkı hangi parçanın yaptığı (M5 modüllerinin bağlantı açılışındaki işi, P22'nin oturum kaydı, öteki değişiklikler)
+  ayrılmadı; iz alınmadı. Fark sınırların çok altındadır ama gerçektir: 15.000 istemcilik bir dalgada (bölüm 9'un ölçeği) ~9
+  işlemci saniyesi eder.
+
+**Göstermedikleri.** Fazlanın nedeni; birden çok düğüm (küme bağlantısının varlık bedeli bölüm 12'dedir); medya düğümü
+yapılandırılmışken taban (tabanda medya yok).
+
+**Komut.** Yukarıdaki `wave` komutu; taban için ayrıca `--server-build <taban ağacının server/src/Yanki.Server/bin/Release/net10.0
+klasörü>` (taban `git archive cc137202 server api deploy .editorconfig global.json .config` ile çıkarılıp `dotnet build
+src/Yanki.Server/Yanki.Server.csproj -c Release` ile derlendi).
 
 ## 12. Kişi başına iki cihazla dalga ve küme bağlantısının yükü (P39 b; 2026-12-21, `m5-measure-load`)
 
@@ -683,3 +743,53 @@ sayan okumayla D0 ve D1-iki tutulur, D2-iki atılır. Sayılar bu ayrımla okunm
 yazıcının alış anları dışındaki tepesi (alış olmayan anlarda kaçabilir, `docs/load-tools.md`).
 
 **Komut.** Yukarıdaki `wave` komutu; oturumlar önceden `yanki-seed sessions --devices 2` ile.
+
+## 13. Onay almayan gönderimler, kaos raporunun izinli tekrarı ve düzenleme senaryosunun muafiyeti (2026-12-21, `m5-measure-load`)
+
+**Onay almayan iki gönderim** (bölüm 1'in açık kalanı: `m5-integration`'ın iki taban koşusunda birer sohbet gönderimi 15 sn'de
+onay almadı). Üreteç artık zaman aşımına uğrayan her kararlı durum gönderimini metadata sıra numarasıyla (`n`, SQL'de
+bulunabilir) ve yazıldığı bağlantının o ana kadar gidip gitmediğiyle yazar (`generator.timedOutSends`). Bu paketin 29 koşusunda
+(bölüm 9–12 ve aşağıdaki iki `rev` ve bir kaos koşusu):
+
+- **Dalgasız ve öldürmesiz koşularda hiç yok** (bölüm 9'un 20'şer dakikalık iki koşusunda 15.000 istemci, ~1,1M gönderim: 0).
+- Dalga ya da öldürme olan her koşuda 0–14 tane (toplam 47; kaosun öldürmesinde 6). **Listelenen 47'sinin hepsi gittiği
+  bağlantı gitmiş gönderimlerdir**: üretecin kendi dalgası (ya da öldürülen düğüm) o bağlantıyı düşürdü ve yanıt yolda
+  kaldı. Dalgalı koşulardaki 39'unun amaçlanan anı dalgadan 0,06–1,6 sn sonradır (dalgadan sonra istemcinin bağlantısının
+  gittiğini fark etmesi bir havuz devamını bekler; o arada gönderilen yazılmaz ya da yanıtsız kalır); sıfır beklemeli 30.000
+  bağlantılık dalgalarda (bölüm 12) sekizi 4,9–17,6 sn sonradır, üretecin kendi devamları o saniyelerde gecikir (o koşularda
+  200 ms'yi aşan onaylar dalgadan 13–14 sn sonra ikinci bir kümede).
+- SQL'de aranan dördünden üçü yazılmıştı (sunucu işledi, onay kopan bağlantıyla gitti), biri yazılmamıştı (gönderim kopan
+  sokete düştü).
+
+Sonuç: zaman aşımları üretecin dalgasının kendi izidir; sunucunun bir ikinci teslimi ya da kaybı değildir. M2'den beri
+dalga ve kaos denetimleri zaman aşımını dalgada saymaz (`AddStreamZeros`, kaos aralıkları); `m5-integration`'ın iki koşusu da
+dalgalıydı. Üretece bir onarım gerekmez; zaman aşımını "bağlantısı giden gönderim" diye ayrı adlandırmak liderin seçimidir.
+
+**Kaos raporunda izinli tekrar** (`m5-replay-duplicates`'ın kararı 2). Kaos değerlendirmesi olay dosyasının
+`replayBoundRepeats` zaman çizelgesini okur ve öldürme ve yuvaya dönüş aralığı başına ve aralıklar dışında yazar
+(`kills[k].inInterval.replayBoundRepeats`, `rehomes[r].inInterval.replayBoundRepeats`, `outsideIntervals.replayBoundRepeats`;
+konsolda bir satır); yargılanmaz. Gösterim koşusu: iki düğüm, 3.000 istemci + 30 kanarya, kararlı 4 dk, bir öldürme
+(`chaos20261221051728`, **geçti**; 10,6M beklenen teslimde eksik, uyuşmazlık, hayalet ve geç teslim 0): üç alan da 0 yazdı,
+üretecin kendi `delivery.replayBoundRepeats`'i de 0'dır (bu küçük koşuda tekrar olmadı; alan doludur, `null` değil).
+
+**Düzenleme senaryosunun dalga içi muafiyeti** (`rev` trafiği dalgayla birlikteyken dalga evresindeki tel çiftleri sayılır,
+yargılanmaz: `rev.wireDuplicatesInWave`). P34'ten beri izinli tekrar tel çiftlerinden ayrı sayılır. Muafiyetin hâlâ bir şeyi
+muaf tutup tutmadığı M3'ün `rev` yüküyle iki koşuda okundu: 15.000 istemci, fan-out 200 + sohbet 500/sn, tepki 20/sn,
+düzenleme 5/sn, kararlı durumun 1. dakikasında patlama, 3. dakikasında istemcilerin üçte birinin dalgası, kararlı 5 dk (20 dk
+değil: tanı).
+
+| Koşu | Karar | Dalga evresinde tel çifti (muaf tutulan) | İzinli tekrar (sınırın altında) | Dalga evresinin ack p99 fan-out / sohbet (ms) |
+|---|---|---|---|---|
+| E1 (`load20261221050837`) | geçti | **0** | 787 (771 canlı, 16 boşluk doldurma) | 11,6 / 14,9 |
+| E2 (`load20261221052318`) | geçti | **0** | 0 | 8,0 / 10,9 |
+
+İki koşuda da muafiyetin muaf tutacağı tel çifti yoktu: dalganın bütün tekrarları izinli tekrar sınıfındadır. Muafiyet bu
+koşularda hiçbir şeyi gizlemedi; kaldırılırsa bu iki koşu aynı kararı verirdi. Kaldırmak (ve M3'ün kayıtlı `rev` kümesinin
+kuralını değiştirmek) liderin kararıdır; araç değişmedi. Patlama evresinde E1'de 500 WS `RATE_LIMITED` (sayılır,
+yargılanmaz; M3'ün kuralı).
+
+**Komutlar.** Kaos: `yanki-cluster chaos --users 3000 --warmup 20s --duration 4m --min-steady 4m --kills 1 --required-kills 1
+--rehome-spread 10s`. `rev`: `yanki-cluster load --users 15000 --duration 5m --min-steady 5m --wsload:reaction-rate 20
+--wsload:edit-rate 5 --wsload:react-burst-at 1m --wsload:reconnect-at 3m`. Zaman aşımına uğrayan bir gönderimin SQL'de aranması:
+`SELECT … FROM dbo.messages WHERE metadata = '{"wsload":{"run":"<koşu>","t":"<…>","n":<sıra>}}'` (koşunun kimliği ve sıra raporun
+`timedOutSends`'inden).
