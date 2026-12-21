@@ -4,6 +4,7 @@
 // was answered on another device, and its conversation's band says he is in it elsewhere and
 // offers to bring it here. The call works on the second device: each side decodes the other's
 // video.
+import type { Request } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { openConversation, send, startDirectChat, textsOf } from './chat.ts';
 import { mediaSkipReason } from '../rig/media.ts';
@@ -44,19 +45,29 @@ test('a ring answered on another device stops on the first, which says where the
   await expect(deskRing).toBeVisible({ timeout: MEDIA_WAIT });
   await expect(laptopRing).toBeVisible({ timeout: MEDIA_WAIT });
 
-  // Answered on the laptop: the desk's ring stops within a second of the answer.
-  const accepted = canLaptop.page.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === `/api/v1/calls/${callId}/accept`,
-  );
+  // Answered on the laptop: the desk's ring stops within a second of the answer. The clock starts
+  // when the page sends the accept (exit line 4 b counts from the accept, not from its response).
+  const isAccept = (request: Request): boolean =>
+    request.method() === 'POST' &&
+    new URL(request.url()).pathname === `/api/v1/calls/${callId}/accept`;
+  let answeredAt: number | undefined;
+  const markSent = (request: Request): void => {
+    if (answeredAt === undefined && isAccept(request)) answeredAt = Date.now();
+  };
+  canLaptop.page.on('request', markSent);
+  const accepted = canLaptop.page.waitForResponse((response) => isAccept(response.request()));
   await laptopRing.getByRole('button', { name: t.callKit('answer'), exact: true }).click();
+  await expect.poll(() => answeredAt, { timeout: MEDIA_WAIT }).toBeDefined();
+  canLaptop.page.off('request', markSent);
+  const sentAt = answeredAt ?? 0;
+  const left = sentAt + 1_000 - Date.now();
+  expect(left, 'time left of the second when the flow looks').toBeGreaterThan(0);
+  await expect(deskRing).toBeHidden({ timeout: left });
+  const stoppedIn = Date.now() - sentAt;
   expect((await accepted).status()).toBeLessThan(300);
-  const answeredAt = Date.now();
-  await expect(deskRing).toBeHidden({ timeout: 1_000 });
   test.info().annotations.push({
     type: 'other device stops',
-    description: `${String(Date.now() - answeredAt)} ms after the answer`,
+    description: `${String(stoppedIn)} ms after the accept was sent`,
   });
 
   // The desk says where the call is: answered on another device; the band offers to bring it here.
