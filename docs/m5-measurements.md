@@ -1145,7 +1145,12 @@ kapıları açık) ve kabukta bir kez `.local` ile biten bir TURN adıyla. Ayrı
   sınama kullanıcısının yönetici olmayan PowerShell Direct oturumunda (oturum 0), pencere ekranların dışında etkinleştirmeden
   gösterili; ikisinde de çizim varsayılanı. Sınama kökü yalnız istemcinin makine deposundadır.
 - **Karşı uç**: SQL VM'inde kurulu Edge (aynı sürüm), başsız; düğümün sınama sertifikasını kendi başlatma anahtarıyla kabul
-  eder (o makinenin hiçbir deposu değişmedi). Aygıtlar her yerde sahte (`--use-fake-device-for-media-stream`; sahte kamera
+  eder; sertifika deposuna bizden bir şey konmadı. **Ama SQL VM'inin depoları değişti**: bu oturum boyunca
+  `LocalMachine\Root` 16'dan 17'ye, `AuthRoot` 3'ten 4'e çıktı (ikisinde de bizim sertifikamız yok) ve temizlikten sonra da
+  17 ve 4'te kaldı. O aralıkta o makinedeki yeni iş yalnız bizim Edge'imizdi: büyük olasılıkla Windows'un kök sertifikaları
+  kendiliğinden güncellemesi, Edge'in TLS bağlantılarıyla tetiklendi. Eklenen iki sertifika bırakıldı; bırakılıp
+  bırakılmayacağı ve sonraki ikinci uçların Edge'i Microsoft'a giden ağ özellikleri kapalı başlatıp başlatmayacağı liderin
+  kararıdır. Aygıtlar her yerde sahte (`--use-fake-device-for-media-stream`; sahte kamera
   saniyede 20 kare), ses kapalı (`--mute-audio`).
 - **Kısıtlama** istemci VM'inde iki giden kuralımızdır (`Yanki lab:`): (1) etki alanı denetleyicisi dışındaki her adrese bütün
   UDP kapalı; (2) medya düğümünün bütün TCP kapıları kapalı, 443 (TURN/TLS) ve 8443 dışında. **Açık kalan**: ikilinin adresi
@@ -1153,7 +1158,11 @@ kapıları açık) ve kabukta bir kez `.local` ile biten bir TURN adıyla. Ayrı
   çözümlemesi dışında" der; makinenin oturum açması ve dizin araması bozulmasın diye kural adresle yazıldı, bu bir sapmadır
   (medya düğümüne giden UDP'yi etkilemez). "Yalnız UDP kapalı" serisinde yalnız (1) vardı.
 - **Ölçüm.** Karşı uç arar, kamerası çalarken açılır (P40 c; düzenekte olduğu gibi), istemci yanıtlar; istemcinin kendi
-  kamerası kapalı kalır, ölçülen istemcinin aldığıdır. **Başlangıç**: Edge'de sayfadaki Yanıtla basışı (basıştan kabul
+  kamerası kapalı kalır, ölçülen istemcinin aldığıdır. **Bu yalnız bir yöndür (adlı seçim, hükmü liderin)**: §6 katılım süresini
+  "2. satırdaki gibi" ölçtürür ve 2. satırın sayısı iki yanda ilk çözülen ses ve görüntüdür; kısıtlı istemcinin TURN/TLS
+  üzerinden gönderdiği medyanın karşı uçta ilk karesi (TCP'deki sıraya bağlı tıkanmanın önce vuracağı yukarı yön) ölçülmedi.
+  Alınan yönün 7. satırı karşılayıp karşılamadığı ya da bir sonraki laboratuvar oturumunda istemcinin kamerası açık kısa bir
+  seri koşulup koşulmayacağı liderin kararıdır. **Başlangıç**: Edge'de sayfadaki Yanıtla basışı (basıştan kabul
   isteğinin `fetch`'ine 0–1 ms); kabukta zil kabuğun bildirimidir ve başlangıç kabuğun Windows'un Yanıtla basışını aldığı an
   (`ring.action`; bildirim kayıtlı dikişten etkinleştirildi, basıştan kabul isteğine 1–3 ms). **Bitiş**: bölüm 4'ün
   kaydedicisi (`clients/apps/desktop/harness/measure-calls/probe.ts`, 50 ms'lik okumalar): istemcide sesin gizleme dışı ilk
@@ -1188,7 +1197,8 @@ kapıları açık) ve kabukta bir kez `.local` ile biten bir TURN adıyla. Ayrı
 | `s7` | UDP ve 443 dışı TCP kapalı, **TURN adı `.local` ile biter** | yok | kabuk (WebView2) | 3.216 / 3.257 / 3.288 | 3.216 / 3.257 / 3.288 | 3.215 / 3.245 / 3.257 | 30 × `relay`/`tls` |
 | `s8` | aynı, `.local` adı | yok | Edge (15 katılım, 10 sayılan) | 3.208 / 3.247 / 3.247 | 3.196 / 3.247 / 3.247 | 3.195 / 3.215 / 3.215 | 10 × `relay`/`tls` |
 
-- **7. satırın kuralı 3 sn'dir**: kısıtlı istemcinin dört serisinde (Edge ve kabuk, yüksüz ve yüklü) en kötü katılım 329 ms;
+- **7. satırın kuralı 3 sn'dir**: kısıtlı istemcinin dört serisinde (Edge ve kabuk, yüksüz ve yüklü) en kötü katılım 329 ms
+  (istemcinin aldığı yön; yukarı yön ölçülmedi, bkz. "Ölçüm");
   her katılımda seçilen çift TLS üzerinden aktarmaydı, başka yoldan geçen katılım olmadı. Uzak uç her seferinde düğümün
   aralığındaki bir UDP portuydu (7882, 7884, 7886, 7888): TURN/TLS aralıklı yapılandırmada da çalışır (`docs/livekit-windows-spike.md`
   §1.11'in "sınanmadı" dediği yol).
@@ -1214,6 +1224,10 @@ istediği gibi LiveKit'siz makinede, Windows PowerShell 5.1, `-SourceDir`, TURN 
 Her denetim noktasında: `UDP media range 7882-7897: livekit-server.exe bound 8 port(s) (7882-7889); expected 8 (one per
 processor, 8 processors, range of 16)`. Betik Windows PowerShell 5.1 ve PowerShell 7'nin kendi ayrıştırıcısıyla hatasız
 ayrışır, yalnız ASCII; yardımcı işlevleri (port belirtimi, port listesi) geliştirme makinesinde örneklerle sınandı.
+Bu koşular güvenlik duvarını yalnız yerel depodan okuyordu, grup ilkesinin kurallarını görmüyordu. İncelemeden sonra
+denetimler etkin ilke deposuna taşındı, yerel kuralları kapatan bir ilkeye (`AllowLocalFirewallRules`) bakan bir denetim
+eklendi ve bağlı port denetimi yalnız `rtc.udp_port` yazılıyken koşar (`docs/operations.md` §4.2); bu biçim laboratuvarda
+henüz koşmadı (geliştirme makinesinde etkin depo okumaları yalnız okunarak denendi).
 
 **`yanki doctor`** (medya düğümü yazılmış, `set-key` yapılmış, ölçümlerden sonra): 23 denetim, 0 hata, 4 uyarı. Uyarılar:
 `certificate` (sınama sertifikası 8 günde doluyor), `files-share` ve `files-scanner` (pay yok: dosyasız pilotta beklenen),
@@ -1221,16 +1235,19 @@ ayrışır, yalnız ASCII; yardımcı işlevleri (port belirtimi, port listesi) 
 (kurulumdan hemen sonra) `search-retention` da Warning'di (dizin ilk kez kuruluyordu), sonrakinde OK. `/readyz` 200, "Media
 nodes healthy: 1 of 1"; `sc.exe qfailureflag Yanki` TRUE.
 
-**Kurulum belgesi için bulunanlar.** `-Urls` iki adresle `powershell.exe -File` üzerinden verilemez (dize dizisi tek dize olur,
-servis "A path base can only be configured using IApplicationBuilder.UsePathBase()" ile açılamadı); kılavuzun örneği tek
-adreslidir, sorun yalnız iki adresli bir otomasyonda çıkar. Kurulum betiği http ile https'yi karıştıran `-Urls`'i kendisi
-reddeder. Kılavuzda değişiklik gerekmedi.
+**Kurulum belgesi için bulunanlar.** `-Urls`'in adresleri, parametrenin yardımının dediği gibi `;` ile ayrılır. Bir otomasyon
+iki adresi virgülle birleştirince (`powershell.exe -File` üzerinden verilen dizi tek dize olur) kurulum betiği değeri kabul
+edip yapılandırmaya tek bir adres olarak yazdı ve servis ilgisiz görünen bir hatayla açılamadı ("A path base can only be
+configured using IApplicationBuilder.UsePathBase()"). `Install-Yanki.ps1` artık virgül içeren bir adresi açık bir iletiyle,
+hiçbir şey yazmadan reddeder. Kurulum betiği http ile https'yi karıştıran `-Urls`'i de kendisi reddeder. Kılavuzun örneği tek
+adreslidir; kılavuzda değişiklik gerekmedi.
 
 **Bu bölümün göstermedikleri.** Gerçek ağ (bütün trafik tek ana bilgisayarın sanal anahtarında; gidiş-dönüş ~1 ms); ekranda
 bir kişi ve kullanılmış bir tarayıcı profili; kurumun yetkilisinden, CRL/AIA adresi taşıyan bir TURN sertifikası (sınama
 sertifikasında yoktur; denetimi ağdan getirme gerektirmedi); düğümün sınırına yakın yük (yük üreteci SQL VM'iyle sınırlıydı);
 webhook'un geldiği bir kurulum (2. oturumda geldi, bölüm 17); istemci olarak bir masaüstü işletim sistemi; Edge'in yönetici
-olmayan bir oturumda ölçülmesi (kabuk yönetici olmayan oturumdaydı); iki makinenin saati (bu satır tek saatle ölçüldü). Ham
+olmayan bir oturumda ölçülmesi (kabuk yönetici olmayan oturumdaydı); iki makinenin saati (bu satır tek saatle ölçüldü);
+kısıtlı istemcinin gönderdiği medyanın karşı uçtaki ilk karesi (yukarı yön, TURN/TLS üzerinden; yukarıdaki adlı seçim). Ham
 günlükler depo dışındadır.
 
 ## 17. Laboratuvarda webhook (2026-12-21, `m5-lab`, 2. oturum)
@@ -1243,7 +1260,9 @@ düğüm VM'inin `LocalMachine\Root`'una kondu (depo 19'dan 20'ye; temizlikte 19
 başlatılmadı. Sonra `yanki doctor` ve tek bir arama: SQL VM'indeki Edge arar, istemci VM'indeki Edge yanıtlar, medya akınca
 istemcinin sayfası başka bir adrese geçirilir (medya kitaplığı LiveKit'e ayrılışını yollar; ürünün sayfası `pagehide`'da
 kendi ayrılış isteğini yollamaz, yani koltuğun değişmesi yalnız webhook'tan ya da mutabakattan gelebilir). Koltuğun SQL'deki
-satırı SQL VM'inin içinden 100 ms'de bir okundu.
+satırı SQL VM'inin içinden 100 ms'de bir okundu. **Koşullar bölüm 18'inkidir**: laboratuvar geliştirme makinesinin üstündeki
+üç Hyper-V sanal makinesidir; istemciler sunucu işletim sistemidir (Windows Server 2025) ve hiçbir makinenin ekranında kimse
+yoktu; düğüm VM'i sekiz işlemci, 16 GB; SQL VM'i sekiz işlemci, 16 GB; istemci VM'i dört işlemci, 6 GB.
 
 **Sonuç.**
 - `doctor`: `media-nodes` **OK** ("send their webhooks to this cluster", `webhook: received`); 23 denetim, 0 hata, 3 uyarı
@@ -1251,7 +1270,11 @@ satırı SQL VM'inin içinden 100 ms'de bir okundu.
   received` idi.
 - Katılım: yanıtlanan koltuğun medya oturumu (`participant_joined`) SQL'de yanıttan 430 ms sonra yazılıydı.
 - Ayrılış: sayfanın ayrıldığı an (istemcinin saati) ile koltuğun `media_gone_at`'i (düğümün saati) arasında 15 ms; değişiklik
-  SQL'de ayrılıştan 357 ms sonra okundu. Webhook'suz yolda bu, mutabakatın 30 sn'lik turunu beklerdi (bölüm 16).
+  SQL'de ayrılıştan 357 ms sonra okundu. Webhook'suz yolda bu, mutabakatın 30 sn'lik turunu beklerdi (bölüm 16). **15 ms iki
+  saat arasındadır** (istemci VM'i ve düğüm VM'i) ve bu iki saatin farkı ölçülmedi (bölüm 18 yalnız SQL VM'i ile istemci VM'ini
+  karşılaştırdı): sayı yalnız ayrılışın 30 sn'lik mutabakattan çok önce geldiğini gösterir, kendisi bir süre değildir. 357 ve
+  430 ms de iki saatlidir (istemcideki basış ya da ayrılış, SQL VM'indeki okuma); bu iki saatin farkı bölüm 18'in serilerinde
+  1 ms'nin altındaydı, bu aramada ayrıca ölçülmedi.
 
 **Göstermedikleri.** Kurumun yetkilisinden bir sertifika zinciri (ara sertifikalı); birden çok `api` düğümü; webhook'un
 yeniden denenmesi ve kaybı (onlar `docs/livekit-windows-spike.md` §1.9 ve bölüm 3'tedir).
@@ -1328,19 +1351,23 @@ oturumunda, oturum 0; karşı uç SQL VM'indeki Edge).
 
 | Senaryo | Gösterilen |
 | --- | --- |
-| Edge arar, kabuk pencere tepside | Pencere kişinin kapattığı gibi kapatıldı (`WM_CLOSE`) ve tepsiye gitti (`window.hidden`); zil kabuğundur (`ring.decided` `shell`), kayıtlı bildirim iki düğmeli, `calls` grubunda, `incomingCall` şablonuyla; arayanın adı yalnız bildirimin XML'inde; Yanıtla basışı kabuğa 17–18 ms'de ulaştı, kişinin gösterme isteği bastırıldı ve pencere ekran dışında gösterildi; iki yan da öbürünün görüntüsünü ve sesini çözdü (3 sn'de 60 kare); kabuk kapattı, iki yan temiz, sunucuda arama tamamlandı, kabuğa çalmanın bittiği söylendi |
+| Edge arar, kabuk pencere tepside | Pencere kişinin kapattığı gibi kapatıldı (`WM_CLOSE`) ve tepsiye gitti (`window.hidden`), **ama sayfa görünür kaldı**: ilk adım ("window in the tray before the ring") düştü (aşağıdaki oturum 0 nedeni); zil kabuğundur (`ring.decided` `shell`), kayıtlı bildirim iki düğmeli, `calls` grubunda, `incomingCall` şablonuyla; arayanın adı yalnız bildirimin XML'inde; Yanıtla basışı kabuğa 17–18 ms'de ulaştı, kişinin gösterme isteği bastırıldı ve pencere ekran dışında gösterildi; iki yan da öbürünün görüntüsünü ve sesini çözdü (3 sn'de 60 kare); kabuk kapattı, iki yan temiz, sunucuda arama tamamlandı, kabuğa çalmanın bittiği söylendi |
 | Kabuk arar, Edge sayfasında yanıtlar | İki yön medya; Edge kapattı; sunucuda tamamlandı; arayan kabukta bildirim yok |
-| Arama sürerken simge durumu ve tepsi | Her birinde 10 sn boyunca Edge kabuğun görüntüsünü ve sesini, kabuk Edge'in sesini çözmeyi sürdürdü; pencere geri gelince görüntü 345–403 ms içinde oradaydı (ayrı DevTools çağrılarıyla ölçülen üst sınır) |
+| Arama sürerken simge durumu ve tepsi | İki adım düştü: "minimised for 10 s … the page stays hidden" ve "tray for 10 s … the page stays hidden" (ikisinde de sayfa `visible` kaldı). İkisinde de 10 sn boyunca Edge kabuğun görüntüsünü ve sesini, kabuk Edge'in sesini çözmeyi sürdürdü; "back from minimised" ve "back from tray" adımları geçti (görüntü 348 ve 397 ms içinde oradaydı; ayrı DevTools çağrılarıyla ölçülen üst sınır). **Tepsi adımında pencere tepsiye gitmedi**: `WM_CLOSE` beklenen dikdörtgende pencere bulamadı (`windows at the bounds: 0`, `windowHidden: false`; ilk koşuda `no window`), büyük olasılıkla pencere simge durumundan geri getirilmediği için (aşağıda). O adım yalnız aramanın o durumda 10 sn sürdüğünü gösterir |
 | Arama sürerken tepsiden Çık | Soru bir kez soruldu (`quit-in-call`, kayıtlı yanıt "evet"); sayfaya ayrılması hemen söylendi; sunucu kabuğun koltuğunu `left`, aramayı tamamlanmış tuttu ve aramayı süreç bitmeden 5,29 sn önce kapattı; Edge sonu gördü |
 | Bütün koşu | Kamera ve mikrofon izni yalnız düğümün sayfasına, kabuğun kendi işleyicisiyle (`webview` düzeyi) verildi; hiçbir pencere ekrana gösterilmedi (`window.shown` 0) |
 
-- **Oturum 0'da gösterilemeyen (düşen üç adım).** Ekranında kimsenin olmadığı bu oturumda Windows kabuğun penceresini hiç
-  görünür saymaz (kabuğun kendi kaydı: `visible: false`, `disconnected: true`); kabuk hiç görünmemiş bir pencerenin sayfasını
-  görünür bırakır, bu yüzden **sayfa simge durumunda ve tepside `hidden` olmadı** (T14 f'nin "sayfa gizli kalır" yarısı).
-  Medyanın sürdüğü ve görüntünün geri geldiği gösterildi, gizli sayfadaki davranış gösterilmedi. Simge durumundan dönüşü ekran
-  dışı koruması reddetti (`window.show-refused`, `on-screen`: Windows simge durumundaki pencerenin yerini ekranda verir);
-  ekrana bir şey gelmedi. İlk koşuda `CloseMainWindow`'un kapatacak ana penceresi yoktu (aynı neden); ikinci koşu `WM_CLOSE`'u
-  pencerenin dikdörtgeniyle bulunan kendi penceresine yolladı.
+- **Oturum 0'da gösterilemeyen (düşen üç adım, tek neden).** Düşen adımlar günlükteki adlarıyla: "window in the tray before
+  the ring", "minimised for 10 s … the page stays hidden" ve "tray for 10 s … the page stays hidden". Üçünde de düşen yarı
+  sayfanın gizlenmesidir: ekranında kimsenin olmadığı bu oturumda Windows kabuğun penceresini hiç görünür saymaz (kabuğun
+  kendi kaydı: `visible: false`, `disconnected: true`); kabuk hiç görünmemiş bir pencerenin sayfasını görünür bırakır, bu
+  yüzden **sayfa tepside (zilden önce ve arama sürerken) ve simge durumunda `hidden` olmadı** (T14 f'nin "sayfa gizli kalır"
+  yarısı). Medyanın sürdüğü ve görüntünün geri geldiği gösterildi, gizli sayfadaki davranış gösterilmedi.
+- **Not (düşen adım değil).** Simge durumundan dönüşte ekran dışı koruması pencereyi göstermeyi reddetti (`window.show-refused`,
+  `on-screen`: Windows simge durumundaki pencerenin yerini ekranda verir); ekrana bir şey gelmedi ve "back from minimised"
+  adımı geçti. Sonraki tepsi adımında `WM_CLOSE`'un pencereyi beklenen dikdörtgende bulamaması büyük olasılıkla bundandır.
+  İlk koşuda `CloseMainWindow`'un kapatacak ana penceresi yoktu (oturum 0); ikinci koşu `WM_CLOSE`'u pencerenin dikdörtgeniyle
+  bulunan kendi penceresine yolladı.
 - **Çıkışta süreç zorla bitti.** Çıkıştan sonra olay döngüsünün çıkışı 5 sn içinde tamamlanmadı ve kabuğun kendi sert durdurması
   süreci bitirdi (`process.exit-forced`, iki koşuda da `process.quit`'ten 5,3 sn sonra; 2. satırın kabuk serisinin sonundaki
   `--quit` de 5 sn sonra bir süreç bırakmıştı). Ayrılış istenen sırada gitti ve sunucu aramayı ondan 11 ms sonra kapattı:
@@ -1350,8 +1377,8 @@ oturumunda, oturum 0; karşı uç SQL VM'indeki Edge).
 **Kişiye kalanlar** (pilotta ya da CI koşucusunun etkileşimli oturumunda; burada denenmedi): Windows'un çizdiği gerçek zil
 bildirimi ve Yanıtla/Reddet düğmeleri; "Rahatsız etmeyin" altında zil; WebView2'nin ekran seçicisi ve kabuktan paylaşım (P54);
 kullanılmış bir tarayıcı profilinde ses (T13); pencere öndeyken sayfanın kendi zili (`call-front`); simge durumunda ve tepside
-sayfanın gizli olması; çıkışın etkileşimli masaüstünde zorlamasız bitmesi; gerçek kamera, mikrofon ve Windows'un gizlilik
-ayarları.
+sayfanın gizli olması; simge durumundan sonra arama sürerken pencerenin tepsiye gitmesi; çıkışın etkileşimli masaüstünde
+zorlamasız bitmesi; gerçek kamera, mikrofon ve Windows'un gizlilik ayarları.
 
 ## 20. Laboratuvarın temizliği (2026-12-21, `m5-lab`, iki oturumun sonu)
 
@@ -1361,7 +1388,9 @@ kaynağı ve kuralı; çalışma klasörleri; sınama kökü düğüm ve istemci
 döndü), düğümün HTTPS sertifikası anahtarıyla; istemci VM'inde araç klasörü ve sınama kullanıcısının profili; SQL VM'inde
 araç klasörü, veritabanı (iki dosyası da gitti), yedek geçmişi ve oluşturduğumuz oturum açma adı; dizinde üç kullanıcı, grup
 ve birim. Bitişteki durum denetimi ve laboratuvarın kendi temizlik denetimi geride bizden bir şey bulmadı; **üç makinenin
-güvenlik duvarı kural listeleri 1. oturumun başındaki listelerle birebir aynıdır** (338, 334 ve 326 kural, fark 0). Hiçbir
+güvenlik duvarı kural listeleri 1. oturumun başındaki listelerle birebir aynıdır** (338, 334 ve 326 kural, fark 0). Bir
+istisna: SQL VM'inin `LocalMachine\Root` ve `AuthRoot` depoları 1. oturumda birer sertifika kazandı ve öyle kaldı (16 → 17,
+3 → 4; bizim sertifikamız değil, büyük olasılıkla Edge'imizin tetiklediği kök güncellemesi; bölüm 16). Hiçbir
 makine yeniden başlatılmadı; düğüm VM'inin boyutu liderindir ve değişmedi. Ürünün kaldırma betiği `-File` ile çağrılınca
 (`ConfirmImpact` yüksek, `-Confirm:$false` geçirilemez) servisi kaldırmadı; `-Command` ile `-Confirm:$false` verilerek
 kaldırıldı (kılavuz betiği yükseltilmiş, etkileşimli bir oturumda çalıştırır; değişiklik gerekmedi).

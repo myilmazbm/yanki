@@ -691,8 +691,9 @@ Süreler katılımın başından; "ilk ses" ve "ilk görüntü paketi" `getStats
   aralıklı yapılandırmada (`rtc.udp_port: "7882-7897"`) TURN/TLS** (TURN, `allow_restricted_peer_cidrs` altında
   `node_ip`'nin birden çok mux portuna aktarır; bu yol hiç sınanmadı). Bunlar `m5-lab`'ın ölçeceklerine girer (7. çıkış
   satırı `m5-lab`'ındır; aralıktaki TURN/TLS'in o pakete eklenmesi liderin planındadır). *Sonra (2026-12-21):* vekilli
-  sinyalleşme, WebView2, yük altındaki düğüm ve aralıklı yapılandırmadaki TURN/TLS `m5-lab`'da ölçüldü; uzak uç aralığın
-  portlarıydı, `.local` adında WebView2 de üç saniye bekledi (`docs/m5-measurements.md` §16).
+  sinyalleşme, WebView2 ve aralıklı yapılandırmadaki TURN/TLS `m5-lab`'da ölçüldü; uzak uç aralığın portlarıydı, `.local`
+  adında WebView2 de üç saniye bekledi. TURN/TLS hafif bir yükün yanında ölçüldü (başka odada sekiz tarayıcı yayıncısı, düğüm
+  ~%4); **düğümün sınırına yakın yükte TURN/TLS ölçülmedi** (yük üreteçle sınırlıydı; `docs/m5-measurements.md` §16).
 
 **Betiklerde değişenler** (bu turun gösterdiği):
 - `Install-LiveKitService.ps1`: medya kuralı artık `livekit.yaml`'daki `rtc.udp_port`'u açar (bir port ya da aralık; yoksa
