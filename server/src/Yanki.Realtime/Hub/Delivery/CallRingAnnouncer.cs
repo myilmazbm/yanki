@@ -42,8 +42,13 @@ internal interface ICallLocalHints
 /// <see cref="ICallStore.ReadAsync"/>, to this node's connections of that person; then it is forgotten. A row whose person
 /// has no connection here any more is forgotten without a read. Only rows this node announced are ever told a stop. A
 /// ring that reached a device here through the mesh link (the write's own hint) is announced and remembered by the next
-/// pass; when the link drops before that pass, the node runs a pass at once (<see cref="RequestPass"/>), so a row that
-/// rang through the link just before it went is remembered while it still rings and its stop is told. In
+/// pass; when the mesh reports the link lost (uncontrolled, or ended by a gap) before that pass, the node runs a pass at
+/// once (<see cref="RequestPass"/>), so a row that rang through the link and still rings at that moment is remembered and
+/// its stop is told. Not covered: a ring that came through the link and stopped before this node's next pass or that
+/// immediate pass read it, when the stop's own hint was lost too (a link that died silently, noticed only after the
+/// mesh's heartbeat time, or a gap that skipped the stop): nothing remembers that row, and its device rings until its
+/// own deadline. The window is up to one <see cref="Interval"/> after the ring arrived plus the time the mesh needs to
+/// notice the loss. In
 /// ordinary operation this repeats what the write's own hint delivered: the client's version rule makes a repeat
 /// harmless (rule 1), and a hint older than one the client already holds is ignored (its version is smaller). The memory
 /// holds at most the ringing rows of people connected here (plus those whose person left since, until their ring stops)
@@ -53,15 +58,16 @@ internal interface ICallLocalHints
 /// boundary past <see cref="Budget"/>; the pass is then counted and logged as an overrun, and the next pass starts right
 /// after the last call read (then wraps round to the start), so the calls it missed come first. A read that hangs is
 /// cancelled at <see cref="HardLimit"/> (counted and logged the same way). A failing read is logged and counted, and the
-/// next pass runs as usual. A node with no connection, a draining node, and a node without the call store do not read.
+/// next pass runs as usual. A hint that fails for one call is logged (5010) and the pass goes on with the next. A node with no connection, a draining node, and a node without the call store do not read.
 /// The gap between two announcements of one call on a node is therefore <see cref="Interval"/> plus the difference of
 /// the call's place in two passes (at most a pass's duration), within <c>CallContract.MaxReannounceSeconds</c> (5 s)
 /// while a pass stays under 2 s; a call missed by an overrun waits one more pass.</para>
 /// <para><b>Cost</b> (diagnostic; docs/data-model.md, the call jobs' paragraph): an idle pass is one seek of the empty
 /// filtered index (1 statement, 0 reads); a ringing call costs its index row, its call row and its ringing rows on every
-/// node that has a connection, every pass, whoever is connected there: 300 ringing calls 1 statement, 1,830 logical
-/// reads, 0.8 ms SQL CPU, 1.8 ms at p50; about 1,900 calls 4 statements, about 12,550 reads, 7.5 ms SQL CPU, 9.2 ms at p50
-/// (200,000 ended calls in the table, which the read does not touch).</para>
+/// node that has a connection, every pass (the query does not depend on who is connected there): 300 ringing calls
+/// 1 statement, 1,830 logical reads, 0.8 ms SQL CPU, 1.8 ms at p50; about 1,900 calls (half the callees on the node)
+/// 4 statements, about 12,550 reads, 7.5 ms SQL CPU, 9.2 ms at p50 (200,000 ended calls in the table, which the read does
+/// not touch). The index step was seen both as a seek and as a scan, with the same reads.</para>
 /// </remarks>
 internal sealed class CallRingAnnouncer
 {
@@ -207,11 +213,11 @@ internal sealed class CallRingAnnouncer
         var seen = new HashSet<(Guid Call, Guid User)>();
         while (!complete)
         {
-            IReadOnlyList<CallSnapshot> page = await store.ReadRingingPageAsync(cursor, PageSize, cancellationToken);
+            IReadOnlyList<RingingRead> page = await store.ReadRingingPageAsync(cursor, PageSize, cancellationToken);
             DateTime now = _time.GetUtcNow().UtcDateTime;
-            foreach (CallSnapshot call in page)
+            foreach (RingingRead read in page)
             {
-                if (wrapped && start is not null && RingingCursor.Compare(call.RingDeadline ?? DateTime.MinValue, call.CallId, start) > 0)
+                if (wrapped && start is not null && RingingCursor.Compare(read.Key.RingDeadline, read.Key.CallId, start) > 0)
                 {
                     // Round the index once: this call was read at the start of the pass.
                     complete = true;
@@ -219,8 +225,8 @@ internal sealed class CallRingAnnouncer
                 }
 
                 calls++;
-                last = RingingCursor.After(call);
-                announced += Announce(call, now, seen);
+                last = read.Key;
+                announced += Announce(read, now, seen);
             }
 
             if (complete)
@@ -242,7 +248,7 @@ internal sealed class CallRingAnnouncer
                 continue;
             }
 
-            cursor = RingingCursor.After(page[^1]);
+            cursor = page[^1].Key;
             if (_time.GetElapsedTime(started) >= Budget)
             {
                 break;
@@ -274,8 +280,9 @@ internal sealed class CallRingAnnouncer
     }
 
     /// <summary>The ringing rows of one call to this node's connections; returns the hints sent.</summary>
-    private int Announce(CallSnapshot call, DateTime now, HashSet<(Guid Call, Guid User)> seen)
+    private int Announce(RingingRead read, DateTime now, HashSet<(Guid Call, Guid User)> seen)
     {
+        CallSnapshot call = read.Call;
         int sent = 0;
         bool placed = CallHintPublisher.Announced(call);
         foreach (CallSeat seat in call.Participants)
@@ -298,10 +305,10 @@ internal sealed class CallRingAnnouncer
                 continue;
             }
 
-            if (_local.TellLocal(call, seat, now) > 0)
+            if (TryTellLocal(call, seat, now) > 0)
             {
                 sent++;
-                _told[key] = call.RingDeadline ?? DateTime.MinValue;
+                _told[key] = read.Key.RingDeadline;
                 seen.Add(key);
             }
         }
@@ -363,7 +370,7 @@ internal sealed class CallRingAnnouncer
                 }
 
                 _told.Remove((callId, user));
-                if (call is not null && seat is not null && _local.IsConnected(user) && _local.TellLocal(call, seat, now) > 0)
+                if (call is not null && seat is not null && _local.IsConnected(user) && TryTellLocal(call, seat, now) > 0)
                 {
                     told++;
                 }
@@ -373,7 +380,26 @@ internal sealed class CallRingAnnouncer
         return told;
     }
 
-    /// <summary>Whether a call at (<paramref name="deadline"/>, <paramref name="callId"/>) lies in the part of the index an unfinished pass read.</summary>
+    /// <summary>
+    /// One person hint to this node's connections. A failure (encoding, queuing) is logged and the hint dropped, as the
+    /// write's own hint does: one call that fails every time never stops the pass, its later calls or the stops.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "One call's failure never stops the pass; the next pass and the clients' read restore a lost hint.")]
+    private int TryTellLocal(CallSnapshot call, CallSeat seat, DateTime now)
+    {
+        try
+        {
+            return _local.TellLocal(call, seat, now);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            CallHintLog.PublishFailed(_logger, call.CallId, ex);
+            return 0;
+        }
+    }
+
+    /// <summary>Whether a call at (<paramref name="deadline"/>,<paramref name="callId"/>) lies in the part of the index an unfinished pass read.</summary>
     private static bool Covered(DateTime deadline, Guid callId, RingingCursor? start, RingingCursor? last, bool wrapped)
     {
         if (last is null)

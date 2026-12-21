@@ -42,12 +42,13 @@ internal sealed class CallLinkRepair(LocalDelivery delivery, CallHintPublisher h
 
     /// <summary>
     /// A link event: an established or restored link schedules a pass (never waits on the mesh's loop); a link that drops
-    /// asks the node's ring announcer for a pass at once (P70: it remembers the rows that rang here through the link while
-    /// they still ring, so their stop is told while the link is down).
+    /// uncontrolled, or ended by a gap (a numbered frame was skipped, perhaps the very stop), asks the node's ring announcer
+    /// for a pass at once (P70: it remembers the rows that rang here through the link while they still ring, so their stop
+    /// is told while the link is down).
     /// </summary>
     internal void OnLinkEvent(ClusterLinkEvent linkEvent)
     {
-        if (linkEvent.Kind == ClusterLinkEventKind.LostUncontrolled)
+        if (linkEvent.Kind is ClusterLinkEventKind.LostUncontrolled or ClusterLinkEventKind.Gap)
         {
             _announcer.Value?.RequestPass();
             return;

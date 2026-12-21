@@ -135,7 +135,7 @@ public sealed class CallJobsTests(YankiDatabaseFixture fixture) : IClassFixture<
         public Task<IReadOnlyList<RingingCall>> ReadRingingAsync(DateTime dueBy, int max, CancellationToken cancellationToken) =>
             inner.ReadRingingAsync(dueBy, max, cancellationToken);
 
-        public Task<IReadOnlyList<CallSnapshot>> ReadRingingPageAsync(RingingCursor? after, int max, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<RingingRead>> ReadRingingPageAsync(RingingCursor? after, int max, CancellationToken cancellationToken) =>
             inner.ReadRingingPageAsync(after, max, cancellationToken);
 
         public Task<IReadOnlyList<LiveCallOnNode>> ReadLiveCallsOnNodeAsync(string nodeName, DateTime now, CancellationToken cancellationToken) =>

@@ -213,6 +213,9 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
         WHERE m.user_id = @me AND c.media_node IS NOT NULL AND (p2.state IS NULL OR p2.state NOT IN (1, 2));
         """;
 
+    /// <summary>The column of <see cref="RingingPageSql"/> that holds the index row's deadline (after the snapshot's columns).</summary>
+    private const int RingingKeyColumn = 26;
+
     /// <summary>
     /// The calls with a ringing row whose deadline is due, earliest deadline first: the index's whole filter as literals
     /// (IX_calls_ringing), then the due bound.
@@ -226,10 +229,11 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
     /// (<c>ring_deadline &gt;= @d AND (ring_deadline &gt; @d OR id &gt; @id)</c>), so a later page seeks to its start instead
     /// of scanning the index from its beginning. The LEFT JOIN keeps a call whose rows stopped ringing since its index row
     /// was read, so every call of the page comes back (the page's length decides whether it was the last). The cursor of
-    /// the first page is (the smallest timestamp, empty).
+    /// the first page is (the smallest timestamp, empty). The index row's deadline comes back last (column 26): the cursor
+    /// is built from it, not from the call row's, which may be read after the row stopped ringing.
     /// </summary>
     internal const string RingingPageSql =
-        "SELECT " + SnapshotColumns + "\n" +
+        "SELECT " + SnapshotColumns + ", k.ring_deadline\n" +
         """
         FROM (SELECT TOP (@max) id, ring_deadline FROM dbo.calls
               WHERE state < 2 AND ring_deadline IS NOT NULL
@@ -439,7 +443,7 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<CallSnapshot>> ReadRingingPageAsync(RingingCursor? after, int max, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<RingingRead>> ReadRingingPageAsync(RingingCursor? after, int max, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(max);
         return ChatSql.RunAsync(
@@ -454,15 +458,21 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
             },
             static async (command, ct) =>
             {
-                var calls = new List<CallSnapshot>();
+                var calls = new List<RingingRead>();
                 await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
                 var builder = new SnapshotBuilder();
+                DateTime key = default;
                 while (await reader.ReadAsync(ct))
                 {
                     if (builder.HasCall && reader.GetGuid(0) != builder.CallId)
                     {
-                        calls.Add(builder.Build());
+                        calls.Add(new RingingRead(builder.Build(), new RingingCursor(key, builder.CallId)));
                         builder = new SnapshotBuilder();
+                    }
+
+                    if (!builder.HasCall)
+                    {
+                        key = ChatSql.ReadUtc(reader, RingingKeyColumn);
                     }
 
                     builder.Add(reader);
@@ -470,10 +480,10 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
 
                 if (builder.HasCall)
                 {
-                    calls.Add(builder.Build());
+                    calls.Add(new RingingRead(builder.Build(), new RingingCursor(key, builder.CallId)));
                 }
 
-                return (IReadOnlyList<CallSnapshot>)calls;
+                return (IReadOnlyList<RingingRead>)calls;
             },
             cancellationToken);
     }

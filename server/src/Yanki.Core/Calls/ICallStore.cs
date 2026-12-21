@@ -104,7 +104,7 @@ public interface ICallStore
     /// <b>ringing rows only</b> (<see cref="CallSnapshot.Participants"/> holds no other row: enough for the person hint of a
     /// ringing row, not a whole snapshot). A call is returned even when its room is not placed or no row rings any more
     /// (an empty participant list): a page shorter than <paramref name="max"/> is therefore the last, and the next page
-    /// starts after the last call returned (<see cref="RingingCursor.After"/>). The read scales with the ringing calls and
+    /// starts after the last call returned (its <see cref="RingingRead.Key"/>). The read scales with the ringing calls and
     /// their ringing rows, never with every live call.
     /// </summary>
     /// <remarks>
@@ -112,7 +112,7 @@ public interface ICallStore
     /// IS NOT NULL AND ring_deadline &gt;= @d AND (ring_deadline &gt; @d OR id &gt; @id) ORDER BY ring_deadline, id</c>,
     /// then each call's row by its key and its ringing rows by the participants' key. No sort, no scan of the calls table.
     /// </remarks>
-    Task<IReadOnlyList<CallSnapshot>> ReadRingingPageAsync(RingingCursor? after, int max, CancellationToken cancellationToken);
+    Task<IReadOnlyList<RingingRead>> ReadRingingPageAsync(RingingCursor? after, int max, CancellationToken cancellationToken);
 
     /// <summary>
     /// T4: the reconciliation's view of one node (<c>IX_calls_live_node</c>): its live calls with their room id and, per
@@ -282,13 +282,6 @@ public sealed record LiveCallRead(CallSnapshot Call, IReadOnlyList<CallSeatSessi
 /// <param name="CallId">The last call's id.</param>
 public sealed record RingingCursor(DateTime RingDeadline, Guid CallId)
 {
-    /// <summary>The cursor after <paramref name="call"/>, the last call of a page (its deadline is set: it was read as ringing).</summary>
-    public static RingingCursor After(CallSnapshot call)
-    {
-        ArgumentNullException.ThrowIfNull(call);
-        return new RingingCursor(call.RingDeadline ?? DateTime.MinValue, call.CallId);
-    }
-
     /// <summary>Orders two calls as <c>IX_calls_ringing</c> does: by deadline, then by id in SQL Server's order.</summary>
     public static int Compare(DateTime deadline, Guid callId, RingingCursor other)
     {
@@ -297,6 +290,16 @@ public sealed record RingingCursor(DateTime RingDeadline, Guid CallId)
         return byDeadline != 0 ? byDeadline : new System.Data.SqlTypes.SqlGuid(callId).CompareTo(new System.Data.SqlTypes.SqlGuid(other.CallId));
     }
 }
+
+/// <summary>One call of <see cref="ICallStore.ReadRingingPageAsync"/>.</summary>
+/// <param name="Call">The call with its ringing rows only.</param>
+/// <param name="Key">
+/// The call's place in <c>IX_calls_ringing</c> as the page's seek read it: the next page starts after the last call's key.
+/// Taken from the index row, not from <see cref="CallSnapshot.RingDeadline"/>: without READ_COMMITTED_SNAPSHOT the call's
+/// row may be read after it stopped ringing (its deadline null) or changed, and a cursor built from it would restart or
+/// skip the index.
+/// </param>
+public sealed record RingingRead(CallSnapshot Call, RingingCursor Key);
 
 /// <summary>One call with a ringing row (T4): ringing, or active with other members still ringing.</summary>
 /// <param name="CallId">The call.</param>

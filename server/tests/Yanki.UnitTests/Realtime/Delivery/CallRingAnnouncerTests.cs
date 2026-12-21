@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Yanki.Core.Calls;
 using Yanki.Core.Ids;
+using Yanki.Realtime.Contracts;
 using Yanki.Realtime.Hub.Delivery;
 using DomainKind = Yanki.Core.Domain.CallKind;
 using DomainOutcome = Yanki.Core.Domain.CallOutcome;
@@ -16,6 +18,7 @@ namespace Yanki.UnitTests.Realtime.Delivery;
 /// m5-ring-own-node (P70; docs/protocol.md "Arama ipucu (T1)", the server's rule (i)): the node's own re-announce over a
 /// fake store, a fake delivery and the fake clock: whom it rings, the ring's stop, and what keeps the loop going.
 /// </summary>
+[Collection(DeliveryInstruments.Collection)]
 public sealed class CallRingAnnouncerTests
 {
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 21, 10, 0, 0, TimeSpan.Zero));
@@ -156,6 +159,62 @@ public sealed class CallRingAnnouncerTests
         await loop.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
+    [Theory]
+    [InlineData(ClusterLinkEventKind.LostUncontrolled)]
+    [InlineData(ClusterLinkEventKind.Gap)]
+    public async Task A_link_lost_or_ended_by_a_gap_runs_the_nodes_pass_at_once_through_the_link_repair(ClusterLinkEventKind kind)
+    {
+        Guid bob = Id();
+        _local.Connect(bob);
+        CallRingAnnouncer announcer = Announcer();
+        await using var kit = new DeliveryTestKit(timeProvider: _time);
+        await using ServiceProvider services = new ServiceCollection().AddSingleton(announcer).BuildServiceProvider();
+        var repair = new CallLinkRepair(
+            kit.Delivery,
+            new CallHintPublisher(kit.Delivery, _time, NullLogger<CallHintPublisher>.Instance),
+            services,
+            _time,
+            NullLogger<CallLinkRepair>.Instance);
+        using var stop = new CancellationTokenSource();
+        Task loop = announcer.RunAsync(stop.Token);
+        await WaitAsync(() => _store.Pages == 1, "the first pass");
+
+        // The mesh reports the link's loss; the clock stands, so only the request can run the next pass.
+        _store.Put(Call(Now.AddSeconds(30), placed: true, (Id(), DomainSeatState.Joined), (bob, DomainSeatState.Ringing)));
+        repair.OnLinkEvent(new ClusterLinkEvent("node-b", "incarnation-1", kind, null));
+        await WaitAsync(() => _store.Pages == 2 && announcer.Remembered == 1, "the pass the link's loss asked for");
+
+        await stop.CancelAsync();
+        await loop.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task A_call_whose_hint_fails_every_time_never_stops_the_others_or_their_stops()
+    {
+        (Guid bob, Guid carol, Guid dave) = (Id(), Id(), Id());
+        _local.Connect(bob, carol, dave);
+        CallRingAnnouncer announcer = Announcer();
+        CallSnapshot before = Call(Now.AddSeconds(29), placed: true, (Id(), DomainSeatState.Joined), (dave, DomainSeatState.Ringing));
+        CallSnapshot broken = Call(Now.AddSeconds(30), placed: true, (Id(), DomainSeatState.Joined), (bob, DomainSeatState.Ringing));
+        CallSnapshot after = Call(Now.AddSeconds(31), placed: true, (Id(), DomainSeatState.Joined), (carol, DomainSeatState.Ringing));
+        _store.Put(before);
+        _store.Put(broken);
+        _store.Put(after);
+        await announcer.PassAsync(CancellationToken.None);
+
+        // From now on every hint of the middle call throws; the first call is cancelled.
+        _local.Failing.Add(broken.CallId);
+        _store.Put(before with { Version = 2, State = DomainState.Ended, Outcome = DomainOutcome.Cancelled, RingDeadline = null, Participants = [.. before.Participants.Select(p => p with { State = DomainSeatState.Missed })] });
+        _local.Told.Clear();
+        AnnouncePass pass = await announcer.PassAsync(CancellationToken.None);
+
+        // The pass completes: the call after the broken one rings on, and the cancelled one's stop is told.
+        Assert.Equal((true, 2, 1, 1), (pass.Complete, pass.Calls, pass.Announced, pass.Stops));
+        Assert.Equal(
+            [(after.CallId, DomainSeatState.Ringing), (before.CallId, DomainSeatState.Missed)],
+            _local.Told.Select(t => (t.CallId, t.State)).OrderBy(t => t.State));
+    }
+
     [Fact]
     public async Task A_pass_past_its_budget_ends_and_the_next_starts_with_the_calls_it_missed()
     {
@@ -222,8 +281,15 @@ public sealed class CallRingAnnouncerTests
 
         public bool IsConnected(Guid userId) => Everyone || _connected.Contains(userId);
 
+        public HashSet<Guid> Failing { get; } = [];
+
         public int TellLocal(CallSnapshot snapshot, CallSeat seat, DateTime now)
         {
+            if (Failing.Contains(snapshot.CallId))
+            {
+                throw new InvalidOperationException("The hint could not be encoded (test).");
+            }
+
             if (!IsConnected(seat.UserId) || !CallHintPublisher.Announced(snapshot) || CallHintPublisher.RingOver(snapshot, seat, now))
             {
                 return 0;
@@ -247,7 +313,7 @@ public sealed class CallRingAnnouncerTests
 
         public void Put(CallSnapshot call) => _calls[call.CallId] = call;
 
-        public Task<IReadOnlyList<CallSnapshot>> ReadRingingPageAsync(RingingCursor? after, int max, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<RingingRead>> ReadRingingPageAsync(RingingCursor? after, int max, CancellationToken cancellationToken)
         {
             Pages++;
             if (FailNext > 0)
@@ -257,7 +323,7 @@ public sealed class CallRingAnnouncerTests
             }
 
             OnPage?.Invoke();
-            IReadOnlyList<CallSnapshot> page =
+            IReadOnlyList<RingingRead> page =
             [
                 .. _calls.Values
                     .Where(c => c.IsLive && c.RingDeadline is not null)
@@ -265,7 +331,9 @@ public sealed class CallRingAnnouncerTests
                     .OrderBy(c => c.RingDeadline)
                     .ThenBy(c => new System.Data.SqlTypes.SqlGuid(c.CallId))
                     .Take(max)
-                    .Select(c => c with { Participants = [.. c.Participants.Where(p => p.State == DomainSeatState.Ringing)] }),
+                    .Select(c => new RingingRead(
+                        c with { Participants = [.. c.Participants.Where(p => p.State == DomainSeatState.Ringing)] },
+                        new RingingCursor(c.RingDeadline!.Value, c.CallId))),
             ];
             return Task.FromResult(page);
         }
