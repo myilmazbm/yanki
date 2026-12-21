@@ -20,7 +20,7 @@ interface Ctx {
 
 type Scenario = (ctx: Ctx) => Promise<Record<string, unknown>>;
 
-/** Seeded users of the media node used here (135 seeded; the real-call scenarios use 70-83). */
+/** Seeded users of the media node used here (139 seeded, RIG_USERS; the real-call scenarios use 70-83). */
 const PEOPLE = { a: 100, b: 101, meeting: 102 } as const;
 
 function need(ctx: Ctx): CallRig {

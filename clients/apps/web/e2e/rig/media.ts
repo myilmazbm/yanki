@@ -104,7 +104,7 @@ async function sha256Of(path: string): Promise<string> {
  * release archive (`livekit-server.exe.sha256`): a binary without that file, or whose bytes changed
  * since, is refused. The version check alone would take any file that prints the right version.
  */
-async function verifyDigest(binary: string): Promise<void> {
+export async function verifyDigest(binary: string): Promise<void> {
   const recorded = `${binary}.sha256`;
   if (!existsSync(recorded))
     throw new Error(
@@ -354,23 +354,38 @@ async function setNodeKey(
   log(`media: the media node's key was set by ${path}`);
 }
 
-/** Starts LiveKit and waits for its HTTP answer; refuses (and stops it) beyond loopback. */
+/** Writes LiveKit's configuration into the run's LiveKit folder, then starts it (`launchLiveKit`). */
 async function startLiveKit(
   runDir: string,
   binary: string,
   spec: { port: number; udpPort: number; apiKey: string; secret: string; webhook: string },
 ): Promise<number> {
+  writeFileSync(join(runDir, MEDIA_LIVEKIT_FOLDER, 'livekit.yaml'), liveKitConfig(spec));
+  return launchLiveKit(runDir, binary, spec);
+}
+
+/**
+ * Starts LiveKit from the run's configuration (`livekit.yaml` in its folder, written by `startLiveKit`) with the
+ * run's key in its environment, its output appended to the run's log; the run's state names the process at once.
+ * Waits for its HTTP answer; refuses (and stops it) when it holds a socket beyond loopback. The one way the rig
+ * starts LiveKit: the first start and every restart of a flow (flows/calls-real.ts, `startLiveKitAgain`).
+ */
+export async function launchLiveKit(
+  runDir: string,
+  binary: string,
+  spec: { port: number; apiKey: string; secret: string },
+): Promise<number> {
   const folder = join(runDir, MEDIA_LIVEKIT_FOLDER);
-  const config = join(folder, 'livekit.yaml');
-  writeFileSync(config, liveKitConfig(spec));
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env))
     if (!key.toUpperCase().startsWith('YANKI')) env[key] = value;
   env.LIVEKIT_KEYS = `${spec.apiKey}: ${spec.secret}`;
   const out = openSync(join(folder, 'livekit.log'), 'a');
   // Detached: started from a test worker, it must outlive that worker (on Windows a child that is
-  // not detached dies with its starter, libuv's kill-on-close job); stopped by process id.
-  const child = spawn(binary, ['--config', config], {
+  // not detached dies with its starter, libuv's kill-on-close job); stopped by process id. A
+  // restart without it died with the worker that ran the restart flow, and every later media flow
+  // found the media part stopped (m5-rig-livekit-detach).
+  const child = spawn(binary, ['--config', join(folder, 'livekit.yaml')], {
     env,
     cwd: folder,
     windowsHide: true,
@@ -404,10 +419,12 @@ async function startLiveKit(
       throw new Error(`livekit-server.exe was not ready in 30 s; see ${folder}`);
   }
   const outside = await nonLoopbackSockets(pid);
-  if (outside.length > 0)
+  if (outside.length > 0) {
+    await killNode(pid, 'livekit-server.exe');
     throw new Error(
       `livekit-server.exe opened sockets beyond loopback (${outside.join(', ')}): stopped`,
     );
+  }
   return pid;
 }
 
