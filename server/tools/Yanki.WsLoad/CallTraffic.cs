@@ -31,6 +31,9 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
     private const int CalleeSide = 1;
     private const int StateEnded = 3;
     private const int OwnRinging = 1;
+
+    /// <summary>How many hints for another call the report lists with both ids.</summary>
+    private const int AnotherCallKept = 5;
     private static readonly TimeSpan RingWait = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan EndWait = TimeSpan.FromSeconds(15);
 
@@ -58,6 +61,8 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
     private long _outcomeMismatch;
     private long _endedByServer;
     private long _cardsSeen;
+    private long _hintsForAnotherCall;
+    private readonly (Guid RunCall, Guid HintCall, int State, int Outcome)[] _anotherCall = new (Guid, Guid, int, int)[AnotherCallKept];
     private long _steadyScheduled;
     private long _steadyNoPair;
 
@@ -164,12 +169,44 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
             : draw < options.CallDeclineShare + options.CallCancelShare ? 2
             : draw < options.CallDeclineShare + options.CallCancelShare + options.CallMissShare ? 3
             : 0;
-        var run = new CallRun(pair.Conversation, callerIsA ? pair.A : pair.B, callerIsA ? pair.B : pair.A, plan, intended, steady);
-        _byConversation[pair.Conversation] = run;
-        _running[run] = 0;
-        Interlocked.Increment(ref _planned[plan]);
+        CallRun run = Register(pair.Conversation, callerIsA ? pair.A : pair.B, callerIsA ? pair.B : pair.A, plan, intended, steady);
         ThreadPool.UnsafeQueueUserWorkItem(static state => _ = state.Self.RunAsync(state.Run), (Self: this, Run: run), preferLocal: false);
     }
+
+    /// <summary>A call of the load in <paramref name="conversation"/>: the run its frames are matched to (tests start none).</summary>
+    internal CallRun Register(Guid conversation, VirtualClient caller, VirtualClient callee, int plan, long intended, bool steady)
+    {
+        var run = new CallRun(conversation, caller, callee, plan, intended, steady);
+        _byConversation[conversation] = run;
+        _running[run] = 0;
+        Interlocked.Increment(ref _planned[plan]);
+        return run;
+    }
+
+    /// <summary>A run's end (its <see cref="RunAsync"/>'s last step): the conversation and both clients are free again.</summary>
+    internal void Finish(CallRun run)
+    {
+        if (Interlocked.Exchange(ref run.LiveCounted, 2) == 1)
+        {
+            Interlocked.Decrement(ref _live);
+        }
+
+        _byConversation.TryRemove(new KeyValuePair<Guid, CallRun>(run.Conversation, run));
+        Volatile.Write(ref run.Caller.CallBusy, 0);
+        Volatile.Write(ref run.Callee.CallBusy, 0);
+        _running.TryRemove(run, out _);
+    }
+
+    /// <summary>
+    /// Call hints that reached a party of a run in the run's conversation but were about another call (see
+    /// <see cref="CallRun.Takes"/>): not applied to the run. In ordinary operation a ring stop of the previous call in
+    /// the same DM (docs/m5-plan.md P70 b) can arrive after the next call started; docs/m5-measurements.md section 24.
+    /// </summary>
+    public long HintsForAnotherCall => Interlocked.Read(ref _hintsForAnotherCall);
+
+    /// <summary>The first <see cref="AnotherCallKept"/> of those hints: the run's call and the hint's.</summary>
+    internal IReadOnlyList<(Guid RunCall, Guid HintCall, int State, int Outcome)> FirstHintsForAnotherCall =>
+        [.. _anotherCall.Take((int)Math.Min(HintsForAnotherCall, AnotherCallKept))];
 
     /// <summary>A <c>callHint</c> on <paramref name="client"/>'s connection.</summary>
     public void OnHint(VirtualClient client, ServerFrameView frame, long now)
@@ -182,6 +219,17 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
         int side = ReferenceEquals(client, run.Caller) ? CallerSide : ReferenceEquals(client, run.Callee) ? CalleeSide : -1;
         if (side < 0)
         {
+            return;
+        }
+
+        if (!run.Takes(frame.CallId, frame.CallState == StateEnded))
+        {
+            long n = Interlocked.Increment(ref _hintsForAnotherCall);
+            if (n <= AnotherCallKept)
+            {
+                _anotherCall[n - 1] = (run.CallId, frame.CallId, frame.CallState, frame.CallOutcome);
+            }
+
             return;
         }
 
@@ -340,7 +388,7 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
                 StartMs.RecordTicks(started.ElapsedTicks);
             }
 
-            run.CallId = started.Body;
+            run.Started(started.Body);
             Interlocked.Increment(ref _started);
             if (Interlocked.CompareExchange(ref run.LiveCounted, 1, 0) == 0)
             {
@@ -446,15 +494,7 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
         }
         finally
         {
-            if (Interlocked.Exchange(ref run.LiveCounted, 2) == 1)
-            {
-                Interlocked.Decrement(ref _live);
-            }
-
-            _byConversation.TryRemove(new KeyValuePair<Guid, CallRun>(run.Conversation, run));
-            Volatile.Write(ref run.Caller.CallBusy, 0);
-            Volatile.Write(ref run.Callee.CallBusy, 0);
-            _running.TryRemove(run, out _);
+            Finish(run);
         }
     }
 
@@ -572,6 +612,19 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
         }
 
         json.WriteNumber("cardsSeen", _cardsSeen);
+        json.WriteNumber("hintsForAnotherCall", HintsForAnotherCall);
+        json.WriteStartArray("hintsForAnotherCallFirst");
+        foreach ((Guid runCall, Guid hintCall, int state, int outcome) in FirstHintsForAnotherCall)
+        {
+            json.WriteStartObject();
+            json.WriteString("runCall", runCall);
+            json.WriteString("hintCall", hintCall);
+            json.WriteString("state", FrameCodec.CallStates[Math.Clamp(state, 0, FrameCodec.CallStates.Length - 1)]);
+            json.WriteString("outcome", FrameCodec.CallOutcomes[Math.Clamp(outcome, 0, FrameCodec.CallOutcomes.Length - 1)]);
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
         json.WriteNumber("startFailures", _startFailures);
         json.WriteNumber("ringMissing", _ringMissing);
         json.WriteNumber("writeFailures", _writeFailures);
@@ -592,7 +645,7 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
 
     /// <summary>One console line of the call load.</summary>
     public string Line(double steadySeconds) => string.Create(CultureInfo.InvariantCulture,
-        $"calls: {(steadySeconds > 0 ? (_steadyScheduled - _steadyNoPair) / steadySeconds : 0):F2}/s of {options.CallRate}/s, {_started} started, live {(_liveSamples == 0 ? 0 : _liveMin)}-{_liveMax} (avg {(_liveSamples == 0 ? 0 : _liveSum / (double)_liveSamples):F1}); invite to ring p50 {InviteToRingMs.PercentileMs(50):F1} / p99 {InviteToRingMs.PercentileMs(99):F1} / max {InviteToRingMs.MaxMs:F1} ms; failures: start {_startFailures}, ring {_ringMissing}, write {_writeFailures}, end {_endMissing}, card {_cardMissing}, outcome {_outcomeMismatch}, ended by server {_endedByServer}{(options.CallRingGaps ? string.Create(CultureInfo.InvariantCulture, $"; ring gaps p50 {RingGapMs.PercentileMs(50):F0} / p95 {RingGapMs.PercentileMs(95):F0} / max {RingGapMs.MaxMs:F0} ms, {_ringGapsOver5s} over 5 s; last ring to end max {LastRingToEndMs.MaxMs:F0} ms, {_lastRingToEndOver8s} over 8 s") : string.Empty)}");
+        $"calls: {(steadySeconds > 0 ? (_steadyScheduled - _steadyNoPair) / steadySeconds : 0):F2}/s of {options.CallRate}/s, {_started} started, live {(_liveSamples == 0 ? 0 : _liveMin)}-{_liveMax} (avg {(_liveSamples == 0 ? 0 : _liveSum / (double)_liveSamples):F1}); invite to ring p50 {InviteToRingMs.PercentileMs(50):F1} / p99 {InviteToRingMs.PercentileMs(99):F1} / max {InviteToRingMs.MaxMs:F1} ms; failures: start {_startFailures}, ring {_ringMissing}, write {_writeFailures}, end {_endMissing}, card {_cardMissing}, outcome {_outcomeMismatch}, ended by server {_endedByServer}; hints for another call {HintsForAnotherCall}{string.Concat(FirstHintsForAnotherCall.Select(static h => string.Create(CultureInfo.InvariantCulture, $" (run {h.RunCall:D}, hint {h.HintCall:D})")))}{(options.CallRingGaps ? string.Create(CultureInfo.InvariantCulture, $"; ring gaps p50 {RingGapMs.PercentileMs(50):F0} / p95 {RingGapMs.PercentileMs(95):F0} / max {RingGapMs.MaxMs:F0} ms, {_ringGapsOver5s} over 5 s; last ring to end max {LastRingToEndMs.MaxMs:F0} ms, {_lastRingToEndOver8s} over 8 s") : string.Empty)}");
 
     private static void WriteDist(Utf8JsonWriter json, string name, Histogram histogram)
     {
@@ -618,8 +671,11 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
     }
 
     /// <summary>One call of the load.</summary>
-    private sealed class CallRun(Guid conversation, VirtualClient caller, VirtualClient callee, int plan, long intended, bool steady)
+    internal sealed class CallRun(Guid conversation, VirtualClient caller, VirtualClient callee, int plan, long intended, bool steady)
     {
+        private readonly Lock _gate = new();
+        private Guid _callId;
+
         public Guid Conversation { get; } = conversation;
 
         public VirtualClient Caller { get; } = caller;
@@ -632,7 +688,17 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
 
         public bool Steady { get; } = steady;
 
-        public Guid CallId { get; set; }
+        /// <summary>The run's call (<see cref="Guid.Empty"/> until the start's 201 or the call's first hint).</summary>
+        public Guid CallId
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _callId;
+                }
+            }
+        }
 
         public long RingAt;
 
@@ -658,5 +724,43 @@ internal sealed class CallTraffic(LoadOptions options, RunContext context)
 
         public TaskCompletionSource[] Card { get; } =
             [new(TaskCreationOptions.RunContinuationsAsynchronously), new(TaskCreationOptions.RunContinuationsAsynchronously)];
+
+        /// <summary>The start's 201 named the call: from now on only its frames are the run's.</summary>
+        public void Started(Guid callId)
+        {
+            lock (_gate)
+            {
+                _callId = callId;
+            }
+        }
+
+        /// <summary>
+        /// Whether a hint about <paramref name="hintCall"/> in the run's conversation is the run's. A known call id must
+        /// match. Before the 201 the ring hint can arrive first: a hint that is not an end then names the run's call; an
+        /// end cannot be the run's own (no plan ends its call before it rang or the start answered), so it is another
+        /// call's (the previous call of the DM, docs/m5-plan.md P70 b). A hint without a call id is taken.
+        /// </summary>
+        public bool Takes(Guid hintCall, bool ended)
+        {
+            if (hintCall == Guid.Empty)
+            {
+                return true;
+            }
+
+            lock (_gate)
+            {
+                if (_callId == Guid.Empty)
+                {
+                    if (ended)
+                    {
+                        return false;
+                    }
+
+                    _callId = hintCall;
+                }
+
+                return _callId == hintCall;
+            }
+        }
     }
 }

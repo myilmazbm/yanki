@@ -100,7 +100,7 @@ internal sealed class ServerFrameView
     /// <summary>M5: the appended message is a call card (<c>MESSAGE_KIND_CALL</c>).</summary>
     public bool CallCard { get; set; }
 
-    /// <summary>M5 (<see cref="FrameKind.CallHint"/>): the call.</summary>
+    /// <summary>M5 (<see cref="FrameKind.CallHint"/>): the call (<see cref="Guid.Empty"/> when absent).</summary>
     public Guid CallId { get; set; }
 
     /// <summary>M5: the call's state, as its wire number (0 when absent).</summary>
@@ -333,6 +333,7 @@ internal static class FrameCodec
         view.ReconnectDelayMs = 0;
         view.ReconnectReason = null;
         view.CallCard = false;
+        view.CallId = Guid.Empty;
         view.CallState = 0;
         view.CallOwnState = 0;
         view.CallOutcome = 0;
