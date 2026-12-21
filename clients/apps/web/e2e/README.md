@@ -83,8 +83,12 @@ ikiliyi her başlatmadan önce yeniden özetler.
 **Ne zaman ve nasıl başlar** (`rig/media.ts`): koşunun ilk medya isteyen akışında, koşu başına bir kez; medya istemeyen
 akışlar bunun bedelini ödemez. Aynı anda çağıran işçiler ikinci bir başlatma yapmaz: ilki koşu klasöründe `media.lock`'u
 dışlayıcı olarak alır, ötekiler onun `media.json`'unu bekler (en çok 180 sn). LiveKit ve medya düğümü onları başlatan test
-işçisinden ayrık (`detached`) başlar: Windows'ta ayrık olmayan alt süreç başlatanıyla ölür; bir akış beklenmedik düşüp
-Playwright yeni bir işçi açtığında sonraki medya akışları aynı medya bölümünü kullanır (durdurma süreç kimliğiyledir). Sırayla: koşunun LocalDB örneğinde medya düğümünün kendi veritabanı ve aynı tohumlanmış
+işçisinden bağımsız başlar: Windows'ta ayrık olmayan alt süreç başlatanıyla ölür; bir akış beklenmedik düşüp
+Playwright yeni bir işçi açtığında sonraki medya akışları aynı medya bölümünü kullanır (durdurma süreç kimliğiyledir).
+LiveKit ayrık (`detached`) başlar; medya düğümü ise kısa ömürlü bir Windows PowerShell'in açtığı gizli, kendine ait bir
+konsolla (`rig/console.ts`, `m5-e2e-api-restart`): işçiden yine bağımsızdır, ama ayrık süreçten farklı olarak düzenli de
+durdurulabilir (kendi konsolunda Ctrl+C: boşaltma, sonra çıkış; `Yanki.Cluster`'ın `Native.Interrupt`'ı gibi). D11 düğümü
+böyle ve bir de öldürerek yeniden başlatır (`restartMediaNode`); konsol çıktısı tutulmaz, düğümün kendi logu tutulur. Sırayla: koşunun LocalDB örneğinde medya düğümünün kendi veritabanı ve aynı tohumlanmış
 kişiler; koşu için üretilen LiveKit anahtarı ve sırrı; ürünün kendi `yanki media-node set-key` işleyicisiyle düğüm anahtarı
 (sır standart girdiden; ürünün komutu yükseltilmiş yerel yönetici ister: süreç öyleyse, CI koşucusunda olduğu gibi, düzenek
 ürünün komutunu `yanki.exe media-node set-key` olarak kendisi koşar; geliştiricinin kabuğu öyle değildir ve orada sınama
