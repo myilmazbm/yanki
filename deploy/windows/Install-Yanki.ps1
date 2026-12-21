@@ -826,6 +826,13 @@ function Split-List {
 
 $Roles = Split-List -Value $Roles -Separators ','
 $Urls = Split-List -Value $Urls -Separators ';'
+# A comma is not a separator here: 'https://+:8443,http://127.0.0.1:8080' would be written as one URL
+# and the service would then fail to start with an unrelated-looking path-base error.
+foreach ($url in $Urls) {
+    if ($url.Contains(',')) {
+        throw "-Urls '$url' contains a comma. Separate Kestrel endpoints with ';' (for example -Urls 'https://+:8443;https://+:9443')."
+    }
+}
 $PublicUrl = $PublicUrl.Trim()
 
 $validRoles = @('api', 'worker', 'search', 'push-relay', 'all')
