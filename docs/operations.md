@@ -1267,7 +1267,13 @@ Start-Service Yanki
 ```powershell
 Invoke-WebRequest https://node-01.corp:8443/readyz -UseBasicParsing   # 200 olmalı
 & 'C:\Program Files\Yanki\yanki.exe' doctor
+# Özel veri klasörüyle kurulmuş düğümde klasörü verin (yoksa doctor varsayılan klasörün yapılandırmasını okur):
+#   & 'C:\Program Files\Yanki\yanki.exe' doctor --data-dir D:\YankiData
+(Get-Item 'C:\Program Files\Yanki\yanki.exe').VersionInfo.ProductVersion   # <sürüm>+<işleme>: yeni yayınınkiyle aynı olmalı
 ```
+
+`doctor`'ın `runtime` satırı ve admin panelinin Düğümler ekranı yalnız sürüm numarasını gösterir (`+<işleme>` eki atılır):
+aynı numaralı iki yapı orada ayrılmaz; yapıyı dosyanın `ProductVersion`'ı söyler (laboratuvarda 2026-12-21, `docs/pilot.md` §7).
 
 Kurallar:
 
