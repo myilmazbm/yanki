@@ -122,10 +122,19 @@ const locks = (navigator as Navigator & { locks?: LockManagerLike }).locks;
 const channel: ChannelLike | undefined =
   typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('yanki.tabs');
 
+const tabStore = sessionStore();
+
 export const dataLayer = new DataLayer({
   ready,
   // The store schema is the engine's own number (`@yanki/core`), named in this tab's requests.
-  lock: new TabLock({ locks, channel, tabId: uuidv7(), schema: STORAGE_SCHEMA_VERSION }),
+  // The tab's session storage carries the record that tells a replacing document its predecessor.
+  lock: new TabLock({
+    locks,
+    channel,
+    tabId: uuidv7(),
+    schema: STORAGE_SCHEMA_VERSION,
+    ...(tabStore === undefined ? {} : { tabStore }),
+  }),
   storeIsNewer: (name) => newerOnDisk(indexedDB, name, STORAGE_SCHEMA_VERSION),
   local: new LocalData({
     store: browserStore,
