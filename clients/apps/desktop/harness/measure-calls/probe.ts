@@ -122,6 +122,7 @@ export const PROBE_SCRIPT = `(() => {
     return t;
   };
   let timer = null;
+  let watched = null;
   const poll = async () => {
     const mine = s;
     if (mine === null) return;
@@ -181,6 +182,24 @@ export const PROBE_SCRIPT = `(() => {
     disarm() { if (timer !== null) clearTimeout(timer); timer = null; s = null; },
     streams: streamStats,
     devices() { return devlog.slice(); },
+    // The same longest stretch without a new decoded frame, over FROZEN_WINDOW_MS from now (a diagnostic trial's
+    // moment, calls.ts MEASURE_CALLEE_CAMERA_AT); read with watched().
+    watch() {
+      const w = { from: now(), frozen: 0, grewAt: null, frames: 0, done: false };
+      watched = w;
+      const step = async () => {
+        if (watched !== w) return;
+        const t = await totals();
+        const at = now();
+        if (w.grewAt === null) { w.grewAt = at; w.frames = t.videoFrames; }
+        else if (t.videoFrames > w.frames) { w.frozen = Math.max(w.frozen, at - w.grewAt); w.grewAt = at; w.frames = t.videoFrames; }
+        else w.frozen = Math.max(w.frozen, at - w.grewAt);
+        if (at - w.from < ${String(FROZEN_WINDOW_MS)}) setTimeout(step, ${String(POLL_MS)}); else w.done = true;
+      };
+      void step();
+      return w.from;
+    },
+    watched() { return watched === null ? null : { from: watched.from, frozen: watched.frozen, done: watched.done }; },
   };
 })();`;
 
@@ -253,6 +272,8 @@ export const PROBE = {
   disarm: 'window.__yankiFirst.disarm()',
   streams: 'window.__yankiFirst.streams()',
   devices: 'window.__yankiFirst.devices()',
+  watch: 'window.__yankiFirst.watch()',
+  watched: 'window.__yankiFirst.watched()',
 } as const;
 
 /** Both media kinds were decoded (the probe stops reading then). */

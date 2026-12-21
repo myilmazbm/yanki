@@ -21,12 +21,17 @@ const STEP_MS = 30_000;
 /**
  * Knobs for a diagnostic trial, never for the record (README, the valid run): MEASURE_HANGUP `caller` | `callee` (one
  * side ends every call instead of taking turns), MEASURE_MEDIA_SECONDS (a shorter media window), MEASURE_DEVICE_LOG=1
- * (both pages' device events after every cycle, `devices.jsonl`).
+ * (both pages' device events after every cycle, `devices.jsonl`), MEASURE_CALLEE_CAMERA_AT (ms after the accept: the
+ * callee turns its camera on then instead of at once, and the picture it receives is watched for a freeze from that
+ * moment, `lateCamera`).
  */
 const TRIAL = {
   hangUp: ((v) => (v === 'caller' || v === 'callee' ? v : undefined))(process.env.MEASURE_HANGUP),
   mediaSeconds: Number(process.env.MEASURE_MEDIA_SECONDS ?? '5'),
   deviceLog: process.env.MEASURE_DEVICE_LOG === '1',
+  calleeCameraAt: ((v) => (v === undefined ? undefined : Number(v)))(
+    process.env.MEASURE_CALLEE_CAMERA_AT,
+  ),
 } as const;
 /** Media both ways is checked over this many one-second windows (line 3: at least five seconds). */
 const MEDIA_SECONDS = TRIAL.mediaSeconds;
@@ -231,6 +236,8 @@ export interface CycleRecord {
   readonly media: { a: Delta[]; b: Delta[]; secondsBeforeGoodRun: number };
   /** Each side's longest stretch without a new picture frame after its first (probe.ts `frozen`). */
   readonly frozen: { readonly caller: number | null; readonly callee: number | null };
+  /** Trial MEASURE_CALLEE_CAMERA_AT: the callee's received picture over FROZEN_WINDOW_MS from its late camera press. */
+  readonly lateCamera?: { readonly frozen: number; readonly done: boolean; readonly from: number };
   readonly hungUpBy: string;
   /** Hang-up press to: both windows gone, the server's call ended, no open call, no room in the media server. */
   readonly endMs: { windows: number; server: number; mediaServer: number };
@@ -286,7 +293,26 @@ export async function cycle(
   );
   const answered = await answer(callee, caller, callId);
   // The callee joins with its camera off too: the rig turns it on at once (the press is timed: `calleeCamera`).
-  await cameraOn(callee, caller);
+  let lateCamera: { readonly pressedAt: number; readonly watchFrom: number } | undefined;
+  if (TRIAL.calleeCameraAt === undefined) await cameraOn(callee, caller);
+  else {
+    // Trial: the callee first decodes the caller's picture, then turns its camera on at the given moment while the
+    // picture it receives is watched.
+    await waitUntil(
+      `${callee.label}: the caller's picture`,
+      async () => decodedBoth(await probe<ProbeRead | null>(callee, PROBE.read)),
+      STEP_MS,
+    );
+    const accept = (await probe<ProbeRead>(callee, PROBE.read)).accept ?? 0;
+    const wait =
+      accept +
+      TRIAL.calleeCameraAt -
+      (await probe<number>(callee, 'performance.timeOrigin + performance.now()'));
+    if (wait > 0) await sleep(wait);
+    const watchFrom = await probe<number>(callee, PROBE.watch);
+    await cameraOn(callee, caller);
+    lateCamera = { pressedAt: Date.now(), watchFrom };
+  }
   await waitUntil(
     'both sides decoded sound and picture',
     async () =>
@@ -303,6 +329,10 @@ export async function cycle(
   });
   if (setup === null) throw new Failure(`no set-up time: ${JSON.stringify(reads)}`);
   const media = await mediaBothWays(caller, callee);
+  const late =
+    lateCamera === undefined
+      ? undefined
+      : await probe<{ frozen: number; done: boolean; from: number } | null>(callee, PROBE.watched);
   // The media window outlasts the probe's FROZEN_WINDOW_MS: `frozen` is final now.
   const frozen = {
     caller: (await probe<ProbeRead>(caller, PROBE.read)).frozen,
@@ -371,6 +401,7 @@ export async function cycle(
     reads,
     media,
     frozen,
+    ...(late === undefined || late === null ? {} : { lateCamera: late }),
     hungUpBy: leaver.label,
     endMs: { windows, server, mediaServer },
     startedAt,
@@ -500,6 +531,9 @@ export function summarise(
       // Every call, the first five too: a picture that stood still for FROZEN_MS or more after its first frame.
       pictureFrozenAtCallee: frozenOf(list.map((r) => r.frozen.callee)),
       pictureFrozenAtCaller: frozenOf(list.map((r) => r.frozen.caller)),
+      ...(list.some((r) => r.lateCamera !== undefined)
+        ? { lateCameraFrozenAtCallee: frozenOf(list.map((r) => r.lateCamera?.frozen ?? null)) }
+        : {}),
       disturbedCalls: counted.filter((r) =>
         bad.some((m) => Math.abs(m.at - (r.reads.callee.accept ?? 0)) <= NEAR_MS),
       ).length,
