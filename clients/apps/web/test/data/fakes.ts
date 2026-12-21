@@ -49,7 +49,8 @@ export class FakeLocks implements LockManagerLike {
   ): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const request: Request = { callback, resolve, reject };
-      if (this.holder !== null && options.ifAvailable === true) {
+      // As the browser: not available while it is held or others wait for it.
+      if ((this.holder !== null || this.queue.length > 0) && options.ifAvailable === true) {
         callback(null).then(resolve, reject);
         return;
       }

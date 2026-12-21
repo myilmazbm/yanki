@@ -28,6 +28,7 @@ import { readRigInfo, SESSION_COOKIE, sessionToken } from '../rig/rig-info.ts';
 import { expect, MEDIA_BROWSER_ARGS, serverView, test as base } from './fixtures.ts';
 import type { ServerView } from './fixtures.ts';
 import type { Texts } from './text.ts';
+import { reportTabLocks } from './tab-lock-report.ts';
 
 export { expect };
 
@@ -124,8 +125,9 @@ export const test = base.extend<MeetingFixtures>({
     );
     if (browser !== undefined) await (await browser).close();
   },
-  guest: async ({ media, shareBrowser, playwright, pageGuard }, provide) => {
+  guest: async ({ media, shareBrowser, playwright, pageGuard }, provide, testInfo) => {
     const opened: (() => Promise<void>)[] = [];
+    const contexts: BrowserContext[] = [];
     await provide(async (ordinal, options = {}) => {
       const { nodeUrl } = await media.node();
       // A cuttable guest has a browser process of its own (m5-calls-peer-cut): the cut's offline
@@ -155,6 +157,7 @@ export const test = base.extend<MeetingFixtures>({
         permissions: ['camera', 'microphone'],
       });
       opened.push(() => context.close());
+      contexts.push(context);
       const token = sessionToken(ordinal);
       const request = await playwright.request.newContext({
         baseURL: nodeUrl,
@@ -282,6 +285,7 @@ export const test = base.extend<MeetingFixtures>({
       }
       return guest;
     });
+    await reportTabLocks(testInfo, contexts);
     // Last opened first: a context closes before its own browser.
     for (const close of opened.reverse()) await close();
   },
