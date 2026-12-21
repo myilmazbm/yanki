@@ -15,6 +15,7 @@ using Yanki.Core.Diagnostics;
 using Yanki.Core.Push;
 using Yanki.IntegrationTests.Host;
 using Yanki.Push;
+using Yanki.Push.Keys;
 using Yanki.Push.Relay;
 using Yanki.Push.Sender;
 using Yanki.Realtime.Cluster;
@@ -94,6 +95,12 @@ public sealed class PushRelayNodeTests : IAsyncLifetime
             Assert.DoesNotContain(
                 app.Services.GetServices<IHostedService>(),
                 static s => s.GetType().Assembly == typeof(Yanki.Data.SqlConnectionSource).Assembly || s is NodeRecordService);
+
+            // Line 10 a: the relay holds no key. It resolves no Web Push key store and no key administration, and nothing
+            // that protects secrets, so it needs no key ring in its configuration (none is given here).
+            Assert.Null(app.Services.GetService<IWebPushKeyStore>());
+            Assert.Null(app.Services.GetService<WebPushKeyAdministration>());
+            Assert.Null(app.Services.GetService<Yanki.Core.Identity.ISecretProtector>());
             await app.StopAsync();
         }
 
@@ -132,7 +139,7 @@ public sealed class PushRelayNodeTests : IAsyncLifetime
 
             IReadOnlyList<DoctorCheckOutcome> rows = await DoctorRunner.RunAsync(
                 app.Services.GetServices<IDoctorCheck>(), TimeProvider.System, CancellationToken.None);
-            Assert.DoesNotContain(rows, static r => r.Name is "sql" or "clock");
+            Assert.DoesNotContain(rows, static r => r.Name is "sql" or "clock" or "keyring");
             DoctorCheckOutcome relayRow = Assert.Single(rows, static r => r.Name == "push-relay");
             Assert.NotEqual(DoctorSeverity.Error, relayRow.Result.Severity);
 
