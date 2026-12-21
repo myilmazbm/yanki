@@ -11,10 +11,11 @@ import {
 
 /**
  * Every golden flow — the nine v1 files of `api/fixtures/ws`, normalised, and the files of
- * `api/fixtures/chat` (M2, M3 and M4) — parses with the v2 parser and runs once against the
- * reference server (docs/protocol.md "Koşucular", "M3 ekleri", "M4 ekleri"). The reference server
- * implements feature level 4 (`REFERENCE_FEATURE_LEVEL`). A fixture that the reference server
- * cannot execute is either wrong or describes behaviour the protocol text does not define.
+ * `api/fixtures/chat` (M2 to M5, the calls and meetings included) — parses with the v2 parser and
+ * runs once against the reference server (docs/protocol.md "Koşucular", "M3 ekleri", "M4 ekleri",
+ * "M5 ekleri"). The reference server implements the feature level `REFERENCE_FEATURE_LEVEL` says
+ * (the highest a flow names today). A fixture that the reference server cannot execute is either
+ * wrong or describes behaviour the protocol text does not define.
  *
  * Not run here: `serverReplay: false` flows (only the client runner replays them), `internal_`
  * flows (they test the real host's sequencer, which the reference server does not have), and
