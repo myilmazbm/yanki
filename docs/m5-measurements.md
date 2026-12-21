@@ -458,3 +458,228 @@ gerçek kamera ve gerçek kişiler; laboratuvarın sunucu işletim sistemi.
 **Komut.** `clients/apps/desktop`'tan: `node harness/main.ts measure-meeting` (donanım) ve `MEASURE_DRAWING=software` ile
 aynı komut (README'deki ortamla). Düzenek `1941c229`. Ham dosyalar: `meeting.json` (her bekleyişin bellek okuması süreç
 süreç, görünüm denetimi, 24 yayıncının sağlığı tek tek, makine özeti), `machine.json`.
+
+## 8. Ayrılmış makinede yük ölçümlerinin ortak koşulları (2026-12-21, `m5-measure-load`)
+
+Bölüm 9–13'ün bütün koşuları bu koşullardadır; bir bölüm farkını kendisi yazar. Araçların ayrıntısı `docs/load-tools.md`
+"M5 eklemeleri (`m5-measure-load`)"tedir. Ham dosyalar paketin çalışma klasöründedir (koşu başına `load-report.json` /
+`wave-report.json`, `wsload-report.json`, `cpu.jsonl`, `sql-delta.txt`); kayda alınmadılar (işlemci örnekleri süreç adları ve
+kimlikleri, SQL görüntüleri sorgu metinleri taşır).
+
+| Kalem | Değer |
+|---|---|
+| Yapı | `main` `7f12cc08`, ürün kodu değişmeden; araçlar bu paketin dalında (`server/tools`), `dotnet build server/Yanki.slnx -c Release -m:1 -p:NodeReuse=false`, 0 uyarı 0 hata. Dal üstünde araçlara yapılan sonraki eklemeler (bölüm 11'in `--server-build`'i, zaman aşımına uğrayan gönderimin kaydı) ürünü değiştirmez |
+| Makine | 16 fiziksel çekirdek, 32 mantıksal işlemci, 127 GB bellek; Windows yapısı 10.0.26300.10253; .NET SDK 11.0.101, çalışma zamanı 10.0.16; güç planı "Yüksek performans" (okundu) |
+| Yanında çalışan | `machine-reserved.flag` liderin, bu paket için (2026-12-21 02:09Z'den); başka paket yoktu; `load-running.flag` bu pakette. Sahibin kendi programları ve sahibin laboratuvar sanal makineleri aynı ana makinede çalışıyordu (üç `vmmem` süreci); Windows Defender (`MsMpEng`, `NisSrv`) ve Windows Search açık. Hiçbiri durdurulmadı, sınırlanmadı |
+| SQL | Kümenin kendi LocalDB örneği (SQL Server 2025 Express LocalDB 17.0.4025.3), uyumluluk 170, RCSI, `SIMPLE` |
+| Tohum | `yanki-cluster up --name m5load --root <küme klasörü> --nodes 2 --users 15050 --gen-cores 0-3 --sql-cores 4-7 --node-cores 8-11/12-15 --seed:seed 1 --seed:dm-min 100 --seed:dm-max 2000 --seed:dm-alpha 1.1 --seed:groups 15000 --seed:channels 200 --seed:channel-max 2000 --seed:channels-1k 2 --seed:channels-5k 1 --seed:messages 50000000`: M3 madde 3'ün ölçeği (M3 kaydı 3.1 ve 5.1: 15.050 kullanıcı, 2.194.962 konuşma, 4.492.963 üyelik, 50.000.000 mesaj; son iki günde 555.124), tohumlama 11,1 dk. Veritabanı `yanki_m5load`, kümenin LocalDB örneği `YankiE2E-m5load`, dosyaları küme klasöründe sistem diskinde: veri 15,7 GB, günlük 1,2 GB (150 GB sınırının çok altında). Ölçümlerin sonunda 52,7M mesaj ve 7.798 arama satırı. Oturumlar: 02:38Z'den beri kullanıcı başına iki (`yanki-seed sessions --devices 2`; ikinci cihaz yalnız bölüm 12'de bağlanır) |
+| İşlemci düzeni | M3 kaydının 5.1'i: üreteç 0-7 (`0xFF`), SQL 8-15 (`0xFF00`, iş nesnesiyle, koşunun sonunda geri okunur), tek düğüm 16-31 (`0xFFFF0000`); iki düğümde 16-23 ve 24-31. Düğümün çalışma zamanı: sunucu GC, 16 yığın, DATAS kapalı, 16 işlemci (raporun `server.runtime`'ı) |
+| Medya sunucusu | LiveKit 1.14.0, liderin doğruladığı resmî Windows ikilisinin kopyası (SHA-256 `648892a2…c8b5`, her koşuda özet dosyasıyla yeniden denetlendi), `load --media` / `wave --media` ile koşu başına: düz alt süreç, bütün dinleyicileri 127.0.0.1'de (TCP sinyal ve UDP medya kapısı; TURN ve ICE/TCP kapalı), anahtarlar koşu için bellekte üretildi, webhook düğüm 0'a, kurulumun oda kuralları; koşu sonunda durduruldu. Medyalı koşularda düğüm 0 medya düğümüyle, kendi kökeni `PublicUrl` olarak ve anahtar halkası bu hesaba korunmuş başlar |
+| Kaynak adresleri | 16 geri döngü adresi, araç portu kendisi seçer; ardışık koşular iki yarım aralığı sırayla kullanır (`20000-32499`, `32500-44999`): bir koşunun TIME_WAIT'te bıraktığı 4'lüler sonrakini `AddressAlreadyInUse` ile düşürüyordu (ilk deneme denemesinde 318 port tükenmesi; `m5-calls-finish`'in "dört dakika bekleme"sinin nedeni) |
+
+**Geçerlilik.** M3 kaydının 8.1'i ve 4.2'si: üretecin kapısı (hız ±%1, zamanlayıcı gecikmesi p99 ≤ 5 ms, işlemci ≤ %80, port
+tükenmesi 0, kararlı süre), SQL maskesinin sonda tutması, kararlı pencerede yabancı süreç kuralı (`sample-cpu.ps1`, 5 sn; bizim
+süreçler süreç kimliğiyle: düğüm, LiveKit, üreteç, LocalDB `sqlservr`): `vmmem` ve `SearchIndexer` ardışık iki örnekte ≥ 1 ya
+da tek örnekte ≥ 2 mantıksal işlemciyle evreyi atar, öteki her yabancı süreç tek örnekte ≥ 1 ile; atılan koşunun sayıları
+"bozulma altında tuttu" diye yazılır, karşılaştırmada kullanılmaz. **Bu paketin eklediği kural** (kuralın erişmediği yer;
+liderin onayına): dalgalı koşularda Defender'ın ağ denetimi (`NisSrv`, 1,1–1,5 mantıksal işlemci) ve tarama motoru
+(`MsMpEng`) **dalganın kendi 5 sn'lik örneğinde** her koşuda görünür (dalgadan 2–4 sn sonra; ayrıca rampada ve dalgadan ~27
+sn sonra, ikisi de 1'in altında): koşunun kendi 5.000–30.000 yeniden bağlanmasının denetimidir. M4'ün `MsMpEng` kararındaki
+gibi (yük koşunun kendisinindir, koşunun lehine değil aleyhine işler) dalganın [−5, +15] sn'sindeki bu iki süreç listelenir,
+evreyi atmaz. Katı okumayla her dalgalı koşu atılırdı.
+
+## 9. Sıcak yol aramalar kurulurken ve sürerken (9. satır; 2026-12-21, `m5-measure-load`)
+
+**Ne ölçüldü.** M3 madde 3'ün mesajlaşma yükü (tek düğüm, 15.000 istemci, `load-1k-0`'a saniyede 200 mesaj, sohbet saniyede
+500, rampa 500/sn, ısınma 2 dk, kararlı 20 dk) aynı ağaçta ve aynı tohumda iki kez: **A** aramasız, **B** saniyede beş arama
+kurulurken (`--wsload:call-rate 5`). İki koşuda da medya sunucusu kurulumdaki gibi yapılandırılmış ve çalışıyordu (bölüm 8),
+yani A'da da arama işleri boşta değil dinlenmeden koşar (zil geçişi 3 sn'de, mutabakat 30 sn'de bir). Arama yükü
+`docs/load-tools.md`'deki gibidir: her arama iki üyesi de koşuda bağlı olan bir DM'de, arayan başlatır, arananın bağlantısına
+çalma ipucu gelir, planların payı yanıtlanan 0,80 (1–3 sn sonra kabul, 20 sn konuşma, iki taraftan biri ayrılır), reddedilen
+0,07, iptal edilen 0,07, yanıtsız kalan 0,06 (sunucunun zil geçişi 30 sn'de bitirir); iki tarafa bitiş ipucu ve kart gelir.
+Medya taşınmaz (P57 c): hiçbir koltuğun medya oturumu yoktur.
+
+| Koşu | Başlangıç (UTC) | Rapor | Geçerlilik |
+|---|---|---|---|
+| A (aramasız) | 02:50 | `load20261221024951`: **geçti** | Üretecin kapısı tuttu (zamanlayıcı gecikmesi p99 0,49 ms, işlemci 8 çekirdeğin %38,9'u, port tükenmesi 0); SQL maskesi sonda `0xFF00`. **Yabancı süreç kuralıyla atıldı**: `vmmem` 02:58:37–02:58:47'de ardışık üç örnekte 1,23 / 2,09 / 1,92 mantıksal işlemci. Öteki `vmmem` örnekleri tek örnekte 1,18–1,35, `SearchIndexer` bir örnekte 1,00 |
+| B (saniyede 5 arama) | 03:13 | `load20261221031344`: **geçti** | Üretecin kapısı tuttu (0,55 ms, %36,6, 0); SQL maskesi sonda `0xFF00`. **Yabancı süreç kuralıyla atıldı**: `vmmem` 03:20:02–03:20:37'de ardışık sekiz örnekte 1,02–2,35 |
+
+İki koşu da sahibin sanal makinelerinin etkinliğiyle atıldı (bölüm 8'in kuralı). Üç `vmmem` süreci kararlı pencere boyunca
+düzensiz aralıklarla 0,5–2,4 mantıksal işlemci kullandı; 20 dakikalık bir pencerenin bu makinede temiz çıkması nadirdir (M3
+kaydının 4.2'si aynı şeyi 10 dakika için söyler). Aşağıdaki sayılar bu yüzden **bozulma altında tuttu** sayılarıdır: mutlak
+sınırın altında kaldıklarına kanıttır; aralarındaki fark tanıdır, bir karşılaştırma değildir.
+
+**Hükmün iki sayısı** (ms, kararlı pencere):
+
+| Sayı | Sınır | A (aramasız) | B (5 arama/sn, ~100 canlı) |
+|---|---|---|---|
+| Fan-out send→ack p99 | < 30 | 1,24 | 1,33 |
+| Sohbet send→ack p99 | < 30 | 3,12 | 3,15 |
+| Fan-out canlı teslim p99 | < 150 | 3,18 | 3,13 |
+| Sohbet canlı teslim p99 | – | 3,34 | 3,38 |
+| En yavaş alıcı p99 (fan-out) | – | 5,02 | 5,20 |
+
+Ulaşılan hızlar 200,00 ve 500,00/sn (iki koşu); 15.000 istemcinin hepsi kararlı durum boyunca bağlı; kuyruk taşması, düşen
+çerçeve, `ResyncRequired`, `RATE_LIMITED`, hata, zaman aşımı, atlanan gönderim, tel çifti ve canlı yol dışı ilk geliş: ikisinde
+de 0.
+
+**Arama yükü (B).** 6.600 arama başlatıldı (kararlı pencerede 5,00/sn; 2.166.434 aday DM çifti); plan ve sonuç birebir:
+5.262 tamamlandı, 453 reddedildi, 490 iptal edildi, 395 cevapsız; başarısız başlatma, gelmeyen çalma, başarısız yazma, eksik
+bitiş ipucu, eksik kart, sonucu planından başka arama, sunucunun yükten önce bitirdiği arama: 0. Kararlı durumda saniyede bir
+sayılan canlı arama en az 87, ortalama 98,8, en çok 109. Her aramanın kartı iki tarafa da geldi (13.200 kart teslimi).
+
+| Süre (ms; kararlı pencerede amaçlanmış aramalar) | sayı | p50 | p95 | p99 | en kötü |
+|---|---|---|---|---|---|
+| **Davetten karşı cihazda çalmaya** (amaçlanan an → arananın çalma ipucunun çözümlenmesi) | 6.000 | **3,65** | **4,45** | 7,61 | **134,2** |
+| Başlatma (amaçlanan an → `201`'in son baytı) | 6.000 | 3,73 | 4,52 | 7,26 | 133,6 |
+| Kabul (`accept`) | 4.774 | 1,84 | 2,81 | 3,52 | 84,5 |
+| Kapatan yazma (`leave`, `decline`, `cancel`) | 5.645 | 2,56 | 3,54 | 5,23 | 79,7 |
+| Kapatan yazmadan iki taraftaki bitiş ipucuna | 11.290 | 1,32 | 2,57 | 3,19 | 72,7 |
+| Kapatan yazmadan (yanıtsızda ilk bitiş ipucundan) iki taraftaki karta | 12.000 | 2,44 | 3,55 | 4,60 | 80,0 |
+
+**İşlemci** (çekirdek, kararlı pencere; süreç kimliğiyle, 250 ms'de bir): düğüm A 5,86 / B 5,53; SQL A 0,29 / B 0,33;
+LiveKit B 0,02; üreteç A 3,11 / B 2,93. Düğümün farkı koşudan koşuya yayılımın içindedir (bölüm 1'in gözlemi: aynı iş yükünde
+düğümün kararlı işlemcisi koşudan koşuya oynar); aramaların düğüme getirdiği iş bu ölçekte ayırt edilemedi.
+
+**Medya sunucusunun gördüğü (B).** Düğüm LiveKit'in oda hizmetinde 6.600 oda kurdu ve 6.600 oda sildi (hepsi `ok`), 6.600
+`room_started` ve 6.600 `room_finished` webhook'u aldı ve işledi (LiveKit'in kendi logu da 6.600'er satır yazar); koşu sonunda
+LiveKit'te oda kalmadı, veritabanında çalan ya da süren arama kalmadı (önce ve sonra 0). Arama işleri düğümün ömrü boyunca
+(~24 dk) 459 zil geçişi ve 47 mutabakat geçişi yaptı: zil geçişi 8.240 yeniden duyuru ve 377 süre dolumu, mutabakat geçiş
+başına bir `ListRooms` ve odası olan her arama için bir `ListParticipants` (4.329; geçiş başına ~92). A'da işler aynı sıklıkta
+koştu (452 ve 46 geçiş), bir şey bulmadı.
+
+**P48: hiçbir koltuk 45 saniye kuralıyla bitmedi.** Kuralın uygulanma sayısı `yanki.calls.jobs.actions{action=media_gone}` B'de
+0; yükün yanıtlanmış aramalarından hiçbiri yükün kapatmasından önce bitmedi (`endedByServer` 0). Mutabakat 18 koltuğu "medyası
+yok" diye işaretledi (hiç medya oturumu açmayan koltuk alındığı andan sayılır); hiçbiri 45 saniyeye varmadı (yanıtlanan arama
+~22 sn yaşar).
+
+**Kartın yazılması gönderimin yanında** (SQL, iki koşunun kararlı penceresinin 15 dakikası, `sql-window.ps1`; yürütme başına
+mantıksal okuma ve işlemci). Sıradan gönderim dört deyimdir: tekrarı arayan okuma (4 okuma, 0,036 ms), mesajın yazılması
+(12,9; 0,056 ms), gönderenin okuma imleci (8,1; 0,024 ms), konuşmanın `last_seq`'i (3,0; 0,023 ms): ~28 okuma. Kart aynı
+mesaj yazma ve `last_seq` deyimlerini kullanır (okuma imlecine dokunmaz, tekrar okuması yoktur) ve üç kendi deyimini ekler:
+uygunluk (2 okuma, 0,015 ms), aramanın kart durumu ve konuşmanın üyelik sürümü (6; 0,052 ms), aramanın satırına kartın
+kimliği (4,1; 0,022 ms): ~28 okuma, gönderimle aynı mertebe. Bütün SQL deyimleri A'da dakikada 6,52, B'de 7,05 işlemci saniyesi;
+aramaların kendi deyimleri (kurma, katılımcı satırları, yerleşim, geçişler, kart) B'de dakikada ~0,1 saniye. Yükün yanında
+yazılan kart sohbet onayını ölçülebilir biçimde değiştirmedi (p99 3,12 → 3,15 ms) ve iki tarafa kapatmadan p99 4,6 ms'de
+ulaştı (sohbetin canlı teslimi p99 3,4 ms).
+
+**Arama işlerinin dakikalık bedeli (~100 canlı arama).** Zil geçişi dakikada ~19,5, mutabakat ~2; bir mutabakat geçişi ~92
+oda hizmeti çağrısı yapar. İşlerin SQL deyimleri dakikada 0,01 işlemci saniyesinin altındadır (SQL görüntüsünden; bazı
+girdiler pencerede yeniden derlendi, sayımları eksik kalır, aşağıda); düğüm tarafındaki işlemcisi düğümün toplamından
+ayrılamadı. Gözlem: mutabakatın eksik kart taraması (`IX_calls_uncarded`'ın deyimi) B'de yürütme başına 410 okuma yaptı (A'da
+47) ve neredeyse her geçişte yeniden derlendi; toplam bedeli dakikada milisaniyenin altındadır, nedenine bakılmadı.
+
+**Göstermedikleri.** Geçerli bir çift (iki koşu da atıldı; yeniden alınması bölüm 13'te); medya taşıyan aramalar (P57 c
+gereği yok); birden çok düğüm (aramanın ipucu ve kart küme bağlantısından geçmedi); grup aramaları ve toplantılar; push açıkken
+yük; düğüm tarafında arama işlerinin işlemcisinin ayrı ölçüsü.
+
+**Komutlar.** `yanki-cluster load --name m5load --root <küme klasörü> --users 15000 --source-ports 20000-32499 --media
+<livekit-server.exe>` (A) ve aynısı `--source-ports 32500-44999 --wsload:call-rate 5` ile (B); her birinin yanında
+`pwsh server/tools/Yanki.Cluster/scripts/sql-window.ps1 -Root <küme klasörü>` ve `sample-cpu.ps1 -PidFile <bizim süreçler>`
+(5 sn). `YANKILOAD_RUN_SECRET` tohumdaki sırdır.
+
+## 10. Bağlantı açılışındaki kurtarma okuması: yeniden bağlanma dalgasında aramaların okuması (9. satır; 2026-12-21, `m5-measure-load`)
+
+**Ne soruldu.** Aramaların değiştirdiği okuma: yeniden bağlanan istemci `Welcome`'dan hemen sonra, gecikmesiz `GET
+/api/v1/calls` ister (`docs/protocol.md` "Arama ipucu" kural 6). Aynı ağaçta ve aynı tohumda dalga bu okumayla (`--calls http`)
+ve onsuz (`--calls off`) karşılaştırıldı. Arama yükü yoktu (liste boş döner; okumanın bedeli boş listenin bedelidir: kişinin
+konuşmalarındaki canlı aramaları arayan sorgu). "M5'in aramalarından önceki son ağaç"a karşı önce/sonra bölüm 11'dedir (o
+ağaçta M5 modülleri kayıtlı değildir ve P22 yoktur); bölüm 1 modüllerin kayıtlı ve boşta olmasının dalgayı değiştirmediğini
+zaten göstermişti.
+
+**Koşullar.** Bölüm 8; `yanki-cluster wave --nodes 1 --users 5000 --chat-rate 300 --fanout-rate 20 --warmup 30s --duration
+120s --media <livekit-server.exe> --wsload:reconnect-at 60s --wsload:reconnect-fraction 1` (tek düğüm, küme bağlantısı kapalı,
+medya sunucusu yapılandırılmış; kararlı durumun 60. saniyesinde 5.000 bağlantının hepsi denetimsiz düşürülür, her istemci
+kendi [0, 2 sn] gecikmesiyle ve 50 konuşmalık resume kümesiyle döner); sıra off, off, http, http, off, off, http (ilki durum
+değişikliğinden sonraki koşu, kayıt dışı). Tek düğümde P22'nin bağlantı açılışındaki oturum kaydı dalganın içindedir; küme
+bağlantısının varlık çerçeveleri (oturum kimlikleriyle) bölüm 12'dedir.
+
+| Koşu | Karar | `Welcome` p50 / p99 / en kötü (ms, dalga) | Aramaların okuması p50 / p99 (ms, düşürmeden yanıtın son baytına) | Düğüm işlemcisi, dalganın ilk 15 sn'si (işlemci sn) | aynı sürede kararlı düzeyin üstü | SQL, ilk 15 sn | Sohbet ack p99 (kararlı) | Dalga dakikasında öteki göndericilerin sohbet ack p99 |
+|---|---|---|---|---|---|---|---|---|
+| R0-off (kayıt dışı) | geçti | 1.001 / 2.159 / 2.283 | – | 21,3 | 15,5 | 17,5 | 2,54 | 9,8 |
+| R1-off | geçti | 994 / 2.130 / 2.258 | – | 23,0 | 16,9 | 16,9 | 3,08 | 9,3 |
+| R1-http | geçersiz (fan-out hızı 19,78/sn) | 1.020 / 1.986 / 2.027 | 1.021 / 1.989 | 28,9 | 17,7 | 16,5 | 3,71 | 11,4 |
+| R2-http | geçti | 1.021 / 1.989 / 2.034 | 1.025 / 1.989 | 20,0 | 14,4 | 18,0 | 3,22 | 23,3 |
+| R2-off | geçti | 994 / 2.011 / 2.110 | – | 28,3 | 13,2 | 17,5 | 2,62 | 17,0 |
+| R3-off | geçti | 1.035 / 1.997 / 2.043 | – | 21,1 | 14,8 | 18,2 | 2,60 | 10,6 |
+| R3-http | geçersiz (fan-out hızı 19,78/sn) | 1.056 / 1.991 / 2.015 | 1.057 / 1.994 | 22,6 | 17,1 | 17,0 | 3,09 | 9,5 |
+
+Her koşuda 5.000 yeniden bağlanmanın hepsi `Welcome` ve `ReplayComplete` aldı (p99 1,99–2,16 sn) ve eşitlendi (`/sync` p99
+9,47–9,60 sn: üretecin [0, 8 sn] bekleme kuralı); aramaların okuması hiç başarısız olmadı. "Kararlı düzeyin üstü" = ilk 15
+saniyenin işlemci saniyesi − 15 × dalgadan önceki kararlı düzey (düğümün kararlı düzeyi R1-http'de 0,75, R2-off'ta 1,01
+çekirdek, ötekilerde 0,37–0,42: bölüm 1'in gözlemi, düzey koşudan koşuya iki kademede oynar). İki koşunun geçersizliği
+üretecin kendisindendir: dalga fan-out göndericilerinin 50'sini de düşürür ve o saniyedeki gönderimleri atlanır
+(`skippedDisconnected` 21–26); üretecin hız kuralı atlananı saymaz (kaos sürücüsünün kuralı sayar), hız %1'in hemen dışında
+kalır. Sayıları tanı olarak yazıldı.
+
+**Okuma.**
+
+- **Aramaların okuması dalgaya pahalı değil.** Okuma `Welcome`'dan sonra gecikmesiz gider ve yanıtı `Welcome`'dan p50'de
+  1–4 ms sonra gelir (okuma ile `Welcome` p50'lerinin farkı 1,0 / 4,1 / 1,0 ms); `Welcome` ve oynatma süreleri iki kipte aynıdır
+  (p50 ve p99'u üretecin 0–2 sn'lik gecikmesi belirler).
+- Düğümün ilk 15 saniyedeki fazlası okumayla 14,4–17,7, okumasız 13,2–16,9 işlemci saniyesidir: aralıklar örtüşür, okuma
+  aralığın üst yarısına doğru kayar (5.000 ek HTTP isteği iki saniyeye yayılır). SQL'in işlemcisi aynıdır (16,5–18,2).
+- Kararlı pencerenin sohbet onayı okumayla 3,09–3,71, okumasız 2,54–3,08 ms (p99); ikisi de sınırın (30 ms) çok altındadır ve
+  dalga dakikasındaki öteki göndericilerin onayı iki kipte aynı aralıktadır (9,3–23,3 ms).
+
+**Göstermedikleri.** Canlı aramalar varken okuma (boş liste; dolu listenin bedeli `m5-calls-finish`'in ölçüsüdür: 1.000
+kişide 39 okuma, 0,03 ms); birden çok düğüm; 15.000 istemcilik dalga.
+
+**Komut.** Yukarıdaki `wave` komutu, `--source-ports` koşudan koşuya yarım aralık değiştirerek ve `--wsload:calls off|http`.
+
+## 12. Kişi başına iki cihazla dalga ve küme bağlantısının yükü (P39 b; 2026-12-21, `m5-measure-load`)
+
+**Ne soruldu.** İki cihazlı bir dalga düğüm başına varlık çerçevelerini ikiye katlar ve eş kuyruğunun 16.384'lük sınırına
+karşı hiç ölçülmemişti; bölüm 1 düğüm başına baytı yalnız hesaplamıştı (~0,52'ye karşı ~0,73 MB). Bu bölüm baytı ve kuyruğun
+derinliğini düğümün kendi yazıcısından sayar ve bir şey düşüp düşmediğine bakar.
+
+**Koşullar.** Bölüm 8; iki `api` düğümü (16-23 ve 24-31), küme bağlantısı açık, düğümler sınama düğümü olarak
+`--testnode-mesh-dump` ile (`docs/load-tools.md`, "Küme bağlantısının ölçüsü"); medya sunucusu yok. `yanki-cluster wave --nodes 2
+--users 15000 --chat-rate 300 --fanout-rate 20 --warmup 30s --duration 120s --mesh-probe --wsload:reconnect-at 60s
+--wsload:reconnect-fraction 1 --wsload:reconnect-delay-max 0s` ve `--wsload:devices 1|2`: 15.000 kişi, bir cihazla 15.000,
+iki cihazla 30.000 bağlantı (kişinin iki cihazı iki düğüme düşer: ilk uç `o mod 2`); kararlı durumun 60. saniyesinde bütün
+bağlantılar denetimsiz düşürülür ve **beklemeden** (sıfır bekleme) döner. Sıra iki (kayıt dışı), bir, iki, iki, bir.
+Varlık çerçeveleri P22'den beri oturum kimliklerini de taşır: bu dalga onu içerir.
+
+| Koşu | Cihaz | Karar | Eş kuyruğunun en derini (n0→n1 / n1→n0) | Varlık çerçevesi, yön başına (adet; MB) | Bütün küme baytı, yön başına (MB) | Düşen küme çerçevesi, kuyruk taşması | `Welcome` p50 / p99 / en kötü (ms) | Sohbet ack p99 (kararlı) | Dalga dakikasında öteki göndericilerin sohbet ack p99 | İlk 15 sn işlemci sn: düğüm 0 / düğüm 1 / SQL |
+|---|---|---|---|---|---|---|---|---|---|---|
+| D0 (kayıt dışı) | 2 | kaldı (sohbet ack) | **11.216** / 448 | 60.001; 2,56 | 17,4 / 17,7 | 0, 0 | 3 / 367 / 520 | 33,3 | 185,6 | 50,0 / 52,9 / 56,1 |
+| D1 | 1 | geçti | 6.373 / 1.654 | 30.001; 1,85 | 16,9 / 16,8 | 0, 0 | 3 / 251 / 288 | 16,5 | 126,2 | 36,9 / 36,8 / 50,2 |
+| D1 | 2 | geçti | 4.045 / 238 | 60.001; 2,56 | 17,5 / 17,6 | 0, 0 | 3 / 227 / 331 | 29,2 | 175,4 | 52,4 / 53,8 / 56,1 |
+| D2 | 2 | kaldı (sohbet ack) | 4.063 / 143 | 60.001; 2,56 | 17,6 / 17,5 | 0, 0 | 3 / 319 / 394 | 33,0 | 146,3 | 51,8 / 49,0 / 55,2 |
+| D2 | 1 | geçti | 6.540 / 4.524 | 30.001; 1,85 | 16,8 / 16,9 | 0, 0 | 3 / 122 / 165 | 15,4 | 129,5 | 35,1 / 36,1 / 47,7 |
+
+Bayt protobuf boyutudur (çerçevenin kendi kodlaması; HTTP/2 ve TLS çerçevelemesi yok), MB = 10⁶ bayt, bütün koşu (rampa,
+ısınma, kararlı durum). Kuyruk derinliği yazıcının her alışında okunur (en derini). Üretecin zamanlayıcı gecikmesi p99 bir
+cihazla 0,38, iki cihazla 1,29–3,11 ms (kapı 5 ms); üreteç 8 çekirdeğin %21'ine kadar.
+
+**Geçerlilik.** Yabancı süreç kuralı: D1-bir ve D2-bir temiz. İki cihazlı üç koşuda Defender'ın ağ denetimi (`NisSrv`
+2,0–2,3) ve tarama motoru (`MsMpEng` 1,1–1,2) 30.000 yeniden bağlanmanın ardından dalgadan sonraki 20–25 sn boyunca koşar:
+bölüm 8'in [−5, +15] sn'lik penceresini 5–10 sn aşar; ayrıca D2-iki'de `vmmem` ardışık iki örnekte 1,36 ve 1,19 (kuralın
+kendisiyle atılır), D0'da tek örnekte 1,11. Katı okumayla iki cihazlı koşuların üçü de atılır; Defender'ı koşunun kendi yükü
+sayan okumayla D0 ve D1-iki tutulur, D2-iki atılır. Sayılar bu ayrımla okunmalıdır; hepsi tanıdır.
+
+**Okuma.**
+
+- **Eş kuyruğu sınıra varmadı, hiçbir şey düşmedi.** En derin kuyruk 11.216 çerçeve (16.384'ün %68'i; D0'da düğüm 0'dan düğüm
+  1'e), öteki iki cihazlı koşularda 4.045–4.063; bir cihazla 4.524–6.540. Hiçbir koşuda düşen küme çerçevesi ve istemci kuyruğu
+  taşması yok. Kuyruğun derinliği koşudan koşuya çok oynar (bir cihazlı koşuların tepesi iki cihazlı iki koşununkinden büyük):
+  derinliği çerçeve sayısından çok yazıcının o saniyelerdeki gecikmesi belirler (düğümler dalgada 3,2–3,6 çekirdek kullanır).
+  Tek ölçümle %68 güvenli bir pay değildir; 16.384'ün yarıdan fazlası sıfır beklemeli bir dalgada kullanılabiliyor.
+- **İki cihaz varlık çerçevelerini ikiye katlar, baytı 1,38 katına çıkarır.** Yön başına 30.001'e karşı 60.001 çerçeve,
+  1,85'e karşı 2,56 MB (ortalama çerçeve 61,7'ye karşı 42,7 bayt: ikinci cihazın geçişi kişinin kendi geçişinden kısa bir
+  oturum farkıyla gider). Bölüm 1'in hesabı (6.000 kişide ~0,73 MB) ölçülene uyar: 15.000 kişide bir cihazla 1,85 MB = 6.000
+  kişide ~0,74 MB. Küme bağlantısının bütün baytını mesajların yayını (`Publish`, ~15 MB) belirler; varlık ondan küçüktür.
+- **İki cihazlı sıfır beklemeli dalga sohbet onayını sınıra getirir.** Kararlı pencerenin sohbet ack p99'u iki cihazla
+  29,2–33,3 ms (iki koşuda 30 ms'nin üstü), bir cihazla 15,4–16,5 ms; fark dalga dakikasındadır (öteki göndericilerin p99'u
+  146–186'ya karşı 126–130 ms). Dalganın ilk 15 saniyesinde düğümlerin her biri 49–54 (bir cihazla 35–37), SQL 55–56 (bir
+  cihazla 48–50) işlemci saniyesi kullanır (SQL'in 8 mantıksal işlemcisinin ~3,7'si); üreteç de 64–66 (bir cihazla 41–43) ve
+  kendi gecikmesi büyür (p99 1,3–3,1 ms; onayın damgası alma döngüsünde atılır, tıkanan havuz onayı geç damgalar,
+  `docs/load-tools.md` "Doygunluk"). Hangisinin onayı uzattığı ayrılmadı. Bu, 9. satırın yükü değildir (orada dalga yok;
+  istemci gerçekte [0, 2 sn] bekler); kayda tanı olarak girer. İki cihaz kişi başına bir bağlantı, bir oynatma ve bir kurtarma
+  `/sync`'i daha demektir: küme bağlantısının baytı bu işin küçük bir parçasıdır.
+
+**Göstermedikleri.** İstemcinin gerçek [0, 2 sn] beklemesiyle iki cihazlı dalga; üç ve daha çok düğüm; tam SQL Server; kuyruğun
+yazıcının alış anları dışındaki tepesi (alış olmayan anlarda kaçabilir, `docs/load-tools.md`).
+
+**Komut.** Yukarıdaki `wave` komutu; oturumlar önceden `yanki-seed sessions --devices 2` ile.

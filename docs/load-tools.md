@@ -1191,6 +1191,98 @@ istekler, gövde uzunlukları, biçimi doğru istekler, her ayrı imzanın doğr
 açılması; `Yanki.Push` ölçerinin toplamları; saniyede bir sürecin işlemci zamanı. Rapor `push.steady` altında üretecin kararlı
 penceresindeki düğüm işlemcisini (çekirdek) ve saniyedeki gönderilen push'u verir. `--files` ile birlikte verilemez.
 
+### M5 eklemeleri (`m5-measure-load`, 2026-12-21)
+
+9. satırın ve devredilen ölçümlerin araçları (`docs/m5-plan.md` 1.3 satır 9, P39 b, P57 c; kayıt `docs/m5-measurements.md`
+bölüm 8–12).
+
+**Arama yükü** (`yanki-wsload --call-rate n`). Saniyede `n` arama açık döngüyle kurulur; her biri iki üyesi de koşunun bağlı
+istemcisi olan bir DM'dedir ve bir cihazın telde yaptığını medyasız yapar:
+
+1. Arayan aramayı başlatır (`POST /api/v1/conversations/{id}/calls`, `{"requestId", "mode": "ring"}`; `requestId` tek UUIDv7
+   kaynağından). `201` dışı yanıt başarısız başlatmadır.
+2. Arananın bağlantısına çalma ipucu gelir (`callHint`, kendi durumu `RINGING`): **davetten çalmaya** süre amaçlanan andan
+   çerçevenin çözümlenmesine kadardır (başlatmanın yanıtı daha gelmemiş olabilir; eşleme konuşmayladır, konuşma başına tek
+   canlı arama vardır). 10 sn'de gelmeyen çalma `ringMissing`'dir.
+3. Çekilen plana göre: **yanıtlanır** (aranan 1–3 sn sonra `accept`, `--call-talk` (20 sn) sonra iki taraftan rastgele biri
+   `leave`), **reddedilir** (`--call-decline-share`, 0,07: 1–3 sn sonra `decline`), **iptal edilir** (`--call-cancel-share`,
+   0,07: başlatmadan 2–5 sn sonra arayan `cancel`), **yanıtsız kalır** (`--call-miss-share`, 0,06: kimse bir şey yapmaz, sunucunun
+   zil geçişi aramayı `ringSeconds`'ta, 30 sn, bitirir). Yazmaların `200` dışı yanıtı `writeFailures`'tır.
+4. İki tarafa bitiş ipucu (`state` `ENDED`, sonucuyla) ve DM'lerine arama kartı (`MESSAGE_KIND_CALL`) gelir; ikisinden biri bir
+   tarafta 15 sn'de (yanıtsızda bitişe kadar) gelmezse `endHintMissing` ya da `cardMissing`; sonuç planınkinden başkaysa
+   (`COMPLETED`, `DECLINED`, `CANCELLED`, `MISSED`) `outcomeMismatch`.
+
+Yanıtlardaki medya çifti (adres, belirteç) hiç okunmaz ve saklanmaz: hiçbir koltuğun medya oturumu yoktur, P48'e göre medyası
+olmayan koltuk alındıktan 45 sn sonra yargılanır. Yanıtlanan bir aramayı sunucu yükün kapatmasından önce bitirirse
+`endedByServer` sayılır. Bir istemci aynı anda yükün en çok bir aramasında taraftır (çiftler ikinci aramaya seçilmez, böylece
+konuşmanın tek canlı arama kuralı hiçbir başlatmayı reddetmez); çiftler rampadan sonra istemcilerin ilk `/sync`'indeki DM'lerden
+kurulur (iki üyesi de koşuda olan DM'ler). Ortalama ömür planlarla 0,80 × 22 + 0,07 × 2 + 0,07 × 3,5 + 0,06 × 30 ≈ 19,8 sn'dir:
+saniyede beş aramada yaklaşık yüz canlı arama. Rapor (`generator.calls`): hedef ve ulaşılan hız, çift sayısı, plan ve sonuç
+sayıları, kararlı durumda saniyede bir örneklenen canlı arama sayısı (başlatmanın `201`'inden ilk bitiş ipucuna; en az,
+ortalama, en çok), dağılımlar (p50, p95, p99, en büyük; kararlı pencerede amaçlanmış aramaların): `startMs` (amaçlanan an →
+`201`'in son baytı), `inviteToRingMs`, `acceptMs`, `hangUpMs` (kapatan yazmanın kendi süresi), `hangUpToEndHintMs` (kapatan
+yazmanın gönderilmesinden iki taraftaki bitiş ipucuna), `endToCardMs` (kapatan yazmadan, yanıtsızda ilk bitiş ipucundan iki
+taraftaki karta), hata kodları (`<adım>:<durum>`). **Geçersiz**: kararlı durumda boşta çift bulan başlatmaların hızı hedefin
+`--rate-tolerance`'ı dışında (üreteç yükü uygulayamadı). **Başarısız denetimler**: `calls.startFailures`, `ringMissing`,
+`writeFailures`, `endHintMissing`, `cardMissing`, `outcomeMismatch`, `endedByServer`, koşu sonunda bitmemiş arama
+(`calls.unfinished`). Trafik durunca süren aramalar en çok 75 sn bitirilmeyi bekler, sonra `--settle`.
+
+**Kişi başına iki cihaz** (P39 b). `yanki-wsload --devices n`: istemci `n·k … n·k+n−1`, kullanıcı `--user-offset + k`'nın
+cihazlarıdır, her biri kendi oturumuyla (`Hello`'nun cihaz kimliği `wsload-<sıra>-d<cihaz>`). Cihaz 0'ın belirteci eskisidir;
+cihaz `d > 0`'ınki `HMAC-SHA256(sır, "yanki-load-session/v1/" + sıra + "/d" + d)`'dir. Oturumlar `yanki-seed sessions --devices n`
+ile yazılır (kullanıcı başına `n` oturum; cihaz 0'ın kimliği ve belirteci değişmez). `--reconnect-delay-max <t>` (2 sn)
+kontrolsüz kopuştan sonraki rastgele beklemenin üst sınırıdır; `0` sıfır beklemedir.
+
+**Medya sunucusu yükün yanında** (`yanki-cluster load --media <livekit-server.exe>`, K3). Resmî ikili, yanındaki
+`<exe>.sha256` ile özeti denetlenerek; koşu için bellekte üretilen anahtar çifti; düğümün anahtarı ürünün `media-node set-key`
+işleyicisiyle (sınama düğümünün fiili: yalnız yetki denetimi değişir; sır standart girdiden); LiveKit sürücünün kapanınca
+öldüren iş nesnesinde düz bir alt süreç olarak, bütün dinleyicileri 127.0.0.1'de (TURN ve ICE/TCP kapalı), anahtarları yalnız
+ortamında, webhook'u düğüm 0'a, kurulumun oda kuralları (`deploy/livekit/livekit.yaml`'ın `room` ve `token_revocation`
+blokları) ile; geri döngü dışında bir soket tutarsa durdurulur. Düğüm 0 medya düğümüyle (`Yanki:Media:Nodes`), kendi kökeni
+`Yanki:Server:PublicUrl` olarak (medya yanıtının sinyal adresi onun üstüne kurulur; Bearer istemcileri etkilenmez) ve anahtar
+halkası bu hesaba DPAPI-NG ile korunarak (`LOCAL=user`) başlar. LiveKit koşu sonunda süreç kimliğiyle durdurulur. Rapor:
+`media` (ikili, özet, sürüm, dinlediği soketler, koşu sonunda LiveKit'in tuttuğu oda sayısı (oda hizmeti), kendi logunda oda
+başlangıcı ve bitişi satırları), `liveCallsAtStart` / `liveCallsAtEnd` (veritabanında çalan ya da süren arama; ikisi de 0
+olmalı) ve `m5Meters` (düğüm dökümünün `yanki.media.*`, `yanki.calls.*`, `yanki.push.*` serileri: oda hizmeti çağrıları,
+yerleşimler, webhook olayları, iş geçişleri ve eylemleri; P48'in uygulanması `yanki.calls.jobs.actions{action=media_gone}`).
+Anahtar, sır ve medya belirteci hiçbir dosyaya, loga ya da rapora yazılmaz.
+
+**Sürecin işlemcisi** (`load` ve `wave`): koşunun kendi süreçlerinin (düğüm, kümenin LocalDB `sqlservr`'ı, LiveKit, üreteç;
+süreç kimliğiyle) `TotalProcessorTime`'ı 250 ms'de bir okunur; rapor (`cpu`) pencere başına çekirdek (işlemci saniyesi / duvar
+saniyesi) ve saniyelik zaman çizelgesi verir. Pencereler üretecin raporundandır: kararlı pencere ve dalgalı koşuda dalgadan
+önceki 10 sn, dalganın ilk 10 ve ilk 15 sn'si.
+
+**Dalga sürücüsü** (`yanki-cluster wave`). Düğümleri (`--nodes`, varsayılan hepsi; ikiden çoksa küme bağlantısı açık) yeni
+dökümlerle yeniden başlatır, bütün uçlara (`--first-endpoint spread`) `yanki-wsload` sürer (`load`'un trafik seçenekleri;
+varsayılanlar `--users 6000`, `--min-steady 60s`; dalga ve öteki her şey `--wsload:` ile), düğümleri durdurup dökümlerini okur.
+Karar `load`'unki gibidir (üretecin kararı; her düğümde 0 kuyruk taşması, düşen çerçeve ve düşen küme çerçevesi; dökümü olmayan
+düğüm geçersiz). `--media` `load`'daki gibidir. `--server-build <klasör>` başka bir yapının `yanki.exe`'sini düğüm olarak
+koşturur (eski bir ağacın sunucusu bu yapının araçları ve kümesiyle; `--mesh-probe` ve `--media` ile birleşmez). Rapor
+`yanki-e2e-wave/1`.
+
+**Küme bağlantısının ölçüsü** (`wave --mesh-probe`, P39 b). Düğümler sınama düğümü olarak `--testnode-mesh-dump` ile koşar:
+küme bağlantısının hata enjeksiyonu için olan sınama dikişi (`MeshFaults.DropOutgoing`; üretimde boş) yazıcının eş kuyruğundan
+aldığı her çerçeve için, yazmadan önce çağrılır. Ölçü onu kurar, hiçbir çerçeveyi düşürmez ve eş başına ve çerçeve gövdesi
+başına (`Presence`, `Publish`, …) çerçeve sayısını ve protobuf baytını (`CalculateSize`: çerçevenin kendi kodlaması; HTTP/2 ve
+TLS çerçevelemesi yok) sayar; eş kuyruğunun derinliğini (`MeshLink.Queued`, 16.384'lük sınırın karşılaştırıldığı sayı)
+yazıcının her alışında okur: en büyüğü ve 100 ms'lik dilimlerin en büyüğü (bayt da aynı dilimlerde). Kuyruk derinliği yalnız
+yazıcının aldığı anlarda görülür: yazıcı tıkanınca alış olmadığından o aradaki tepe kaçabilir, ama kuyruk boşalırken yazıcı onu
+bir bir aldığı için tepeye yakın değeri görür. Dikiş ve sayaç `Yanki.Realtime`'ın iç üyeleridir, sınama düğümü onları
+yansımayla, salt okuyarak, çerçeve başına bir kez okur. Düşen küme çerçeveleri düğümün dökümündendir
+(`yanki.cluster.frames_dropped`).
+
+**SQL penceresi** (`server/tools/Yanki.Cluster/scripts/sql-window.ps1 -Root <küme klasörü> [-WarmupSeconds 120]
+[-OffsetSeconds 120] [-WindowSeconds 900]`): bir `load` koşusunun yanında başlatılır, yeni koşu klasörünü ve üretecin `ramp:`
+satırını bekler, kümenin kendi LocalDB örneğinde trafik başı + ısınma + öteleme anında ve pencere kadar sonra
+`sys.dm_exec_query_stats`'ın iki görüntüsünü alır (sorgu karması başına yürütme, işlemci, mantıksal okuma ve yazma, süre;
+oluşturma anı ve plan kuşağı) ve farkını koşu klasörüne yazar (`sql-delta.txt`: deyim başına dakikada yürütme, dakikada
+işlemci saniyesi, yürütme başına işlemci ve okuma). Yalnız okur.
+
+**Kaos raporunda izinli tekrar** (P34; `m5-replay-duplicates`'ın kararı 2): olay dosyasının `replayBoundRepeats` zaman
+çizelgesi tel çiftleri gibi geliş dilimine göre aralıklara yerleştirilir ve aralık başına (`inInterval.replayBoundRepeats`) ve
+aralıklar dışında (`outsideIntervals.replayBoundRepeats`) yazılır; yargılanmaz. Bu alanı taşımayan eski bir olay dosyasında
+değer `null`'dur.
+
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
 - `yanki-seed run` 1M mesaj, 1.000 kullanıcı, varsayılan plan: 8.680 konuşma, 21.340 üyelik, toplu yükleme ~134.000 satır/sn,
