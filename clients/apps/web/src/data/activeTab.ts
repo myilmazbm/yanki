@@ -163,6 +163,8 @@ export class TabLock {
   /** While `acquire` waits: told when the holder answers that a call runs there. */
   private inCallListener: (() => void) | undefined;
   private unguarded = false;
+  /** The open first ask ({@link TabLock.tryAcquire}): a second call shares it. */
+  private asking: Promise<boolean> | null = null;
 
   constructor(options: TabLockOptions) {
     this.locks = options.locks;
@@ -187,6 +189,17 @@ export class TabLock {
       return Promise.resolve(true);
     }
     if (this.held) return Promise.resolve(true);
+    // A second call while the first ask is open shares it: asking again would be refused by this
+    // document's own pending ask (two sign-in step runs at once, a session change mid-ask).
+    if (this.asking !== null) return this.asking;
+    const asking = this.ask(locks).finally(() => {
+      if (this.asking === asking) this.asking = null;
+    });
+    this.asking = asking;
+    return asking;
+  }
+
+  private ask(locks: LockManagerLike): Promise<boolean> {
     return new Promise<boolean>((resolve, reject) => {
       locks
         .request(ACTIVE_TAB_LOCK, { ifAvailable: true }, (lock) => {
