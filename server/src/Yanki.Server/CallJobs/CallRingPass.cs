@@ -26,9 +26,9 @@ namespace Yanki.Server.CallJobs;
 /// rows and ends the call). A node that dies during a pass leaves it to another node after at most
 /// <see cref="StaleClaimSeconds"/> + 2 + 1 = 9 s. Each pass is cancelled at <see cref="BudgetSeconds"/> s.</para>
 /// <para><b>Cost</b> (diagnostic; docs/data-model.md, the call jobs' paragraph). An idle pass, and a pass while calls ring
-/// but none is due, is one seek of the filtered index that finds nothing: 1 statement, 2 logical reads at 300 and at
-/// 1,900 ringing calls, where the pass that also announced read every ringing call's snapshot (1,226 reads at 300, 7,763
-/// at 1,900).</para>
+/// but none is due, is one seek of the filtered index that finds nothing: 1 statement, 2 logical reads at 300 and 4 at
+/// 1,900 ringing calls, where the pass that also announced read every ringing call's snapshot (1,830 reads at 300, 11,570
+/// at 1,900, with 200,000 ended calls in the table).</para>
 /// </remarks>
 internal sealed class CallRingPass(
     ICallStore store,

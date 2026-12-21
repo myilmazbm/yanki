@@ -55,8 +55,10 @@ internal interface ICallLocalHints
 /// the call's place in two passes (at most a pass's duration), within <c>CallContract.MaxReannounceSeconds</c> (5 s)
 /// while a pass stays under 2 s; a call missed by an overrun waits one more pass.</para>
 /// <para><b>Cost</b> (diagnostic; docs/data-model.md, the call jobs' paragraph): an idle pass is one seek of the empty
-/// filtered index; a ringing call costs its index row, its call row and its ringing rows on every node that has a
-/// connection, every pass.</para>
+/// filtered index (1 statement, 0 reads); a ringing call costs its index row, its call row and its ringing rows on every
+/// node that has a connection, every pass, whoever is connected there: 300 ringing calls 1 statement, 1,830 logical
+/// reads, 0.8 ms SQL CPU, 1.8 ms at p50; about 1,900 calls 4 statements, about 12,550 reads, 7.5 ms SQL CPU, 9.2 ms at p50
+/// (200,000 ended calls in the table, which the read does not touch).</para>
 /// </remarks>
 internal sealed class CallRingAnnouncer
 {

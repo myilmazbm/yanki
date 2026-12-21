@@ -4127,14 +4127,21 @@ Hiçbir etiket düğüm adı, oda ya da kimlik taşımaz.
 | 5011 | Debug | Küme bağlantısı kurulunca ipuçlarının onarımı: okunan canlı arama, kuyruğa konan ipucu sayısı, süre |
 | 5012 | Warning | Küme bağlantısından sonraki ipucu onarımı başarısız oldu; istemcilerin okuması ve yeniden duyuru yerine koyar |
 | 5013 | Warning | Bağlantı açılışında duyurulacak web push anahtarı okunamadı; sonraki okumaya kadar son iyi anahtar duyurulur |
+| 5014 | Warning | Düğümün çalma duyurusu (P70) geçişi 1,5 sn'lik payını aştı; okuduğu çalan arama sayısı yazılır, sonraki geçiş ulaşamadığı aramalardan başlar |
+| 5015 | Warning | Düğümün çalma duyurusu geçişi 5 sn'de kesildi (asılan bir okuma); sonraki geçiş her zamanki gibi koşar |
+| 5016 | Warning | Düğümün çalma duyurusu geçişi başarısız oldu; sonraki geçiş her zamanki gibi koşar, istemcinin okuması kaybolan çalmayı yerine koyar |
+| 5017 | Debug | Düğümün çalma duyurusu: okunan çalan arama, yerel bağlantılara giden ipucu ve durdurma sayısı, süre |
 | 5020 | Information | Bir istek ("aramam nerede", kabul ya da katılma) aramanın odasını başka düğüme taşıdı (5307'nin istekteki karşılığı; yalnız taşımayı yazan istek yazar) |
 
 **Arama işleri ve mutabakat** (`m5-calls-jobs`; `Yanki.Server.CallJobs`). İstek gelmeden aramaya olanlar `api` düğümlerinde iş
 kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, bir geçişi tek düğüm koşar, ayar yoktur:
 
 - *Çalma* (`call-ring`, üç saniyede bir): bitişi geçmiş çalan satırlar `MISSED` olur (kimsenin yanıtlamadığı arama `MISSED`
-  biter, yanıtlanmış grup araması sürer); bitişi gelmemiş çalan arama, satırı çalan kişilere yeniden duyurulur (ilk ipucu
-  kaybolan cihaz da çalar). Geçişin ortasında ölen düğümün geçişini başka bir `api` düğümü en geç dokuz saniyede alır.
+  biter, yanıtlanmış grup araması sürer). Geçişin ortasında ölen düğümün geçişini başka bir `api` düğümü en geç dokuz saniyede
+  alır. Bitişi gelmemiş çalan aramanın yeniden duyurusu bu zincirde değildir (P70): her `api` düğümü üç saniyede bir çalan
+  satırları SQL'den okur ve yalnız kendi bağlantılarına duyurur (ilk ipucu kaybolan cihaz da çalar, küme bağlantısı kopuk
+  kalsa da); duyurduğu satır artık çalmıyorsa o kişinin güncel ipucunu bir kez gönderir (öteki cihazdaki kabul, iptal,
+  süre dolumu çalmayı durdurur). Bağlantısı olmayan ve boşaltılan düğüm okumaz. Olaylar 5014–5017.
 - *Mutabakat* (`call-reconcile`, otuz saniyede bir): sağlıklı her medya düğümünün odaları ve katılımcıları kayıtlarla
   karşılaştırılır; kaybolan webhook'un yapacağı uygulanır (katılım, ayrılış), oturumu biten koltuk boşaltılır, çıkarılmış ama
   odaya dönmüş kişi ve aramanın konuşmasının artık üyesi olmayan kişinin koltuksuz bağlantısı iptal anı yazılarak yeniden
@@ -4237,7 +4244,7 @@ listeleri karşılaştırmaz, denetim operatördedir.
 | 5100 | Warning | Bir geçiş başarısız oldu; zincir sonraki geçişle sürer |
 | 5101 | Warning | Bir geçiş süresini aştı ve durduruldu; zincir sürer |
 | 5102 | Information | Ölen düğümün yarım bıraktığı geçiş başka düğüme bırakıldı |
-| 5103 | Debug | Çalma geçişi: kaç arama bitişe uğradı, kaçı yeniden duyuruldu |
+| 5103 | Debug | Çalma geçişi: kaç arama bitişe uğradı |
 | 5104 | Information | Medya düğümünde Yankı'ya ait olmayan oda(lar) bırakıldı (geçiş ve düğüm başına bir satır) |
 | 5105 | Information | Medya düğümü mutabakatın listesine yanıt vermedi; aramalarına dokunulmadı |
 | 5106 | Information | Bir aramanın kaybolan odası yeniden kuruldu |
@@ -4257,9 +4264,13 @@ listeleri karşılaştırmaz, denetim operatördedir.
 | 5120 | Warning | Mutabakat, medyası dönmeyen bir koltuğu şimdi boşaltamadı; sonraki geçiş yeniden dener |
 | 5121 | Warning | Mutabakat medya düğümlerini karşılaştırmayı geçişin payı (20 saniye) dolunca kesti (yavaş yanıt veren düğüm ya da çok oda); medyası dönmeyen koltuklar yine yargılanır, karşılaştırılmayan düğümler sonraki geçişindir |
 
-**Ölçüler** (`Yanki.CallJobs` ölçeri): `yanki.calls.jobs.passes` (`job`: `ring`, `reconcile`; `result`: `ok`, `failed`,
-`overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `ring_failed`, `joined`, `absent`, `session_ended`,
-`room_recreated`, `room_deleted`, `foreign_room`, `viewer_publish_off`, `unplaced_ended`, `media_gone`, `nodes_share_used`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
+**Ölçüler** (`Yanki.CallJobs` ölçeri): `yanki.calls.jobs.passes` (`job`: `ring`, `reconcile`, `announce`; `result`: `ok`,
+`failed`, `overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `ring_stop_told`, `ring_failed`, `joined`,
+`absent`, `session_ended`, `room_recreated`, `room_deleted`, `foreign_room`, `viewer_publish_off`, `unplaced_ended`, `media_gone`,
+`nodes_share_used`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`). P70'ten beri `job=announce`,
+`reannounced` ve `ring_stop_told` her `api` düğümünün kendi çalma duyurusundandır ve **düğüm başına** sayar: `reannounced` o
+düğümün kendi bağlantılarına gönderdiği kişiye ait çalma ipucu (çalan satır ve geçiş başına bir), `ring_stop_told` gönderdiği
+durdurma; `announce` yalnız okuyan geçişleri sayar (bağlantısız ve boşaltılan düğümün geçişi okumaz, sayılmaz).
 
 **Toplantılar ve konuşmadan çıkanlar** (`m5-meetings`; `Yanki.Server.Endpoints.Meetings`). Bir konuşmadan çıkan ya da çıkarılan
 kişi o konuşmanın süren aramasından çıkar (P19): koltuğu varsa ayrılmış sayılır, çalıyorsa çalması reddedilmiş gibi biter

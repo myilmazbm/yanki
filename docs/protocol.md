@@ -2347,12 +2347,19 @@ sıralayıcıdan geçmez, kaçırılan ipucu yeniden gönderilmez; doğrusu `GET
   7. **Ayrılmış çerçeve** (`ServerFrame.callList`, `CallList`). T1'in açık bıraktığı seçenek (aynı listeyi sunucunun `Welcome`'dan
      hemen sonra kendiliğinden göndermesi) ölçümle kapandı (P18): **düzey 5'te gönderilmez**, numarası ayrılmış kalır; istemci
      listeyi kural 6'daki gibi okur.
-- **Sunucunun kuralı** (T1 d). (i) `RINGING` bir satırı olan her canlı arama (çalan arama, ya da biri yanıtlamış ve öteki üyeleri
-  hâlâ çalan grup araması), o satırlar çaldıkça en çok beş saniyede bir (`CallContract.MaxReannounceSeconds`) satırı `RINGING`
-  olan katılımcılarına kişiye ait ipucuyla yeniden duyurulur (aynı sürüm, güncel `ringRemainingMs`): yayımlayan düğüm yazdıktan
-  sonra ölse de karşı taraf çalar. (ii) Düğümler arası bir bağlantı her kurulduğunda (ilk kuruluş ve kopuştan sonraki
-  kuruluş) düğüm, yerel bağlantısı olan kişilerin canlı aramalarını SQL'den okur ve kişiye ait ipuçlarını yeniden gönderir. Bu
-  yüzden istemci aynı ipucunu iki kez almaya hazırdır (kural 1).
+- **Sunucunun kuralı** (T1 d). (i) Her `api` düğümü kendi bağlantıları için, SQL'den: `RINGING` bir satırı olan her canlı
+  arama (çalan arama, ya da biri yanıtlamış ve öteki üyeleri hâlâ çalan grup araması), o satırlar çaldıkça en çok beş saniyede
+  bir (`CallContract.MaxReannounceSeconds`), satırı `RINGING` olan katılımcılarından o düğümde bağlantısı olanlara kişiye ait
+  ipucuyla yeniden duyurulur (aynı sürüm, güncel `ringRemainingMs`). Duyuru küme bağlantısından geçmez ve tek bir düğüme
+  bağlı değildir: yayımlayan düğüm yazdıktan sonra ölse de, düğümler arası bağlantı kopuk kalsa da bağlantısı ayakta olan
+  karşı taraf çalar. Çalma bitişi geçmiş satır ve odası yerleşmemiş arama duyurulmaz; oturan kişiye yeniden söylenmez. Düğüm,
+  duyurduğu bir satır artık çalmıyorsa (başka cihazda kabul, ret, iptal, süre dolumu, aramanın bitişi) o kişinin güncel
+  ipucunu o düğümdeki bağlantılarına bir kez daha gönderir; olağan işleyişte bu, yazmanın kendi ipucunun tekrarıdır. (ii)
+  Düğümler arası bir bağlantı her kurulduğunda (ilk kuruluş ve kopuştan sonraki kuruluş) düğüm, yerel bağlantısı olan
+  kişilerin canlı aramalarını SQL'den okur ve kişiye ait ipuçlarını yeniden gönderir. Bu yüzden istemci aynı ipucunu iki kez
+  almaya hazırdır (kural 1). Kapsanmayan (P70 f): bağlantı kopuk kaldıkça oturmuş kişi öteki değişiklikleri geç öğrenir;
+  örneğin bir ret arayanın istemcisine kendi çalma süresi bitip aramayı okuduğunda ulaşır, arama kartı ve sohbet mesajları
+  bağlantı dönünce gelir (M2'den beri sohbetin özelliği).
 - Süren aramada medya bağlantısı ikinci tanıktır (T1 e): oda kapanınca istemci bunu LiveKit'ten de görür ve aramayı okur.
 
 ### Arama uçları (T2, T3, T5, T6)
