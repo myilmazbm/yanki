@@ -30,7 +30,7 @@ izlerini temizledi).
 | 3.2 | `Install-Yanki.ps1 -WhatIf`, sonra gerçek kurulum (11 sn, 0) | Evet | Kuru çalıştırmanın `Set Alias` satırları; **kurulumun sonundaki `doctor`'ın `keyring` Error ve dört Warning vermesi ve betiğin "not healthy" deyip 0 ile bitmesinin bu noktada beklendiği** |
 | 3.3 | `yanki search status` | Evet: hazır | — |
 | 3.4 | `appsettings.Local.json`, `config validate`, `Restart-Service`, 3805 | Evet | Yeniden başlatmanın boşaltma yüzünden ~30 sn sürmesi; bir günün logunun birden çok dosyada olması |
-| 3.5 | AD kaynağı (`identity-source add`), `doctor` (0 Error, 3 Warning), `readyz` 200, hata bayrağı TRUE | Evet | Yapılandırmanın tek düğümde yerel klasörü de kabul ettiği (denenmedi; kılavuzda sınırlarıyla, pilot biçimi olup olmadığı açık) |
+| 3.5 | AD kaynağı (`identity-source add`), `doctor` (0 Error, 3 Warning), `readyz` 200, hata bayrağı TRUE | Evet | Prova dosyasız koştu: dosyaların tarama kanıtı standart sınama metnidir ve M5'te laboratuvarda hiç yazılmaz |
 | 3.6 | `qfailure` ve `qfailureflag`; bakım penceresi gibi, süreci zorla bitirip yeniden başlamayı görmek | Bayrak evet; kılavuz pilot düğümünde başka bir denetim yolu vermiyordu | Pilot düğümünde nasıl denetleneceği (çökme yolu: 7031, 5 sn sonra 7036, `readyz` 200 6,9 sn sonra; tatbikat A2'ye göre yapılmaz) |
 | 3.7 | Kabul testi iki kez (`docs/m5-measurements.md` §21), `Get-LiveKit.ps1 -SourceDir`, `-NoStart`, `livekit.yaml`, başlatma, `set-key`, `doctor` | Evet: `media-nodes` OK, webhook geldi; 0 Error, 2 Warning (dosyalar kapalı) | PEM'lerin konacağı klasörü 2. adımın açtığı; `-NoStart`'ın kuralları şimdiden açtığı |
 | 3.8 | (b-ii): Yankı 8443'te, TURN/TLS aynı adresin 443'ünde; 443 boştu | Evet (7. satırın iki yönü TLS aktarımında) | — |

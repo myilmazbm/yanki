@@ -284,11 +284,7 @@ yazılmamışken (dosyalar kapalı) bile görünür: `files-share` Warning ("Sha
 on this node … Run 'yanki doctor --prove-scanner'"); ikisi de dosyasız bir pilotta beklenir. Pilot dosyalarla yapılacaksa
 pay §13.1'deki gibi yazılır: 3.2'deki komuta `-FileShare \<sunucu>\<pay>` eklenir (ya da sonradan `appsettings.json`'da
 `Yanki:Files:ShareUnc`, ardından `Restart-Service Yanki`), sonra `doctor`'ın `files-share` satırı `serviceIdentity` ile OK
-olmalıdır. Yapılandırma tek düğümde pay yerine düğümün yerel bir klasörünü de kabul eder (`docs/configuration.md`,
-`Yanki:Files:ShareUnc`: tam bir yerel yol; kök klasörünü siz açarsınız ve servis hesabına değiştirme hakkı verirsiniz), ama
-**bu biçim provada denenmedi** (prova dosyasızdı) ve sınırları vardır: yalnız tek düğümde olur, ikinci düğüm eklenince
-dosyalar paya taşınmalıdır; dosyalar düğümün birimindedir (§3.3'teki şifreleme ile §8'deki yedek onları da kapsamalıdır);
-tarama kanıtının bıraktığı Defender algılaması dosya sunucusunda değil düğümün kendisindedir. Pay yazılınca, düğümün geçerli kanıtı yoksa `files-scanner` Error olur. Kanıt (`docs/operations.md` §14.2)
+olmalıdır. Pay yazılınca, düğümün geçerli kanıtı yoksa `files-scanner` Error olur. Kanıt (`docs/operations.md` §14.2)
 standart sınama metninin kendisidir (68 bayt, tek başına bütün arabellek); dosya sınırıyla ilgisi yoktur, sınır
 yükseltilince düşmez. `worker` düğümü onu kendisi yapar ve yeniler (`Yanki:Files:ScannerProofAutomatic`, varsayılan açık;
 sağlayıcının kimliği ya da sürümü değişince ve kanıt ömrünün sonuna yaklaşınca, hizmet yalnız açıldı diye değil); kurum
