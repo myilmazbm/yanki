@@ -330,3 +330,79 @@ test('a slow answer inside the limit is not cut', async () => {
   expect(vi.getTimerCount()).toBe(0);
   expect(node.signals[0]?.aborted).toBe(false);
 });
+
+// ---- An answer whose body breaks off, and a complete one that is not the API's ----
+
+/** A browser's own response, its body cut by a connection error after `body`. */
+function cut(status: number, body: string, headers: Record<string, string> = {}): Response {
+  let sent = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      if (sent) controller.error(new TypeError('network error'));
+      else controller.enqueue(new TextEncoder().encode(body));
+      sent = true;
+    },
+  });
+  return new Response(stream, { status, headers });
+}
+
+const HALF = JSON.stringify(SESSION).slice(0, 60);
+const PAGE = '<!doctype html><title>Bakım</title>';
+const PAGE_BYTES = new TextEncoder().encode(PAGE).length;
+const lookups = (node: ReturnType<typeof fakeNode>) =>
+  node.calls.filter((call) => call === SESSION_PATH).length;
+
+test.each<[string, () => HttpResponseLike]>([
+  ['a 200 whose body fails midway', () => cut(200, HALF)],
+  ['a 401 whose body fails midway', () => cut(401, '{"reason":')],
+  [
+    'a body one byte shorter than declared',
+    () => new Response(PAGE, { headers: { 'Content-Length': (PAGE_BYTES + 1).toString() } }),
+  ],
+])('%s is a passing failure and asked again', async (_, broken) => {
+  vi.useFakeTimers();
+  const node = fakeNode({ [SESSION_PATH]: [broken, () => respond(401)] });
+  renderApp(node.fetch, '/chat');
+  await pass(100);
+  startScreen();
+  expect(lookups(node)).toBe(1);
+  await pass(1_000);
+  expect(lookups(node)).toBe(2);
+  screen.getByRole('heading', { name: auth('title') });
+});
+
+test('a 503 whose body breaks off keeps its Retry-After', async () => {
+  vi.useFakeTimers();
+  const away = () => cut(503, '{"code":', { 'Retry-After': '60' });
+  const node = fakeNode({ [SESSION_PATH]: [away, () => respond(401)] });
+  renderApp(node.fetch, '/chat');
+  await pass(59_000);
+  startScreen();
+  expect(lookups(node)).toBe(1);
+  await pass(3_000);
+  expect(lookups(node)).toBe(2);
+});
+
+test.each<[string, string, Record<string, string>]>([
+  ['a page of its declared length', PAGE, { 'Content-Length': PAGE_BYTES.toString() }],
+  [
+    'a page with a byte order mark',
+    `\uFEFF${PAGE}`,
+    { 'Content-Length': (PAGE_BYTES + 3).toString() },
+  ],
+  [
+    'a compressed page, declared longer than its text',
+    PAGE,
+    { 'Content-Length': (PAGE_BYTES + 20).toString(), 'Content-Encoding': 'gzip' },
+  ],
+  ['half an answer that ends without an error or a length', HALF, {}],
+])('%s is complete: not the API, a final refusal', async (_, body, headers) => {
+  vi.useFakeTimers();
+  const node = fakeNode({ [SESSION_PATH]: [() => new Response(body, { headers })] });
+  renderApp(node.fetch, '/chat');
+  await pass(600_000);
+  screen.getByText(shell('routeError'));
+  screen.getByRole('button', { name: shell('retry') });
+  expect(screen.queryByText(new RegExp(shell('retryingItself')))).toBeNull();
+  expect(lookups(node)).toBe(1);
+});

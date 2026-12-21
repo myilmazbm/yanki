@@ -1,5 +1,11 @@
 import { createAuthClient } from '@yanki/core';
-import type { AuthClient, HttpFetch, HttpRequestInitLike, KvStore } from '@yanki/core';
+import type {
+  AuthClient,
+  HttpFetch,
+  HttpRequestInitLike,
+  HttpResponseLike,
+  KvStore,
+} from '@yanki/core';
 import { createContext, use } from 'react';
 import type { ReactNode } from 'react';
 
@@ -58,13 +64,33 @@ const SESSION_LOOKUP_PATH = '/api/v1/auth/session';
 const SESSION_LOOKUP_LIMIT_MS = 15_000;
 
 /**
- * Ends a session lookup that has no complete answer after {@link SESSION_LOOKUP_LIMIT_MS}: a request
- * accepted and never answered would otherwise hold every later try (`ensureSession` shares the one
- * that is out). The body is read here, inside the limit: a limit that fired while the auth client
- * read it would come out as a broken answer (`protocol`, or a `401` without its reason), which
- * nobody asks again. As it is, the limit always rejects the fetch itself: reason `transport`.
+ * Whether the body, read without an error, has the length its answer declared. An answer without a
+ * length, or with an encoded body (the length counts the encoded bytes), counts as complete: nothing
+ * here can tell. `text()` drops a byte order mark, so exactly its 3 bytes may be missing.
  */
-function limitSessionLookup(fetch: HttpFetch): HttpFetch {
+function hasDeclaredLength(body: string, headers: HttpResponseLike['headers']): boolean {
+  const declared = headers.get('Content-Length');
+  if (declared === null || !/^\d+$/.test(declared) || headers.get('Content-Encoding') !== null) {
+    return true;
+  }
+  const missing = Number(declared) - new TextEncoder().encode(body).length;
+  return missing <= 0 || missing === 3;
+}
+
+/**
+ * Makes a session lookup without a complete answer fail as the fetch itself (reason `transport`),
+ * which is asked again. The auth client would take it for a broken answer (`protocol`, or a `401`
+ * without its reason), which nobody asks again; so the body is read here.
+ *
+ * - **No complete answer after {@link SESSION_LOOKUP_LIMIT_MS}:** a request accepted and never
+ *   answered would otherwise hold every later try (`ensureSession` shares the one that is out).
+ * - **The body breaks off** (the server went away in the middle of it): reading it fails, or it is
+ *   shorter than declared. A `429` or 5xx goes on without its body: the status already means "ask
+ *   again", and its `Retry-After` must not get lost.
+ *
+ * An answer that arrived complete is the auth client's to judge, whoever sent it.
+ */
+function wholeSessionLookup(fetch: HttpFetch): HttpFetch {
   return async (url, init) => {
     if (init.method !== 'GET' || new URL(url).pathname !== SESSION_LOOKUP_PATH) {
       return fetch(url, init);
@@ -77,8 +103,13 @@ function limitSessionLookup(fetch: HttpFetch): HttpFetch {
     const whole = async () => {
       const response = await fetch(url, limited);
       const body = response.text();
-      // A body that breaks off by itself stays the auth client's to judge, as without the limit.
-      await body.catch(() => undefined);
+      const complete = await body.then(
+        (text) => hasDeclaredLength(text, response.headers),
+        () => false,
+      );
+      if (!complete && response.status !== 429 && response.status < 500) {
+        throw new Error('the answer to the session lookup broke off');
+      }
       return { status: response.status, headers: response.headers, text: () => body };
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -103,7 +134,7 @@ export function createAppServices(options: AppServicesOptions): AppServices {
     fetch: options.fetch,
     auth: createAuthClient({
       baseUrl: options.origin,
-      fetch: limitSessionLookup(options.fetch),
+      fetch: wholeSessionLookup(options.fetch),
       store: memoryKv(),
       delivery: 'cookie',
       allowInsecurePasswordOverHttp: isDevLoopback(options.origin),

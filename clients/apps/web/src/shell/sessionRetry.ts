@@ -19,10 +19,11 @@ import { browserNetwork } from '../platform/webPlatform.ts';
  * - **The browser reports the network back:** one try within 2 s, at a random moment: a whole
  *   building can hear that at the same instant (the realtime client's rule, docs/protocol.md).
  * - **Stops** at an answer (the page goes on) and at a refusal that asking again will not change
- *   (any other 4xx, an answer that is not the API's): the screen then only offers its button.
+ *   (any other 4xx, a complete answer that is not the API's): the screen then only offers its button.
  *
- * A lookup that is accepted and never fully answered ends after 15 s as a passing failure (the limit
- * is in `platform/services.tsx`). Until then it is the one try that is out, the button's included.
+ * A lookup without a complete answer is a passing failure too (`platform/services.tsx` sees to it):
+ * one whose body breaks off, at that moment; one that is never fully answered, after 15 s. Until then
+ * it is the one try that is out, the button's included.
  */
 export const SESSION_RETRY_WAITS = { initialMs: 2_000, maxMs: 30_000, factor: 2, jitter: 0.5 };
 export const NETWORK_BACK_SPREAD_MS = 2_000;
