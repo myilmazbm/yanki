@@ -19,7 +19,7 @@ arar. Ayrıntısı başka belgede olan her adım oraya işaret eder; tekrar edil
 ## 0. Önce okuyun: bugünkü sürümde pilotu durduran ve zorlaştıran açıklar
 
 Kılavuz ürünü bugünkü hâliyle anlatır. Aşağıdakiler ürünün eksikleri ve henüz kimsenin görmediği şeylerdir; her biri lidere
-bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürümle kurulmuş düğümde geçerlidir); A5–A13 M5'indir.
+bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürümle kurulmuş düğümde geçerlidir); A5–A13 M5'indir (A13 kapandı).
 
 | # | Açık | Sonucu | Ne zamana kadar |
 |---|---|---|---|
@@ -35,7 +35,7 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
 | A10 | **Masaüstünde çöken sayfa aramaya kendiliğinden dönmez** (P55): sayfa yaklaşık bir saniyede geri gelir, kişi 1:1 ve grup aramasına konuşmanın bandından, bağlantıyla girdiği toplantıya bağlantıyı yeniden açarak döner. "Yanıt vermeyen sayfa" yolu ölçülmedi (P56). | Kişi bir tıklama yapar (§5). | Pilot çöküş görürse sonraki iyileştirmenin girdisidir (P55); her çöküş kaydedilir (§6.7). |
 | A11 | **Aramaların ölçüleri admin panelinin "Metrikler" ekranında yoktur.** Dakikalık seriler (`metrics_1m`) aramaların ve medya düğümlerinin sayaçlarını taşımaz; bu sayaçlar (`yanki.calls.jobs.actions` vb., `docs/operations.md` §20) yalnız sürecin içindedir. | Sabah okuması aramalar için düğüm logundaki olaylardan, iki admin ekranından ve SQL'den yapılır (§6.5). | Pilotu durdurmaz. |
 | A12 | **Medya düğümünün anahtarı görüşme sürerken değiştirilemez**; M5'in kuralı değişimi o düğümde arama yokken ve sakin bir saatte yapmaktır (`docs/operations.md` §18, "Anahtar değişimi"; sıra §4.2, "Anahtarlar ve değişimi"). | Değişimden sonra görüşmedeki istemcinin sinyali bir sonraki yeniden bağlanmada kurulamaz. | Pilot boyunca anahtar değiştirilmez. |
-| A13 | **Kayıp denetiminde web oturumunun platformu ve sürümü boştur**: provada her web satırı Platform "unknown", Sürüm "—" gösterdi (SQL'de `loss_audits.platform` 0, `app_version` boş). | Sabah okumasında oturum platformdan değil, kullanıcı ve oturum kimliğinden tanınır (§6.1, §6.4). | Pilotu durdurmaz. |
+| A13 | Kapandı (2026-12-21'den sonraki `main`): kayıp denetiminin raporları web oturumunun platformunu ve sürümünü taşır; daha eski bir sürümde satır hâlâ Platform "unknown", Sürüm "—" gösterir (SQL'de 0 ve boş). | — | — |
 
 ## 1. Sahibin kararları ve tedarik edilecekler (yöneticinin karşılaştığı sırayla)
 
@@ -284,11 +284,7 @@ yazılmamışken (dosyalar kapalı) bile görünür: `files-share` Warning ("Sha
 on this node … Run 'yanki doctor --prove-scanner'"); ikisi de dosyasız bir pilotta beklenir. Pilot dosyalarla yapılacaksa
 pay §13.1'deki gibi yazılır: 3.2'deki komuta `-FileShare \<sunucu>\<pay>` eklenir (ya da sonradan `appsettings.json`'da
 `Yanki:Files:ShareUnc`, ardından `Restart-Service Yanki`), sonra `doctor`'ın `files-share` satırı `serviceIdentity` ile OK
-olmalıdır. Yapılandırma tek düğümde pay yerine düğümün yerel bir klasörünü de kabul eder (`docs/configuration.md`,
-`Yanki:Files:ShareUnc`: tam bir yerel yol; kök klasörünü siz açarsınız ve servis hesabına değiştirme hakkı verirsiniz), ama
-**bu biçim provada denenmedi** (prova dosyasızdı) ve sınırları vardır: yalnız tek düğümde olur, ikinci düğüm eklenince
-dosyalar paya taşınmalıdır; dosyalar düğümün birimindedir (§3.3'teki şifreleme ile §8'deki yedek onları da kapsamalıdır);
-tarama kanıtının bıraktığı Defender algılaması dosya sunucusunda değil düğümün kendisindedir. Pay yazılınca, düğümün geçerli kanıtı yoksa `files-scanner` Error olur. Kanıt (`docs/operations.md` §14.2)
+olmalıdır. Pay yazılınca, düğümün geçerli kanıtı yoksa `files-scanner` Error olur. Kanıt (`docs/operations.md` §14.2)
 standart sınama metninin kendisidir (68 bayt, tek başına bütün arabellek); dosya sınırıyla ilgisi yoktur, sınır
 yükseltilince düşmez. `worker` düğümü onu kendisi yapar ve yeniler (`Yanki:Files:ScannerProofAutomatic`, varsayılan açık;
 sağlayıcının kimliği ya da sürümü değişince ve kanıt ömrünün sonuna yaklaşınca, hizmet yalnız açıldı diye değil); kurum
@@ -654,7 +650,7 @@ Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" al
   oturum, platform, sürüm, ilk görülme, son denetim, denetimler / özet istekleri, denetlenen konuşma, **uyuşmazlık**, **kalıcı
   hatalı işlem**. Sonuç "Tamam" ise satır temizdir; öteki üç değer ("Tamamlanmadı", "Uyuşmazlık", "Kalıcı hatalı işlem")
   günü başarısız yapar (§6.2). Saatler tarayıcının saat dilimindedir (ekranın üstünde yazar); gün UTC günüdür. Provada
-  web oturumlarının satırında Platform "unknown", Sürüm "—" göründü (A13): oturumu kullanıcı ve oturum kimliğinden tanıyın.
+  web oturumlarının satırında Platform "unknown", Sürüm "—" göründü, sonradan düzeltildi (A13).
 
 Satırı o oturumun o günkü ilk başarılı eşitlemesi (ya da ilk denetimi) doğurur. O gün hiç bağlanmayan kişinin satırı yoktur;
 bu bir eksik değildir.
@@ -746,7 +742,7 @@ ORDER BY received_at;
 ```
 
 `platform` sayıdır (`docs/data-model.md`, `DevicePlatform`: 0 bilinmiyor, 1 web, 2 Windows); provada web oturumlarının
-`loss_audits` satırında 0 vardı (A13).
+`loss_audits` satırında 0 vardı, sonradan düzeltildi (A13).
 
 ### 6.5 Aramalar için her sabah (beş dakika daha)
 

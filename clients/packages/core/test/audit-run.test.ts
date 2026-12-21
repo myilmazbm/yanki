@@ -61,6 +61,7 @@ describe('loss audit run', () => {
       logger: noopLogger,
       failedOperations: () => 0,
       announced: () => true,
+      client: { platform: 'web', appVersion: '1.2.3' },
     });
     expect(asked).toBe(1);
     expect(result).toMatchObject({
@@ -113,6 +114,7 @@ describe('loss audit run', () => {
           logger: noopLogger,
           failedOperations: () => 0,
           announced: () => announced,
+          client: { platform: 'web', appVersion: '1.2.3' },
         },
         { signal },
       );
@@ -150,7 +152,15 @@ async function auditOn(lossAuditEnabled: boolean) {
     });
     for (let i = 0; i < 60 && !state.done; i += 1) await h.advance(i < 10 ? 0 : 1_000);
     const result = await run;
-    return { result, reports: h.clientErrors.map((report) => report.kind) };
+    return {
+      result,
+      reports: h.clientErrors.map((report) => report.kind),
+      sent: h.clientErrors.map(({ kind, platform, appVersion }) => ({
+        kind,
+        platform,
+        appVersion,
+      })),
+    };
   } finally {
     h.dispose();
   }
@@ -175,4 +185,7 @@ it('a node without the loss audit receives no digest request and no report', asy
     checked: on.result.conversationsChecked,
     reports: on.reports,
   }).toEqual({ disabled: false, requests: 1, checked: 1, reports: ['audit_completed'] });
+  // The completion names the client's platform and version (the harness's `Hello.client`): the
+  // server keeps them in the session-day's row, which showed "unknown" without them.
+  expect(on.sent).toEqual([{ kind: 'audit_completed', platform: 'web', appVersion: '0.1.0' }]);
 });

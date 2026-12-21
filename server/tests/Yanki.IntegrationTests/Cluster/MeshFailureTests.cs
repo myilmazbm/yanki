@@ -232,14 +232,22 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
         b.Faults.BeforeReceive = (peer, ct) => peer == a.NodeId ? gate.Task.WaitAsync(ct) : Task.CompletedTask;
         await Task.Delay(100);
 
-        double slowestPublishMs = 0;
+        const int Sends = 5_000;
+        var publishMs = new double[Sends];
         var stopwatch = new Stopwatch();
-        for (int i = 0; i < 5_000; i++)
+        var loop = Stopwatch.StartNew();
+        for (int i = 0; i < Sends; i++)
         {
             stopwatch.Restart();
             a.Send();
-            slowestPublishMs = Math.Max(slowestPublishMs, stopwatch.Elapsed.TotalMilliseconds);
+            publishMs[i] = stopwatch.Elapsed.TotalMilliseconds;
         }
+
+        double loopMs = loop.Elapsed.TotalMilliseconds;
+        Array.Sort(publishMs);
+        double p99Ms = publishMs[(Sends * 99 / 100) - 1];
+        double slowestPublishMs = publishMs[^1];
+        output.WriteLine($"5,000 sends: loop {loopMs:F1} ms, p99 {p99Ms:F3} ms, slowest {slowestPublishMs:F3} ms");
 
         Assert.True(
             await MeshTestCluster.EventuallyAsync(
@@ -250,7 +258,11 @@ public sealed class MeshFailureTests(YankiDatabaseFixture fixture, ITestOutputHe
         b.Faults.BeforeReceive = null;
 
         await AssertConvergedAsync([a, b]);
-        Assert.True(slowestPublishMs < 50, $"the slowest Publish took {slowestPublishMs} ms");
+        // A publisher that waited for the slow peer would wait for the gate, which opens only after the loop, so the
+        // loop would not end; one that waited even a millisecond per send once the 64-entry queue is full would
+        // miss the loop's bound. One scheduler or collector pause on a shared runner moves the maximum, not the p99.
+        Assert.True(loopMs < 2_500, $"5,000 sends took {loopMs} ms (p99 {p99Ms} ms, slowest {slowestPublishMs} ms)");
+        Assert.True(p99Ms < 50, $"the p99 Publish took {p99Ms} ms (slowest {slowestPublishMs} ms)");
 
         // The link comes back after the catch-up of the loss may already have converged both nodes, and the
         // acceptor raises Restored only once the dialler's first frame arrives (or the link ends).

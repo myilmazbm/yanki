@@ -1085,6 +1085,7 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
           failedOperations: () => outbox.list().filter((e) => e.state === 'failed').length,
           // The latest Welcome of this client lifetime (T12): no audit on a node that did not ask.
           announced: () => store.getState().limits.lossAuditEnabled,
+          client: options.client,
         },
         auditOptions,
       ),

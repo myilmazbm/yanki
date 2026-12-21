@@ -46,7 +46,12 @@ export interface ChatHarness {
    * The bodies of `POST /api/v1/client-errors` that reached the server (the fake has no such
    * route; the harness answers it with 204 and keeps the body here).
    */
-  readonly clientErrors: { kind?: string; audit?: Record<string, unknown> }[];
+  readonly clientErrors: {
+    kind?: string;
+    platform?: string;
+    appVersion?: string;
+    audit?: Record<string, unknown>;
+  }[];
   /** Every `operationFailed` of every client process, in order. */
   readonly operationFailures: OperationFailure[];
 }
