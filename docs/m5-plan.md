@@ -1255,6 +1255,19 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   değişiklik yok. (i) Laboratuvardaki pilot kurulumu kılavuzun 7. bölümüyle bugünkü sürüme yükseltildi
   (`m5-lab-upgrade`): düğüm 36 sn yoktu, süren aramanın sesi ve görüntüsü durmadı; kılavuza sekiz düzeltme, en önemlisi
   açık sekmenin yeniden yüklenene dek eski kodu çalıştırdığı.
+- **P75. 9. satır bugünkü ağaçta doğrulandı; "cevapsız" belirtisi araçtandı (2026-12-21).** (a) P74 (a)'nın ikinci
+  setinin ilk denemesi geçerlidir ve sınırların içindedir (kayıt bölüm 24): fan-out onayı p99 1,45 ms, sohbet onayı
+  3,22 ms, canlı teslim 3,26 ms (kural 30 ve 150; önceki geçerli koşular 1,41–1,45 / 3,23–3,27 / 3,16–3,25). 6.600
+  aramanın hepsi planlandığı gibi bitti; duyurunun okuması dakikada 20 kez, 19,5 satır ve 0,9 ms; SQL'in okuması önceki
+  koşularla aynı yerde (dakikada 1,428 milyon). Koşudan önce konan kuralla **9. satır çalma onarımından sonraki ağaçta
+  doğrulanmıştır** (tek doğrulama koşusu; hüküm P69'unkidir). (b) P74 (b): inceleme (`m5-ring-missed-hint`) belirtiyi
+  yük aracına bağladı. Araç arama çerçevelerini konuşmaya göre eşleştiriyor, arama kimliğine bakmıyordu; aynı ikili
+  konuşmada cevapsız biten aramanın geç gelen çalma durdurması (doğru ve kendi kimliğiyle; P70 b'nin zararsız tekrarı)
+  üç saniye içinde başlayan yeni aramaya sayıldı. Ürünün ipucu doğrudur; web istemcisi aramaları kimliğiyle tutar ve
+  bitmiş aramanın eski ipucunu yok sayar: kişi bir şey görmez. Hüküm zamanlamaya ve koda dayanır, çerçevenin kendisi
+  günlükte yoktu. Araç onarıldı (`m5-wsload-call-id`, `3b28fe83`): kimliği tutmayan ipucu uygulanmaz,
+  `hintsForAnotherCall` diye sayılır ve ilk beşi iki kimlikle yazılır; doğrulama koşusunda 0'dı. Kusur olasılığı
+  kapanmıştır.
 
 ## 4. İş paketleri
 
@@ -2532,6 +2545,8 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   (`d3495869`, `e597dbe1`), indirme testinin düzeltmesi (`f5d9855c`), laboratuvardaki yükseltme (`f0c0338b`) ve
   yeniden ölçümler (`6b05472f`) birleşti. Açık: 9. satırın doğrulama koşusu (ikinci deneme seti), `m5-ring-missed-hint`,
   sahibin kendi denemesi, push ayağı, gerçek kişilerle pilot, denetimin ikinci bölümü.
+- **9. satır doğrulandı; denetimin birinci bölümünün iki açığı kapandı (2026-12-21).** P75. Kalan: sahibin kendi
+  denemesi, push ayağı (sahibin çıkış yanıtı), gerçek kişilerle pilot, denetimin ikinci bölümü (8, 10 b, 13).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
