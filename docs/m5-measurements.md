@@ -1563,3 +1563,165 @@ sınar). Planın daha önceki sayıları yazıldıkları gün doğruydu ve yerin
 | Toplantı bağlantısı | 4,06 | 4,5 |
 | Push hizmet çalışanı | 7,73 | 9 |
 | Çekirdek (`@yanki/core`) | 35,75 | 36 |
+
+## 24. Kapanış denetiminin istediği yeniden ölçümler (2026-12-21, `m5-measure-recheck`)
+
+Kapanış denetiminin birinci bölümü üç yerde ölçülmüş bir iddianın sonraki bir değişiklikten önceki koşulara ya da yazılmamış
+bir sayıya dayandığını buldu (C1, C4, F1). Bu bölüm üçünü bugünün ağacında yeniden alır. Ürün kodu ve test kodu
+değişmedi.
+
+**Ortak koşullar.** Ağaç `main` `f5d9855c` (P70'in çalma onarımı `5cf46700` dahil), `dotnet build server/Yanki.slnx -c
+Release -m:1 -p:NodeReuse=false` (1. ve 2. madde), 0 uyarı 0 hata; 3. madde Debug yapıyla. Makine ve işlemci düzeni bölüm
+8'deki gibi (16 fiziksel çekirdek, 32 mantıksal işlemci). Makine liderin bu iş için ayırmasıyla (2026-12-21 18:23Z'den);
+başka paket yoktu; koşular `load-running.flag` tutularak alındı. Sahibin kendi programları ve sahibin laboratuvar sanal
+makineleri aynı ana makinede çalışıyordu; hiçbiri durdurulmadı, sınırlanmadı. LiveKit 1.14.0, bölüm 8'deki doğrulanmış
+ikilinin kopyası (SHA-256 özet dosyasıyla yeniden denetlendi). Ham dosyalar paketin çalışma klasöründedir; kayda alınmadılar.
+
+### 24.1 9. satır çalma onarımından sonra (C1)
+
+**Ne ve nasıl.** Bölüm 9'un B1/B2/B4 tarifi değiştirilmeden: aynı tohum, aynı küme ve LocalDB örneği (yeniden tohumlanmadı,
+örnek yeniden başlatılmadı; bölüm 8 ve 9'dan beri 34.198 arama satırı), `yanki-cluster load --users 15000 --source-ports
+<yarım aralık> --media <livekit-server.exe> --wsload:call-rate 5`, yanında `sql-window.ps1` (aynı pencere: kararlı durumun
+2. dakikasından 15 dk) ve `sample-cpu.ps1` (5 sn). Kural koşudan önce görev dosyasında yazılıydı ve sonradan
+değiştirilmedi: geçerlilik bölüm 8'in kuralıyla; atılan koşu tekrarlanır, en çok üç deneme; sınırların içinde bir geçerli
+koşu satırı bugünün ağacında doğrular ("bir doğrulayan koşu"), sınır dışında bir geçerli koşu iki geçerli koşu daha ister.
+
+**Ek ölçüm.** P70'in sayaçları geçiş başına okunan arama sayısını ve geçişin süresini vermez (`yanki.calls.jobs.passes{job=announce}`
+geçişi sonucuyla, `yanki.calls.jobs.actions{action=reannounced|ring_stop_told}` ipuçlarını sayar; geçişin süresi ve
+okuduğu arama yalnız Debug düzeyindeki log satırındadır ve düğümün log düzeyi tarif gereği Information'dır). Bu yüzden 2. ve 3.
+denemede kümenin kendi LocalDB örneğinde salt okunur bir örnekleyici 10 sn'de bir duyurucunun SQL okumasının (çalan
+satırların sayfası) plan önbelleği değerlerini okudu (yürütme, satır, mantıksal okuma, işlemci, geçen süre). Bu
+örnekleyicinin kendi sorgusu SQL'de dakikada 0,243 işlemci saniyesi tuttu (SQL görüntüsünde ayrı girdi); aşağıdaki SQL
+işlemcisi toplamlarında görünür ve yanında düşülmüş hâli yazılıdır. Okuma sayısına katkısı 0'dır.
+
+| Deneme | Başlangıç (UTC) | Rapor | Kendi denetimleri | Geçerlilik (bölüm 8) |
+|---|---|---|---|---|
+| R1 (`32500-44999`) | 18:29 | `load20261221182828` | **düştü**: 984 kuyruk taşması, 252.485 düşen çerçeve, 984 `ResyncRequired`, 12 fan-out zaman aşımı, canlı yol dışı ilk geliş payı 0,00104 (sınır 0,0001) | **Atıldı**: `vmmem` 18:35:49–18:35:54'te ardışık iki örnekte 1,02 / 1,02. Ayrıca üretecin kendisi kararlı durumun 930–933. saniyesinde (~18:46:36) durdu: zamanlayıcı gecikmesi o saniyelerde 3.443, 2.535 ve 833 ms (p99 0,60 ms); düğümün duraklama dedektörü o anda bir şey yazmadı (en büyük gecikmesi 161 ms, 18:31'deki bir GC'de), üretecin en uzun GC'si 86 ms (rampada); taşmalar 18:46:39'da, üretecin okumadığı bağlantılarda. Nedeni bulunmadı |
+| R2 (`20000-32499`) | 18:54 | `load20261221185357` | **düştü**: `calls.outcomeMismatch` 1, `calls.endedByServer` 1 (aşağıda) | **Atıldı**: `vmmem` 19:00:14–19:00:19'da ardışık 1,10 / 1,03 ve 19:00:43–19:00:53'te ardışık üç örnekte 1,01–1,04 |
+| R3 (`32500-44999`) | 19:20 | `load20261221191926` | **geçti** | **Atıldı**: `vmmem` 19:28:03'te tek örnekte 3,02 |
+
+Üç denemenin üçü de atıldı; kuralın en çok üç denemesi kullanıldı. **Geçerli koşu yoktur**: bu bölüm 9. satırı bugünün
+ağacında ne doğrular ne düşürür. Üç denemenin üretecin kapısı tuttu (zamanlayıcı gecikmesi p99 0,60 / 0,58 / 0,56 ms,
+işlemci %38,4 / %38,8 / %38,8, port tükenmesi 0), SQL maskesi sonda `0xFF00`, 15.000 istemcinin hepsi kararlı durum
+boyunca bağlı. Sayıları **bozulma altında tuttu** sayılarıdır ve hiçbir karşılaştırmaya girmez; B1/B2/B4 yanlarında yalnız
+okunmak içindir.
+
+| Sayı (ms, kararlı pencere) | Sınır | R1 (atıldı) | R2 (atıldı) | R3 (atıldı) | B1 / B2 / B4 (bölüm 9) |
+|---|---|---|---|---|---|
+| Fan-out send→ack p99 | < 30 | 5,82 | 1,47 | 1,47 | 1,44 / 1,41 / 1,45 |
+| Sohbet send→ack p99 | < 30 | 7,66 | 3,31 | 3,25 | 3,23 / 3,23 / 3,27 |
+| Fan-out canlı teslim p99 | < 150 | 6,47 | 3,33 | 3,27 | 3,16 / 3,23 / 3,25 |
+| Sohbet canlı teslim p99 | – | 8,54 | 3,48 | 3,45 | 3,46 / 3,47 / 3,43 |
+| Davetten çalmaya p50 / p95 / p99 / en kötü | – | 3,75 / 4,58 / 14,4 / 4.953 | 3,87 / 4,70 / 8,15 / 41,9 | 3,85 / 4,61 / 6,87 / 77,0 | B1 3,63 / 4,44 / 7,04 / 102,8 |
+
+R1'in p99'ları ve en kötüleri üretecin ~6 sn'lik durmasını taşır (davetten çalmaya en kötü 4.953 ms o anın aramasıdır).
+
+**Arama yükü.** Üçünde de 6.600 arama (kararlı pencerede 5,00/sn), kararlı durumda canlı arama ortalama 98,8 / 99,1 / 99,9;
+6.600 oda kuruldu ve silindi (hepsi `ok`), 6.600'er `room_started` ve `room_finished` işlendi, 13.200 kart teslimi; koşu
+sonunda LiveKit'te oda, veritabanında çalan ya da süren arama yok; `media_gone` eylemi 0. **R2'nin düşen denetimi:** üretecin
+gördüğüne göre yanıtlanması planlanmış bir arama, yükün kapatmasından önce sunucudan `MISSED` sonuçlu bir bitiş aldı
+(üretecin sayımı: tamamlanan 5.279, cevapsız 384; plan 5.280 ve 383). Veritabanında o koşunun aramaları planla birebirdir:
+5.280 `COMPLETED` (hepsinin `answered_at`'i dolu, yanıt 3,2 sn'den kısa, süre 21,0–23,2 sn), 383 `MISSED` (süre 30,0–33,9 sn);
+tamamlanan aramaların 10.560 katılımcı satırının hepsi aynı durumda, hiçbiri cevapsız değil. Yani yanlış olan yazılan
+durum değil, bir cihaza giden ipucudur (ya da üretecin onu aramayla eşlemesi). Hangi arama olduğu üretecin raporunda
+yoktur; düğümün logunda o koşuda uyarı yok. Bu paket nedenine bakmadı (ürün ve araç kodu bu paketin değil); P70'in yeni
+yolu (duyurucunun "durdu" ipucu, bu koşuda 4.651 kez) ilk akla gelen adaydır, kanıtı yoktur. R1 ve R3'te bu sayı 0'dır;
+B1–B4'te de 0'dı.
+
+**Duyurucunun sayaçları** (düğümün ömrü, ~24 dk; P70'ten önceki tabloda zil zinciri yapıyordu):
+
+| | R1 | R2 | R3 | B1 (önce) |
+|---|---|---|---|---|
+| Duyuru geçişi (`announce`, `ok` / `overrun` / `failed`) | 463 / 0 / 0 | 463 / 0 / 0 | 461 / 0 / 0 | – |
+| Yeniden duyuru (`reannounced`) | 8.371 | 8.189 | 8.383 | 8.184 (zincirden) |
+| Durdu ipucu (`ring_stop_told`) | 4.699 | 4.651 | 4.648 | – |
+| Zil geçişi (`ring`) / süre dolumu | 460 / 378 | 460 / 365 | 458 / 378 | 460 / 365 |
+| Mutabakat geçişi | 47 | 47 | 47 | 47 |
+
+**Duyurucunun SQL okuması** (çalan satırların sayfası, `IX_calls_ringing`; plan önbelleğinden, kararlı pencerede):
+
+| | R2 | R3 |
+|---|---|---|
+| Yürütme | dakikada ~20 (3 sn'de bir geçiş, sayfa başına tek okuma) | 20,0/dk |
+| Okuma başına satır (çalan katılımcı satırı; en çok) | 19,2 (30) | 19,6 (28) |
+| Mantıksal okuma / yürütme | 196 | 164 |
+| İşlemci / yürütme | 0,43 ms | 0,92 ms |
+| Geçen süre / yürütme (en çok) | 0,43 ms | 0,92 ms (1,53 ms) |
+| Pencerede planın yenilenmesi | 10 kez | 8 kez |
+
+Sayfanın planı düğümün ömrü boyunca sık yeniden derlendi (plan kuşağı R2'nin başında 13, R3'ün sonunda 34); yeniden
+derlemenin kaybettirdiği aralıklar toplamın dışındadır, değerler kapsanan aralıklarındır (R3'te 18,5 dk). Duyurucunun
+dakikalık bedeli bu ölçekte ~3.300–3.900 mantıksal okuma ve ~9–18 ms SQL işlemcisidir. Zil zincirinin süre dolumu okuması
+(`ring_deadline <= @due`) R2'de 19,8/dk, okuma başına 2,1 mantıksal okuma ve 0,03 ms.
+
+**SQL'in pencereli toplamı** (15 dk, `sql-window.ps1`; bütün deyimler):
+
+| | Mantıksal okuma / dk | Yürütme / dk | İşlemci s / dk (örnekleyici düşülmüş) |
+|---|---|---|---|
+| B1 / B2 / B4 (bölüm 9) | 1.429.396 / 1.432.663 / 1.430.049 | 199.082 / 199.813 / 199.243 | 7,32 / 7,29 / 7,42 |
+| A1 (aramasız) | 1.370.532 | 192.970 | 6,93 |
+| R1 (atıldı; örnekleyici yok) | 1.593.186 | 199.330 | 7,29 |
+| R2 (atıldı) | 1.428.107 | 199.045 | 7,81 (7,56) |
+| R3 (atıldı) | 1.428.516 | 198.967 | 7,85 (7,61) |
+
+R1'in fazla okuması durmanın ardındaki 984 yeniden eşitlemenin okumasıdır. İşlemci (çekirdek, kararlı): düğüm 5,83 / 6,04 /
+5,93 (B1–B4 5,70–5,97), SQL 0,35 / 0,31 / 0,32 (B1–B4 0,275–0,294; R2 ve R3'te örnekleyicinin ~0,004'ü dahil), LiveKit
+0,01–0,03, üreteç 3,07–3,11.
+
+**Göstermedikleri.** Geçerli bir koşu: 9. satırın bugünün ağacındaki hükmü için sayı vermez. R1'deki üretecin durmasının
+nedeni (üretecin kendisi, işletim sistemi ya da ana makinedeki sanal makineler; ayrılmadı). R2'deki fazla bitiş ipucunun
+kaynağı. Düğüm tarafında duyurucu geçişinin süresi (yalnız SQL okumasının süresi ölçüldü). Bölüm 9'un öteki
+göstermedikleri aynen geçerlidir.
+
+### 24.2 Yayımlayan düğüm çalarken ölür (4 d; C4)
+
+**Ne ve nasıl.** Bölüm 14'ün `d1` adımı, aynı araçla ve aynı ölçekte kendi küçük kümesinde (10.050 kullanıcı, 247.351
+konuşma, 504.691 üyelik, 500.000 mesaj, kullanıcı başına iki oturum; tohumlama 0,3 dk; kümenin kendi LocalDB örneği; iş
+bitince küme, veritabanı ve örnek kaldırıldı): iki `api` düğümü (`yanki.exe`, küme bağlantısı açık), LiveKit ikisinde de
+yapılandırılmış, webhook açık. Arayan düğüm 0'da, aranan düğüm 1'de; aranan çalınca 1,5 sn beklenir, düğüm 0
+TerminateProcess ile öldürülür; ölümden arananın düğüm 1'deki sonraki çalma ipucuna. Adım düğüm 0'ı geri başlatmadığı için
+her deneme ayrı bir `drill` koşusudur. Üç koşu da yabancı süreç kuralıyla temiz (koşu boyunca; en büyük yabancı örnek 0,51).
+
+| Koşu | Rapor | Ölümden sonraki çalmaya | Ölümün iki yanındaki çalma ipuçlarının aralığı | Kalan çalma | Sınır |
+|---|---|---|---|---|---|
+| DR-1 | `drill20261221194452` | **17,3 ms** | 1,56 sn | 28,4 sn | 10 sn |
+| DR-2 | `drill20261221194609` | **24,6 ms** | 1,60 sn | 28,4 sn | 10 sn |
+| DR-3 | `drill20261221194726` | **17,4 ms** | 1,38 sn | 28,4 sn | 10 sn |
+| **Üçün en kötüsü** | | **24,6 ms** | | | 10 sn |
+
+Önce (bölüm 14, A2, P70'ten önce): 1,53 sn. **Neden bu kadar kısa:** düğüm 1'in sayaçlarında her koşuda bir `link_lost` ve 1–2
+duyuru geçişi, 1–2 yeniden duyuru var; düğüm 1 öteki düğümün ölümünü bağlantının kaybı olarak görür ve P70'e eklenen "bağlantı
+düşünce geçişi hemen koştur" yolu (bölüm 14 "Sonrası", D7) çalan aramayı kendi SQL okumasıyla hemen yeniden duyurur. Önceki
+ölçümde aranan, sonraki zil geçişini bekliyordu.
+
+**Göstermedikleri.** Ölümün bağlantıyı sessizce bıraktığı durum (bu makinede süreç ölünce bağlantı hemen kapanır; kalp
+atışıyla fark edilen kayıp ölçülmedi: o durumda aranan düğümün kendi 3 sn'lik geçişini bekler); yük altında ölüm; ikiden çok
+düğüm; ayrı makineler.
+
+**Komut.** `yanki-cluster drill --name <küme> --root <küme klasörü> --media <livekit-server.exe> --steps d1` (üç kez); küme
+bölüm 14'teki `yanki-cluster up --nodes 2 --users 10050 …` ve `yanki-seed sessions --devices 2` ile.
+
+### 24.3 Push: yazmadan aktarıcıya giden isteğe (10. satır a; F1)
+
+**Ne ve nasıl.** `server/tests/Yanki.IntegrationTests/Push/PushHostTests.cs`'in tek testi
+(`The_rule_runs_on_the_api_node_and_follows_the_table_with_the_worker_on_its_own_node`) üç kez, filtreyle (`dotnet test
+tests/Yanki.IntegrationTests --filter …PushHostTests.The_rule_runs_on_the_api_node`), Debug yapı. Testin sonundaki ölçü:
+çevrimdışı bir kişinin iki tarayıcı aboneliği varken bir DM'ye 50 ms arayla 40 mesaj; her mesajın yazılma anı (kimliğinin
+UUIDv7 zamanı) ile sahte push hizmetinin o mesaja ait isteği kaydettiği an arasındaki süre, bir tarayıcının aldıkları
+üzerinden (40 değer). Test p95'in 5 sn'nin altında olduğunu doğrular.
+
+**Koşullar.** `api` ve `worker` düğümleri test sürecinin içinde iki ayrı host (aynı veritabanı; kuralı yalnız `api` koşturur),
+paylaşılan varsayılan LocalDB örneğinde testin kendi oluşturup sildiği veritabanı, aktarıcının ve tarayıcıların push
+hizmetinin yerine süreç içindeki sahte hizmet (`FakePushService`; şifreleme, VAPID imzası ve istek gerçek, ağ yok). Makine
+ayrılmıştı (yukarıda); başka yük yoktu. Üç koşu 19:50:51–19:52:14Z, her biri ~26 sn, üçü de geçti.
+
+| Koşu | p50 | p95 | en çok | Sınır (p95) |
+|---|---|---|---|---|
+| P1 | 1.114 ms | 1.240 ms | 1.240 ms | < 5.000 ms |
+| P2 | 1.087 ms | 1.212 ms | 1.214 ms | < 5.000 ms |
+| P3 | 1.096 ms | 1.222 ms | 1.224 ms | < 5.000 ms |
+
+**Ne gösterir.** Kuralın kendi gecikmesi: değerin çoğu kuralın yazmadan sonra beklediği yerleşme payıdır
+(`PushRuleEngine.SettleMargin`, 1 sn) artı geçiş aralığı (`PushRuleWorker.PassInterval`, 250 ms) ve şifreleme ile isteğin
+kurulması. **Ne göstermez.** Gerçek aktarıcı ve DMZ'deki yolu, gerçek push hizmetine giden ağ ve onun kabulü, tarayıcıya
+teslim; yük altında kural (40 mesaj tek bir DM'de); ayrı makinelerde `api` ve `worker`; tam SQL Server.
