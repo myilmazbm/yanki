@@ -10,12 +10,12 @@
 //   again without a reload, and still show the call.
 // - The call is still the server's: past a reconciliation pass and P48's 45 s after the node's return it is
 //   still running with both seated; then Ada hangs up, Can sees the end and the card is in both timelines.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page, WebSocket } from '@playwright/test';
 import { mediaSkipReason, restartMediaNode } from '../rig/media.ts';
 import type { NodeRestart, NodeStop } from '../rig/media.ts';
-import { MEDIA_LIVEKIT_FOLDER } from '../rig/run-state.ts';
+import { MEDIA_LIVEKIT_FOLDER, MEDIA_NODE_FOLDER } from '../rig/run-state.ts';
 import { openConversation, send, startDirectChat, textsOf, timeline } from './chat.ts';
 import { expect, test } from './fixtures.ts';
 import type { Person, PersonOptions } from './fixtures.ts';
@@ -234,6 +234,31 @@ function sessionsOf(runDir: string, room: string, identity: string): number {
     ).length;
 }
 
+/**
+ * The drain's own lines in the media node's log (its folder in the run, `logs-media`) written between `from`
+ * and `to`: 1012 (the realtime connections are asked to reconnect) and 5405 (the proxied media signalling
+ * connections are closed), each with the number of connections it named. Only the event id, the time and
+ * the count are read.
+ */
+function drainLines(runDir: string, from: number, to: number): { id: number; count: number }[] {
+  const folder = join(runDir, `logs${MEDIA_NODE_FOLDER.slice('node'.length)}`);
+  const found: { id: number; count: number }[] = [];
+  for (const name of readdirSync(folder).filter((file) => file.endsWith('.log')))
+    for (const line of readFileSync(join(folder, name), 'utf8').split('\n')) {
+      if (!line.includes('"Id":1012') && !line.includes('"Id":5405')) continue;
+      const entry = JSON.parse(line) as {
+        '@t': string;
+        EventId: { Id: number };
+        ConnectionCount?: number;
+        Count?: number;
+      };
+      const at = Date.parse(entry['@t']);
+      if (at < from || at > to) continue;
+      found.push({ id: entry.EventId.Id, count: entry.ConnectionCount ?? entry.Count ?? 0 });
+    }
+  return found;
+}
+
 function note(line: string): void {
   console.info(`[e2e] ${line}`);
   test.info().annotations.push({ type: 'node restart', description: line });
@@ -316,6 +341,19 @@ async function restartUnderCall(
       `${who}: a new app socket`,
     ).toBe(true);
   }
+
+  // The stop was the one asked for: in order the node drained (both pages' app and signal connections were
+  // told or closed by the drain); killed it wrote no drain.
+  const drained = drainLines(base.runDir, restart.stopAt - 1_000, restart.exitedAt + 1_000);
+  if (how === 'orderly') {
+    // At least the two pages' connections (the node may hold others of the run).
+    const most = (id: number) =>
+      Math.max(0, ...drained.filter((line) => line.id === id).map((line) => line.count));
+    expect(most(1012), 'the drain asked the app connections to reconnect').toBeGreaterThanOrEqual(
+      2,
+    );
+    expect(most(5405), 'the drain closed the signal connections').toBeGreaterThanOrEqual(2);
+  } else expect(drained, 'a killed node drains nothing').toEqual([]);
 
   // 1. Media is not cut.
   for (const who of ['ada', 'can'] as const) {
