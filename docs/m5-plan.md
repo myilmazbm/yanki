@@ -1046,6 +1046,18 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   hiçbir belirteçle kesilmez. (c) Bu onarımın, görülen "canlı mesaj ulaşmadı" kusurunun nedeni olduğu koddan
   çıkarılmıştır, gözlenmemiştir; CI'daki görülüşte istek kesilmiyordu. Eski kodda düğüm kaydıyla yapılan doğrulama
   (`m5-missed-frame-confirm`) sonuçlanana dek kusur kapanmış sayılmaz.
+- **P66. İlk karede duraksama: tek bağlantı kalır (2026-12-21).** Neden bulundu (`m5-call-first-frames`): medya
+  kitaplığı varsayılan olarak tek eş bağlantısı kullanır; katılan taraf kamerasını katıldığı anda yayınlarsa aynı
+  bağlantının yeniden pazarlığı gelen ilk karelerden birini düşürür ve görüntü yaklaşık 1,3 sn durur (web yanıtlayanda
+  yüz aramanın 66'sı). İki bağlantıyla yüzde sıfır; ama kamera aramanın 5. saniyesinde açılınca tek bağlantıda da
+  yirmide sıfır. Duraksamayı ölçüm düzeneği üretiyordu (kamerayı kabulden yaklaşık 85 ms sonra açar); kişi yanıtladığı
+  aramaya kamerası kapalı bağlanır (P40 c) ve bu kadar çabuk basamaz. Karar: aynı gün verdiğim "iki bağlantıya geç"
+  kararını geri aldım; kitaplığın varsayılanı kalır (iki bağlantılı kip tam yeniden bağlanmada yakalanmayan iki
+  kitaplık hatası üretiyor ve yanıtlayanın ilk sesini yaklaşık 115 ms geciktiriyor). Sürücünün donma sayımı ve geç
+  kamera ayarı ana dalda (`c4079195`, `e97e4e09`); iki bağlantılı deneme yerel dalda durur
+  (`wp/m5-call-first-frames`, gönderilmez). Açık kalan, sonraki UX listesinde: toplantıya ya da süren aramaya ön
+  denetimden kamerası açık katılan kişi ilk saniyede öbürlerinin görüntüsünü durmuş görebilir (denenmedi). 2. satırın
+  hükmü değişmez.
 
 ## 4. İş paketleri
 
@@ -2291,6 +2303,8 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   kez koştu ve geçti: 67 web akışı (medyalı), .NET 2.411, istemci zinciri, kabuk. `8d83c947`'nin CI'ında medya akışları
   işi düştü: iki akışta yalnız bir sekme "Yankı başka bir sekmede açık" ekranını gösterdi (`m5-tab-lock-alone` arıyor);
   masaüstü işi yeşil (gerçek arama adımı art arda ikinci yeşil).
+- **İlk kare araştırması kapandı (2026-12-21).** P66. Ürün kodu değişmedi; sürücü, ilk kareden sonra donan görüntüyü
+  kuralla sayıyor (`pictureFrozenAtCallee`, `pictureFrozenAtCaller`).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
