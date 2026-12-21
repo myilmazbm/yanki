@@ -129,8 +129,8 @@ Kurulumdan önce, düğümde yükseltilmiş PowerShell'de:
     -CertificateThumbprint <parmak-izi> -DataDir D:\YankiData
 ```
 
-`Fail` satırı varsa durun ve onu giderin. `Warn` satırları kurulumu durdurmaz (provada üçü vardı: hizmet hesabı LocalSystem,
-SQL Server'ın sürümü 2025 değil, diskin boyutu). Betik medya düğümünü denetlemez: onun ön koşulları §3.7'nin 1. adımında ve
+`Fail` satırı varsa durun ve onu giderin. `Warn` satırları kurulumu durdurmaz, her birini okuyun. Gerçek bir pilotta hizmet
+hesabı için Warn çıkmamalıdır (gMSA, LocalSystem değil) ve SQL Server 2025 önerilir. Betik medya düğümünü denetlemez: onun ön koşulları §3.7'nin 1. adımında ve
 §3.8'in 2. adımındadır.
 
 ## 3. Kurulum (tek düğüm, bütün roller)
