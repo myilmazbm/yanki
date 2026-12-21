@@ -142,7 +142,7 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
     /// Replaces every seeded session (the <see cref="LoadSessionTokens.SessionSourceTag"/> rows) with fresh ones;
     /// used after a restore, when the seeded sessions have expired. Touches no other row.
     /// </summary>
-    public async Task RegenerateSessionsAsync(SessionTiming timing, byte[] secret, CancellationToken cancellationToken)
+    public async Task RegenerateSessionsAsync(SessionTiming timing, byte[] secret, CancellationToken cancellationToken, int devices = 1)
     {
         await using (SqlConnection connection = await database.OpenAsync(cancellationToken))
         {
@@ -160,7 +160,7 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
             }
         }
 
-        await WriteSessionsAsync(timing, secret, nextPhase: null, cancellationToken);
+        await WriteSessionsAsync(timing, secret, nextPhase: null, cancellationToken, devices);
     }
 
     private async Task WriteIdentityAsync(CancellationToken cancellationToken)
@@ -220,7 +220,12 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
         await output.WriteLineAsync($"identity: {_p.Users.ToString(CultureInfo.InvariantCulture)} users");
     }
 
-    private async Task WriteSessionsAsync(SessionTiming timing, byte[] secret, int? nextPhase, CancellationToken cancellationToken)
+    /// <remarks>
+    /// M5 (P39 b): <paramref name="devices"/> sessions per user, one per device; device 0's session is the one a single
+    /// device has always had (its id and token), device <c>d</c>'s id is the session sequence <c>d * users + user</c>
+    /// and its token <see cref="LoadSessionTokens.DeriveToken(ReadOnlySpan{byte}, long, int)"/>.
+    /// </remarks>
+    private async Task WriteSessionsAsync(SessionTiming timing, byte[] secret, int? nextPhase, CancellationToken cancellationToken, int devices = 1)
     {
         DateTime now = DateTime.UtcNow;
         DateTime expires = now + timing.Lifetime;
@@ -234,15 +239,17 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
             [typeof(Guid), typeof(Guid), typeof(string), typeof(DateTime), typeof(DateTime), typeof(DateTime), typeof(string), typeof(byte)],
             row =>
             {
-                if (user >= _p.Users)
+                if (user >= _p.Users * (long)devices)
                 {
                     return false;
                 }
 
                 // The token exists only inside this expression; only its storage hash leaves it.
+                int device = user / _p.Users;
+                int ordinal = user % _p.Users;
                 row[0] = ids.Session(user);
-                row[1] = ids.User(user);
-                row[2] = LoadSessionTokens.StorageHash(LoadSessionTokens.DeriveToken(secret, user));
+                row[1] = ids.User(ordinal);
+                row[2] = LoadSessionTokens.StorageHash(LoadSessionTokens.DeriveToken(secret, ordinal, device));
                 row[3] = issued;
                 row[4] = expires;
                 row[5] = now;
@@ -259,7 +266,7 @@ internal sealed class SeedWriter(SeedDatabase database, SeedPlan plan, SeedIds i
 
         await transaction.CommitAsync(cancellationToken);
         await output.WriteLineAsync(
-            $"sessions: {_p.Users.ToString(CultureInfo.InvariantCulture)} seeded sessions, usable until {expires.ToString("u", CultureInfo.InvariantCulture)}");
+            $"sessions: {(_p.Users * (long)devices).ToString(CultureInfo.InvariantCulture)} seeded sessions ({devices.ToString(CultureInfo.InvariantCulture)} per user), usable until {expires.ToString("u", CultureInfo.InvariantCulture)}");
     }
 
     private async Task WriteConversationsAsync(CancellationToken cancellationToken)

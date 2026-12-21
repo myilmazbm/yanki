@@ -26,6 +26,7 @@ internal static class LoadCommand
         string folder = Path.Combine(cluster.Root, "runs", runId);
         FilesLoad? files = FilesLoad.From(arguments, folder, cluster.Root, runId, traffic.Duration);
         PushLoad? pushOption = PushLoad.From(arguments, folder);
+        string? mediaOption = arguments.String("--media");
         ClusterCommands.Unused(arguments);
         if (files is not null && pushOption is not null)
         {
@@ -38,6 +39,7 @@ internal static class LoadCommand
 
         byte[] secret = ClusterCommands.Secret();
         folder = RunSupport.RunFolder(cluster, runId);
+        await using MediaServer? media = mediaOption is null ? null : MediaServer.From(arguments, folder);
         reportPath ??= Path.Combine(folder, "load-report.json");
         Console.WriteLine($"Load run {runId}: one node, {users} users; files in {folder}");
 
@@ -52,7 +54,7 @@ internal static class LoadCommand
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  M5 push {push.Mode}: node 0 as yanki-testnode; {push.Subscriptions} subscriptions seeded."));
             try
             {
-                return await RunAsync(cluster, traffic, runId, folder, reportPath, extra, search, files, secret, cancellationToken, push);
+                return await RunAsync(cluster, traffic, runId, folder, reportPath, extra, search, files, secret, cancellationToken, push, media);
             }
             finally
             {
@@ -63,14 +65,14 @@ internal static class LoadCommand
 
         if (files is null)
         {
-            return await RunAsync(cluster, traffic, runId, folder, reportPath, extra, search, files, secret, cancellationToken);
+            return await RunAsync(cluster, traffic, runId, folder, reportPath, extra, search, files, secret, cancellationToken, media: media);
         }
 
         files.Prepare();
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  M4 file load: share folder {files.BlobRoot} (plans to write up to {files.PlannedGb:F1} GB; {files.FreeGbAtStart:F0} GB free, {files.RequiredFreeGb:F0} GB required), scanner {files.Scanner}, roles api,worker (yanki-testnode)."));
         try
         {
-            return await RunAsync(cluster, traffic, runId, folder, reportPath, extra, search, files, secret, cancellationToken);
+            return await RunAsync(cluster, traffic, runId, folder, reportPath, extra, search, files, secret, cancellationToken, media: media);
         }
         finally
         {
@@ -96,11 +98,24 @@ internal static class LoadCommand
         FilesLoad? files,
         byte[] secret,
         CancellationToken cancellationToken,
-        PushLoad? push = null)
+        PushLoad? push = null,
+        MediaServer? media = null)
     {
         NodeInfo node = cluster.Nodes[0];
         string? nodeMask = CoreLayout.Union(cluster.Nodes);
-        await ClusterCommands.StartNodesAsync(cluster, [node], secret, mesh: false, runId, nodeMask, cancellationToken, files?.Launch() ?? push?.Launch(node));
+        NodeLaunch? launch = files?.Launch() ?? push?.Launch(node);
+        long? liveCallsAtStart = media is null ? null : await LiveCallsAsync(SqlSide.ConnectionString(cluster.Database), cancellationToken);
+        if (media is not null)
+        {
+            // M5: the media server first (its webhook points at node 0), then the node with the media node configured.
+            await media.StartAsync(cluster, node, nodeMask, cancellationToken);
+            launch = launch is null
+                ? new NodeLaunch("yanki", node.Role, [], media.NodeSettings(node))
+                : launch with { Settings = [.. launch.Settings, .. media.NodeSettings(node)] };
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  M5 media: {media.Version} (SHA-256 checked) on {string.Join(", ", media.Sockets)}; node 0 configured with media node {MediaServer.NodeName}."));
+        }
+
+        await ClusterCommands.StartNodesAsync(cluster, [node], secret, mesh: false, runId, nodeMask, cancellationToken, launch);
         string connection = SqlSide.ConnectionString(cluster.Database);
         using var sampling = new CancellationTokenSource();
         Task sampler = files?.SampleAsync(node, connection, sampling.Token) ?? Task.CompletedTask;
@@ -119,11 +134,31 @@ internal static class LoadCommand
         string sqlMask = await RunSupport.ApplySqlAffinityAsync(cluster, cancellationToken);
         SqlSide.CacheState cacheBefore = await SqlSide.ReadCacheStateAsync(connection, cancellationToken);
 
+        // M5 (m5-measure-load): the processor time of the run's own processes, by process id.
+        await using var cpu = new CpuSampler();
+        cpu.Watch("node-0", node.Pid);
+        if (cluster.Database.CreatedInstance)
+        {
+            cpu.Watch("sql", await SqlSide.ProcessIdAsync(connection, cancellationToken));
+        }
+
+        if (media?.Pid is { } livekitPid)
+        {
+            cpu.Watch("livekit", livekitPid);
+        }
+
         string wsReport = Path.Combine(folder, "wsload-report.json");
         List<string> wsArguments = traffic.Arguments([node], 0, withFanout: true);
         wsArguments.AddRange(["--report", wsReport, "--run-id", runId, .. files?.WsloadArguments() ?? [], .. extra]);
         ulong? generatorMask = cluster.Affinity.Generator is { } g ? Native.ParseHex(g) : null;
-        int wsExit = await ToolProcess.RunAsync("yanki-wsload", wsArguments, Path.Combine(folder, "wsload.log"), generatorMask, null, cancellationToken);
+        int wsExit;
+        using (ToolProcess generator = ToolProcess.Start("yanki-wsload", wsArguments, Path.Combine(folder, "wsload.log"), generatorMask))
+        {
+            cpu.Watch("generator", generator.Id);
+            cpu.Start();
+            wsExit = await generator.WaitAsync(cancellationToken);
+        }
+
         DateTime wsEndedUtc = DateTime.UtcNow;
 
         SqlSide.CacheState cacheAfter = await SqlSide.ReadCacheStateAsync(connection, cancellationToken);
@@ -139,6 +174,13 @@ internal static class LoadCommand
             Console.WriteLine("  Waiting for the scan queue to drain.");
             (drained, drainSeconds) = await files.DrainAsync(connection, cancellationToken);
             (provider, providerVersion) = await FilesLoad.ProviderAsync(connection, node.NodeId, cancellationToken);
+        }
+
+        long? liveCallsAtEnd = null;
+        if (media is not null)
+        {
+            await media.ReadRoomsAsync(cancellationToken);
+            liveCallsAtEnd = await LiveCallsAsync(connection, cancellationToken);
         }
 
         await ClusterCommands.StopAllAsync(cluster, cancellationToken);
@@ -255,6 +297,21 @@ internal static class LoadCommand
                 push.Write(json, from, to);
             }
 
+            if (media is not null)
+            {
+                media.Write(json);
+
+                // Calls ringing or live in the database before the node started and after the generator ended (both should
+                // be 0: a run starts from no live call and leaves none).
+                json.WriteNumber("liveCallsAtStart", liveCallsAtStart ?? -1);
+                json.WriteNumber("liveCallsAtEnd", liveCallsAtEnd ?? -1);
+            }
+
+            cpu.Write(json, CpuWindows(wsReport));
+
+            // M5: the node's media, call job and card instruments as its dump has them (diagnostic, never judged).
+            WriteM5Meters(json, node.DumpPath);
+
             RunSupport.CopyFrom(json, wsReport, "generator");
             json.WriteEndObject();
         }
@@ -267,6 +324,75 @@ internal static class LoadCommand
         Console.WriteLine($"Load run {runId}: {summary}{string.Concat(invalid.Concat(failures).Select(r => Environment.NewLine + "  - " + r))}");
         Console.WriteLine($"Report: {reportPath}");
         return verdict switch { "passed" => 0, "failed" => 1, _ => 3 };
+    }
+
+    /// <summary>
+    /// The processor windows of a load run, from the generator's report: its steady window and, with a reconnect wave, the
+    /// ten seconds before the wave, its first ten and its first fifteen seconds (docs/m5-measurements.md section 1, P39 b,
+    /// and the m5-calls-finish entry).
+    /// </summary>
+    internal static List<(string Name, DateTime From, DateTime To)> CpuWindows(string wsReport)
+    {
+        var windows = new List<(string, DateTime, DateTime)>();
+        if (!File.Exists(wsReport))
+        {
+            return windows;
+        }
+
+        using FileStream stream = File.OpenRead(wsReport);
+        using JsonDocument document = JsonDocument.Parse(stream);
+        JsonElement root = document.RootElement;
+        if (!root.TryGetProperty("trafficStartUtc", out JsonElement started) || !root.TryGetProperty("config", out JsonElement config))
+        {
+            return windows;
+        }
+
+        DateTime traffic = started.GetDateTime().ToUniversalTime();
+        TimeSpan warmup = TimeSpan.FromSeconds(config.GetProperty("warmupSeconds").GetDouble());
+        TimeSpan duration = TimeSpan.FromSeconds(config.GetProperty("durationSeconds").GetDouble());
+        DateTime steady = traffic + warmup;
+        windows.Add(("steady", steady, steady + duration));
+        if (config.TryGetProperty("reconnectAtSeconds", out JsonElement at) && at.ValueKind == JsonValueKind.Number)
+        {
+            DateTime wave = steady + TimeSpan.FromSeconds(at.GetDouble());
+            windows.Add(("beforeWave10s", wave - TimeSpan.FromSeconds(10), wave));
+            windows.Add(("waveFirst10s", wave, wave + TimeSpan.FromSeconds(10)));
+            windows.Add(("waveFirst15s", wave, wave + TimeSpan.FromSeconds(15)));
+        }
+
+        return windows;
+    }
+
+    /// <summary>Calls ringing or live (<c>dbo.calls.state</c> below ended: stored 0 ringing, 1 active, 2 ended).</summary>
+    private static async Task<long> LiveCallsAsync(string connection, CancellationToken cancellationToken)
+    {
+        await using var sql = new Microsoft.Data.SqlClient.SqlConnection(connection);
+        await sql.OpenAsync(cancellationToken);
+        await using var command = new Microsoft.Data.SqlClient.SqlCommand("SELECT COUNT_BIG(*) FROM dbo.calls WHERE state < 2;", sql);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken) ?? 0L);
+    }
+
+    /// <summary>The dump's series of the M5 meters (media, call jobs, cards, push), copied as they are.</summary>
+    private static void WriteM5Meters(Utf8JsonWriter json, string? dumpPath)
+    {
+        json.WriteStartArray("m5Meters");
+        if (dumpPath is not null && File.Exists(dumpPath))
+        {
+            using FileStream stream = File.OpenRead(dumpPath);
+            using JsonDocument document = JsonDocument.Parse(stream);
+            foreach (JsonElement series in document.RootElement.EnumerateArray())
+            {
+                if (series.TryGetProperty("instrument", out JsonElement name) && name.GetString() is { } instrument
+                    && (instrument.StartsWith("yanki.media.", StringComparison.Ordinal)
+                        || instrument.StartsWith("yanki.calls.", StringComparison.Ordinal)
+                        || instrument.StartsWith("yanki.push.", StringComparison.Ordinal)))
+                {
+                    series.WriteTo(json);
+                }
+            }
+        }
+
+        json.WriteEndArray();
     }
 
     /// <summary>The generator's steady window: its traffic start plus the warm-up, for the duration.</summary>

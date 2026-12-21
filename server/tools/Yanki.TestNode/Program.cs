@@ -21,7 +21,8 @@ namespace Yanki.TestNode;
 /// <c>--testnode-push-subscriber &lt;file&gt;</c> (<see cref="PushMeasurement"/>: push's load measurement, an in-memory key
 /// and a transport that drops every request inside the process). M5 (m5-e2e-rig): <c>--testnode-media-set-key</c> runs
 /// the product's <c>media-node set-key</c> handler without the privilege check instead of a node
-/// (<see cref="MediaKeyCommand"/>).
+/// (<see cref="MediaKeyCommand"/>). M5 (m5-measure-load): <c>--testnode-mesh-dump &lt;file&gt;</c>, the mesh link's frames,
+/// bytes and peer queue depth as the node's own writer sees them (<see cref="MeshMeasurement"/>).
 /// </remarks>
 internal static class Program
 {
@@ -45,11 +46,12 @@ internal static class Program
         string? push = null;
         string? pushDump = null;
         string? pushSubscriber = null;
+        string? meshDump = null;
         var rest = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
             string name = args[i];
-            if (name is not ("--testnode-scanner" or "--testnode-files-dump" or HoldFileOption or "--testnode-push" or "--testnode-push-dump" or "--testnode-push-subscriber"))
+            if (name is not ("--testnode-scanner" or "--testnode-files-dump" or HoldFileOption or "--testnode-push" or "--testnode-push-dump" or "--testnode-push-subscriber" or "--testnode-mesh-dump"))
             {
                 rest.Add(name);
                 continue;
@@ -79,6 +81,9 @@ internal static class Program
                 case "--testnode-push-subscriber":
                     pushSubscriber = value;
                     break;
+                case "--testnode-mesh-dump":
+                    meshDump = value;
+                    break;
                 default:
                     holdFile = value;
                     break;
@@ -105,12 +110,14 @@ internal static class Program
 
         using FilesInstrumentDump? files = filesDump is null ? null : new FilesInstrumentDump();
         using PushMeasurement? pushMeasurement = push is null ? null : new PushMeasurement(push, pushSubscriber);
+        MeshMeasurement? mesh = meshDump is null ? null : new MeshMeasurement();
         int code;
         using (HostBuildingHook.Install(services =>
         {
             Server.Hosting.LoopbackGuardService.AddFirst(services, static _ => true);
             files?.Share.Register(services);
             pushMeasurement?.Register(services);
+            mesh?.Register(services);
             if (scanner == "amsi-measure")
             {
                 MeasureScanning.Register(services);
@@ -126,6 +133,7 @@ internal static class Program
 
         files?.Write(filesDump!);
         pushMeasurement?.Write(pushDump!);
+        mesh?.Write(meshDump!);
         return code;
     }
 }

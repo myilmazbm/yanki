@@ -50,11 +50,13 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             ? RunEvents.StatusLoopAsync(statusPath, options, _metrics, context, () => _clients, () => _phase, statusStop.Token)
             : Task.CompletedTask;
 
-        _clients = new VirtualClient[options.Users];
-        for (int i = 0; i < options.Users; i++)
+        // M5 (P39 b): with --devices n, clients n*k .. n*k+n-1 are the n devices of user --user-offset + k.
+        _clients = new VirtualClient[options.Users * options.Devices];
+        for (int i = 0; i < _clients.Length; i++)
         {
-            long ordinal = options.UserOffset + i;
-            _clients[i] = new VirtualClient(ordinal, LoadSessionTokens.DeriveToken(secret, ordinal), context);
+            long ordinal = options.UserOffset + (i / options.Devices);
+            int device = i % options.Devices;
+            _clients[i] = new VirtualClient(ordinal, LoadSessionTokens.DeriveToken(secret, ordinal, device), context, device);
         }
 
         // Ramp: open connections at the requested rate; each client is ready once welcomed and synced (or failed).
@@ -123,6 +125,15 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             _metrics.Rev.SetWave(from, from + Ticks.Of(RevPhase.WaveSpan));
         }
 
+        CallTraffic? calls = null;
+        if (options.HasCalls)
+        {
+            calls = new CallTraffic(options, context);
+            calls.Start(_clients);
+            context.Calls = calls;
+            await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"calls: {calls.Pairs} DM pairs of connected clients"));
+        }
+
         var connections = new ConnectionSampler();
         using var background = CancellationTokenSource.CreateLinkedTokenSource(run.Token);
         Task sampler = SampleAsync(connections, steadyStart, steadyEnd, background.Token);
@@ -132,6 +143,7 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             ? WaveAsync(steadyStart + (long)(at.TotalSeconds * freq), cancellationToken)
             : Task.CompletedTask;
         Task control = options.ControlPath is { } controlPath ? ControlAsync(controlPath, background.Token) : Task.CompletedTask;
+        Task callSampler = calls?.SampleAsync(background.Token) ?? Task.CompletedTask;
 
         var schedule = new TrafficSchedule(options, context, _clients, trafficStart, steadyEnd, files);
         _phase = "traffic";
@@ -140,6 +152,12 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         {
             // File messages still uploading and the upload phase's last uploads finish before the settle (each judged).
             await files.DrainAsync(TimeSpan.FromMinutes(2), cancellationToken);
+        }
+
+        if (calls is not null)
+        {
+            // M5: the calls still running finish (an unanswered ring lasts the server's ringSeconds); then the settle.
+            await calls.DrainAsync(TimeSpan.FromSeconds(75), cancellationToken);
         }
 
         _phase = "settle";
@@ -158,6 +176,7 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         await Quiet(sampler);
         await Quiet(sweeper);
         await Quiet(control);
+        await Quiet(callSampler);
         _phase = "done";
         await statusStop.CancelAsync();
         await Quiet(status);
@@ -168,7 +187,7 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
 
         int cores = options.AllottedCores ?? AllottedCores();
         double cpuPercent = wall > 0 ? 100.0 * cpuTime.TotalSeconds / (wall * cores) : double.NaN;
-        return RunSummary.From(options, _metrics, _transport, _clients, connections, cpuPercent, cores, highResolution, context.FanoutConversation);
+        return RunSummary.From(options, _metrics, _transport, _clients, connections, cpuPercent, cores, highResolution, context.FanoutConversation) with { Calls = calls };
     }
 
     /// <summary>
@@ -420,6 +439,11 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
                 Random.Shared.Shuffle(_burstOrder);
                 streams.Add(new Lane(times, (intended, k) => SendBurst(intended, k)));
             }
+        }
+
+        if (context.Calls is { } calls)
+        {
+            streams.Add(new Lane(options.CallRate, start, (intended, _) => calls.Issue(intended)));
         }
 
         if (files is not null)

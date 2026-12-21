@@ -60,6 +60,9 @@ internal sealed record RunSummary
 
     public double SteadySeconds { get; init; }
 
+    /// <summary>M5: the call load (null without <c>--call-rate</c>).</summary>
+    public CallTraffic? Calls { get; init; }
+
     public int Users { get; init; }
 
     public int EverWelcomed { get; init; }

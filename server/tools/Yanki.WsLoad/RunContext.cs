@@ -33,6 +33,9 @@ internal sealed class RunContext(LoadOptions options, RunMetrics metrics, IReadO
     /// <summary>Reactions this process's clients hold (rev scenario).</summary>
     public ReactionState Reactions { get; } = new();
 
+    /// <summary>M5: the call load of the run (null without <c>--call-rate</c>).</summary>
+    public CallTraffic? Calls { get; set; }
+
     /// <summary>The traffic has stopped; uncontrolled closes are no longer reconnected.</summary>
     public CancellationTokenSource Stopping { get; } = new();
 

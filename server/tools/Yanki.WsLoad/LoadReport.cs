@@ -145,6 +145,7 @@ internal static class LoadReport
             checks.Add(new Check("rev.changes.errors", rev.ChangesErrors, 0, rev.ChangesErrors == 0));
         }
 
+        s.Calls?.Evaluate(s.SteadySeconds, t, invalid, checks);
         if (s.Files is { } files)
         {
             EvaluateFiles(s, files, t, invalid, checks);
@@ -385,8 +386,13 @@ internal static class LoadReport
         {
             json.WriteNumber("reconnectAtSeconds", at.TotalSeconds);
             json.WriteNumber("reconnectFraction", options.ReconnectFraction);
+            json.WriteNumber("reconnectDelayMaxMs", options.ReconnectDelayMax.TotalMilliseconds);
+            json.WriteString("callsRead", options.CallsRead);
         }
 
+        // M5 (m5-measure-load).
+        json.WriteNumber("devices", options.Devices);
+        json.WriteNumber("callRate", options.CallRate);
         json.WriteEndObject();
 
         json.WriteStartObject("generator");
@@ -517,6 +523,7 @@ internal static class LoadReport
             WriteRev(json, s, options, rev);
         }
 
+        s.Calls?.Write(json, s.SteadySeconds);
         if (s.Files is { } files)
         {
             WriteFiles(json, s, files, options.Thresholds);
@@ -662,6 +669,11 @@ internal static class LoadReport
         if (s.Files is { } f && f.Unavailable.Values.Sum() is > 0 and long unavailable)
         {
             output.WriteLine(Text($"files: {unavailable} unavailable answer(s) ({string.Join(", ", f.Unavailable.Where(static p => p.Value > 0).OrderBy(static p => p.Key, StringComparer.Ordinal).Select(static p => Text($"{p.Key} {p.Value}")))})"));
+        }
+
+        if (s.Calls is { } calls)
+        {
+            output.WriteLine(calls.Line(s.SteadySeconds));
         }
 
         output.WriteLine(Text($"first arrivals: live {s.FirstArrivals[DeliveryPaths.Live]}, other paths {s.FirstArrivals.Sum() - s.FirstArrivals[DeliveryPaths.Live]}, duplicates {s.Duplicates.Sum()}"));

@@ -1116,6 +1116,7 @@ internal static class ChaosCommand
                 json.WriteNumber("recoverySyncFailures", checks.SyncFailuresOutside);
                 json.WriteNumber("recoverySyncFailuresOfRehomedClients", checks.SyncFailuresRehomed);
                 json.WriteNumber("wireDuplicates", checks.WireDuplicatesOutside);
+                WriteRepeats(json, checks.ReplayBoundRepeatsOutside);
                 json.WriteNumber("resyncRequired", checks.ResyncOutside);
                 json.WriteStartArray("resyncRequiredOutside");
                 foreach ((string role, long ordinal, long at, int conversations) in checks.ResyncOutsideList)
@@ -1290,6 +1291,11 @@ internal static class ChaosCommand
                 json.WriteEndObject();
             }
 
+            if (checks.ReplayBoundRepeatsOutside is { } repeatsOutside)
+            {
+                Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  Repeats at or below a replay bound (P34; reported, not judged): {checks.ReplayBoundRepeatsInside.Values.Sum()} inside the intervals, {repeatsOutside} outside."));
+            }
+
             Console.WriteLine($"Chaos run {run.RunId}: {verdict.ToUpperInvariant()}{string.Concat(invalid.Concat(failures).Select(r => Environment.NewLine + "  - " + r))}");
             Console.WriteLine($"Report: {reportPath}");
             return verdict switch { "passed" => 0, "failed" => 1, _ => 3 };
@@ -1308,7 +1314,24 @@ internal static class ChaosCommand
         json.WriteNumber("rateLimitedSends", rateLimited);
         json.WriteNumber("recoverySyncFailures", syncs);
         json.WriteNumber("wireDuplicates", duplicates);
+        WriteRepeats(json, checks.ReplayBoundRepeatsOutside is null ? null : checks.ReplayBoundRepeatsInside.GetValueOrDefault(name));
         json.WriteEndObject();
+    }
+
+    /// <summary>
+    /// The allowed repeats at or below a connection's replay bound (P34): reported, never judged (m5-measure-load); null
+    /// when no events file of the run carried them.
+    /// </summary>
+    private static void WriteRepeats(Utf8JsonWriter json, long? repeats)
+    {
+        if (repeats is { } n)
+        {
+            json.WriteNumber("replayBoundRepeats", n);
+        }
+        else
+        {
+            json.WriteNull("replayBoundRepeats");
+        }
     }
 
     private static void WriteInts(Utf8JsonWriter json, string name, IEnumerable<int> values)

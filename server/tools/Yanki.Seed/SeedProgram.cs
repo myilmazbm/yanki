@@ -154,7 +154,9 @@ internal static class SeedProgram
     private static async Task<int> SessionsAsync(SeedDatabase database, SeedArguments arguments, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         SessionTiming timing = Timing(arguments);
-        if (Unused(arguments, error) || (!Usable(timing) && Fail(error, "--session-hours must be positive and below --server-absolute-days.")))
+        int devices = arguments.Int("--devices", 1);
+        if (Unused(arguments, error) || (!Usable(timing) && Fail(error, "--session-hours must be positive and below --server-absolute-days."))
+            || (devices is < 1 or > 4 && Fail(error, "--devices must be 1 to 4.")))
         {
             return 2;
         }
@@ -177,7 +179,7 @@ internal static class SeedProgram
         await database.AssertOnlySeededIdentitiesAsync(ids, cancellationToken);
         SeedPlan plan = SeedPlan.Build(SeedParameters.FromJson(state.Parameters));
         var writer = new SeedWriter(database, plan, ids, state.Anchor ?? DateTime.UtcNow, output);
-        await writer.RegenerateSessionsAsync(timing, secret, cancellationToken);
+        await writer.RegenerateSessionsAsync(timing, secret, cancellationToken, devices);
         return 0;
     }
 
