@@ -1130,6 +1130,32 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   sunucusu test sürecine bağlı kalıyordu; `8fe660d3`). İlk düşüşün kendisi koşucunun yavaşlığıydı: bir sayfanın oturum
   sorgusu 2 sn sınırını aştı ve sayfa "Sunucuya ulaşılamıyor" ekranında tıklama bekledi (sonraki UX listesine: ekran
   kendiliğinden yeniden denesin).
+- **P72. Laboratuvar günü: 7. ve 2. satırın hükmü, 8. satırın laboratuvar ayağı (2026-12-21).** `m5-lab` iki oturumda
+  koştu ve birleşti (`fc4299ff`; bağımsız okuma ve düzeltme turuyla; kayıt bölüm 16–20). Laboratuvar baştan sona
+  temizlendi; üç makinenin güvenlik duvarı listeleri başlangıçtakiyle birebir aynı. **7. satır tutar** (istemcinin aldığı
+  yön): medya düğümüne yalnız TURN/TLS'ten ulaşan istemcide ilk ses ve görüntü p95 272–320 ms, en kötü 329 ms (sınır 3
+  sn); Edge ve WebView2, yüksüz ve yük yanında; her seride 30 katılımın 30'u TLS aktarımında. Yalnız UDP kapalıyken 25
+  katılım ICE/TCP, 5'i TURN/TLS, en kötü 283 ms. `.local` ile biten TURN adı WebView2'yi de 3,2 sn bekletir (kural
+  sürer: böyle ad verilmez). Adlı kalanlar: (a) istemcinin gönderdiği yön ölçülmedi (görev dosyam tek yönü yazmıştı):
+  bir sonraki laboratuvar oturumunda istemcinin kamerası açık kısa bir seri koşar, 3 sn'yi aşarsa hüküm yeniden açılır.
+  (b) "Yük" hafifti (sekiz yayıncı, düğüm yaklaşık %4; sınır yük üretecinindi): sınıra yakın düğümde TURN/TLS M7'nin
+  gerçek donanım koşusuna. **2. satır tutar**: iki makinede p95 383 ms (Edge ile Edge) ve 391 ms (kabuk yanıtlar), en
+  kötü 428 ms; tek makinede 507 ve 585 ms (bölüm 4); sınır 2 sn. Davetten zile p95 9–12 ms; iki makinenin saat farkı
+  seri boyunca 0,4 ms'den az oynadı. **8. satırın laboratuvar ayağı**: kişisiz koşabilen 24 adımın 21'i geçti; düşen üçü
+  ekranında kimse olmayan oturumun sonucudur (Windows pencereyi görünür saymaz, sayfa gizlenmez). Hüküm pilottadır;
+  kişiye kalanlar kayıt bölüm 19'da (gerçek bildirim ve düğmeleri, "Rahatsız etmeyin", ekran seçici ve kabuktan paylaşım,
+  tepside ve simge durumunda gizli sayfa, çıkışın zorlamasız bitmesi: o oturumda süreç 5,3 sn sonra kabuğun kendi sert
+  durdurmasıyla bitti, ayrılış ve sunucudaki durum doğruydu). Kararlarım: (c) webhook ilk oturumda gelmedi (medya
+  sunucusu ürünün sınama sertifikasına güvenmiyordu); laboratuvar kurallarına ekledim: sınama kökünün açık sertifikası
+  düğümün de güvenilen köklerine konur (temizlikte kaldırıldı). Kılavuza yazıldı: medya düğümü ürünün sertifika
+  zincirine güvenmezse aramalar çalışır ama katılma ve ayrılma ürüne 30 sn'lik uzlaştırmayla ulaşır; `doctor` söyler.
+  (d) SQL VM'inin kök deposu ilk oturumda bir sertifika kazandı (bizim değil; büyük olasılıkla Windows'un kök
+  güncellemesi, başsız Edge'imiz tetikledi): bırakıldı, sahibe söylenir; sonraki ikinci uçlarda Edge arka plan ağı kapalı
+  başlar ve sayım yinelenir. (e) Kabul testinin düzeltme turundaki biçimi (etkin güvenlik duvarı deposu, yerel kuralları
+  kapatan ilke, bağlı port denetimi yalnız `rtc.udp_port` ile) laboratuvarda koşmadı: provanın kurulumunda koşar. (f)
+  `Install-Yanki.ps1` `-Urls`'te virgülü reddeder (ayırıcı `;`). (g) Ürünün arama başlatma sınırı
+  (dakikada 10, ani 5) hızlı bir test serisinin her sekizinci aramasını reddetti: kişi için sorun değil; sürücüler 7 sn
+  arayla başlatır.
 
 ## 4. İş paketleri
 
@@ -2395,6 +2421,9 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   onarımı (`8fe660d3`), çalma onarımı (`5cf46700`) ve küçük ek işler (`63d08545`) birleşti. Çalma onarımıyla birleşik
   ağaç tam denetimden geçti: 69 web akışı (medyalı), birim 997, bütünleştirme 1.066, sözleşme 173, kabuk. Sırada
   laboratuvar günü (`m5-lab`).
+- **Laboratuvar günü bitti; 7. ve 2. satır tuttu (2026-12-21).** P72. `m5-lab` birleşti (`fc4299ff`); betik denetimi
+  temiz, laboratuvar temiz. Düğüm VM'i pilot bitene dek sekiz işlemci ve 16 GB'ta kalır. Sırada: push ayağı (sahibin
+  çıkış yanıtı; yanıt gelmezse adlı sapma), pilot provası (kurulumunda P72 a ve e), pilot, kapanış denetimi.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama

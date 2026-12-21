@@ -1148,9 +1148,9 @@ kapıları açık) ve kabukta bir kez `.local` ile biten bir TURN adıyla. Ayrı
   eder; sertifika deposuna bizden bir şey konmadı. **Ama SQL VM'inin depoları değişti**: bu oturum boyunca
   `LocalMachine\Root` 16'dan 17'ye, `AuthRoot` 3'ten 4'e çıktı (ikisinde de bizim sertifikamız yok) ve temizlikten sonra da
   17 ve 4'te kaldı. O aralıkta o makinedeki yeni iş yalnız bizim Edge'imizdi: büyük olasılıkla Windows'un kök sertifikaları
-  kendiliğinden güncellemesi, Edge'in TLS bağlantılarıyla tetiklendi. Eklenen iki sertifika bırakıldı; bırakılıp
-  bırakılmayacağı ve sonraki ikinci uçların Edge'i Microsoft'a giden ağ özellikleri kapalı başlatıp başlatmayacağı liderin
-  kararıdır. Aygıtlar her yerde sahte (`--use-fake-device-for-media-stream`; sahte kamera
+  kendiliğinden güncellemesi, Edge'in TLS bağlantılarıyla tetiklendi. Eklenen bırakıldı (plan P72: Windows'un kendi kök
+  programından gelir, o zincirle karşılaşan her program aynısını getirir; kaldırmak o makinenin deposunu değiştirmek olurdu).
+  Sonraki ikinci uçlarda Edge arka plan ağı kapalı başlatılır ve aynı sayım yinelenir. Aygıtlar her yerde sahte (`--use-fake-device-for-media-stream`; sahte kamera
   saniyede 20 kare), ses kapalı (`--mute-audio`).
 - **Kısıtlama** istemci VM'inde iki giden kuralımızdır (`Yanki lab:`): (1) etki alanı denetleyicisi dışındaki her adrese bütün
   UDP kapalı; (2) medya düğümünün bütün TCP kapıları kapalı, 443 (TURN/TLS) ve 8443 dışında. **Açık kalan**: ikilinin adresi
@@ -1158,11 +1158,11 @@ kapıları açık) ve kabukta bir kez `.local` ile biten bir TURN adıyla. Ayrı
   çözümlemesi dışında" der; makinenin oturum açması ve dizin araması bozulmasın diye kural adresle yazıldı, bu bir sapmadır
   (medya düğümüne giden UDP'yi etkilemez). "Yalnız UDP kapalı" serisinde yalnız (1) vardı.
 - **Ölçüm.** Karşı uç arar, kamerası çalarken açılır (P40 c; düzenekte olduğu gibi), istemci yanıtlar; istemcinin kendi
-  kamerası kapalı kalır, ölçülen istemcinin aldığıdır. **Bu yalnız bir yöndür (adlı seçim, hükmü liderin)**: §6 katılım süresini
+  kamerası kapalı kalır, ölçülen istemcinin aldığıdır. **Bu yalnız bir yöndür (adlı seçim; karar plan P72)**: §6 katılım süresini
   "2. satırdaki gibi" ölçtürür ve 2. satırın sayısı iki yanda ilk çözülen ses ve görüntüdür; kısıtlı istemcinin TURN/TLS
   üzerinden gönderdiği medyanın karşı uçta ilk karesi (TCP'deki sıraya bağlı tıkanmanın önce vuracağı yukarı yön) ölçülmedi.
-  Alınan yönün 7. satırı karşılayıp karşılamadığı ya da bir sonraki laboratuvar oturumunda istemcinin kamerası açık kısa bir
-  seri koşulup koşulmayacağı liderin kararıdır. **Başlangıç**: Edge'de sayfadaki Yanıtla basışı (basıştan kabul
+  Karar (P72): 7. satırın hükmü alınan yönle verildi; gönderilen yön bir sonraki laboratuvar oturumunda istemcinin kamerası
+  açık kısa bir seriyle ölçülüp buraya eklenir, 3 sn'yi aşarsa hüküm yeniden açılır. **Başlangıç**: Edge'de sayfadaki Yanıtla basışı (basıştan kabul
   isteğinin `fetch`'ine 0–1 ms); kabukta zil kabuğun bildirimidir ve başlangıç kabuğun Windows'un Yanıtla basışını aldığı an
   (`ring.action`; bildirim kayıtlı dikişten etkinleştirildi, basıştan kabul isteğine 1–3 ms). **Bitiş**: bölüm 4'ün
   kaydedicisi (`clients/apps/desktop/harness/measure-calls/probe.ts`, 50 ms'lik okumalar): istemcide sesin gizleme dışı ilk
