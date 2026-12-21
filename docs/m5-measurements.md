@@ -1010,7 +1010,12 @@ bağlantı 11:22:31,90'da yeniden düştü, iptal 11:22:32,04'te yazıldı. Aran
 koşmadı ve satırı hiç duyurmadı; P70 (b)'ye göre düğüm yalnız duyurduğu satırın durmasını söyler, iptal edilen arama sonraki
 geçişte çalanlar arasında da yoktur: durdurma gitmedi. Ekleme: küme bağlantısı düştüğünde (`LostUncontrolled`) düğüm geçişini
 beklemeden koşar (`CallLinkRepair` bağlantı kaybını düğümün duyurusuna iletir); bağlantıdan az önce gelen çalma o anda
-çalarken okunur, yeniden duyurulur ve hatırlanır, durması sonraki geçişte söylenir (D7).
+çalarken okunur, yeniden duyurulur ve hatırlanır, durması sonraki geçişte söylenir (D7). Kapsamadığı: bağlantıdan gelen
+çalma, düğümün sonraki geçişi ya da bu hemen koşan geçiş onu okumadan durur ve durmanın kendi ipucu da kaybolursa (sessizce
+ölen, kalp atışı süresi dolunca fark edilen bağlantı; ya da durmayı atlayan bir boşluk), o satırı hiçbir şey hatırlamaz ve
+cihaz kendi çalma bitişine kadar çalar. Pencere, çalmanın gelişinden sonra en çok bir aralık (3 sn) artı ağın kaybı fark
+etme süresidir. Tatbikat bağlantıyı ani keser (bölünme ve düşürme); sessiz bölünme ölçülmedi. Bağlantı boşlukla bittiğinde de
+(`Gap`) geçiş hemen koşar (okuyucunun bulgusundan sonra eklendi; tatbikatla ölçülmedi).
 
 **Komutlar.** `yanki-cluster drill --name <küme> --root <küme klasörü> --media <livekit-server.exe> --steps a1,a2,b1,b2,d1`
 (A2); aynısı `--steps c1,c2 --media-webhook off` (C2, C3); `--steps d2,d2,d2,d4 --mesh-faults` (D5, işlenmiş araç); önceki
