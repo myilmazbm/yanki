@@ -2327,6 +2327,12 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   kez okudu (P62'nin denemesi: toplam yaklaşık 560 bin token, üç ajanlı paketlerle aynı düzey; iki okuma turu sığdı).
   Birleşik ağaçta istemci zinciri, 67 web akışı (medyalı), sunucu derlemesi ve birim testleri, kabuk: hepsi geçti; ilk
   yük 244,25 / 250 kB.
+- **Kabuk yanıtlarken yüz arama geçti (2026-12-21; `shellans4`, `7f12cc08`).** P64 b'nin kuralıyla, makine
+  ayrılmışken bir kez: 100 döngünün 100'ü hatasız, koşu geçerli, kurulum p95 585 ms. 3. satır üç çiftte de karşılandı;
+  2. satırın p95'leri 507 / 479 / 585 ms. Kamera hatasının nedeni bulunmadı (bu çiftte 298 kayıtlı döngüde 2).
+  Sürücünün yeni sayımı: yanıtlayan kabukta 100 aramanın 35'inde 0,5–0,7 sn duran görüntü (P66'daki düzenek etkisinin
+  kısa biçimi). İkinci ölçüm paketi tek oturumda bitsin diye ikiye bölündü (P62): `m5-measure-load` (9. satır ve
+  dalga ölçümleri) koşuyor; 4. satırın tatbikatı ve yeniden duyuru aralığı ardından `m5-measure-drill`.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
