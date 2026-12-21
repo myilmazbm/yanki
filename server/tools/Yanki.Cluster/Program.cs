@@ -38,6 +38,10 @@ const string Usage = """
               reconnect-delay-max, devices, calls); [--mesh-probe] (nodes as yanki-testnode counting the mesh link's frames,
               bytes and peer queue depth) [--media <livekit-server.exe>] [--server-build <folder of another build's yanki.exe>];
               processor time of every process of the run
+      drill   M5 exit line 4's drill: nodes 0 and 1, mesh on, --media <livekit-server.exe> (both configured), --steps
+              a1,a2,b1,b2,c1,c2,d1,d2,d3,d4 (yanki-wsload drill) [--users 400] [--media-webhook on|off] [--mesh-faults] (nodes
+              as yanki-testnode with the mesh fault switch); the clients' requests (kill, room, joined, delete-room, seats) through
+              the run's control folder (docs/load-tools.md)
       chaos   §1.3 item 4: every node. Same traffic options, and [--kills 3] [--required-kills 3] [--seed <n>]
               [--canaries 30] [--canary-chat-rate 2] [--min-gap 10s] [--restart-delay 0s] [--recover-timeout 120s]
               [--rehome-spread 60s] [--probe <chat-probe.mjs> [--passengers 20] [--passenger-rate 1] [--probe:<opt> <v>]...]
@@ -87,6 +91,7 @@ try
         "down" => await ClusterCommands.DownAsync(arguments, cancellation.Token),
         "load" => await LoadCommand.RunAsync(arguments, cancellation.Token),
         "wave" => await WaveCommand.RunAsync(arguments, cancellation.Token),
+        "drill" => await DrillCommand.RunAsync(arguments, cancellation.Token),
         "chaos" => await ChaosCommand.RunAsync(arguments, cancellation.Token),
         "chaos-verdict" => ChaosCommand.Verdict(arguments),
         "data" => await DataCommand.RunAsync(arguments, cancellation.Token),

@@ -23,12 +23,16 @@ public sealed class CallLoadTests
         Assert.Equal(1, view.CallState);
         Assert.Equal(1, view.CallOwnState);
         Assert.Equal(0, view.CallOutcome);
+        Assert.Equal(29_000, view.CallRingRemainingMs);
+        Assert.Equal(Guid.Empty, view.CallSeatRequestId);
 
         FrameCodec.Decode(Encoding.UTF8.GetBytes(
-            """{"callHint":{"callId":"0193c2a4-0000-7000-8000-000000000001","conversationId":"0193c2a4-0000-7000-8000-000000000002","state":3,"outcome":"CALL_OUTCOME_CANCELLED"}}"""), view);
+            """{"callHint":{"callId":"0193c2a4-0000-7000-8000-000000000001","conversationId":"0193c2a4-0000-7000-8000-000000000002","state":3,"outcome":"CALL_OUTCOME_CANCELLED","seatRequestId":"0193c2a4-0000-7000-8000-000000000009"}}"""), view);
         Assert.Equal(3, view.CallState);
         Assert.Equal(0, view.CallOwnState);
         Assert.Equal(4, view.CallOutcome);
+        Assert.Equal(-1, view.CallRingRemainingMs);
+        Assert.Equal(Guid.Parse("0193c2a4-0000-7000-8000-000000000009"), view.CallSeatRequestId);
     }
 
     [Fact]

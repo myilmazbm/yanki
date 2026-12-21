@@ -107,6 +107,9 @@ internal sealed record LoadOptions
 
     public double CallMissShare { get; init; } = 0.06;
 
+    /// <summary>M5 (the re-announce measure): record the gaps between a ringing call's ring hints on the callee's connection.</summary>
+    public bool CallRingGaps { get; init; }
+
     /// <summary>
     /// M5 (P39 b): devices per person. Each device is a virtual client of its own with its own seeded session
     /// (<c>yanki-seed sessions --devices n</c>); clients <c>2k</c> and <c>2k+1</c> are the two devices of user
@@ -247,6 +250,7 @@ internal sealed record LoadOptions
           --call-rate <n/s> [--call-talk <t> (20s)] [--call-decline-share 0.07] [--call-cancel-share 0.07]
                 [--call-miss-share 0.06]   M5 calls in the clients' DMs, no media: invite, ring hint, accept or decline or
                                       cancel or no answer, hang-up, the end hint and the card (docs/load-tools.md, M5)
+          --call-ring-gaps            M5: report the gaps between a ringing call's ring hints at the callee (re-announce)
           --devices <n> (1)           M5: devices (sessions) per person; needs yanki-seed sessions --devices n
           --reconnect-delay-max <t> (2s)  the random wait before reconnecting after an uncontrolled close (0: none)
           --reaction-rate <n/s> --edit-rate <n/s>   M3 rev traffic on the fan-out channel (needs --fanout-channel)
@@ -279,7 +283,7 @@ internal sealed record LoadOptions
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var flags = new HashSet<string>(StringComparer.Ordinal);
-        string[] flagNames = ["--insecure", "--http-distinct", "--allow-resync"];
+        string[] flagNames = ["--insecure", "--http-distinct", "--allow-resync", "--call-ring-gaps"];
         for (int i = 0; i < args.Length; i++)
         {
             string name = args[i];
@@ -436,6 +440,7 @@ internal sealed record LoadOptions
             ControlPath = Get("--control"),
             Insecure = flags.Contains("--insecure"),
             AllowResync = flags.Contains("--allow-resync"),
+            CallRingGaps = flags.Contains("--call-ring-gaps"),
             Thresholds = thresholds,
         };
         switch (Get("--first-endpoint"))

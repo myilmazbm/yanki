@@ -22,7 +22,9 @@ namespace Yanki.TestNode;
 /// and a transport that drops every request inside the process). M5 (m5-e2e-rig): <c>--testnode-media-set-key</c> runs
 /// the product's <c>media-node set-key</c> handler without the privilege check instead of a node
 /// (<see cref="MediaKeyCommand"/>). M5 (m5-measure-load): <c>--testnode-mesh-dump &lt;file&gt;</c>, the mesh link's frames,
-/// bytes and peer queue depth as the node's own writer sees them (<see cref="MeshMeasurement"/>).
+/// bytes and peer queue depth as the node's own writer sees them (<see cref="MeshMeasurement"/>). M5 (m5-measure-drill):
+/// <c>--testnode-mesh-faults &lt;folder&gt;</c>, the mesh links dropped on purpose while a file named <c>partition</c> exists
+/// in the folder (<see cref="MeshFaultSwitch"/>; not with <c>--testnode-mesh-dump</c>).
 /// </remarks>
 internal static class Program
 {
@@ -47,11 +49,12 @@ internal static class Program
         string? pushDump = null;
         string? pushSubscriber = null;
         string? meshDump = null;
+        string? meshFaults = null;
         var rest = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
             string name = args[i];
-            if (name is not ("--testnode-scanner" or "--testnode-files-dump" or HoldFileOption or "--testnode-push" or "--testnode-push-dump" or "--testnode-push-subscriber" or "--testnode-mesh-dump"))
+            if (name is not ("--testnode-scanner" or "--testnode-files-dump" or HoldFileOption or "--testnode-push" or "--testnode-push-dump" or "--testnode-push-subscriber" or "--testnode-mesh-dump" or "--testnode-mesh-faults"))
             {
                 rest.Add(name);
                 continue;
@@ -84,6 +87,9 @@ internal static class Program
                 case "--testnode-mesh-dump":
                     meshDump = value;
                     break;
+                case "--testnode-mesh-faults":
+                    meshFaults = value;
+                    break;
                 default:
                     holdFile = value;
                     break;
@@ -108,9 +114,16 @@ internal static class Program
             return 2;
         }
 
+        if (meshDump is not null && meshFaults is not null)
+        {
+            await Console.Error.WriteLineAsync("--testnode-mesh-faults and --testnode-mesh-dump both use the mesh's one fault seam: give one.").ConfigureAwait(false);
+            return 2;
+        }
+
         using FilesInstrumentDump? files = filesDump is null ? null : new FilesInstrumentDump();
         using PushMeasurement? pushMeasurement = push is null ? null : new PushMeasurement(push, pushSubscriber);
         MeshMeasurement? mesh = meshDump is null ? null : new MeshMeasurement();
+        MeshFaultSwitch? faults = meshFaults is null ? null : new MeshFaultSwitch(meshFaults);
         int code;
         using (HostBuildingHook.Install(services =>
         {
@@ -118,6 +131,7 @@ internal static class Program
             files?.Share.Register(services);
             pushMeasurement?.Register(services);
             mesh?.Register(services);
+            faults?.Register(services);
             if (scanner == "amsi-measure")
             {
                 MeasureScanning.Register(services);
