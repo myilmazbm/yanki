@@ -1156,6 +1156,30 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   `Install-Yanki.ps1` `-Urls`'te virgülü reddeder (ayırıcı `;`). (g) Ürünün arama başlatma sınırı
   (dakikada 10, ani 5) hızlı bir test serisinin her sekizinci aramasını reddetti: kişi için sorun değil; sürücüler 7 sn
   arayla başlatır.
+- **P73. Pilot provası laboratuvarda; 7. satırın gönderme yönü; küçük düzeltmeler (2026-12-21).** `m5-pilot-rehearsal`
+  birleşti (`2b0be9c8`; bağımsız okuma ve düzeltme turuyla; `docs/m5-pilot-rehearsal.md`, kayıt bölüm 21). Pilot
+  `docs/pilot.md` ile baştan sona kuruldu ve **ayakta bırakıldı** (sahibin kendi denemesi ve pilot için; dökümü ve devir
+  notu depo dışındadır, sonraki bir paket onlarla kaldırır). `doctor`: 23 denetim, 0 hata, 2 uyarı (dosyalar bilerek
+  kapalı); webhook geliyor. Kılavuz 14 yerde düzeltildi; yöneticiyi durduracak üçü: kurulumun sonundaki `doctor` o
+  noktada "sağlıklı değil" der ve bu beklenir; bir günün logu birden çok dosyadadır (tek dosyaya bakan komut günün arama
+  olaylarını bulamadı); kişi sorgusunda `user_name` UPN'dir. **7. satır iki yönde de tutar** (P72 a kapandı): kısıtlı
+  istemcinin gönderdiği medyanın karşı uçtaki ilk karesi p95 390 ms (Edge) ve 536 ms (kabuk), en kötü 556 ms; sayılan 60
+  katılımın hepsi TLS aktarımında; sınır 3 sn. P72 d: ikinci ucun Edge'i arka plan ağı kapalı başlayınca SQL VM'inin kök
+  depoları değişmedi. P72 e: kabul testinin bugünkü biçimi laboratuvarda koştu (132 denetim geçti; kapatılan portta düştü
+  ve kuralı adıyla söyledi). Kararlarım: (a) kayıp denetiminde web oturumunun platformu ve sürümü boş çıkıyordu: ürün
+  kusuruydu (denetimin bildirimleri ikisini taşımıyordu); `m5-small-fixes` düzeltti (bir Opus ajanı, farkı ben okudum;
+  `e60b0e80`), kılavuzun A13'ü kapandı. (b) Kılavuz dosyalar için düğümün yerel klasörünü önermez: biçim paydır (M4'ün
+  gösterdiği); provanın eklediği cümle çıkarıldı. (c) Prova dosyasız koştu (tarama kanıtı M5'in laboratuvar kurallarında
+  yok): sahibin denemesinde dosya gönderimi kapalıdır; istenirse ayrı bir adımda pay ve kanıtla açılır. (d) Kimlik
+  kaynağı yalnız sınama birimine bakar: sahip denemesi için bir sınama kullanıcısına parolayı kendisi verir (parola
+  hiçbir yere yazılmaz); kaynağı bütün dizine açmak sahibin sözüyle olur. (e) Yanıtlayan katılımcı (istemci VM'inde
+  başsız tarayıcı) sahibin tek başına arama denemesi içindir; o makine yeniden başlarsa yeniden başlatılır. (f) CI'da bir
+  kez düşen küme zamanlama testi (5.000 gönderimin en yavaşı 51,6 ms, sınır 50) artık döngünün tamamını (2,5 sn) ve p99'u
+  (50 ms) sınar: yayıncıyı tıkayan bir eş döngüyü bitirtmez, tek bir duraklama yalnız en yavaşı oynatır. Adlı kalanlar:
+  kabuğun içindeki sayfa sunucuya kendini web olarak tanıtır (masaüstü oturumu yönetim ekranında web sayılır; pilot
+  hazırlığında karara bağlanır); güncelleme turu pilot kabuk derlemesi, Authenticode sertifikası ve yayın ister (K3);
+  Edge serisinde bir kez 5402 (bir sinyal isteği sıfırlandı, 3,99 sn sonra yanıtlandı; katılım 522 ms'de tamamlandı):
+  izlenir. Kişiye kalanlar kılavuzun 6.7'sindedir.
 
 ## 4. İş paketleri
 
@@ -2424,6 +2448,9 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
 - **Laboratuvar günü bitti; 7. ve 2. satır tuttu (2026-12-21).** P72. `m5-lab` birleşti (`fc4299ff`); betik denetimi
   temiz, laboratuvar temiz. Düğüm VM'i pilot bitene dek sekiz işlemci ve 16 GB'ta kalır. Sırada: push ayağı (sahibin
   çıkış yanıtı; yanıt gelmezse adlı sapma), pilot provası (kurulumunda P72 a ve e), pilot, kapanış denetimi.
+- **Pilot provası bitti; kurulum laboratuvarda ayakta (2026-12-21).** P73. `m5-pilot-rehearsal` (`2b0be9c8`) ve
+  `m5-small-fixes` (`e60b0e80`) birleşti; 7. satır iki yönde tuttu. Sırada: sahibin kendi denemesi, push ayağı
+  (sahibin çıkış yanıtı; yanıt gelmezse adlı sapma), gerçek kişilerle pilot, kapanış denetimi.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama

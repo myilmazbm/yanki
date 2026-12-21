@@ -15,8 +15,8 @@ sistemidir ve hiçbir ekranda kimse yoktu**. Tarayıcılar başsız Edge 159, ma
 Hizmet hesabı gMSA yerine LocalSystem; DNS adı yerine düğümün adresi (SPN yok, Windows ile sessiz giriş yok: herkes formla
 girdi); kurumun yetkilisi yerine betikle üretilmiş bir sınama kökü (açık sertifikası düğümün ve istemcinin güvenilen
 köklerinde; sertifikalar 120 gün geçerli); boş veritabanını DBA yerine biz açtık (düğümün makine hesabına okuma ve yazma);
-şifreli birim yerine düğümün varsayılan veri klasörü; dosya payı yok ve **dosyalar kapalı** (tek düğümde yerel klasör
-olurdu, ama dosyaların tarama kanıtı standart sınama metnidir ve M5'te laboratuvarda hiç yazılmaz); push kapalı (A5);
+şifreli birim yerine düğümün varsayılan veri klasörü; dosya payı yok ve **dosyalar kapalı** (dosyaların
+tarama kanıtı standart sınama metnidir ve M5'te laboratuvarda hiç yazılmaz); push kapalı (A5);
 TURN/TLS kılavuzun (b-ii) biçiminde düğümün adresinde; medya düğümü ürünle aynı makinede; medya düğümünün kabul testi
 pilot sunucusunda koştu (kılavuz bunu atılabilir bir makineye söyler; burada kurulumdan önce aynı makinede koştu ve kendi
 izlerini temizledi).
