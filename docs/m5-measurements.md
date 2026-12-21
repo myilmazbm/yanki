@@ -1250,6 +1250,9 @@ olmayan bir oturumda ölçülmesi (kabuk yönetici olmayan oturumdaydı); iki ma
 kısıtlı istemcinin gönderdiği medyanın karşı uçtaki ilk karesi (yukarı yön, TURN/TLS üzerinden; yukarıdaki adlı seçim). Ham
 günlükler depo dışındadır.
 
+**Gönderen yön sonradan ölçüldü** (bölüm 21, `m5-pilot-rehearsal`): kısıtlı istemcinin kamerası açık, karşı uçta ilk çözülen
+kare; p95 Edge'de 390 ms, kabukta 536 ms, en kötü 556 ms; sayılan her katılım TLS üzerinden aktarımda.
+
 ## 17. Laboratuvarda webhook (2026-12-21, `m5-lab`, 2. oturum)
 
 **Ne gösterildi.** Bölüm 16'nın adlı sapması kapatıldı: medya düğümünün webhook'u Yankı'ya ulaşır ve katılım ile ayrılış
