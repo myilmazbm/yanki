@@ -9,6 +9,7 @@
 // a push manager; the page does not run in the desktop shell (the shell rings by itself and no
 // worker is registered there). When no key is announced it does nothing at all (P21): no
 // registration, no subscription, no removal.
+import { inDesktopShell, reportedPlatform } from '../../../platform/webPlatform.ts';
 import type { NotifyContent, NotifyPermission } from '../notifyPrefs.ts';
 import { clearWorkerPrefs, writeWorkerPrefs } from '../../../sw/prefs.ts';
 import type { WorkerPrefs } from '../../../sw/prefs.ts';
@@ -96,6 +97,7 @@ export interface WebPushDeps {
   ) => Promise<{ readonly status: number; readonly code?: string }>;
   readonly device: () => {
     readonly id: string;
+    readonly platform: string;
     readonly name: string;
     readonly appVersion: string;
   };
@@ -474,7 +476,7 @@ export class WebPush {
       const device = this.deps.device();
       const registered = await this.bounded(
         this.deps.request('PUT', `/api/v1/devices/${device.id}`, {
-          platform: 'web',
+          platform: device.platform,
           name: device.name,
           appVersion: device.appVersion,
         }),
@@ -579,7 +581,7 @@ function browserLabel(): string {
 /** The page's deps: the browser's own objects. */
 export function browserDeps(deviceId: () => string): WebPushDeps {
   return {
-    inShell: () => '__TAURI_INTERNALS__' in window,
+    inShell: inDesktopShell,
     container: () =>
       'serviceWorker' in navigator && 'PushManager' in window ? navigator.serviceWorker : undefined,
     request: async (method, path, body) => {
@@ -606,6 +608,7 @@ export function browserDeps(deviceId: () => string): WebPushDeps {
     },
     device: () => ({
       id: deviceId(),
+      platform: reportedPlatform(),
       name: browserLabel(),
       appVersion: __YANKI_WEB_VERSION__,
     }),

@@ -278,6 +278,7 @@ test('a session ended with its clean-up incomplete: the sign-in page says why an
 test('a render error caught by a route error component reaches the reporter once, scrubbed; a failed load does not', async () => {
   const sent: ClientErrorReport[] = [];
   const reporter = new ErrorReporter({
+    platform: 'web',
     send: (report) => {
       sent.push(report);
       return Promise.resolve();

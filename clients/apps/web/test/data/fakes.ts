@@ -437,6 +437,7 @@ export function tab(
       },
       createReporter: () =>
         new ErrorReporter({
+          platform: 'web',
           send: (report) => {
             sent.push(report);
             return Promise.resolve();

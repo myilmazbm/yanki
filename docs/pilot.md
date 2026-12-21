@@ -652,6 +652,11 @@ Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" al
   günü başarısız yapar (§6.2). Saatler tarayıcının saat dilimindedir (ekranın üstünde yazar); gün UTC günüdür. Provada
   web oturumlarının satırında Platform "unknown", Sürüm "—" göründü, sonradan düzeltildi (A13; yükseltmeden önce açılmış
   oturumların o günkü satırında düzeltme görünmez, §7).
+- **Platform tarayıcıyı masaüstünden ayırır:** tarayıcı sekmesinin oturumu "web", masaüstü uygulamasınınki "windows"tur;
+  İstemci hataları ekranı da aynı değeri gösterir. Bu ayrımı getiren sürümden önce yüklenmiş bir masaüstü sayfası yeniden
+  yüklenene kadar "web" der. Sürüm ikisinde de web uygulamasınınkidir; masaüstü uygulamasının kendi sürümü sunucuya
+  bildirilmez, katılımcının `shell.jsonl` dosyasındadır (§6.4). Kullanıcının oturum listesi (Kullanıcılar ekranı) platform
+  göstermez: yalnız tarayıcı bilgisini gösterir ve masaüstü uygulamasınınki Edge'inkiyle aynıdır.
 
 Satırı o oturumun o günkü ilk başarılı eşitlemesi (ya da ilk denetimi) doğurur. O gün hiç bağlanmayan kişinin satırı yoktur;
 bu bir eksik değildir.
@@ -743,7 +748,8 @@ ORDER BY received_at;
 ```
 
 `platform` sayıdır (`docs/data-model.md`, `DevicePlatform`: 0 bilinmiyor, 1 web, 2 Windows); provada web oturumlarının
-`loss_audits` satırında 0 vardı, sonradan düzeltildi (A13).
+`loss_audits` satırında 0 vardı, sonradan düzeltildi (A13). Masaüstü uygulamasının oturumu 2'dir; `app_version` onda da web
+uygulamasının sürümüdür. Kabuğun sürümü `shell.jsonl`'nin başlangıç satırındadır (`version`).
 
 ### 6.5 Aramalar için her sabah (beş dakika daha)
 

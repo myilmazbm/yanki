@@ -17,7 +17,12 @@ import {
   subscribeSession,
 } from '../platform/lifecycle.ts';
 import { desktopPendingChanged, setDesktopPending } from '../platform/desktop.ts';
-import { appOrigin, browserNetwork, consoleLogger } from '../platform/webPlatform.ts';
+import {
+  appOrigin,
+  browserNetwork,
+  consoleLogger,
+  reportedPlatform,
+} from '../platform/webPlatform.ts';
 import { newerOnDisk, TabLock } from './activeTab.ts';
 import type { ChannelLike, LockManagerLike } from './activeTab.ts';
 import { DataLayer } from './controller.ts';
@@ -170,6 +175,7 @@ export const dataLayer = new DataLayer({
         await engineModule().sendReport(services, report);
       },
       appVersion: __YANKI_WEB_VERSION__,
+      platform: reportedPlatform(),
       origin: appOrigin(),
     }),
   confirmFallback: () => window.confirm(createTranslator(dataMessages, getLocale())('pendingBody')),

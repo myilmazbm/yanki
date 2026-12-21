@@ -1,6 +1,7 @@
-import { defaultWebSocketFactory, systemTimerHost, uuidv7 } from '@yanki/core';
+import { defaultWebSocketFactory, devicePlatform, systemTimerHost, uuidv7 } from '@yanki/core';
 import type {
   ClientDescriptor,
+  ClientPlatform,
   HttpFetch,
   Logger,
   NetworkMonitor,
@@ -32,10 +33,29 @@ export function realtimeUrl(): string {
 /** The browser's `fetch` behind core's HTTP seam. */
 export const browserFetch: HttpFetch = (url, init) => window.fetch(url, init);
 
-/** `Hello.client` of the web app. */
+/** Whether the page runs inside the desktop shell (Tauri's internals are present). */
+export function inDesktopShell(): boolean {
+  return '__TAURI_INTERNALS__' in window;
+}
+
+/**
+ * The one place the page says what it is: a browser tab, or the desktop application's window. Every
+ * statement of the platform to the server (`Hello`, the loss audit, error reports, the device of a
+ * push subscription) comes from here.
+ */
+function pagePlatform(): ClientPlatform {
+  return inDesktopShell() ? 'desktop' : 'web';
+}
+
+/** {@link pagePlatform} in the HTTP API's set (`windows` inside the shell). */
+export function reportedPlatform() {
+  return devicePlatform(pagePlatform());
+}
+
+/** `Hello.client` of the web app; the version is the web application's, also inside the shell. */
 export function clientDescriptor(locale: Locale): ClientDescriptor {
   return {
-    platform: 'web',
+    platform: pagePlatform(),
     appVersion: __YANKI_WEB_VERSION__,
     os: browserOs(),
     locale: localeTag(locale),

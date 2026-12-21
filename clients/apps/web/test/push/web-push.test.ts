@@ -126,7 +126,12 @@ function setUp(
       if (answer === 'hang') return new Promise(() => undefined);
       return Promise.resolve(answer ?? { status: method === 'DELETE' ? 204 : 201 });
     },
-    device: () => ({ id: 'device-1', name: 'Edge, Windows', appVersion: '0.0.0-test' }),
+    device: () => ({
+      id: 'device-1',
+      platform: 'web',
+      name: 'Edge, Windows',
+      appVersion: '0.0.0-test',
+    }),
     storage: {
       get: (name) => browser.storage.get(name) ?? null,
       set: (name, value) => {

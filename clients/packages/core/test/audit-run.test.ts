@@ -61,7 +61,7 @@ describe('loss audit run', () => {
       logger: noopLogger,
       failedOperations: () => 0,
       announced: () => true,
-      client: { platform: 'web', appVersion: '1.2.3' },
+      client: { platform: 'desktop', appVersion: '1.2.3' },
     });
     expect(asked).toBe(1);
     expect(result).toMatchObject({
@@ -69,7 +69,10 @@ describe('loss audit run', () => {
       conversationsChecked: 0,
       reported: true,
     });
-    expect(reports.map((r) => r.kind)).toEqual(['audit_completed']);
+    // The desktop application (`desktop` in `Hello`) is `windows` in the HTTP API's set.
+    expect(reports).toMatchObject([
+      { kind: 'audit_completed', platform: 'windows', appVersion: '1.2.3' },
+    ]);
   });
 
   // `withdrawn`: a reconnect's Welcome stops announcing the audit while the run is under way.

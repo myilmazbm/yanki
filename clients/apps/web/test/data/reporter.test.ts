@@ -6,6 +6,7 @@ function reporter() {
   const sent: ClientErrorReport[] = [];
   let now = 1_000_000;
   const instance = new ErrorReporter({
+    platform: 'web',
     send: (report) => {
       sent.push(report);
       return Promise.resolve();
@@ -69,6 +70,7 @@ test('the same error once in ten minutes, a burst of five, then one every twenty
 test("the browser's benign ResizeObserver loop notice is not reported; other errors are", () => {
   const sent: ClientErrorReport[] = [];
   const reporter = new ErrorReporter({
+    platform: 'web',
     send: (report) => {
       sent.push(report);
       return Promise.resolve();

@@ -78,7 +78,7 @@ client.close('logout'); // Bye gönderir, 1000 ile kapatır, yeniden bağlanmay�
 | `url` | — | Tek uçlu liste (`endpoints` yerine). |
 | `getToken()` | — | `Hello.token`. **Her** denemede çağrılır; yenilenen token otomatik kullanılır. |
 | `deviceId` | — | Kurulum başına sabit UUID. |
-| `client` | — | `{ platform, appVersion, os, locale }` → `Hello.client`. |
+| `client` | — | `{ platform, appVersion, os, locale }` → `Hello.client`. Masaüstü uygulaması `platform: 'desktop'` der; HTTP API'nin kümesinde (hata raporları, kayıp denetimi, cihaz kaydı) aynı istemci `windows`'tur, çeviren `devicePlatform`'dur. |
 | `protoVersion` | `1` | Konuşulan protokol ana sürümü. |
 | `webSocketFactory` | global `WebSocket` | Taşıma dikişi. |
 | `timers` | `setTimeout`/`Date.now` | Saat dikişi. |
