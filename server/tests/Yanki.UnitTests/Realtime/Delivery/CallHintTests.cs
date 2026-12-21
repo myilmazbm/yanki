@@ -180,7 +180,7 @@ public sealed class CallHintTests
 
         // The queue is full: bob's own hint of a new call does not fit and collapses the conversation (OutboundQueue's rule).
         CallSnapshot call = Call(DomainState.Ringing, alice, Guid.NewGuid(), (bob, DomainSeatState.Ringing));
-        await Publisher(kit).AnnounceAsync(call, CancellationToken.None);
+        ((ICallLocalHints)Publisher(kit)).TellLocal(call, call.SeatOf(bob)!, DateTime.UtcNow);
         Assert.Equal(1, connection.QueuedFrames);
 
         Task writer = connection.RunOutboundAsync(CancellationToken.None);
@@ -191,7 +191,7 @@ public sealed class CallHintTests
     }
 
     [Fact]
-    public async Task The_re_announce_tells_only_the_ringing_rows_and_nobody_once_the_ring_deadline_passed()
+    public async Task A_local_hint_goes_to_this_nodes_connections_only_and_to_nobody_once_the_ring_deadline_passed()
     {
         await using var kit = new DeliveryTestKit();
         (Guid alice, Guid bob, Guid carol) = (UuidV7.Shared.Next(), UuidV7.Shared.Next(), UuidV7.Shared.Next());
@@ -201,15 +201,17 @@ public sealed class CallHintTests
         kit.ConnectLive(bob, sockets[1]);
         kit.ConnectLive(carol, sockets[2]);
 
-        // A group call bob answered while carol still rings: the re-announce goes to carol only.
+        // A group call bob answered while carol still rings: carol's ring to her connection here, nothing to the mesh (P70).
         CallSnapshot call = Call(DomainState.Active, alice, Guid.NewGuid(), (bob, DomainSeatState.Joined), (carol, DomainSeatState.Ringing));
-        await Publisher(kit).AnnounceAsync(call, CancellationToken.None);
+        ICallLocalHints local = Publisher(kit);
+        Assert.Equal(1, local.TellLocal(call, call.SeatOf(carol)!, DateTime.UtcNow));
         await DeliveryTestKit.WaitUntilAsync(() => sockets[2].Count("callHint") == 1, "carol's re-announce");
+        Assert.Empty(kit.Bus.Published);
 
-        // Past the deadline, before the deadline's write: a RINGING row with no time left is neither re-announced nor
-        // repaired (the link repair still tells the two seated people).
+        // Past the deadline, before the deadline's write: a RINGING row with no time left is neither told nor repaired (the
+        // link repair still tells the two seated people).
         CallSnapshot late = call with { RingDeadline = DateTime.UtcNow.AddSeconds(-1) };
-        await Publisher(kit).AnnounceAsync(late, CancellationToken.None);
+        Assert.Equal(0, local.TellLocal(late, late.SeatOf(carol)!, DateTime.UtcNow));
         Assert.Equal(2, Publisher(kit).RepairLocal(late, DateTime.UtcNow));
         await DeliveryTestKit.WaitUntilAsync(() => sockets[0].Count("callHint") == 1 && sockets[1].Count("callHint") == 1, "the seated people's repair");
         await Task.Delay(50);
@@ -230,7 +232,7 @@ public sealed class CallHintTests
         CallSnapshot unplaced = Call(DomainState.Ringing, alice, Guid.NewGuid(), (bob, DomainSeatState.Ringing)) with { MediaNode = null, MediaRoomId = null };
         CallHintPublisher publisher = Publisher(kit);
         await publisher.PublishAsync(unplaced, Created(unplaced), CancellationToken.None);
-        await publisher.AnnounceAsync(unplaced, CancellationToken.None);
+        Assert.Equal(0, ((ICallLocalHints)publisher).TellLocal(unplaced, unplaced.SeatOf(bob)!, DateTime.UtcNow));
         Assert.Equal(0, publisher.RepairLocal(unplaced, DateTime.UtcNow));
 
         // It ends (failed placement, or its deadline): the conversation hint only, no person's own state (no missed call).

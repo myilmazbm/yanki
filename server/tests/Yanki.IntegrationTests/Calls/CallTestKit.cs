@@ -119,25 +119,9 @@ internal sealed class RecordingCallHints : ICallHints
 {
     public ConcurrentQueue<(CallSnapshot Call, IReadOnlyList<CallSeatChange> Changes)> Published { get; } = new();
 
-    public ConcurrentQueue<CallSnapshot> Announced { get; } = new();
-
     public ValueTask PublishAsync(CallSnapshot snapshot, IReadOnlyList<CallSeatChange> changes, CancellationToken cancellationToken)
     {
         Published.Enqueue((snapshot, changes));
-        return ValueTask.CompletedTask;
-    }
-
-    /// <summary>m5-calls-jobs: the announcement of this call fails (a broadcast that failed).</summary>
-    public Guid? FailAnnounceFor { get; set; }
-
-    public ValueTask AnnounceAsync(CallSnapshot snapshot, CancellationToken cancellationToken)
-    {
-        if (snapshot.CallId == FailAnnounceFor)
-        {
-            throw new InvalidOperationException("The announcement failed (test).");
-        }
-
-        Announced.Enqueue(snapshot);
         return ValueTask.CompletedTask;
     }
 }

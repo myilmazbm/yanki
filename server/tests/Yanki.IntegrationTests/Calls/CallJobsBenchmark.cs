@@ -60,8 +60,8 @@ public sealed class CallJobsBenchmark(YankiDatabaseFixture fixture, ITestOutputH
         await ChainMinuteAsync(kit, nodes: 1, resting: true);
         await ChainMinuteAsync(kit, nodes: 2, resting: true);
 
-        // (3) A few hundred ringing calls: the re-announcing pass, then the pass that rings them all out (each ends missed
-        // and writes its card).
+        // (3) A few hundred ringing calls: the pass while none is due (P70: it no longer announces), then the pass that rings
+        // them all out (each ends missed and writes its card).
         Guid caller = (await fixture.CreateUsersAsync(1, "benchcaller-" + Guid.NewGuid().ToString("N")[..6], Ct))[0];
         Guid callerSession = await kit.SessionAsync(caller, Ct);
         Guid[] callees = await fixture.CreateUsersAsync(RingingCalls, "benchcallee-" + Guid.NewGuid().ToString("N")[..6] + "-", Ct);
@@ -81,7 +81,7 @@ public sealed class CallJobsBenchmark(YankiDatabaseFixture fixture, ITestOutputH
             await kit.RingAsync(conversations[i], CallKind.Direct, [caller, callees[i]], [callerSession, Guid.Empty], Ct);
         }
 
-        await Measure($"ring pass, {RingingCalls} ringing calls (announce)", 20, () => kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        await Measure($"ring pass, {RingingCalls} ringing calls (none due)", 20, () => kit.Ring.PassAsync(null, kit.Transitions, Ct));
         await PlanAsync($"ringing scan, {RingingCalls} ringing calls", "ORDER BY ring_deadline");
         fixture.Clock.Advance(TimeSpan.FromSeconds(31));
         await Measure($"ring pass, {RingingCalls} deadlines passed (ring out + {RingingCalls} cards)", 1, () => kit.Ring.PassAsync(null, kit.Transitions, Ct));

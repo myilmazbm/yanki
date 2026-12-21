@@ -985,6 +985,38 @@ Eksik olan, düzeneğin arama sürerken `api` düğümünü durdurup başlatan a
 `participant_joined`'ıdır, LiveKit'te katılımcı yoktur); ikiden çok düğüm; ayrı makineler; yük altında tatbikat (her adım
 boş bir kümede tek arama); (b)'nin süresinin istemcinin kendi saatiyle uygulanması (ölçülen, telde verilen bitiştir).
 
+**Sonrası: her düğüm kendi bağlantılarını SQL'den çaldırır (P70; 2026-12-21, `m5-ring-own-node`).** Aynı araçla, bu paketin
+`Release` yapısından (zil zinciri yalnız süre dolumunu yapar, yeniden duyuruyu her `api` düğümü kendi bağlantılarına yapar ve
+duyurduğu satır artık çalmıyorsa bir kez durdurur): kendi küçük kümesi (bölüm 14'ün ölçeği: 10.050 kullanıcı, tohum 0,3 dk,
+kümenin kendi LocalDB örneği), iki `api` düğümü (`yanki-testnode`, `--mesh-faults`), LiveKit iki düğümde de yapılandırılmış.
+İki koşu: D6 (`drill20261221112102`, 11:21–11:23Z) ve küme bağlantısı düşünce düğümün geçişini hemen koşturan eklemeden sonra D7
+(`drill20261221114306`, 11:43–11:45Z; aşağıda neden). Makine ayrılmış değildi; koşular `load-running.flag` tutularak alındı.
+Sahibin kendi programları ve sanal makineleri bu makinede çalışıyordu; hiçbiri durdurulmadı. İkisi de yabancı süreç kuralıyla
+temiz (en büyük yabancı örnek 0,41 ve 0,48). Önceki satırlar yukarıdaki tablodadır ve değişmedi.
+
+| Ayak | Sonra: D7 | D6 (ekleme öncesi) | Önce (D5) | Sınır |
+|---|---|---|---|---|
+| (d) bağlantı düşük, aramanın başlangıcından sayılır (`d2`, üç deneme) | **2,88 / 2,84 / 2,89 sn** (çalma ipucuyla; kalan çalma 27,2 / 27,2 / 27,1 sn; bağlantının 20 sn'lik düşüklüğünde 6'şar çalma ipucu, en büyük aralık 3,01 sn) | 2,74 / 2,67 / 2,94 sn (aynı ayrıntılar) | üçünde de 20 sn içinde çalma yok | 10 sn |
+| (d) bağlantı düşükken iptal (`d4`): iptalden arananın cihazının susmasına | **2,89 sn** (bitiş ipucu cihaza ulaştı; iptal anında 28,6 sn çalma kalmıştı) | 29,6 sn (bitiş ipucu ulaşmadı; cihaz kendi çalma bitişinde susar, 4. kural) | 29,8 sn | Satır süre vermez |
+| (d) bağlantı düşükken iptal, aranan düğümü çalmayı kendisi duyurduktan sonra (bütünleştirme testi `CallRingOwnNodeTests`, süreç içinde iki düğüm, paylaşılan LocalDB, üç koşu, D6'nın koduyla) | iptalin gönderilmesinden bitiş ipucuna **3,01 / 3,01 / 3,02 sn** (aranan düğümü 0,96–1,02 sn'de çalmıştı) | – | ölçülmedi | Satır süre vermez |
+| (d) bağlantı düşükken başka cihazdaki kabul (aynı test, grup araması) | kabulün gönderilmesinden öteki düğümdeki cihazın `JOINED` ipucuna **3,02 / 3,01 / 3,02 sn**; öteki üyenin sonraki ipucu `ACTIVE` ve kendi satırı `RINGING` | – | ölçülmedi | 4 b'nin 1 sn'si bağlantı ayaktayken yazmanın kendi ipucuyla ölçüldü (yukarıda 25 ms); bu satır bağlantı düşükken |
+
+D7'de aranan düğümünün sayaçları: 31 duyuru geçişi, 19 kişiye ait çalma ipucu, 4 durdurma (üç `d2` iptali ve `d4`); düğüm 0
+31 zil geçişi yaptı, duyurmadı.
+
+**D6'da `d4` neden değişmemişti.** Adım aranan çalınca bölünmeyi ister ve iptali hemen gönderir. D6'nın düğüm loglarında: arama
+11:22:31,69'da başladı, bağlantı 11:22:31,79'da döndü (önceki `d2`'nin bölünmesinden) ve aranan dönüşteki onarımla çaldı,
+bağlantı 11:22:31,90'da yeniden düştü, iptal 11:22:32,04'te yazıldı. Aranan düğümünün kendi geçişi (3 sn'de bir) bu 0,35 sn'de
+koşmadı ve satırı hiç duyurmadı; P70 (b)'ye göre düğüm yalnız duyurduğu satırın durmasını söyler, iptal edilen arama sonraki
+geçişte çalanlar arasında da yoktur: durdurma gitmedi. Ekleme: küme bağlantısı düştüğünde (`LostUncontrolled`) düğüm geçişini
+beklemeden koşar (`CallLinkRepair` bağlantı kaybını düğümün duyurusuna iletir); bağlantıdan az önce gelen çalma o anda
+çalarken okunur, yeniden duyurulur ve hatırlanır, durması sonraki geçişte söylenir (D7). Kapsamadığı: bağlantıdan gelen
+çalma, düğümün sonraki geçişi ya da bu hemen koşan geçiş onu okumadan durur ve durmanın kendi ipucu da kaybolursa (sessizce
+ölen, kalp atışı süresi dolunca fark edilen bağlantı; ya da durmayı atlayan bir boşluk), o satırı hiçbir şey hatırlamaz ve
+cihaz kendi çalma bitişine kadar çalar. Pencere, çalmanın gelişinden sonra en çok bir aralık (3 sn) artı ağın kaybı fark
+etme süresidir. Tatbikat bağlantıyı ani keser (bölünme ve düşürme); sessiz bölünme ölçülmedi. Bağlantı boşlukla bittiğinde de
+(`Gap`) geçiş hemen koşar (okuyucunun bulgusundan sonra eklendi; tatbikatla ölçülmedi).
+
 **Komutlar.** `yanki-cluster drill --name <küme> --root <küme klasörü> --media <livekit-server.exe> --steps a1,a2,b1,b2,d1`
 (A2); aynısı `--steps c1,c2 --media-webhook off` (C2, C3); `--steps d2,d2,d2,d4 --mesh-faults` (D5, işlenmiş araç); önceki
 hâllerle `--steps d2,d3 --mesh-faults` (D3) ve `--steps d2 --mesh-faults` (D2, D4). Küme `yanki-cluster up --nodes 2 --users 10050` ve `yanki-seed sessions --devices 2` ile.
@@ -1030,6 +1062,32 @@ geldi ve hiçbirinde 5 sn'yi aşan aralık yok; GX'te geç duyurular geldiği i�
 
 **Göstermedikleri.** Ayrı makinelerde saat farkı; ikiden çok düğüm; 2.000 ile 3.000 arasındaki geçiş noktası; tam SQL Server;
 medyalı aramalar.
+
+**Sonrası: her düğüm kendi bağlantılarına duyurur (P70; 2026-12-21 11:05–11:20Z, `m5-ring-own-node`).** Aynı komut ve trafik,
+bu paketin `Release` yapısı (D6'nın kodu: bağlantı düşünce geçişi hemen koşturan ekleme dalgalardan sonra geldi; dalgada küme
+bağlantısı düşmez, ekleme bu yolu değiştirmez), bölüm 14'ün "Sonrası" paragrafındaki küme ve koşullar (makine ayrılmış değildi,
+`load-running.flag` tutuldu; sahibin kendi programları ve sanal makineleri bu makinede çalışıyordu). Dört koşu da üretecin
+kapısıyla geçerli (zamanlayıcı gecikmesi p99 1,35–1,39 ms, işlemci %5,1–8,0) ve yabancı süreç kuralıyla temiz (ardışık
+örnekte ≥ 1 yok; tek örnekte en büyüğü R3'te 1,09, R4'te 1,20). Zil zinciri artık duyurmaz; her düğüm 3 sn'de bir kendi
+bağlantılarına duyurur (davetten çalmaya p99 5,6–8,0 ms; `ringMissing`, `endHintMissing`, bitmemiş arama 0).
+
+| Koşu | Başlangıç (UTC) | Rapor | Çalan arama (en az–en çok) | Aralık p50 | p95 | p99 | en kötü | 5 sn'yi aşan |
+|---|---|---|---|---|---|---|---|---|
+| R1 | 11:05 | `wave20261221110510` | 1.791–1.983 | 3.004 ms | 3.017 ms | 3.023 ms | 3.029 ms | 0 |
+| R2 | 11:09 | `wave20261221110908` | 1.797–1.984 | 3.004 ms | 3.027 ms | 3.035 ms | 3.042 ms | 0 |
+| R3 | 11:13 | `wave20261221111253` | 1.796–1.977 | 3.004 ms | 3.021 ms | 3.037 ms | 3.048 ms | 0 |
+| R4 (saniyede 100 arama) | 11:17 | `wave20261221111637` | 2.934–3.271 | 2.998 ms | 3.033 ms | 3.072 ms | 3.093 ms | 0 |
+
+Sınır 5 sn. Önceki satırlar: G1–G3 üçün en kötüsü p50 3,09, p95 3,13, en kötü 3,38 sn; GX (~3.150, atılmış koşu, tanı) p95
+15,4, en kötü 16,6 sn, 11.994 aralık 5 sn'yi aşıyordu.
+
+**Son çalma ipucundan bitiş ipucuna** (`lastRingToEndMs`; G1–G3'te yoktu): R1–R3 p50 2,88–2,99, p95 5,14–5,21, en kötü
+6,03–6,07 sn, 5 sn'yi aşan 416–524 (7.200 aramanın); R4 p50 3,04, p95 5,15, en kötü 6,11 sn, 800 (11.978'in). Bu bir çalma
+aralığı değildir: bu yükteki aramalar yanıtsız biter, cihaz kendi çalma bitişinde susar (4. kural); bitiş ipucunu (`MISSED`)
+süre dolumunu yapan zil zinciri getirir. Düğümün son duyurusu bitişten en çok 3 sn önce gelir (bitişi geçmiş satır
+duyurulmaz), zincirin süre dolumu bitişten en çok 3 sn + 1 sn'lik yoklama + geçiş sonra; ikisi artık ayrı takvimdedir, toplam
+en çok ~7 sn. Duyuru zincirdeyken ikisi aynı takvimdeydi (son duyuru ile süre dolumu ardışık iki geçiş, ~3–4 sn); önceki
+yapıyla bu alan ölçülmedi.
 
 **Komut.** `yanki-cluster wave --name <küme> --root <küme klasörü> --nodes 2 --users 10000 --chat-rate 300 --fanout-rate 20
 --warmup 30s --duration 120s --media <livekit-server.exe> --source-ports <yarım aralık> --wsload:call-rate 60

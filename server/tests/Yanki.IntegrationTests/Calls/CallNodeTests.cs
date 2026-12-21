@@ -13,7 +13,6 @@ using Yanki.Protocol.V1;
 using Yanki.Realtime.Cluster;
 using Yanki.Realtime.Contracts;
 using Yanki.Realtime.Hub.Delivery;
-using Yanki.Server.CallJobs;
 using Yanki.Server.Endpoints.Calls;
 using Yanki.Testing.Realtime;
 
@@ -29,7 +28,7 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(90);
 
-    private static readonly string[] MediaSettings =
+    internal static readonly string[] MediaSettings =
     [
         "Yanki:Media:Nodes:0:Name=media-1",
         "Yanki:Media:Nodes:0:Url=http://127.0.0.1:1",
@@ -130,18 +129,17 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
         Guid[] users = await fixture.CreateUsersAsync(2, "callrepair-" + Guid.NewGuid().ToString("N")[..6] + "-", ct);
         (Guid alice, Guid bob) = (users[0], users[1]);
 
-        // Three paths can ring bob on node B: the hint over the mesh, B's repair after a link event, and the ring pass of
-        // the call jobs, which announces every ringing call to the connections of whichever node claims it (rule (i);
-        // correctness does not rest on the mesh). This test pins the repair, so the call jobs' worker does not run here:
-        // with it, B's chain could claim a pass during the partition and ring bob without the mesh (it did on the CI
-        // runner, 0.87 s after the call began). The re-announce across nodes is the call jobs' tests' to pin.
+        // Three paths can ring bob on node B: the hint over the mesh, B's repair after a link event, and B's own ring
+        // announcer, which reads the ringing rows from SQL every 3 s (rule (i), P70; correctness does not rest on the mesh).
+        // This test pins the repair, so the announcer does not run here (with it, B rings bob during the partition). The
+        // announcer across a cut link is CallRingOwnNodeTests' to pin.
         await using SeamCluster cluster = await SeamCluster.StartAsync(
             fixture.ConnectionString,
             2,
             services: (_, services) =>
             {
                 AddCalls(services, new StandInMediaRooms());
-                RemoveCallJobsWorker(services);
+                RemoveRingAnnouncer(services);
                 FeatureLevelTestHost.UseFeatureLevel(services, NodeFeatureLevel.M5);
             },
             settings: MediaSettings);
@@ -257,7 +255,7 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
     }
 
-    private static void AddCalls(IServiceCollection services, IMediaRooms rooms)
+    internal static void AddCalls(IServiceCollection services, IMediaRooms rooms)
     {
         services.RemoveAll<IMediaRooms>();
         services.AddSingleton(rooms);
@@ -265,17 +263,17 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
     }
 
     /// <summary>
-    /// Removes the call jobs' worker (the ring and reconciliation chains) as the flows' host does: AddHostedServiceForRole
-    /// registers a factory of <c>RoleGatedHostedService&lt;CallJobsWorker&gt;</c>, and its return type names it.
+    /// Removes the node's ring announcer (P70) as the flows' host does: AddHostedServiceForRole registers a factory of
+    /// <c>RoleGatedHostedService&lt;CallRingAnnouncerService&gt;</c>, and its return type names it.
     /// </summary>
-    private static void RemoveCallJobsWorker(IServiceCollection services)
+    internal static void RemoveRingAnnouncer(IServiceCollection services)
     {
         int removed = 0;
         for (int i = services.Count - 1; i >= 0; i--)
         {
             ServiceDescriptor d = services[i];
             if (d.ServiceType == typeof(IHostedService)
-                && d.ImplementationFactory?.Method.ReturnType == typeof(RoleGatedHostedService<CallJobsWorker>))
+                && d.ImplementationFactory?.Method.ReturnType == typeof(RoleGatedHostedService<CallRingAnnouncerService>))
             {
                 services.RemoveAt(i);
                 removed++;
@@ -287,9 +285,9 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
 
     private static CallLinkRepair Repair(SeamCluster cluster, int node) => cluster[node].Services.GetRequiredService<CallLinkRepair>();
 
-    private static MeshNode Mesh(SeamCluster cluster, int node) => (MeshNode)cluster[node].Services.GetRequiredService<IClusterBus>();
+    internal static MeshNode Mesh(SeamCluster cluster, int node) => (MeshNode)cluster[node].Services.GetRequiredService<IClusterBus>();
 
-    private static string NodeId(SeamCluster cluster, int node) => cluster[node].Services.GetRequiredService<INodeInfo>().NodeId;
+    internal static string NodeId(SeamCluster cluster, int node) => cluster[node].Services.GetRequiredService<INodeInfo>().NodeId;
 
     private static async Task<System.Net.WebSockets.ClientWebSocket> OpenAsync(SeamCluster cluster, int node, CancellationToken ct)
     {
@@ -310,7 +308,7 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
     }
 
     /// <summary>The next call hint of <paramref name="callId"/> (matching <paramref name="match"/>), skipping every other frame.</summary>
-    private static async Task<CallHint> NextCallHintAsync(RealtimeTestClient client, Guid callId, CancellationToken ct, Func<CallHint, bool>? match = null)
+    internal static async Task<CallHint> NextCallHintAsync(RealtimeTestClient client, Guid callId, CancellationToken ct, Func<CallHint, bool>? match = null)
     {
         while (true)
         {
@@ -324,7 +322,7 @@ public sealed class CallNodeTests(YankiDatabaseFixture fixture) : IClassFixture<
     }
 
     /// <summary>Sends until a message crosses the mesh on the live path: the link is up.</summary>
-    private static async Task LinkedAsync(RealtimeTestClient sender, RealtimeTestClient receiver, Guid conversation, CancellationToken ct)
+    internal static async Task LinkedAsync(RealtimeTestClient sender, RealtimeTestClient receiver, Guid conversation, CancellationToken ct)
     {
         while (true)
         {

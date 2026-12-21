@@ -605,7 +605,7 @@ ifade okumaz: yerleşimin değişmesi koltukları `call_participants.media_gone_
 | `IX (state) WHERE state < 2` | (ilk göç) bütün canlı aramalar, sayfa sayfa (`ICallStore.ReadLiveCallsAsync`): anahtar kümelenmiş `id`'yi de taşır, imleç `(state, id)`'dir (`WHERE state < 2 AND (state > @state OR (state = @state AND id > @id)) ORDER BY state, id`; sıralama yok, biten aramalar taranmaz). Küme bağlantısı geri gelince onarımın okuması (T1 d; düğüm, bağlantısı olan kişilerinkini ayıklar) ve mutabakatın hiçbir düğüm listesinin kapsamadığı canlı aramaları (hiç yerleşmemiş ya da artık yapılandırılmamış düğümdeki) ve oturumu biten koltukları bulması |
 | `UX_calls_live_conversation UNIQUE (conversation_id) INCLUDE (kind, state, version, started_by, started_at, ring_deadline, webinar) WHERE conversation_id IS NOT NULL AND state < 2` | **Konuşma başına tek canlı arama (T3), veritabanı zorlar**: ikinci başlatma, ifadeler hangi sırayla gelirse gelsin (ekleme ya da biten aramayı yeniden canlandıran güncelleme) bu indekste 2601 hatasıyla kaybeder; `CallSchema.IsLiveConversationConflict` bunu başka her hatadan ayırır ve depo `LiveCallExists` ile canlı aramayı döner (başlatan ona katılır). Bağlantılı toplantı (konuşmasız) süzgecin dışındadır. Ayrıca "çalan ve süren aramalarım"ın ikinci yarısı: kişinin her üyeliği için anahtar araması olmadan tek arama |
 | `UX_calls_start_request UNIQUE (started_by, start_request_id) WHERE start_request_id IS NOT NULL` | Başlatmanın (ve bağlantılı toplantı oluşturmanın) yinelenmesi: aynı istek aynı aramayı adlandırır (`CallSchema.IsRepeatedStart`) |
-| `IX_calls_ringing (ring_deadline) INCLUDE (version) WHERE state < 2 AND ring_deadline IS NOT NULL` | T4: çalma süresi işinin "süresi geçenler" taraması, yeniden duyurunun listesi; kaybolan ya da sahipsiz kalan çalma süresi işinin işi buradan yeniden bulunur. `ring_deadline` tam bir satır çalarken dolu olduğundan çalan arama ile öteki üyeleri hâlâ çalan sürmekte olan grup araması aynı ucuzlukta bulunur, yanıtlanmış arama son çalması bitince indeksten çıkar. SQL Server süzgeçli indeksi yalnız sorgunun kendi koşulu süzgecin tamamını sabitlerle (parametreyle değil) kapsadığında kullanır: tarama iki terimi de yazar (`WHERE state < 2 AND ring_deadline IS NOT NULL ORDER BY ring_deadline`); yalnız `ring_deadline IS NOT NULL` yazan sorgu indeksi kaçırır ve `calls`'u okur. (`state = 0` süzgeci sürmekte olan aramanın çalan satırlarını göremezdi; yalnız `state < 2` süzgeci her yanıtlanmış grup aramasını ömrü boyunca indekste tutardı.) |
+| `IX_calls_ringing (ring_deadline) INCLUDE (version) WHERE state < 2 AND ring_deadline IS NOT NULL` | T4: çalma süresi işinin "süresi geçenler" araması (`ring_deadline <= @due`), her `api` düğümünün kendi yeniden duyurusunun sayfalı okuması (P70; anahtar `(ring_deadline, id)` sırasıyla); kaybolan ya da sahipsiz kalan çalma süresi işinin işi buradan yeniden bulunur. `ring_deadline` tam bir satır çalarken dolu olduğundan çalan arama ile öteki üyeleri hâlâ çalan sürmekte olan grup araması aynı ucuzlukta bulunur, yanıtlanmış arama son çalması bitince indeksten çıkar. SQL Server süzgeçli indeksi yalnız sorgunun kendi koşulu süzgecin tamamını sabitlerle (parametreyle değil) kapsadığında kullanır: tarama iki terimi de yazar (`WHERE state < 2 AND ring_deadline IS NOT NULL ORDER BY ring_deadline`); yalnız `ring_deadline IS NOT NULL` yazan sorgu indeksi kaçırır ve `calls`'u okur. (`state = 0` süzgeci sürmekte olan aramanın çalan satırlarını göremezdi; yalnız `state < 2` süzgeci her yanıtlanmış grup aramasını ömrü boyunca indekste tutardı.) |
 | `IX_calls_live_node (media_node) INCLUDE (media_room_id, version) WHERE state < 2 AND media_node IS NOT NULL` | T4: mutabakatın düğüm başına canlı aramaları; T6: yerleştirme için düğüm yükleri (oturanlar sonra `call_participants`'ın anahtarında sayılır) |
 | `IX_calls_uncarded (ended_at) WHERE state = 2 AND card_message_id IS NULL AND conversation_id IS NOT NULL` | T10: kartı henüz yazılmamış biten konuşma aramaları, en eskisi önce: düğümle kaybolan kart işinin işi yeniden bulunur. Yalnız birikmiş işi taşır |
 
@@ -707,6 +707,35 @@ tek düğümde ölçülen geçişle en kötü ~4,03 sn, sözleşmenin 5 sn'lik s
 Sınır geçiş ile saat farkı birlikte bir saniyeyi aşarsa kaçar: bu ölçüm tek düğümlüdür (saat farkı yok) ve duyuruların ağ
 yayınını içermez (kayıt yerine-koyucusuna gider); binlerce çalan arama, yavaş bir yayın ya da saatleri bir saniyeye yakın
 ayrışmış düğümler bu payı tüketir; `m5-integration`'ın yük koşusunda, çok düğümlü bir durumla, okunmalıdır.
+
+**Her düğümün yeniden duyurusu** (P70, `m5-ring-own-node`, 2026-12-21; yukarıdaki yeniden duyuru geçişinin yerine). Zil
+zinciri yalnız süre dolumunu yapar: okuması `... AND ring_deadline <= @due ORDER BY ring_deadline` (`Top` → `Index Seek
+IX_calls_ringing`), süresi gelmemiş aramanın anlık görüntüsünü okumaz. Yeniden duyuruyu her `api` düğümü kendi bağlantıları
+için yapar (`ICallStore.ReadRingingPageAsync`, 500 aramalık sayfalar): `IX_calls_ringing`'de `(ring_deadline, id)` sırasıyla
+arama (`ring_deadline >= @d AND (ring_deadline > @d OR id > @id)`: sonraki sayfa imleçten başlar), sonra her aramanın
+satırı (`PK_calls`) ve çalan satırları (`PK_call_participants`, `state = 1`): `Nested Loops` → `Top` → `IX_calls_ringing` →
+`Clustered Index Seek PK_calls` → `Clustered Index Seek PK_call_participants`. İndeksin adımı iki koşuda farklı görüldü: birinde
+`Index Scan`, ötekinde `Index Seek` (planın ilk sayfanın en küçük imleciyle derlenip derlenmediğine bağlı olabilir); okumalar
+ikisinde de aynıydı (300 aramada geçiş başına 1.830, ~1.900 aramada sayfa başına ~2.650). İmleç indeks satırının
+`ring_deadline`'ından kurulur (son sütun), aramanın satırınınkinden değil: READ_COMMITTED_SNAPSHOT kapalıyken aramanın satırı
+çalması bittikten sonra okunabilir. Okuma çalan
+aramalarla ve çalan satırlarla büyür, biten aramaların sayısıyla büyümez; bağlantısı olmayan ya da boşaltılan düğüm okumaz.
+*Ölçüm* (tanısal; aynı test sınıfı düzeni, `CallRingBenchmark`, `YANKI_BENCH=1`; bu iş için açılmış ayrı bir LocalDB örneği
+(SQL Server 2025 Express), paylaşılan makine, 32 mantıksal işlemci, sahibin kendi programları ve sanal makineleri yanında
+çalışırken; "önce" `main` 872ebcd1'in kodu, "sonra" bu paketin; beş koşu, sıra önce–sonra–sonra–önce–sonra; aşağıdaki 300 ve
+~1.900 aramalık rakamlar tabloda 200.000 biten aramanın (her biri iki satırla) bulunduğu son iki koşudandır): boş kümenin dakikası zil zinciri için iki hâlde de aynı (tek düğüm 158–160 ifade, 861–936
+okuma, 5,6–6,8 ms CPU; iki düğüm 280 ifade, ~1.402 okuma, 10,0–11,0 ms), bağlantısı olan düğümün duyurusu düğüm başına
+dakikada 20 ifade, 0 okuma, 0,2–0,3 ms CPU. 300 çalan aramada: önce üstlenilen geçiş 297 ifade, 1.830 okuma, 6,9 ms CPU, p50
+9,1 ms, en kötü 24,3 ms ve geçiş başına küme bağlantısına 300 kişiye ait ipucu; sonra üstlenilen geçiş 1 ifade, 2 okuma, düğümün
+geçişi 1 ifade, 1.830 okuma, 0,8 ms CPU, p50 1,8 ms, en kötü 10,8 ms, küme bağlantısına 0 ipucu. ~1.900 çalan aramada: önce 1.901
+ifade, 11.570 okuma, 43,9 ms CPU, p50 44,8 ms, en kötü 55,1 ms, geçiş başına 1.900 ipucu (dakikada 38.000 küme çerçevesi); sonra
+üstlenilen geçiş 1 ifade, 4 okuma, düğümün geçişi (arananların yarısı bu düğümde) 4 ifade, ~12.550 okuma, 7,5 ms CPU, p50
+9,2 ms, en kötü 10,5–14,6 ms. Düğümün sorgusu o düğümde kimin bağlı olduğuna bakmaz; "aranan herkes bu düğümde" satırının
+yakalaması ~1.900 aramada eksik kaldı (geçiş dört sayfa okuduğu hâlde koşu başına 1,9 ifade, ~8.900 okuma), bu yüzden iki satır
+karşılaştırılmadı; 300 aramada ikisi de 1 ifade, 1.830 okumadır. İki düğümlü kümede okuma iki katıdır (~25.100), SQL işlemcisi
+önceki tek geçişin üçte biri (~15 ms). Topluca süre dolumundan
+sonraki geçiş durdurmaları söyler: duyurduğu satırların araması başına bir okuma (1.900 durdurma: 1.901 ifade, 11.570 okuma, 47
+ms CPU, 296 ms; bir kez).
 
 **"Çalan ve süren aramalarım" okuması** (T1 a, T11; `ICallStore.ReadLiveCallsForUserAsync`, uygulaması `m5-calls`'un). Her
 bağlantı açılışında ve her yeniden eşitlemede koşar; sıcak yanda olduğu için biçimi ve bedeli burada sabitlenir:

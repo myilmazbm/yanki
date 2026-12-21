@@ -22,8 +22,8 @@ internal static partial class CallJobsLog
     public static partial void StaleReleased(ILogger logger, string job, int count);
 
     [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 3, Level = LogLevel.Debug,
-        Message = "Ring pass: {Expired} call(s) rung out at their deadline, {Announced} call(s) announced again.")]
-    public static partial void RingPass(ILogger logger, int expired, int announced);
+        Message = "Ring pass: {Expired} call(s) rung out at their deadline.")]
+    public static partial void RingPass(ILogger logger, int expired);
 
     [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 4, Level = LogLevel.Information,
         Message = "Media node '{Node}': {Count} room(s) that are no call of ours were left alone.")]
@@ -100,20 +100,26 @@ internal static partial class CallJobsLog
 
 /// <summary>
 /// The call jobs' instruments (meter <see cref="MeterName"/>). Every tag comes from a closed set: <c>job</c>
-/// (<c>ring</c>, <c>reconcile</c>), <c>result</c> and <c>action</c> below. No call, node, room or person is ever a tag.
+/// (<c>ring</c>, <c>reconcile</c>, <c>announce</c>), <c>result</c> and <c>action</c> below. No call, node, room or person is ever a tag.
 /// </summary>
 public sealed class CallJobsMetrics : IDisposable
 {
     /// <summary>The meter's name.</summary>
     public const string MeterName = Core.Diagnostics.YankiInstruments.Meters.CallJobs;
 
-    /// <summary>Counter, <c>{pass}</c>: passes by <c>job</c> and <c>result</c> (<c>ok</c>, <c>failed</c>, <c>overrun</c>).</summary>
+    /// <summary>
+    /// Counter, <c>{pass}</c>: passes by <c>job</c> and <c>result</c> (<c>ok</c>, <c>failed</c>, <c>overrun</c>). The job
+    /// <c>announce</c> is each api node's own ring announcer (P70; see <see cref="Actions"/>).
+    /// </summary>
     public const string Passes = "yanki.calls.jobs.passes";
 
     /// <summary>
     /// Counter, <c>{action}</c>: what the passes did, by <c>action</c> (<c>ring_expired</c>, <c>reannounced</c>,
-    /// <c>ring_failed</c>, <c>joined</c>, <c>absent</c>, <c>session_ended</c>, <c>room_recreated</c>, <c>room_deleted</c>,
-    /// <c>foreign_room</c>, <c>viewer_publish_off</c>, <c>unplaced_ended</c>, <c>media_gone</c>).
+    /// <c>ring_stop_told</c>, <c>ring_failed</c>, <c>joined</c>, <c>absent</c>, <c>session_ended</c>, <c>room_recreated</c>,
+    /// <c>room_deleted</c>, <c>foreign_room</c>, <c>viewer_publish_off</c>, <c>unplaced_ended</c>, <c>media_gone</c>).
+    /// <c>reannounced</c> and <c>ring_stop_told</c> come from each api node's own ring announcer in <c>Yanki.Realtime</c>
+    /// (P70; the same instrument, created there on this meter): per node, the person hints that node sent to its own
+    /// connections, and the stops it told.
     /// </summary>
     public const string Actions = "yanki.calls.jobs.actions";
 

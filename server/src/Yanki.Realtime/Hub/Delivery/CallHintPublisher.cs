@@ -28,7 +28,7 @@ namespace Yanki.Realtime.Hub.Delivery;
 /// <para>Encoding and queuing only: nothing here awaits I/O; a failure is logged and the hint dropped (the client's read and
 /// the server's re-announce and repair restore it).</para>
 /// </remarks>
-internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider time, ILogger<CallHintPublisher> logger) : ICallHints
+internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider time, ILogger<CallHintPublisher> logger) : ICallHints, ICallLocalHints
 {
     /// <inheritdoc />
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
@@ -85,38 +85,21 @@ internal sealed class CallHintPublisher(LocalDelivery delivery, TimeProvider tim
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>
-    /// The periodic re-announce while rows ring (docs/protocol.md "Arama ipucu (T1)", the server's rule (i)): the person
-    /// hint of every <c>RINGING</c> row, with the ring's time left; seated people are not told again. The repair after a
-    /// mesh link returns (rule (ii)) is not this: it is <see cref="RepairLocal"/>, which <see cref="CallLinkRepair"/> runs.
-    /// </summary>
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
-        Justification = "ICallHints never throws for a delivery failure.")]
-    public ValueTask AnnounceAsync(CallSnapshot snapshot, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    int ICallLocalHints.ConnectedUsers => delivery.Targets.UserCount;
+
+    /// <inheritdoc />
+    bool ICallLocalHints.IsConnected(Guid userId) => delivery.Targets.OfUser(userId).Length > 0;
+
+    /// <inheritdoc />
+    int ICallLocalHints.TellLocal(CallSnapshot snapshot, CallSeat seat, DateTime now)
     {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        cancellationToken.ThrowIfCancellationRequested();
-        try
+        if (!Announced(snapshot))
         {
-            if (snapshot.State != DomainState.Ended && Announced(snapshot))
-            {
-                long start = Stopwatch.GetTimestamp();
-                DateTime now = time.GetUtcNow().UtcDateTime;
-                foreach (CallSeat seat in snapshot.Participants)
-                {
-                    if (seat.State == DomainSeatState.Ringing)
-                    {
-                        PublishToPerson(snapshot, seat, now, start, localOnly: false);
-                    }
-                }
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            CallHintLog.PublishFailed(logger, snapshot.CallId, ex);
+            return 0;
         }
 
-        return ValueTask.CompletedTask;
+        return PublishToPerson(snapshot, seat, now, Stopwatch.GetTimestamp(), localOnly: true);
     }
 
     /// <summary>
@@ -252,4 +235,20 @@ internal static partial class CallHintLog
     [LoggerMessage(EventId = 5013, Level = LogLevel.Warning,
         Message = "The web push public key could not be read for the connection announcement; the last good key stays announced until the next read.")]
     public static partial void PushKeyReadFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 5014, Level = LogLevel.Warning,
+        Message = "The ring announcer's pass ran past its budget of {BudgetMs} ms after {Calls} ringing calls; the next pass starts with the calls it did not reach.")]
+    public static partial void AnnounceOverran(ILogger logger, long budgetMs, int calls);
+
+    [LoggerMessage(EventId = 5015, Level = LogLevel.Warning,
+        Message = "The ring announcer's pass was cancelled at {LimitMs} ms; the next pass runs as usual.")]
+    public static partial void AnnounceCancelled(ILogger logger, long limitMs);
+
+    [LoggerMessage(EventId = 5016, Level = LogLevel.Warning,
+        Message = "The ring announcer's pass failed; the next pass runs as usual and the clients' read restores a lost ring.")]
+    public static partial void AnnounceFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 5017, Level = LogLevel.Debug,
+        Message = "Ring announcer: {Calls} ringing calls read, {Hints} hints and {Stops} stops sent to local connections in {ElapsedMs} ms.")]
+    public static partial void AnnouncePass(ILogger logger, int calls, int hints, int stops, double elapsedMs);
 }

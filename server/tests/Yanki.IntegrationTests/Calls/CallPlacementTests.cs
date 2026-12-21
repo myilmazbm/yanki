@@ -59,7 +59,6 @@ public sealed class CallPlacementTests(YankiDatabaseFixture fixture) : IClassFix
         // Nobody was told while it lived (the only hint is its end), nobody saw it in a list; the card's trigger sees the
         // missing placement that tells it no card is due.
         Assert.All(kit.Hints.Published, h => Assert.Equal(CallState.Ended, h.Call.State));
-        Assert.Empty(kit.Hints.Announced);
         CallSnapshot told = Assert.Single(kit.Ended.Told);
         Assert.Equal((callId, (string?)null), (told.CallId, told.MediaNode));
 
@@ -144,7 +143,6 @@ public sealed class CallPlacementTests(YankiDatabaseFixture fixture) : IClassFix
         Assert.Equal([first.CallId, second.CallId], kit.Ended.Told.Select(static t => t.CallId));
         Assert.All(kit.Ended.Told, static t => Assert.Null(t.MediaNode));
         Assert.All(kit.Hints.Published, static h => Assert.Equal((CallState.Ended, (string?)null), (h.Call.State, h.Call.MediaNode)));
-        Assert.Empty(kit.Hints.Announced);
     }
 
     /// <summary>A start whose request died after the insert and before the placement: the row as the insert left it.</summary>

@@ -76,6 +76,23 @@ describe('calls: the hint rules', () => {
     expect(stub.calls.getState().calls).toEqual([]);
   });
 
+  it('a stop the node tells again (P70 b) changes nothing: the same final hint twice', async () => {
+    const stub = createStub();
+    stub.welcome();
+    await stub.settle();
+    const missed: string[] = [];
+    stub.calls.on('missed', (call) => missed.push(call.id));
+    stub.hint({ version: 1n, ownState: P_RINGING, ringRemainingMs: 30_000 });
+    // The write's own hint, then the node's stop with the same version: one missed call, nothing
+    // comes back; the node's ring of an older version after it is ignored.
+    stub.hint({ version: 2n, state: ENDED, outcome: 2, ownState: 5 });
+    stub.hint({ version: 2n, state: ENDED, outcome: 2, ownState: 5 });
+    stub.hint({ version: 1n, ownState: P_RINGING, ringRemainingMs: 20_000 });
+    expect(ringing(stub)).toBe(false);
+    expect(missed).toEqual([CALL]);
+    expect(stub.calls.getState().calls).toEqual([]);
+  });
+
   it('times the ring from the hint on the monotonic clock, whatever the wall clock says', async () => {
     const stub = createStub({ wallClockOffsetMs: 3_600_000 });
     stub.welcome();

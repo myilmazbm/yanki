@@ -213,9 +213,36 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
         WHERE m.user_id = @me AND c.media_node IS NOT NULL AND (p2.state IS NULL OR p2.state NOT IN (1, 2));
         """;
 
-    /// <summary>The calls with a ringing row, earliest deadline first: the index's whole filter as literals (IX_calls_ringing).</summary>
+    /// <summary>The column of <see cref="RingingPageSql"/> that holds the index row's deadline (after the snapshot's columns).</summary>
+    private const int RingingKeyColumn = 26;
+
+    /// <summary>
+    /// The calls with a ringing row whose deadline is due, earliest deadline first: the index's whole filter as literals
+    /// (IX_calls_ringing), then the due bound.
+    /// </summary>
     internal const string RingingSql =
-        "SELECT TOP (@max) id, ring_deadline, version FROM dbo.calls WHERE state < 2 AND ring_deadline IS NOT NULL ORDER BY ring_deadline;";
+        "SELECT TOP (@max) id, ring_deadline, version FROM dbo.calls WHERE state < 2 AND ring_deadline IS NOT NULL AND ring_deadline <= @due ORDER BY ring_deadline;";
+
+    /// <summary>
+    /// One page of the calls with a ringing row (IX_calls_ringing, key (ring_deadline, id)), each call's columns and its
+    /// ringing rows only. The cursor's bound is written as a range on the key's first column plus the tie on the id
+    /// (<c>ring_deadline &gt;= @d AND (ring_deadline &gt; @d OR id &gt; @id)</c>), so a later page seeks to its start instead
+    /// of scanning the index from its beginning. The LEFT JOIN keeps a call whose rows stopped ringing since its index row
+    /// was read, so every call of the page comes back (the page's length decides whether it was the last). The cursor of
+    /// the first page is (the smallest timestamp, empty). The index row's deadline comes back last (column 26): the cursor
+    /// is built from it, not from the call row's, which may be read after the row stopped ringing.
+    /// </summary>
+    internal const string RingingPageSql =
+        "SELECT " + SnapshotColumns + ", k.ring_deadline\n" +
+        """
+        FROM (SELECT TOP (@max) id, ring_deadline FROM dbo.calls
+              WHERE state < 2 AND ring_deadline IS NOT NULL
+                AND ring_deadline >= @after_deadline AND (ring_deadline > @after_deadline OR id > @after_id)
+              ORDER BY ring_deadline, id) AS k
+        JOIN dbo.calls AS c ON c.id = k.id
+        LEFT JOIN dbo.call_participants AS p ON p.call_id = c.id AND p.state = 1
+        ORDER BY k.ring_deadline, k.id;
+        """;
 
     /// <summary>The live calls of one node with their seated and removed rows (IX_calls_live_node, then the participants' key).</summary>
     internal const string OnNodeSql =
@@ -390,13 +417,17 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
             cancellationToken);
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<RingingCall>> ReadRingingAsync(int max, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<RingingCall>> ReadRingingAsync(DateTime dueBy, int max, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(max);
         return ChatSql.RunAsync(
             connections,
             RingingSql,
-            command => ChatSql.AddInt32(command, "@max", max),
+            command =>
+            {
+                ChatSql.AddInt32(command, "@max", max);
+                AddTimestampOrNull(command, "@due", dueBy);
+            },
             static async (command, ct) =>
             {
                 var calls = new List<RingingCall>();
@@ -407,6 +438,52 @@ public sealed class SqlCallStore(SqlConnectionSource connections, TimeProvider t
                 }
 
                 return (IReadOnlyList<RingingCall>)calls;
+            },
+            cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<RingingRead>> ReadRingingPageAsync(RingingCursor? after, int max, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(max);
+        return ChatSql.RunAsync(
+            connections,
+            RingingPageSql,
+            command =>
+            {
+                ChatSql.AddInt32(command, "@max", max);
+                // The first page starts before every deadline: datetime2's smallest value.
+                AddTimestampOrNull(command, "@after_deadline", after?.RingDeadline ?? DateTime.MinValue);
+                ChatSql.AddGuid(command, "@after_id", after?.CallId ?? Guid.Empty);
+            },
+            static async (command, ct) =>
+            {
+                var calls = new List<RingingRead>();
+                await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
+                var builder = new SnapshotBuilder();
+                DateTime key = default;
+                while (await reader.ReadAsync(ct))
+                {
+                    if (builder.HasCall && reader.GetGuid(0) != builder.CallId)
+                    {
+                        calls.Add(new RingingRead(builder.Build(), new RingingCursor(key, builder.CallId)));
+                        builder = new SnapshotBuilder();
+                    }
+
+                    if (!builder.HasCall)
+                    {
+                        key = ChatSql.ReadUtc(reader, RingingKeyColumn);
+                    }
+
+                    builder.Add(reader);
+                }
+
+                if (builder.HasCall)
+                {
+                    calls.Add(new RingingRead(builder.Build(), new RingingCursor(key, builder.CallId)));
+                }
+
+                return (IReadOnlyList<RingingRead>)calls;
             },
             cancellationToken);
     }

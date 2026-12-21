@@ -30,13 +30,13 @@ public sealed class CallJobsTests(YankiDatabaseFixture fixture) : IClassFixture<
         CallSnapshot call = await kit.RingAsync(conversation, CallKind.Direct, people, sessions, Ct);
         (long lastBefore, Dictionary<Guid, (long Read, int Mentions)> before) = await kit.CursorsAsync(conversation, Ct);
 
-        // Before the deadline the pass changes nothing and announces the ring to the callee's rows.
-        Assert.Equal((0, 1), await kit.Ring.PassAsync(null, kit.Transitions, Ct));
-        Assert.Contains(kit.Hints.Announced, a => a.CallId == call.CallId);
+        // Before the deadline the pass changes nothing (the re-announce is each node's own, P70).
+        Assert.Equal(0, await kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        Assert.Empty(kit.Hints.Published);
 
         fixture.Clock.Advance(call.RingDeadline!.Value - kit.Transitions.Now() + TimeSpan.FromMilliseconds(1));
-        Assert.Equal(1, (await kit.Ring.PassAsync(null, kit.Transitions, Ct)).Expired);
-        Assert.Equal((0, 0), await kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        Assert.Equal(1, await kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        Assert.Equal(0, await kit.Ring.PassAsync(null, kit.Transitions, Ct));
 
         CallSnapshot ended = (await kit.Store.ReadAsync(call.CallId, Ct))!;
         Assert.Equal((CallState.Ended, CallOutcome.Missed, CallParticipantState.Missed), (ended.State, ended.Outcome, ended.SeatOf(people[1])!.State));
@@ -75,14 +75,14 @@ public sealed class CallJobsTests(YankiDatabaseFixture fixture) : IClassFixture<
         CallTransitionResult late;
         if (deadlineFirst)
         {
-            Assert.Equal(1, (await kit.Ring.PassAsync(null, kit.Transitions, Ct)).Expired);
+            Assert.Equal(1, await kit.Ring.PassAsync(null, kit.Transitions, Ct));
             Assert.Equal(CallParticipantState.Missed, (await kit.Store.ReadAsync(call.CallId, Ct))!.SeatOf(people[2])!.State);
             late = await kit.ActAsync(call, people[2], new CallAcceptEvent(people[2], Guid.NewGuid(), sessions[2]), Ct);
         }
         else
         {
             late = await kit.ActAsync(call, people[2], new CallAcceptEvent(people[2], Guid.NewGuid(), sessions[2]), Ct);
-            Assert.Equal((0, 0), await kit.Ring.PassAsync(null, kit.Transitions, Ct));
+            Assert.Equal(0, await kit.Ring.PassAsync(null, kit.Transitions, Ct));
         }
 
         Assert.Equal(CallAnswer.Ok, late.Answer);
@@ -101,17 +101,56 @@ public sealed class CallJobsTests(YankiDatabaseFixture fixture) : IClassFixture<
         CallSnapshot failing = await kit.RingAsync(first, CallKind.Direct, people1, sessions1, Ct);
         CallSnapshot other = await kit.RingAsync(second, CallKind.Direct, people2, sessions2, Ct);
 
-        // The failing call has the earliest deadline, so it is read first in every pass; the pass still announces the other.
-        kit.Hints.FailAnnounceFor = failing.CallId;
-        await kit.Ring.PassAsync(null, kit.Transitions, Ct);
-        Assert.Contains(kit.Hints.Announced, a => a.CallId == other.CallId);
-        Assert.DoesNotContain(kit.Hints.Announced, a => a.CallId == failing.CallId);
-
-        // Both are rung out at their deadline (and leave no ringing call to the class's other tests).
+        // The failing call has the earliest deadline, so it is read first in every pass; its ring-out's write fails, and
+        // the pass still rings out the other.
         fixture.Clock.Advance(other.RingDeadline!.Value - kit.Transitions.Now() + TimeSpan.FromMilliseconds(1));
-        await kit.Ring.PassAsync(null, kit.Transitions, Ct);
-        Assert.Equal(CallState.Ended, (await kit.Store.ReadAsync(failing.CallId, Ct))!.State);
+        var failingWrites = new CallTransitions(
+            new WriteFailsFor(kit.Store, failing.CallId), kit.Get<ICallAccessStore>(), kit.Hints, kit.Get<IOptions<Core.Configuration.MediaOptions>>(),
+            new ServiceCollection().BuildServiceProvider(), fixture.Clock, NullLogger<CallTransitions>.Instance);
+        Assert.Equal(1, await kit.Ring.PassAsync(null, failingWrites, Ct));
+        Assert.True((await kit.Store.ReadAsync(failing.CallId, Ct))!.IsLive);
         Assert.Equal(CallState.Ended, (await kit.Store.ReadAsync(other.CallId, Ct))!.State);
+
+        // The next pass rings it out too (and leaves no ringing call to the class's other tests).
+        Assert.Equal(1, await kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        Assert.Equal(CallState.Ended, (await kit.Store.ReadAsync(failing.CallId, Ct))!.State);
+    }
+
+    /// <summary>The store whose guarded write of one call fails (a transient SQL error), every other member as it is.</summary>
+    private sealed class WriteFailsFor(ICallStore inner, Guid callId) : ICallStore
+    {
+        public Task<CallApplyResult> ApplyAsync(CallSnapshot basis, CallDecision decision, DateTime now, CancellationToken cancellationToken) =>
+            basis.CallId == callId ? throw new InvalidOperationException("The write failed (test).") : inner.ApplyAsync(basis, decision, now, cancellationToken);
+
+        public Task<CallCreateResult> CreateAsync(NewCall request, CancellationToken cancellationToken) => inner.CreateAsync(request, cancellationToken);
+
+        public Task<CallSnapshot?> ReadAsync(Guid callId, CancellationToken cancellationToken) => inner.ReadAsync(callId, cancellationToken);
+
+        public Task<CallPlacement?> SetPlacementAsync(Guid callId, string? expectedNode, CallPlacement placement, CancellationToken cancellationToken) =>
+            inner.SetPlacementAsync(callId, expectedNode, placement, cancellationToken);
+
+        public Task<IReadOnlyList<LiveCallSummary>> ReadLiveCallsForUserAsync(Guid userId, CancellationToken cancellationToken) =>
+            inner.ReadLiveCallsForUserAsync(userId, cancellationToken);
+
+        public Task<IReadOnlyList<RingingCall>> ReadRingingAsync(DateTime dueBy, int max, CancellationToken cancellationToken) =>
+            inner.ReadRingingAsync(dueBy, max, cancellationToken);
+
+        public Task<IReadOnlyList<RingingRead>> ReadRingingPageAsync(RingingCursor? after, int max, CancellationToken cancellationToken) =>
+            inner.ReadRingingPageAsync(after, max, cancellationToken);
+
+        public Task<IReadOnlyList<LiveCallOnNode>> ReadLiveCallsOnNodeAsync(string nodeName, DateTime now, CancellationToken cancellationToken) =>
+            inner.ReadLiveCallsOnNodeAsync(nodeName, now, cancellationToken);
+
+        public Task<IReadOnlyList<LiveCallRead>> ReadLiveCallsAsync(LiveCallCursor? after, int max, DateTime now, CancellationToken cancellationToken) =>
+            inner.ReadLiveCallsAsync(after, max, now, cancellationToken);
+
+        public Task<IReadOnlyDictionary<string, int>> ReadNodeLoadsAsync(CancellationToken cancellationToken) => inner.ReadNodeLoadsAsync(cancellationToken);
+
+        public Task<IReadOnlyList<Guid>> ReadUncardedAsync(DateTime endedBefore, int max, CancellationToken cancellationToken) =>
+            inner.ReadUncardedAsync(endedBefore, max, cancellationToken);
+
+        public Task<bool> SetCardMessageAsync(Guid callId, Guid messageId, CancellationToken cancellationToken) =>
+            inner.SetCardMessageAsync(callId, messageId, cancellationToken);
     }
 
     [RequiresSqlServerFact]
@@ -120,14 +159,13 @@ public sealed class CallJobsTests(YankiDatabaseFixture fixture) : IClassFixture<
         await using var kit = new CallJobsKit(fixture);
         (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(2, Ct);
         CallSnapshot call = await kit.RingAsync(conversation, CallKind.Direct, people, sessions, Ct, place: false);
-        Assert.Equal((0, 0), await kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        Assert.Equal(0, await kit.Ring.PassAsync(null, kit.Transitions, Ct));
         fixture.Clock.Advance(TimeSpan.FromSeconds(31));
 
-        // P20: the deadline applies as to any call (one expiry), silently: never announced, no card, only the mark; its end
-        // reaches only the conversation (no seat change is published for a call nobody heard ring).
-        Assert.Equal((1, 0), await kit.Ring.PassAsync(null, kit.Transitions, Ct));
-        Assert.Equal((0, 0), await kit.Ring.PassAsync(null, kit.Transitions, Ct));
-        Assert.DoesNotContain(kit.Hints.Announced, a => a.CallId == call.CallId);
+        // P20: the deadline applies as to any call (one expiry), silently: no card, only the mark; its end reaches only the
+        // conversation (no seat change is published for a call nobody heard ring).
+        Assert.Equal(1, await kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        Assert.Equal(0, await kit.Ring.PassAsync(null, kit.Transitions, Ct));
         CallSnapshot ended = (await kit.Store.ReadAsync(call.CallId, Ct))!;
         Assert.Equal((CallState.Ended, CallOutcome.Missed, (string?)null), (ended.State, ended.Outcome, ended.MediaNode));
         Assert.Empty(await kit.MessagesAsync(conversation, Ct));

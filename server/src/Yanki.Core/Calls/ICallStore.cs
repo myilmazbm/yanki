@@ -80,19 +80,39 @@ public interface ICallStore
     Task<IReadOnlyList<LiveCallSummary>> ReadLiveCallsForUserAsync(Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// T4: the calls with a ringing row, earliest deadline first (<c>IX_calls_ringing</c>; <c>ring_deadline</c> is set
-    /// exactly while a row rings): ringing calls, and active group calls whose other members still ring. The
-    /// re-announce job sends each again to the people it rings; the ring-deadline job rings out those whose deadline
-    /// passed (<see cref="CallRingTimeoutEvent"/>: the rows become missed, a call nobody answered ends). Also how a lost or
-    /// orphaned ring-deadline job's work is found again: any call with a row ringing past its deadline is in this list.
+    /// T4, P70 (c): the calls with a ringing row whose ring deadline is at or before <paramref name="dueBy"/>, earliest
+    /// deadline first, at most <paramref name="max"/> (<c>IX_calls_ringing</c>; <c>ring_deadline</c> is set exactly while
+    /// a row rings): ringing calls, and active group calls whose other members still ring. The ring-deadline job rings
+    /// these out (<see cref="CallRingTimeoutEvent"/>: the rows become missed, a call nobody answered ends). Also how a lost
+    /// or orphaned ring-deadline job's work is found again: any call with a row ringing past its deadline is in this list.
+    /// A call whose deadline is still ahead is not read (the re-announce is each node's own read,
+    /// <see cref="ReadRingingPageAsync"/>).
     /// </summary>
     /// <remarks>
     /// The index is filtered on <c>[state] &lt; 2 AND [ring_deadline] IS NOT NULL</c>, and SQL Server uses a filtered index
-    /// only when the query's own predicate implies the whole filter, written as literals (not parameters). The scan
-    /// therefore repeats both terms: <c>WHERE state &lt; 2 AND ring_deadline IS NOT NULL ORDER BY ring_deadline</c>. A
-    /// query with only <c>ring_deadline IS NOT NULL</c> misses the index and reads the calls table.
+    /// only when the query's own predicate implies the whole filter, written as literals (not parameters). The seek
+    /// therefore repeats both terms: <c>WHERE state &lt; 2 AND ring_deadline IS NOT NULL AND ring_deadline &lt;= @due
+    /// ORDER BY ring_deadline</c>. A query with only <c>ring_deadline IS NOT NULL</c> misses the index and reads the calls
+    /// table.
     /// </remarks>
-    Task<IReadOnlyList<RingingCall>> ReadRingingAsync(int max, CancellationToken cancellationToken);
+    Task<IReadOnlyList<RingingCall>> ReadRingingAsync(DateTime dueBy, int max, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// P70 (a, d): one page of every call with a ringing row, for the re-announce each <c>api</c> node runs for its own
+    /// connections: at most <paramref name="max"/> calls after <paramref name="after"/> (null: from the start) in the order
+    /// of <c>IX_calls_ringing</c>'s key (<c>ring_deadline</c>, then the clustered id the key carries), each with its
+    /// <b>ringing rows only</b> (<see cref="CallSnapshot.Participants"/> holds no other row: enough for the person hint of a
+    /// ringing row, not a whole snapshot). A call is returned even when its room is not placed or no row rings any more
+    /// (an empty participant list): a page shorter than <paramref name="max"/> is therefore the last, and the next page
+    /// starts after the last call returned (its <see cref="RingingRead.Key"/>). The read scales with the ringing calls and
+    /// their ringing rows, never with every live call.
+    /// </summary>
+    /// <remarks>
+    /// The seek repeats the filter as literals (<see cref="ReadRingingAsync"/>): <c>WHERE state &lt; 2 AND ring_deadline
+    /// IS NOT NULL AND ring_deadline &gt;= @d AND (ring_deadline &gt; @d OR id &gt; @id) ORDER BY ring_deadline, id</c>,
+    /// then each call's row by its key and its ringing rows by the participants' key. No sort, no scan of the calls table.
+    /// </remarks>
+    Task<IReadOnlyList<RingingRead>> ReadRingingPageAsync(RingingCursor? after, int max, CancellationToken cancellationToken);
 
     /// <summary>
     /// T4: the reconciliation's view of one node (<c>IX_calls_live_node</c>): its live calls with their room id and, per
@@ -252,6 +272,34 @@ public sealed record LiveCallCursor(CallState State, Guid CallId)
 /// (<see cref="CallSeat.MediaGoneAt"/>, P48), and the seats' marks are in <paramref name="Call"/>.
 /// </remarks>
 public sealed record LiveCallRead(CallSnapshot Call, IReadOnlyList<CallSeatSessionEndedEvent> EndedSeatSessions);
+
+/// <summary>
+/// Where a page of <see cref="ICallStore.ReadRingingPageAsync"/> starts: after this call in <c>IX_calls_ringing</c>'s order
+/// (the deadline, then the id in SQL Server's order of <c>uniqueidentifier</c>, which <see cref="System.Data.SqlTypes.SqlGuid"/>
+/// compares the same way).
+/// </summary>
+/// <param name="RingDeadline">The last call's ring deadline.</param>
+/// <param name="CallId">The last call's id.</param>
+public sealed record RingingCursor(DateTime RingDeadline, Guid CallId)
+{
+    /// <summary>Orders two calls as <c>IX_calls_ringing</c> does: by deadline, then by id in SQL Server's order.</summary>
+    public static int Compare(DateTime deadline, Guid callId, RingingCursor other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        int byDeadline = deadline.CompareTo(other.RingDeadline);
+        return byDeadline != 0 ? byDeadline : new System.Data.SqlTypes.SqlGuid(callId).CompareTo(new System.Data.SqlTypes.SqlGuid(other.CallId));
+    }
+}
+
+/// <summary>One call of <see cref="ICallStore.ReadRingingPageAsync"/>.</summary>
+/// <param name="Call">The call with its ringing rows only.</param>
+/// <param name="Key">
+/// The call's place in <c>IX_calls_ringing</c> as the page's seek read it: the next page starts after the last call's key.
+/// Taken from the index row, not from <see cref="CallSnapshot.RingDeadline"/>: without READ_COMMITTED_SNAPSHOT the call's
+/// row may be read after it stopped ringing (its deadline null) or changed, and a cursor built from it would restart or
+/// skip the index.
+/// </param>
+public sealed record RingingRead(CallSnapshot Call, RingingCursor Key);
 
 /// <summary>One call with a ringing row (T4): ringing, or active with other members still ringing.</summary>
 /// <param name="CallId">The call.</param>
