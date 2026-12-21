@@ -29,8 +29,19 @@ internal static class WaveCommand
         bool probe = arguments.Has("--mesh-probe");
         string? mediaOption = arguments.String("--media");
         string? reportPath = arguments.String("--report");
+        string? serverBuild = arguments.String("--server-build");
         List<string> extra = arguments.PassThrough("--wsload:");
         ClusterCommands.Unused(arguments);
+        if (serverBuild is not null)
+        {
+            if (probe || mediaOption is not null)
+            {
+                throw new UsageException("--server-build runs another build's yanki.exe: it cannot be combined with --mesh-probe or --media.");
+            }
+
+            NodeHost.ServerBuildOverride = Path.GetFullPath(serverBuild);
+        }
+
         if (nodeCount < 1 || nodeCount > cluster.Nodes.Count)
         {
             throw new UsageException($"--nodes must be 1 to {cluster.Nodes.Count}.");
@@ -153,7 +164,7 @@ internal static class WaveCommand
                 RunSupport.WriteStrings(json, "failures", failures);
                 RunSupport.WriteConditions(json, cluster, nodeMask ?? string.Join("/", nodes.Select(static n => n.Affinity ?? "none")), sqlMask, nodes: nodeCount, mesh);
                 traffic.Write(json);
-                json.WriteString("serverProgram", probe ? "yanki-testnode (--testnode-mesh-dump)" : "yanki");
+                json.WriteString("serverProgram", probe ? "yanki-testnode (--testnode-mesh-dump)" : serverBuild is null ? "yanki" : "yanki of another build (--server-build)");
                 json.WriteStartObject("servers");
                 foreach ((NodeInfo node, RunSupport.DumpTotals dump) in dumps)
                 {

@@ -36,7 +36,8 @@ const string Usage = """
       wave    M5 diagnostics: a reconnect wave on the first --nodes nodes (mesh on with two or more). Traffic options as load
               (defaults --users 6000 --min-steady 60s) and the wave through --wsload: (reconnect-at, reconnect-fraction,
               reconnect-delay-max, devices, calls); [--mesh-probe] (nodes as yanki-testnode counting the mesh link's frames,
-              bytes and peer queue depth) [--media <livekit-server.exe>]; processor time of every process of the run
+              bytes and peer queue depth) [--media <livekit-server.exe>] [--server-build <folder of another build's yanki.exe>];
+              processor time of every process of the run
       chaos   §1.3 item 4: every node. Same traffic options, and [--kills 3] [--required-kills 3] [--seed <n>]
               [--canaries 30] [--canary-chat-rate 2] [--min-gap 10s] [--restart-delay 0s] [--recover-timeout 120s]
               [--rehome-spread 60s] [--probe <chat-probe.mjs> [--passengers 20] [--passenger-rate 1] [--probe:<opt> <v>]...]

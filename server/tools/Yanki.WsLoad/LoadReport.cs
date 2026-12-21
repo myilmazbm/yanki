@@ -614,6 +614,19 @@ internal static class LoadReport
             json.WriteEndObject();
         }
 
+        // m5-measure-load: each steady send that timed out, findable in SQL by its metadata sequence ("n").
+        json.WriteStartArray("timedOutSends");
+        foreach ((string stream, DateTime intended, long sequence, bool gone) in s.TimedOutSends.Take(100))
+        {
+            json.WriteStartObject();
+            json.WriteString("stream", stream);
+            json.WriteString("intendedUtc", intended);
+            json.WriteNumber("sequence", sequence);
+            json.WriteBoolean("connectionGone", gone);
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
         json.WriteString("serverQueueOverflow", "not measured by the generator; see the server dump (docs/load-tools.md)");
 
         json.WriteStartArray("checks");

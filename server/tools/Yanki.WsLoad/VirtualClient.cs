@@ -412,7 +412,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         StrongBox<long>? written = context.Options.HasRev ? new StrongBox<long>() : null;
         lock (_gate)
         {
-            _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation), Written: written);
+            _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation), Written: written, Sequence: sequence);
         }
 
         return outbox.Post(new Outgoing(payload, intended, stream, written));
@@ -501,12 +501,20 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             }
         }
 
+        int generation = Volatile.Read(ref _generation);
         foreach (PendingSend pending in expired ?? [])
         {
             pending.Done?.TrySetResult(false);
             if (context.Metrics.InSteady(pending.Intended))
             {
                 Interlocked.Increment(ref context.Metrics.Streams[(int)pending.Stream].Timeouts);
+
+                // m5-measure-load: which send it was (its metadata sequence, findable in SQL) and whether the connection it
+                // was written on ended before its answer could come (a wave's abort, a kill).
+                if (context.Metrics.TimedOutSends.Count < 1_000)
+                {
+                    context.Metrics.TimedOutSends.Enqueue((pending.Stream, pending.Intended, pending.Sequence, pending.Generation != generation || !_welcomed));
+                }
             }
         }
     }
@@ -1880,7 +1888,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
     // Written (rev fan-out and chat sends only): the cell set when the frame is taken for writing (0 until then), for
     // the rev report's ack from the write. Outgoing carries the same cell.
-    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default, StrongBox<long>? Written = null, TaskCompletionSource<bool>? Done = null);
+    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default, StrongBox<long>? Written = null, TaskCompletionSource<bool>? Done = null, long Sequence = 0);
 
     /// <summary>Why a client that was never welcomed failed its last attempt (report <c>connections.neverWelcomedBy</c>).</summary>
     internal enum NotWelcomedCause
