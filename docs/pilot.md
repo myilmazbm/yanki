@@ -35,7 +35,7 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
 | A10 | **Masaüstünde çöken sayfa aramaya kendiliğinden dönmez** (P55): sayfa yaklaşık bir saniyede geri gelir, kişi 1:1 ve grup aramasına konuşmanın bandından, bağlantıyla girdiği toplantıya bağlantıyı yeniden açarak döner. "Yanıt vermeyen sayfa" yolu ölçülmedi (P56). | Kişi bir tıklama yapar (§5). | Pilot çöküş görürse sonraki iyileştirmenin girdisidir (P55); her çöküş kaydedilir (§6.7). |
 | A11 | **Aramaların ölçüleri admin panelinin "Metrikler" ekranında yoktur.** Dakikalık seriler (`metrics_1m`) aramaların ve medya düğümlerinin sayaçlarını taşımaz; bu sayaçlar (`yanki.calls.jobs.actions` vb., `docs/operations.md` §20) yalnız sürecin içindedir. | Sabah okuması aramalar için düğüm logundaki olaylardan, iki admin ekranından ve SQL'den yapılır (§6.5). | Pilotu durdurmaz. |
 | A12 | **Medya düğümünün anahtarı görüşme sürerken değiştirilemez**; M5'in kuralı değişimi o düğümde arama yokken ve sakin bir saatte yapmaktır (`docs/operations.md` §18, "Anahtar değişimi"; sıra §4.2, "Anahtarlar ve değişimi"). | Değişimden sonra görüşmedeki istemcinin sinyali bir sonraki yeniden bağlanmada kurulamaz. | Pilot boyunca anahtar değiştirilmez. |
-| A13 | Kapandı (2026-12-21'den sonraki `main`): kayıp denetiminin raporları web oturumunun platformunu ve sürümünü taşır; daha eski bir sürümde satır hâlâ Platform "unknown", Sürüm "—" gösterir (SQL'de 0 ve boş). | — | — |
+| A13 | Kapandı (2026-12-21'den sonraki `main`): kayıp denetiminin raporları web oturumunun platformunu ve sürümünü taşır; daha eski bir sürümde satır hâlâ Platform "unknown", Sürüm "—" gösterir (SQL'de 0 ve boş). Düzeltme istemcidedir: yükseltmeden önce açılmış ve yeniden yüklenmemiş bir sekme de eski satırı yazar, yükseltme günü açık oturumların satırı o gün "unknown" kalır (§7; laboratuvarda 2026-12-21'de görüldü). | — | — |
 
 ## 1. Sahibin kararları ve tedarik edilecekler (yöneticinin karşılaştığı sırayla)
 
@@ -650,7 +650,8 @@ Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" al
   oturum, platform, sürüm, ilk görülme, son denetim, denetimler / özet istekleri, denetlenen konuşma, **uyuşmazlık**, **kalıcı
   hatalı işlem**. Sonuç "Tamam" ise satır temizdir; öteki üç değer ("Tamamlanmadı", "Uyuşmazlık", "Kalıcı hatalı işlem")
   günü başarısız yapar (§6.2). Saatler tarayıcının saat dilimindedir (ekranın üstünde yazar); gün UTC günüdür. Provada
-  web oturumlarının satırında Platform "unknown", Sürüm "—" göründü, sonradan düzeltildi (A13).
+  web oturumlarının satırında Platform "unknown", Sürüm "—" göründü, sonradan düzeltildi (A13; yükseltmeden önce açılmış
+  oturumların o günkü satırında düzeltme görünmez, §7).
 
 Satırı o oturumun o günkü ilk başarılı eşitlemesi (ya da ilk denetimi) doğurur. O gün hiç bağlanmayan kişinin satırı yoktur;
 bu bir eksik değildir.
@@ -849,12 +850,27 @@ pilot kaydı gibi (`docs/m3-pilot.md`).
 v1'den önce sürümler arası karışık küme desteklenmez (`docs/m3-plan.md` P1); tek düğümde bu "bir bakım penceresinde
 durdur, yükselt, başlat" demektir. Pencereyi mesai dışına koyun ve katılımcılara haber verin.
 
+**Pencereden önce.** Veritabanının tam yedeği (§8; DBA'nın olağan yedek zinciri varsa `COPY_ONLY`): yeni sürümün göçü
+şemayı değiştirebilir ve geri alma (`-SkipMigrate`, aşağıda) göçü geri almaz. Yeni sürümün yayın klasörünü (§3.1) **ve
+aynı sürümün `deploy\windows` klasörünü** sunucuya koyun: komut aşağıda yeni sürümün betiğiyle çalışır. Eski yayın klasörünü
+geri alma için silmeyin. (Yükseltme provasında yedek alınmadı: kılavuz o gün bunu söylemiyordu; iki yapı arasında göç de
+yoktu.)
+
 ```powershell
 Stop-Service Yanki   # düğüm boşaltır (30 sn): istemcilere yeniden bağlanmalarını söyler
 .\deploy\windows\Install-Yanki.ps1 -SourceDir <yeni-yayın> -DataDir D:\YankiData
 #   dosyaları değiştirir, yanki migrate çalıştırır, servisi başlatır, doctor çalıştırır;
 #   appsettings.json, appsettings.Local.json ve servis hesabı korunur
 ```
+
+Yükseltme provasında (2026-12-21, laboratuvar, tek düğüm, bütün roller, göçsüz bir yükseltme; `docs/m5-pilot-rehearsal.md`,
+"Yükseltme (§7)"): `Stop-Service` boşaltma yüzünden
+30,1 sn sürdü (bu sürede `readyz` 503); komut 11 sn'de 0 ile bitti; `readyz` `Stop-Service`'ten **36 sn** sonra yeniden
+200'dü, düğüm yalnız son ~5 sn'de hiç yanıt vermedi. Bekleyen göç yoksa `migrate` "Database exists. Applied: N, pending: 0.
+Nothing to do; the database is up to date." der; güvenlik duvarı adımı var olan kuralı "updated" diye günceller, yeni kural
+açmaz. Komutun sonundaki `doctor` kurulumdakinin aksine sağlıklıdır (provada 0 Error, dosyasız düğümün iki Warning'i). Komutun
+yazdığı satırların sırası doğrudur ama Windows PowerShell'in çıktısı yığın yığın gelebilir: süre ölçecekseniz `readyz`'e
+ayrıca bakın.
 
 Düğüm 443'le, `-SkipFirewall` verilerek kurulduysa (§3.2) yükseltme komutuna da **`-SkipFirewall` ekleyin**: betiğin
 güvenlik duvarı adımı her çalıştırmada `Set-YankiFirewall.ps1`'i varsayılan 8443 portuyla çağırır; bayrak yoksa Domain
@@ -866,24 +882,43 @@ MSI ile kurulmuş düğümde: `docs/operations.md` §6, "MSI ile kurulmuş düğ
 Açık sekmeler ne yapar:
 
 - Bağlantı pencere boyunca kopar ve kendiliğinden döner. Bu sırada yazılanlar tarayıcıda kuyrukta bekler ve bağlantı
-  dönünce gider; kaybolmaz.
-- Yeni sürüm, henüz yüklenmemiş bir ekran parçası istendiğinde fark edilir: uygulama "Uygulamanın bir parçası yüklenemedi;
-  yeni bir sürüm yayımlanmış olabilir" der ve "Sayfayı yeniden yükle" önerir.
+  dönünce gider; kaybolmaz. Provada sekmeler boşaltmanın başında "Bağlanıyor…" gösterdi; bağlantı `readyz` 200'den 4–6 sn
+  sonra döndü ve yazı kalktı (boşaltmanın `Reconnect`'i ilk denemeyi 10 sn'ye kadar geciktirir, sonra sekme geri çekilerek
+  dener).
+- **Açık sekme eski sürümün kodunu, yeniden yüklenene kadar çalıştırmayı sürdürür.** Yeni sürümü ancak henüz yüklemediği ve
+  yeni sürümde **değişmiş** bir ekran parçasını istediğinde fark eder: o zaman "Uygulamanın bir parçası yüklenemedi; yeni bir
+  sürüm yayımlanmış olabilir" der ve "Sayfayı yeniden yükle" önerir. Değişmemiş parçalar yeni sunucudan da yüklenir ve sekme
+  hiçbir şey söylemez (provada eski sekme Ayarlar'ı ve Arama'yı sorunsuz açtı). Yani istemci tarafındaki bir düzeltme açık
+  kalan sekmeye **yalnız yeniden yüklemeyle** gelir: yükseltmeden sonra katılımcılardan sayfayı yeniden yüklemelerini (F5)
+  isteyin; masaüstü uygulaması arayüzü sunucudan yüklediği için onu yeniden başlatmak da aynı işi görür.
 - Yeni sürüm yerel depolamanın biçimini değiştirdiyse, yeni sürümle açılan ilk sekme eski sekmeyi kapatır; eski sekme
   bunu söyler, mesaj göndermez ve yeniden yüklemeyi önerir.
 - Kayıp denetimi etkilenmez: satırlar aynı gün sürer. Yeniden başlatma düğümün bellekteki günlük özet bütçesini doldurur.
+  Oturumun satırı o günün ilk denetiminde yazılır ve aynı gün yeniden yazılmaz: yeni sürümün denetime getirdiği bir değişiklik
+  (ör. A13'ün platformu ve sürümü) yükseltmeden önce açılmış oturumların satırında ancak ertesi UTC günü görünür; yeni açılan
+  oturumunkinde hemen (provada yükseltmeden sonra formla giren üç oturumun satırı "web" ve "0.1.0", öncekiler "unknown").
 
-Yükseltmeden sonra: `readyz` 200, `doctor`'da Error yok (`media-nodes` OK), admin panelinde düğümün sürümü yeni sürüm.
+Yükseltmeden sonra: `readyz` 200, `doctor`'da Error yok (`media-nodes` OK), admin panelinin **Düğümler** ekranında düğümün
+"Başlama" zamanı pencerenin zamanı. **Sürüm sütunu ve `doctor`'ın `runtime` satırı yalnız sürüm numarasını gösterir**
+(provada iki yapı da "0.1.0" idi): aynı numaralı iki yapıyı ayırmaz. Hangi yapının kurulu olduğunu sunucuda dosyanın kendisi
+söyler: `(Get-Item 'C:\Program Files\Yanki\yanki.exe').VersionInfo.ProductVersion` sürümü ve yapının kaynak işlemesini
+yazar (`0.1.0+<işleme>`); bunu yeni yayın klasöründeki `yanki.exe`'ninkiyle karşılaştırın.
 
 **Süren aramalar ne olur.** Pencereden önce katılımcılara aramalarını bitirmeleri söylenir; pencere mesai dışında olduğu için
 bu olağan durumdur. Yine de bir arama sürüyorsa:
 
 - *Yankı'nın yükseltilmesi*: düğüm boşaltmaya başlar başlamaz vekilden geçen sinyal bağlantıları kapanır
   (`docs/operations.md` §18, "Durdurma"); düğüm dururken yeni arama kurulamaz, zil çalmaz. Ses ve görüntü Yankı'dan değil
-  doğrudan medya düğümünden geçtiği için arama bu sırada sürebilir (sinyalin kopması medyayı kesmez: `docs/m5-plan.md` T6,
-  ön çalışmanın ölçümü), ama tek düğümlü pilotta düğüm göç süresince yoktur ve buna güvenilmez. Düğüm dönünce sayfalar
-  yeniden bağlanır, mutabakat aramaları medya düğümünün listesiyle karşılaştırır; dönmeyen koltuk 45 sn sonra "ayrıldı"
-  sayılır (P48).
+  doğrudan medya düğümünden geçer. **Yükseltme provasında** (bir laboratuvar koşusu, tek düğüm, iki tarayıcı arasında bire bir bir arama,
+  yukarıdaki 36 sn'lik pencere) ses ve görüntü iki yanda da **hiç durmadı**: saniyede bir okunan çözülmüş kare ve ses örneği
+  sayısı yanıttan kapatmaya kadar her saniye arttı, medya bağlantısı hep bağlı kaldı. İki sayfa arama penceresinde
+  "Yeniden bağlanıyor…" ve üstte "Bağlanıyor…" gösterdi (yaklaşık 40 sn, başka ileti yok); medya sinyali her denemede 503
+  aldı ve `readyz` 200'den 0–1,5 sn sonra yeniden bağlandı, sonra yazılar kalktı. Sunucuda arama ve iki koltuk pencere
+  boyunca ve sonra "sürüyor" ve "katıldı" kaldı, hiçbir koltuk "ayrıldı" sayılmadı (5119 yok); kapatınca arama olağan biçimde
+  "tamamlandı" bitti. Buna güvenilmez: tek koşudur, pencere kısaydı. Tarayıcıdaki medya istemcisi sinyali on denemeyle
+  geri çekilerek yeniden kurmaya çalışır (taban gecikmelerin toplamı yaklaşık 45 sn; provada sekizinci deneme tuttu);
+  **pencere bundan uzun sürerse** (büyük bir göç, geç açılan bir servis) sayfa aramadan çıkabilir: bu denenmedi. Dönmeyen
+  koltuk düğüm döndükten 45 sn sonra "ayrıldı" sayılır (P48).
 - *Medya düğümünün yeniden başlaması ya da LiveKit'in değiştirilmesi* o düğümdeki **süren aramaları keser**
   (`docs/operations.md` §4.2, "Dolu bir düğümü durdurmak": LiveKit katılımcıları bekler, 30 sn sonra hizmet öldürülür).
   Sürüm pilot boyunca 1.14.0'da kalır; sertifika yenilemesi ve her `Restart-Service LiveKit` bakım penceresindedir.
