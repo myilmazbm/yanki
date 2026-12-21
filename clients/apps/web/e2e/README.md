@@ -83,8 +83,12 @@ ikiliyi her başlatmadan önce yeniden özetler.
 **Ne zaman ve nasıl başlar** (`rig/media.ts`): koşunun ilk medya isteyen akışında, koşu başına bir kez; medya istemeyen
 akışlar bunun bedelini ödemez. Aynı anda çağıran işçiler ikinci bir başlatma yapmaz: ilki koşu klasöründe `media.lock`'u
 dışlayıcı olarak alır, ötekiler onun `media.json`'unu bekler (en çok 180 sn). LiveKit ve medya düğümü onları başlatan test
-işçisinden ayrık (`detached`) başlar: Windows'ta ayrık olmayan alt süreç başlatanıyla ölür; bir akış beklenmedik düşüp
-Playwright yeni bir işçi açtığında sonraki medya akışları aynı medya bölümünü kullanır (durdurma süreç kimliğiyledir). Sırayla: koşunun LocalDB örneğinde medya düğümünün kendi veritabanı ve aynı tohumlanmış
+işçisinden bağımsız başlar: Windows'ta ayrık olmayan alt süreç başlatanıyla ölür; bir akış beklenmedik düşüp
+Playwright yeni bir işçi açtığında sonraki medya akışları aynı medya bölümünü kullanır (durdurma süreç kimliğiyledir).
+LiveKit ayrık (`detached`) başlar; medya düğümü ise kısa ömürlü bir Windows PowerShell'in açtığı gizli, kendine ait bir
+konsolla (`rig/console.ts`, `m5-e2e-api-restart`): işçiden yine bağımsızdır, ama ayrık süreçten farklı olarak düzenli de
+durdurulabilir (kendi konsolunda Ctrl+C: boşaltma, sonra çıkış; `Yanki.Cluster`'ın `Native.Interrupt`'ı gibi). D11 düğümü
+böyle ve bir de öldürerek yeniden başlatır (`restartMediaNode`); konsol çıktısı tutulmaz, düğümün kendi logu tutulur. Sırayla: koşunun LocalDB örneğinde medya düğümünün kendi veritabanı ve aynı tohumlanmış
 kişiler; koşu için üretilen LiveKit anahtarı ve sırrı; ürünün kendi `yanki media-node set-key` işleyicisiyle düğüm anahtarı
 (sır standart girdiden; ürünün komutu yükseltilmiş yerel yönetici ister: süreç öyleyse, CI koşucusunda olduğu gibi, düzenek
 ürünün komutunu `yanki.exe media-node set-key` olarak kendisi koşar; geliştiricinin kabuğu öyle değildir ve orada sınama
@@ -179,7 +183,7 @@ LiveKit ve düğüm ~2 sn), C1'in kendisi ~7 sn: medyalı bir koşu ~14 sn uzar.
 
 ## Süre
 
-Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu M3'te yaklaşık 3 dk idi (27 akış); bugün 65 akış medyayla yaklaşık 14 dk sürer (gerçek medyalı akışlar 20 sn–1,5 dk; D6–D8 medya sunucusunu yeniden başlatır ve ürünün 45 sn'lik süresini ve mutabakatı bekler). Hazırlık yaklaşık
+Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu M3'te yaklaşık 3 dk idi (27 akış); bugün 69 akış (21'i gerçek medyalı) medyayla yaklaşık 17 dk sürer (gerçek medyalı akışlar 20 sn–1,7 dk; D6–D8 medya sunucusunu, D11 iki kez düğümü yeniden başlatır ve ürünün 45 sn'lik süresini ve mutabakatı bekler). Hazırlık yaklaşık
 20 sn (web derlemesi 9 sn, artımlı sunucu derlemesi 2 sn, LocalDB 2 sn, tohum 2 sn, düğüm 1 sn); akışların her biri 1–7 sn;
 bilinen kusuru `test.fail` ile sabitleyen akışlar beklenen öğe gelmediği için zaman aşımına kadar ~16 sn sürer.
 `YANKIE2E_SKIP_BUILD=1` son derlemeleri yeniden kullanır: sunucunun ikilileri bu checkout'un kendi `bin` klasöründedir; web

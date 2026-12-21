@@ -29,8 +29,10 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { repoRoot } from './paths.ts';
 import { RIG_USERS } from './rig-info.ts';
+import { interrupt, waitForExit } from './console.ts';
 import {
   isAlive,
+  killNode,
   MEDIA_LIVEKIT_FOLDER,
   MEDIA_NODE_FOLDER,
   readState,
@@ -46,7 +48,7 @@ import {
   nodeEnvironment,
   seed,
   serverPrograms,
-  startNode,
+  startNodeWithConsole,
 } from './server.ts';
 import type { NodeSpec } from './server.ts';
 
@@ -235,8 +237,6 @@ function mediaNodeSpec(
     database: MEDIA_DATABASE,
     pidKey: 'mediaNodePid',
     folderSuffix: MEDIA_FOLDERS,
-    // Started from a test worker; the run's later workers use it too (`mediaRig`).
-    detached: true,
     settings: [
       `Yanki:Files:ShareUnc=${join(base.runDir, `share${MEDIA_FOLDERS}`)}`,
       'Yanki:Files:ScanWithAmsi=false',
@@ -459,7 +459,10 @@ async function start(
   log(
     `media: LiveKit (pid ${String(liveKitPid)}) listens on ${(await socketsOf(liveKitPid)).join(', ')}`,
   );
-  await startNode(spec);
+  // Started from a test worker; the run's later workers use it too (`mediaRig`). With a console of its own
+  // (rig/console.ts): it outlives the worker as a detached one does, and a flow can also stop it in order
+  // (`restartMediaNode`).
+  await startNodeWithConsole(spec);
   log(
     `media: LiveKit ${pinned} and the media node in ${((performance.now() - started) / 1000).toFixed(1)} s`,
   );
@@ -556,4 +559,60 @@ export async function liveKitRooms(runDir: string): Promise<string[]> {
   if (!response.ok) throw new Error(`LiveKit ListRooms: ${String(response.status)}`);
   const body = (await response.json()) as { rooms?: { name?: string }[] };
   return (body.rooms ?? []).map((room) => room.name ?? '');
+}
+
+/** How the media node goes in `restartMediaNode`: Ctrl+C (the drain, then the exit) or killed. */
+export type NodeStop = 'orderly' | 'kill';
+
+/** The moments of a media node restart (`Date.now()`, ms). */
+export interface NodeRestart {
+  /** The stop was asked for (Ctrl+C raised, or the kill sent). */
+  readonly stopAt: number;
+  /** The old process was gone. */
+  readonly exitedAt: number;
+  /** The new process answered `/readyz` with 200. */
+  readonly readyAt: number;
+  readonly oldPid: number;
+  readonly newPid: number;
+}
+
+/** How long an orderly stop may take before the restart fails (the rig's drain is 0 s). */
+const ORDERLY_STOP_MS = 60_000;
+
+/**
+ * Stops the run's media node and starts it again as the rig started it (`mediaNodeSpec`): the same program,
+ * database, data, search and log folders, key ring, settings and ports; LiveKit is not touched. `orderly`
+ * raises Ctrl+C on the node's own console (the host's stop: the drain, then the exit; rig/console.ts),
+ * `kill` ends the process at once (`taskkill /F`, as a crash or a killed service). Only the process id the
+ * run's state holds is stopped. The run's state names the new process, so every clean-up path stops it.
+ */
+export async function restartMediaNode(
+  base: { runDir: string; instance: string; webDir: string },
+  how: NodeStop,
+): Promise<NodeRestart> {
+  const info = JSON.parse(readFileSync(join(base.runDir, MEDIA_FILE), 'utf8')) as MediaRigInfo;
+  if ('error' in info) throw new Error(`the run has no media part: ${info.error}`);
+  const oldPid = readState(base.runDir)?.mediaNodePid;
+  if (oldPid === undefined || !isAlive(oldPid)) throw new Error('the media node does not run');
+  const spec = mediaNodeSpec(
+    base,
+    Number(new URL(info.nodeUrl).port),
+    Number(new URL(info.liveKitUrl).port),
+  );
+  const stopAt = Date.now();
+  if (how === 'orderly') {
+    await interrupt(oldPid);
+    if (!(await waitForExit(oldPid, ORDERLY_STOP_MS))) {
+      await killNode(oldPid);
+      throw new Error(
+        `the media node did not stop in ${String(ORDERLY_STOP_MS / 1000)} s after Ctrl+C: killed`,
+      );
+    }
+  } else {
+    await killNode(oldPid);
+    if (!(await waitForExit(oldPid, 10_000))) throw new Error('the media node was not killed');
+  }
+  const exitedAt = Date.now();
+  const newPid = await startNodeWithConsole(spec);
+  return { stopAt, exitedAt, readyAt: Date.now(), oldPid, newPid };
 }

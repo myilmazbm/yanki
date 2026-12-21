@@ -7,8 +7,9 @@ import { mkdirSync, openSync, closeSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pidFileOf, startWithConsole } from './console.ts';
 import { repoRoot } from './paths.ts';
-import { run, updateState } from './run-state.ts';
+import { isAlive, run, updateState } from './run-state.ts';
 
 export const DATABASE = 'yanki_web_e2e';
 
@@ -339,5 +340,38 @@ export async function startNode(spec: NodeSpec): Promise<ChildProcess> {
       // Not listening yet.
     }
     if (Date.now() > deadline) throw new Error(`yanki.exe was not ready in 120 s; see ${logs}`);
+  }
+}
+
+/**
+ * Starts the node like `startNode`, but with a hidden console of its own (rig/console.ts): it outlives its
+ * starter as a detached one does, and it can be stopped in order (Ctrl+C: the drain, then the exit), not only
+ * killed (the media node, m5-e2e-api-restart). Its console output is not kept (the node's own log is).
+ * Resolves with its process id once `/readyz` answers 200.
+ */
+export async function startNodeWithConsole(spec: NodeSpec): Promise<number> {
+  const { logs } = nodeFolders(spec);
+  mkdirSync(logs, { recursive: true });
+  const key = spec.pidKey ?? 'nodePid';
+  const pid = await startWithConsole({
+    program: spec.program ?? serverPrograms().yanki,
+    args: nodeArguments(spec),
+    env: nodeEnvironment(spec.instance, spec.database),
+    cwd: spec.runDir,
+    pidFile: pidFileOf(spec.runDir, key),
+  });
+  updateState(spec.runDir, { [key]: pid });
+  const deadline = Date.now() + 120_000;
+  const base = `http://127.0.0.1:${String(spec.port)}`;
+  for (;;) {
+    if (!isAlive(pid)) throw new Error(`yanki.exe exited; see ${logs}`);
+    try {
+      const response = await fetch(`${base}/readyz`, { signal: AbortSignal.timeout(5_000) });
+      if (response.status === 200) return pid;
+    } catch {
+      // Not listening yet.
+    }
+    if (Date.now() > deadline) throw new Error(`yanki.exe was not ready in 120 s; see ${logs}`);
+    await sleep(100);
   }
 }

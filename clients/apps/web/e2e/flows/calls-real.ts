@@ -21,7 +21,7 @@ import type { Person, PersonOptions } from './fixtures.ts';
 import type { Texts } from './text.ts';
 
 /**
- * The people of these flows (91-110 and 131-134; the meetings' flows have 111-130): each flow its
+ * The people of these flows (91-110 and 131-138; the meetings' flows have 111-130): each flow its
  * own, so a flow can run alone and sees no other flow's calls.
  */
 export const PEOPLE_CALLS_REAL = {
@@ -47,6 +47,10 @@ export const PEOPLE_CALLS_REAL = {
   reconnect: [131, 132],
   /** D10: the one who stays and the one cut off who stays away. */
   reconnectGone: [133, 134],
+  /** D11 (m5-e2e-api-restart): the node stops in order and starts again under a 1:1 call. */
+  nodeRestart: [135, 136],
+  /** D11: the node is killed and starts again under a 1:1 call. */
+  nodeKill: [137, 138],
 } as const;
 
 /** A real join's first steps take seconds on a shared machine: wait long, fail only when it never comes. */
