@@ -95,7 +95,8 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
     kararlaştırılır. Güncelleme turunun eksiksiz listesi: (1) bir güncelleme anahtarı (ECDSA P-256, sunucuda değil, imzalayanın
     makinesinde; `docs/operations.md` §15.1) ve onun `keyId`'si düğümde `Yanki:Updates:TrustedKeyIds`'te; (2) katılımcılara
     kurulan sürüm **ve** yayımlanacak sürüm bu anahtarın açık anahtarıyla (`YANKI_UPDATE_KEYS`) ve paketi Authenticode ile
-    imzalayan sertifikanın özetiyle (`YANKI_UPDATE_SIGNERS`) derlenir (`clients/apps/desktop/README.md`); (3) iki paket de o
+    imzalayan sertifikanın SubjectPublicKeyInfo'sunun SHA-256'sıyla (`YANKI_UPDATE_SIGNERS`; sertifikanın parmak izi ya da
+bütün sertifikanın özeti değil) derlenir (`clients/apps/desktop/README.md`); (3) iki paket de o
     sertifikayla imzalanır ve sertifikanın zinciri istemcilerde geçerlidir; (4) daha yüksek sürümlü ikinci paket
     `docs/operations.md` §15.2'deki sırayla (`updates list`, `sign`, `publish`) yayımlanır. Provada (1) yapıldı; (2)–(4) pilot haftasının işidir.
 11. **Push kapalı kalır** (A5, K4). Açmak ayrı bir karardır: tarayıcı push'u her zaman tarayıcı üreticisinin internetteki
