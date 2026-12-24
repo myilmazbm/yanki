@@ -135,12 +135,12 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
   const ipekNotice = ipekWindow.locator('[data-meeting-notice]');
   const ipekPanel = ipekWindow.locator('[data-meeting-people]');
   await expect(ipekPanel).toHaveCount(0);
+  const make = (await menuOf(handeWindow, ipek.userId, ipek.displayName)).getByRole('menuitem', {
+    name: tm('makeCohost'),
+  });
+  await expect(make).toBeVisible({ timeout: MEDIA_WAIT });
   const madeAt = Date.now();
-  await (
-    await menuOf(handeWindow, ipek.userId, ipek.displayName)
-  )
-    .getByRole('menuitem', { name: tm('makeCohost') })
-    .click();
+  await make.click();
   await expect(notice).toHaveText(tm('cohostDone', { name: ipek.displayName }), {
     timeout: MEDIA_WAIT,
   });
@@ -161,12 +161,15 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
     (await seats(hande.api, call.id)).participants?.find((p) => p.userId === ipek.userId)?.role,
   ).toBe('cohost');
 
+  const openedAt = Date.now();
+  const unmake = (await menuOf(handeWindow, ipek.userId, ipek.displayName)).getByRole('menuitem', {
+    name: tm('unmakeCohost'),
+  });
+  await expect(unmake).toBeVisible({ timeout: MEDIA_WAIT });
+  // The clock starts at the press, not while the host's menu still catches up.
+  const menuIn = Date.now() - openedAt;
   const unmadeAt = Date.now();
-  await (
-    await menuOf(handeWindow, ipek.userId, ipek.displayName)
-  )
-    .getByRole('menuitem', { name: tm('unmakeCohost') })
-    .click();
+  await unmake.click();
   await expect(notice).toHaveText(tm('cohostUndone', { name: ipek.displayName }), {
     timeout: MEDIA_WAIT,
   });
@@ -193,7 +196,7 @@ test("the host's controls: mute heard, co-host made and unmade, removal refused 
   // The notices are the product's times; the controls' times include this flow's own menu checks
   // (its retries of up to 2 s), so they bound the product's from above.
   console.info(
-    `[e2e] E3: co-host told in ${toldIn.toString()} ms (controls checked by ${controlsIn.toString()} ms), unmade told in ${untoldIn.toString()} ms (controls gone, checked by ${goneIn.toString()} ms); İpek's page read her list ${roleLists.toString()} times and the call ${roleReads.toString()} times for it; before (joins, mute): the list ${listsBefore.toString()} times, the call ${readsBefore.toString()} times`,
+    `[e2e] E3: co-host told in ${toldIn.toString()} ms (controls checked by ${controlsIn.toString()} ms), the host's menu offered the way back in ${menuIn.toString()} ms, unmade told in ${untoldIn.toString()} ms (controls gone, checked by ${goneIn.toString()} ms); İpek's page read her list ${roleLists.toString()} times and the call ${roleReads.toString()} times for it; before (joins, mute): the list ${listsBefore.toString()} times, the call ${readsBefore.toString()} times`,
   );
   expect(roleLists, "İpek's list reads: one per role change").toBe(2);
   expect(roleReads, "İpek's call reads: the people list's one for the host's controls").toBe(1);

@@ -11,6 +11,7 @@ import type { CallMediaPort, CallView } from '@yanki/core/calls';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { useSyncExternalStore } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { PEOPLE_SETTLE_MS } from '../../src/features/calls/meeting/Meeting.tsx';
 import { CallWindowFrame } from '../../src/features/calls/room/frame.tsx';
 import type { CallMediaOptions } from '../../src/features/calls/room/callMedia.ts';
 import { DEVICE_PREFS_KEY } from '../../src/features/calls/room/devices.ts';
@@ -232,6 +233,50 @@ describe('the host’s controls', () => {
       [CALL, OTHER],
     ]);
     expect(await screen.findByText('Ayşe Yılmaz was removed from the meeting.')).toBeTruthy();
+  });
+
+  test('after a control the people are read at once and the menu offers the way back; an arrival still waits for the room to settle', async () => {
+    const seated = (role: 'participant' | 'cohost') => {
+      calls.setParticipants(CALL, [
+        { userId: SELF, state: 'joined', role: 'host' },
+        { userId: OTHER, state: 'joined', role },
+      ]);
+    };
+    const reads = (): number => calls.requests.filter((r) => r.method === 'read').length;
+    const wait = (ms: number): Promise<void> =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+      });
+    seated('participant');
+    await openMeeting();
+    act(() => {
+      library.room.addRemote(OTHER);
+    });
+    await wait(PEOPLE_SETTLE_MS + 300);
+    const before = reads();
+
+    expect(await tileMenu('Ayşe Yılmaz')).toContain('Make co-host');
+    seated('cohost');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Make co-host' }));
+    await waitFor(
+      () => {
+        expect(reads()).toBe(before + 1);
+      },
+      { timeout: PEOPLE_SETTLE_MS / 2 },
+    );
+    expect(await tileMenu('Ayşe Yılmaz')).toContain('Remove as co-host');
+    await userEvent.keyboard('{Escape}');
+    // One read for the control, not a second one after the settle time.
+    await wait(PEOPLE_SETTLE_MS + 300);
+    expect(reads()).toBe(before + 1);
+
+    act(() => {
+      library.room.addRemote(THIRD);
+    });
+    await wait(PEOPLE_SETTLE_MS / 2);
+    expect(reads()).toBe(before + 1);
+    await wait(PEOPLE_SETTLE_MS);
+    expect(reads()).toBe(before + 2);
   });
 
   test('a mute the media node did not carry out (503) is said, not taken for a fault', async () => {

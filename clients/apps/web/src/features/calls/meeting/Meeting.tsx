@@ -153,8 +153,9 @@ export function hostProblem(
 }
 
 /**
- * The people of the call as `read` gives them (seated ones), read when shown and again once the
- * room's people stop changing; `null` until the first answer.
+ * The people of the call as `read` gives them (seated ones), read when shown, at once after a
+ * host's control of this page (`controlled` counts them), and again once the room's people stop
+ * changing or `refresh` grew; `null` until the first answer.
  */
 function usePeople(
   calls: CallsClient,
@@ -162,27 +163,31 @@ function usePeople(
   enabled: boolean,
   roomKey: string,
   refresh: number,
+  controlled: number,
 ): CallParticipant[] | null {
   const [people, setPeople] = useState<CallParticipant[] | null>(null);
   const first = useRef(true);
+  /** The controls a read was already started for. */
+  const answered = useRef(controlled);
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
     const timer = setTimeout(
       () => {
         first.current = false;
+        answered.current = controlled;
         void calls.read(callId).then((result) => {
           if (live && result.ok && result.participants !== undefined)
             setPeople(result.participants.filter((p) => p.state === 'joined'));
         });
       },
-      first.current ? 0 : PEOPLE_SETTLE_MS,
+      first.current || answered.current !== controlled ? 0 : PEOPLE_SETTLE_MS,
     );
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [calls, callId, enabled, roomKey, refresh]);
+  }, [calls, callId, enabled, roomKey, refresh, controlled]);
   return people;
 }
 
@@ -207,6 +212,7 @@ export function MeetingRoom({
   const [panel, setPanel] = useState(false);
   const [notice, say] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [controlled, setControlled] = useState(0);
   const [removing, setRemoving] = useState<{ readonly id: string; readonly name: string } | null>(
     null,
   );
@@ -235,7 +241,14 @@ export function MeetingRoom({
       clearInterval(timer);
     };
   }, [panel]);
-  const people = usePeople(calls, call.id, meeting && (panel || hosting), roomKey, refresh);
+  const people = usePeople(
+    calls,
+    call.id,
+    meeting && (panel || hosting),
+    roomKey,
+    refresh,
+    controlled,
+  );
   const roles = new Map(people?.map((p) => [p.userId, p.role]));
 
   // The person's own role is the current call's, and the person's list of calls is read once
@@ -377,7 +390,7 @@ export function MeetingRoom({
     const result = await run();
     const text = result.ok ? done : hostProblem(t, result.problem, name);
     if (text !== null) say(text);
-    setRefresh((n) => n + 1);
+    setControlled((n) => n + 1);
   };
 
   const remoteOf = (id: string): RemoteView | undefined => remotes.find((r) => r.identity === id);
