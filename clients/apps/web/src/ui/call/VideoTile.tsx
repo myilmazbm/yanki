@@ -111,13 +111,21 @@ export function VideoTile({
           className="yc:pointer-events-none yc:absolute yc:inset-0 yc:rounded-lg yc:border-4 yc:border-accent yc:forced-colors:border-[Highlight] yc:forced-colors:forced-color-adjust-none"
         />
       ) : null}
+      {/* A lost connection is said in words beside its icon; drawn only: `marks` below is what a
+          screen reader reads. It leaves the menu's corner free and wraps on a small tile. */}
       {quality === 'good' ? null : (
-        <span
+        <div
           aria-hidden
-          className="yc:absolute yc:start-2 yc:top-2 yc:flex yc:rounded-md yc:border yc:border-line yc:bg-surface yc:p-1 yc:text-danger-fg yc:[&_svg]:size-(--yk-size-icon-sm)"
+          className={cx(
+            'yc:pointer-events-none yc:absolute yc:start-2 yc:top-2 yc:flex',
+            menu === undefined ? 'yc:end-2' : 'yc:end-12',
+          )}
         >
-          {quality === 'lost' ? <WifiOff /> : <SignalLow />}
-        </span>
+          <span className="yc:flex yc:min-w-0 yc:items-center yc:gap-1 yc:rounded-md yc:border yc:border-line yc:bg-surface yc:p-1 yc:text-xs yc:text-danger-fg yc:[&_svg]:size-(--yk-size-icon-sm) yc:[&_svg]:shrink-0">
+            {quality === 'lost' ? <WifiOff /> : <SignalLow />}
+            {quality === 'lost' ? <span data-lost-mark>{t('qualityLost')}</span> : null}
+          </span>
+        </div>
       )}
       {menu === undefined ? null : (
         <div className="yc:absolute yc:end-2 yc:top-2 yc:rounded-md yc:bg-surface">{menu}</div>
