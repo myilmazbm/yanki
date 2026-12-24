@@ -7,13 +7,17 @@ import { join } from 'node:path';
 import standard from '../playwright.config.ts';
 import { workRoot } from './paths.ts';
 
+// Playwright empties the output folder when a run starts: each run gets its own, named after its start, so the next
+// run (another `-g`) deletes no record. The workers read this file too and take the name from the environment.
+process.env.YANKIE2E_LONG_RUN ??= new Date().toISOString().slice(0, 19).replaceAll(/[-:]/g, '');
+
 export default {
   ...standard,
   testDir: '../flows',
   testMatch: '**/*.long.ts',
   globalSetup: './global-setup.ts',
-  outputDir: join(workRoot(), 'results', 'long'),
+  outputDir: join(workRoot(), 'results', 'long', process.env.YANKIE2E_LONG_RUN),
   reporter: [['list']],
-  // An output folder is kept whatever the end: it holds the record.
+  // A test's folder is kept whatever its end: it holds the record.
   preserveOutput: 'always',
 } satisfies typeof standard;
