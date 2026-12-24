@@ -13,6 +13,7 @@ import type {
   WebSocket,
 } from '@playwright/test';
 import type { Locale } from '@yanki/i18n';
+import { outsideIceServers, watchIceServers } from '../rig/ice-guard.ts';
 import { mediaRig } from '../rig/media.ts';
 import type { MediaRigInfo } from '../rig/media.ts';
 import type { RigInfo } from '../rig/rig-info.ts';
@@ -111,6 +112,8 @@ interface Guard {
   readonly violations: string[];
   readonly pageErrors: string[];
   readonly policyProblems: string[];
+  /** The ICE servers of the pages' peer connections: all on loopback (rig/ice-guard.ts). */
+  readonly iceServers: string[];
   /** Uncaught page errors matching these are expected by the flow (a missing lazy part). */
   readonly allowed: RegExp[];
 }
@@ -155,6 +158,7 @@ async function guard(context: BrowserContext, state: Guard): Promise<void> {
       ).__yankiE2eViolation(`${event.effectiveDirective} ${event.blockedURI}`);
     });
   });
+  await watchIceServers(context, state.iceServers);
   const watch = (page: Page) => {
     page.on('pageerror', (error) => {
       if (!state.allowed.some((pattern) => pattern.test(error.message)))
@@ -287,11 +291,18 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   ],
   // eslint-disable-next-line no-empty-pattern -- Playwright's fixture signature
   pageGuard: async ({}, provide) => {
-    const state: Guard = { violations: [], pageErrors: [], policyProblems: [], allowed: [] };
+    const state: Guard = {
+      violations: [],
+      pageErrors: [],
+      policyProblems: [],
+      iceServers: [],
+      allowed: [],
+    };
     await provide(state);
     expect(state.policyProblems, 'every document carries the production policy').toEqual([]);
     expect(state.violations, 'no content security policy violation').toEqual([]);
     expect(state.pageErrors, 'no uncaught page error').toEqual([]);
+    expect(outsideIceServers(state.iceServers), 'no ICE server beyond loopback').toEqual([]);
   },
   allowPageErrors: async ({ pageGuard }, provide) => {
     await provide((pattern) => {

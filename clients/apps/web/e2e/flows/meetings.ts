@@ -23,6 +23,7 @@ import { join } from 'node:path';
 import { createHmac, randomUUID } from 'node:crypto';
 import type { Browser, BrowserContext, Locator, Page, Response } from '@playwright/test';
 import type { Locale } from '@yanki/i18n';
+import { watchIceServers } from '../rig/ice-guard.ts';
 import { MEDIA_LIVEKIT_FOLDER } from '../rig/run-state.ts';
 import { readRigInfo, SESSION_COOKIE, sessionToken } from '../rig/rig-info.ts';
 import { expect, MEDIA_BROWSER_ARGS, serverView, test as base } from './fixtures.ts';
@@ -175,6 +176,7 @@ export const test = base.extend<MeetingFixtures>({
           ).__yankiE2eViolation(`${event.effectiveDirective} ${event.blockedURI}`);
         });
       });
+      await watchIceServers(context, pageGuard.iceServers);
       context.on('page', (tab) => {
         tab.on('pageerror', (error) => {
           if (!pageGuard.allowed.some((pattern) => pattern.test(error.message)))
