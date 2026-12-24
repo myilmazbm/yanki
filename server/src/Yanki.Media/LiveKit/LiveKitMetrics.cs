@@ -14,7 +14,7 @@ public sealed class LiveKitMetrics : IDisposable
     /// <summary>The media module's meter name (the proxy's too).</summary>
     public const string MeterName = Core.Diagnostics.YankiInstruments.Meters.Media;
 
-    /// <summary>Observable gauge, <c>{node}</c>: configured media nodes healthy now (this node's probe).</summary>
+    /// <summary>Observable gauge, <c>{node}</c>: configured media nodes healthy now (this node's probe). No measurement while none is configured: calls are off, which is not an outage.</summary>
     public const string NodesHealthy = "yanki.media.nodes.healthy";
 
     /// <summary>Counter, <c>{call}</c>: room service calls by <c>method</c> and <c>result</c> (<c>ok</c>, <c>not_found</c>, <c>unreachable</c>, <c>key_refused</c>, <c>key_missing</c>, <c>server_error</c>, <c>not_livekit</c>, <c>failed</c>).</summary>
@@ -48,7 +48,7 @@ public sealed class LiveKitMetrics : IDisposable
         ArgumentNullException.ThrowIfNull(meterFactory);
         ArgumentNullException.ThrowIfNull(registry);
         _meter = meterFactory.Create(MeterName);
-        _meter.CreateObservableGauge(NodesHealthy, () => registry.HealthyNames().Count, "{node}", "Configured media nodes this node's probe finds healthy.");
+        _meter.CreateObservableGauge(NodesHealthy, () => HealthyNodes(registry), "{node}", "Configured media nodes this node's probe finds healthy.");
         _calls = _meter.CreateCounter<long>(RoomServiceCalls, "{call}", "Room service calls to media nodes, by method and result.");
         _events = _meter.CreateCounter<long>(WebhookEvents, "{event}", "Verified media webhook events taken, by event.");
         _refused = _meter.CreateCounter<long>(WebhookRefused, "{request}", "Media webhook requests refused or not taken, by reason.");
@@ -74,6 +74,9 @@ public sealed class LiveKitMetrics : IDisposable
 
     /// <inheritdoc />
     public void Dispose() => _meter.Dispose();
+
+    private static Measurement<int>[] HealthyNodes(MediaNodeRegistry registry) =>
+        registry.AnyConfigured ? [new Measurement<int>(registry.HealthyNames().Count)] : [];
 
     /// <summary>A node failure's name in logs, tags and <c>doctor</c>.</summary>
     public static string Name(MediaNodeFailure failure) => failure switch

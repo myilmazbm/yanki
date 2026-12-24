@@ -170,7 +170,7 @@ public static class MinuteSeriesCatalog
         // Calls and media (P58 e, the part moved forward from M7): "calls are failing" and "the media node is away" without
         // reading a log. Placements that moved are left out: such a call goes on, and the gauge shows why it moved.
         new("media.nodes_healthy", YankiInstruments.Meters.Media, LiveKitMetrics.NodesHealthy, MinuteSeriesKind.Gauge,
-            "Configured media nodes this api node's probe finds healthy: below the number configured, a media node is away (event 5301); 0, no call can start and new calls are refused (in no other series). Read once, at the minute's end: a shorter outage is only in the log. No row from a node without the api role; an api node with no media node configured always reports 0."),
+            "Configured media nodes this api node's probe finds healthy: below the number configured, a media node is away (event 5301); 0, no call can start and new calls are refused (in no other series). Read once, at the minute's end: a shorter outage is only in the log. A row only from an api node with at least one media node configured."),
         new("media.signal_connections", YankiInstruments.Meters.Media, YankiInstruments.MediaProxy.ConnectionsOpen, MinuteSeriesKind.Level,
             "Open media signalling connections through the node: about the people in calls; a sudden drop to 0 is a media node or network that went away."),
         new("media.placements{result=none}", YankiInstruments.Meters.Media, LiveKitMetrics.Placements, MinuteSeriesKind.Total,

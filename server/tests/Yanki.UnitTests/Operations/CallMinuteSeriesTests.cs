@@ -81,4 +81,28 @@ public sealed class CallMinuteSeriesTests
             },
             sums);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_healthy_nodes_series_has_a_row_only_when_a_media_node_is_configured(bool configured)
+    {
+        using ServiceProvider services = new ServiceCollection().AddMetrics().BuildServiceProvider();
+        var options = new MediaOptions
+        {
+            Nodes = configured ? [new MediaNodeOptions { Name = "media-1", Url = "http://127.0.0.1:1" }] : [],
+        };
+        var registry = new MediaNodeRegistry(Options.Create(options), TimeProvider.System, NullLogger<MediaNodeRegistry>.Instance);
+        using var media = new LiveKitMetrics(services.GetRequiredService<IMeterFactory>(), registry);
+        using var collector = new MinuteMetricsCollector(MinuteSeriesCatalog.All);
+        collector.Start();
+        registry.RecordProbe("media-1", MediaNodeFailure.Unreachable);
+
+        double?[] rows = [.. collector.Rotate(new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc), "node-1")
+            .Where(static r => r.Name == "media.nodes_healthy")
+            .Select(static r => (double?)r.Sum)];
+
+        // Calls that are off are no outage (no row); a configured node that is away is one (0).
+        Assert.Equal(configured ? [0d] : [], rows);
+    }
 }
