@@ -345,7 +345,8 @@ export function LiveBand({ conversationId }: CallSlotProps) {
     }
   }
   return (
-    <div ref={box} data-call-band="">
+    // The anchor of the note of a call that is over (`IncomingCallStack`'s `belowHeader`).
+    <div ref={box} data-call-band="" className="[anchor-name:--yk-call-banner]">
       {band === null && note === null ? null : (
         <div className="flex flex-col gap-2 border-b border-line p-2">
           {band}
