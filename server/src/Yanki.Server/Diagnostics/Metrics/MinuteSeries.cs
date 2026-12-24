@@ -170,11 +170,11 @@ public static class MinuteSeriesCatalog
         // Calls and media (P58 e, the part moved forward from M7): "calls are failing" and "the media node is away" without
         // reading a log. Placements that moved are left out: such a call goes on, and the gauge shows why it moved.
         new("media.nodes_healthy", YankiInstruments.Meters.Media, LiveKitMetrics.NodesHealthy, MinuteSeriesKind.Gauge,
-            "Configured media nodes this api node's probe finds healthy: below the number configured, a media node is away (event 5301); 0, no call can start. No row from a node without the api role."),
+            "Configured media nodes this api node's probe finds healthy: below the number configured, a media node is away (event 5301); 0, no call can start and new calls are refused (in no other series). Read once, at the minute's end: a shorter outage is only in the log. No row from a node without the api role; an api node with no media node configured always reports 0."),
         new("media.signal_connections", YankiInstruments.Meters.Media, YankiInstruments.MediaProxy.ConnectionsOpen, MinuteSeriesKind.Level,
             "Open media signalling connections through the node: about the people in calls; a sudden drop to 0 is a media node or network that went away."),
         new("media.placements{result=none}", YankiInstruments.Meters.Media, LiveKitMetrics.Placements, MinuteSeriesKind.Total,
-            "Attempts to place a call that no healthy media node could take (event 5306): the people got \"calls unavailable\" (attempts, not calls: a client asks again).",
+            "Attempts to place a new call on a media node still believed healthy, or to place a running call again, that no node took (event 5306; attempts, not calls). Calls and joins refused at once because media.nodes_healthy is 0 are not counted: that gauge is the outage signal.",
             YankiInstruments.Tags.Result, static v => Is(v, "none")),
         // Only a media node that could not be reached: "upgrade" is also counted when an established socket is reset at an
         // ordinary hang-up, so an unfiltered series would show failures on a healthy day.
@@ -188,10 +188,10 @@ public static class MinuteSeriesCatalog
             "Seats ended because their media stayed gone for 45 s (event 5119): one now and then is a closed tab or a lost network, many together a media node or network fault.",
             "action", static v => Is(v, "media_gone")),
         new("calls.job_actions{action=unplaced_ended}", YankiInstruments.Meters.CallJobs, CallJobsMetrics.Actions, MinuteSeriesKind.Total,
-            "Calls ended as failed because no media node ever took them within a minute (event 5114): should be 0.",
+            "Meetings whose start was cut off before they were placed (usually the Yanki node stopped at that moment), ended as failed after a minute (event 5114): should be 0. Not counted: calls refused because no media node took them, ringing calls never placed (the ring pass ends them).",
             "action", static v => Is(v, "unplaced_ended")),
         new("calls.job_passes_failed", YankiInstruments.Meters.CallJobs, CallJobsMetrics.Passes, MinuteSeriesKind.Total,
-            "Passes of the call jobs (ring, reconciliation, ring announcement) that failed or ran past their budget: calls ring or hang on too long while it repeats (SQL or a media node is slow or away).",
+            "Passes of the call jobs (ring, reconciliation, ring announcement) that failed or ran past their budget: calls ring or hang on too long while it repeats (SQL or a media node is slow or away). One call that fails inside a pass is only in the log (events 5110 to 5112, 5116, 5120).",
             YankiInstruments.Tags.Result, static v => Is(v, "failed") || Is(v, "overrun")),
 
         // The process (the .NET runtime's own instruments).
