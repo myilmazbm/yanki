@@ -210,6 +210,19 @@ function outside(page: Page): {
   return seen;
 }
 
+/**
+ * Stretches the media library's retry waits: its policy multiplies each wait with 0.5 plus `Math.random()`, so a
+ * page whose `Math.random` answers 2.5 waits three times the base (about 132 s in ten retries, never less). A
+ * stand-in, without a change to the product, for a page with a longer retry budget: it shows whether the media
+ * server keeps a session whose signal is gone that long, and whether the library then resumes it. The app's own
+ * jittered waits are stretched too, so the times after the node's return are not the product's.
+ */
+async function stretchRetries(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    Math.random = () => 2.5;
+  });
+}
+
 /** The seconds in which `value` of the page's open peers did not rise, joined to spans (ms since `zero`). */
 function still(
   samples: PageRecord['samples'],
@@ -241,6 +254,7 @@ async function nodeAway(
   base: { runDir: string; instance: string; webDir: string },
   downMs: number,
   answers: NodeAway,
+  stretched = false,
 ): Promise<void> {
   // D11's own people: this file never runs with the standard flows.
   const [ada, can] = await Promise.all(
@@ -270,6 +284,7 @@ async function nodeAway(
   const seen = { ada: outside(ada.page), can: outside(can.page) };
   await record(ada.page, can.userId);
   await record(can.page, ada.userId);
+  if (stretched) for (const someone of [ada, can]) await stretchRetries(someone.page);
 
   // The two servers' own view, once a second, each on its own: a node that is away holds up nothing.
   const server: { at: number; state: string; ada?: string; can?: string }[] = [];
@@ -330,7 +345,11 @@ async function nodeAway(
   const output = test.info().outputPath('away.json');
   writeFileSync(
     output,
-    JSON.stringify({ downMs, answers, restart, callId, pages, seen, server, room }, null, 1),
+    JSON.stringify(
+      { downMs, answers, stretched, restart, callId, pages, seen, server, room },
+      null,
+      1,
+    ),
   );
   copyFileSync(
     join(base.runDir, MEDIA_LIVEKIT_FOLDER, 'livekit.log'),
@@ -420,12 +439,22 @@ for (const [seconds, answers] of [
   [30, '503'],
   [60, '503'],
   [120, '503'],
+  // Past the media server's own room timers (the product's rooms close two minutes after the last person left).
+  [300, 'closed'],
 ] as const)
   test(`D11 long: the node is away for about ${String(seconds)} s (${answers}) under a 1:1 call`, async ({
     person,
     rig,
   }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(900_000);
     // The node's own start takes a few seconds on top of the pause.
     await nodeAway(person, rig, (seconds - 4) * 1_000, answers);
   });
+
+test('D11 long: the node is away for about 120 s (closed) and the retries are stretched past it', async ({
+  person,
+  rig,
+}) => {
+  test.setTimeout(900_000);
+  await nodeAway(person, rig, 116_000, 'closed', true);
+});
