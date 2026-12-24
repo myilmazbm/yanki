@@ -104,10 +104,13 @@ async function record(page: Page, other: string): Promise<void> {
         );
       for (const tile of window_?.querySelectorAll('[role="group"][aria-label]') ?? []) {
         const video = tile.querySelector<HTMLVideoElement>('video[data-call-video]');
-        if (video === null) continue;
+        const whose =
+          video?.dataset.callVideo ??
+          tile.closest<HTMLElement>('[data-call-tile]')?.dataset.callTile;
+        if (whose === undefined) continue;
         const marks = tile.querySelector('.yc\\:sr-only')?.textContent ?? '';
         texts.push(
-          `tile: ${video.dataset.callVideo === key ? 'other' : 'self'} video ${visible(video) ? 'shown' : 'hidden'}${marks === '' ? '' : ` (${marks})`}`,
+          `tile: ${whose === key ? 'other' : 'self'} ${video === null ? 'no video' : visible(video) ? 'video shown' : 'video hidden'}${marks === '' ? '' : ` (${marks})`}`,
         );
       }
       const last = state.shown.at(-1);
@@ -254,7 +257,7 @@ async function nodeAway(
   base: { runDir: string; instance: string; webDir: string },
   downMs: number,
   answers: NodeAway,
-  stretched = false,
+  { stretched = false, devicesOff = false }: { stretched?: boolean; devicesOff?: boolean } = {},
 ): Promise<void> {
   // D11's own people: this file never runs with the standard flows.
   const [ada, can] = await Promise.all(
@@ -279,6 +282,16 @@ async function nodeAway(
   }
   await decodes(ada, can);
   await decodes(can, ada);
+  // One device of each is off before the node goes: does it come back off after a fresh join?
+  if (devicesOff)
+    for (const [window, device] of [
+      [windows.ada, 'microphone'],
+      [windows.can, 'camera'],
+    ] as const) {
+      const button = window.getByRole('button', { name: t.callKit(device), exact: true });
+      await button.click();
+      await expect(button).toHaveAttribute('aria-pressed', 'false', { timeout: MEDIA_WAIT });
+    }
 
   const liveKitPid = readState(base.runDir)?.liveKitPid;
   const seen = { ada: outside(ada.page), can: outside(can.page) };
@@ -324,7 +337,12 @@ async function nodeAway(
         room.push({
           at,
           people: people
-            .map((one) => `${names.get(one.identity) ?? '?'}:${String(one.tracks.length)}`)
+            .map((one) => {
+              const tracks = one.tracks.map(
+                (track) => `${track.source}${track.muted ? ' off' : ''}`,
+              );
+              return `${names.get(one.identity) ?? '?'}: ${tracks.sort().join(', ')}`;
+            })
             .sort(),
         });
       } catch {
@@ -346,7 +364,7 @@ async function nodeAway(
   writeFileSync(
     output,
     JSON.stringify(
-      { downMs, answers, stretched, restart, callId, pages, seen, server, room },
+      { downMs, answers, stretched, devicesOff, restart, callId, pages, seen, server, room },
       null,
       1,
     ),
@@ -456,5 +474,13 @@ test('D11 long: the node is away for about 120 s (closed) and the retries are st
   rig,
 }) => {
   test.setTimeout(900_000);
-  await nodeAway(person, rig, 116_000, 'closed', true);
+  await nodeAway(person, rig, 116_000, 'closed', { stretched: true });
+});
+
+test('D11 long: the node is away for about 60 s (closed), the caller muted and the other one without a camera', async ({
+  person,
+  rig,
+}) => {
+  test.setTimeout(900_000);
+  await nodeAway(person, rig, 56_000, 'closed', { devicesOff: true });
 });
