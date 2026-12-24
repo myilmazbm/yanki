@@ -25,6 +25,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { repoRoot } from './paths.ts';
@@ -593,6 +594,52 @@ export interface NodeRestart {
   readonly newPid: number;
 }
 
+/** What a client meets on the node's port during a pause (`NodePause`). */
+export type NodeAway = 'closed' | '503';
+
+/** A longer absence of the node in `restartMediaNode` (off unless a flow asks for it). */
+export interface NodePause {
+  /** From the old process's end to the new one's start, ms (the new one's own start comes on top). */
+  readonly downMs: number;
+  /**
+   * `closed` (the default): nothing listens, as between an upgrade's stop and start. `503`: every
+   * request is refused with 503 at once, as a node that is up but not ready (or a load balancer)
+   * answers.
+   */
+  readonly answers?: NodeAway;
+}
+
+/** Waits out `pause` on the stopped node's port. */
+async function away(port: number, { downMs, answers = 'closed' }: NodePause): Promise<void> {
+  if (answers === 'closed') {
+    await sleep(downMs);
+    return;
+  }
+  const refuse = createServer((_request, response) => {
+    response.writeHead(503, { Connection: 'close' }).end();
+  });
+  refuse.on('upgrade', (_request, socket) => {
+    socket.on('error', () => undefined);
+    socket.end(
+      'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+    );
+  });
+  await new Promise<void>((resolve, reject) => {
+    refuse.once('error', reject);
+    refuse.listen(port, '127.0.0.1', resolve);
+  });
+  try {
+    await sleep(downMs);
+  } finally {
+    await new Promise<void>((resolve) => {
+      refuse.close(() => {
+        resolve();
+      });
+      refuse.closeAllConnections();
+    });
+  }
+}
+
 /** How long an orderly stop may take before the restart fails (the rig's drain is 0 s). */
 const ORDERLY_STOP_MS = 60_000;
 
@@ -602,10 +649,12 @@ const ORDERLY_STOP_MS = 60_000;
  * raises Ctrl+C on the node's own console (the host's stop: the drain, then the exit; rig/console.ts),
  * `kill` ends the process at once (`taskkill /F`, as a crash or a killed service). Only the process id the
  * run's state holds is stopped. The run's state names the new process, so every clean-up path stops it.
+ * With `pause` the node stays away longer before it starts (flows/calls-node-away.long.ts).
  */
 export async function restartMediaNode(
   base: { runDir: string; instance: string; webDir: string },
   how: NodeStop,
+  pause?: NodePause,
 ): Promise<NodeRestart> {
   const info = JSON.parse(readFileSync(join(base.runDir, MEDIA_FILE), 'utf8')) as MediaRigInfo;
   if ('error' in info) throw new Error(`the run has no media part: ${info.error}`);
@@ -630,6 +679,7 @@ export async function restartMediaNode(
     if (!(await waitForExit(oldPid, 10_000))) throw new Error('the media node was not killed');
   }
   const exitedAt = Date.now();
+  if (pause !== undefined) await away(spec.port, pause);
   const newPid = await startNodeWithConsole(spec);
   return { stopAt, exitedAt, readyAt: Date.now(), oldPid, newPid };
 }
