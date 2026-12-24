@@ -5,8 +5,8 @@ laboratuvarda bu kılavuzla baştan sona bir pilot provası kuruldu ve kılavuz 
 (`docs/m5-pilot-rehearsal.md`); "provada" diye anılan sayılar oradandır. Kılavuz
 henüz yer seçmemiş bir kurum için de yazılmıştır: yer, kişiler, tarih ve tarayıcılar sahibin kararıdır (`docs/m5-plan.md` K10:
 "yerini ve kişilerini sahip söyler") ve bu belge onlara bağlı olmayan her şeyi yazar. Bu pilotta sahibin bugüne kadar
-söylediği (P60): önce laboratuvar; katılımcılar dizin kullanıcıları, aralarında geçici dizin hesabı açılan misafirler. Açık
-kalanlar: tarih, kişilerin adları, tarayıcılar ve başka bilgisayarların laboratuvara nasıl ulaşacağı.
+söylediği (P60): önce laboratuvar; katılımcılar dizin kullanıcılarıdır, misafirler de olacaktır. Bu sürümde misafir ancak
+geçici bir dizin hesabıyla katılabilir (K9; bu, liderin P60'taki okumasıdır, sahibin sözü değildir). Açık kalanlar: tarih, kişilerin adları, tarayıcılar ve başka bilgisayarların laboratuvara nasıl ulaşacağı.
 
 Pilot iki çıkış satırını taşır. M3'ün 8. satırı (`docs/m3-plan.md` §1.3): **20 kişi, bir hafta, tek düğüm, kayıp 0**; kanıtı
 kayıp denetimidir (T12): o gün oturum açmış her istemci o gün en az bir denetim tamamlar, uyuşmazlık 0'dır, kullanıcının
@@ -45,8 +45,9 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
    *Bu pilotta:* sahip önce laboratuvarı seçti (P60) ve bu kılavuzla yapılan kurulum orada ayaktadır (P73). Katılımcıların
    bilgisayarları oraya kendiliğinden ulaşmaz; yolu (yönlendirme ya da başka bir yer) sahip seçer, henüz seçilmedi.
 2. **Katılımcılar**: 20 kişinin listesi (etki alanı hesapları) ve bir haftalık takvim. Hesabı olmayan dış misafir bu
-   sürümde toplantıya giremez (`docs/m5-plan.md` K9): misafire geçici bir dizin hesabı açılır. *Bu pilotta:* katılımcılar
-   dizin kullanıcıları ve böyle hesaplı misafirlerdir (P60); adları ve tarih açıktır.
+   sürümde toplantıya giremez (`docs/m5-plan.md` K9); katılacaksa ona geçici bir dizin hesabı açmak gerekir. *Bu pilotta:*
+   sahip, katılımcıların dizin kullanıcıları olduğunu ve misafirlerin de olacağını söyledi; misafire geçici dizin hesabı
+   liderin okumasıdır (P60). Adlar, misafirlerin kim olduğu ve tarih açıktır.
 3. **Tarayıcılar**: sahibin kararıdır; **Edge ve Chrome önerilir** (ikisi de Kerberos ile sessiz girişi grup ilkesiyle
    destekler; uçtan uca testler bu iki motorla yazıldı).
 4. **Giriş yolu**: Windows tümleşik girişi (Kerberos), LDAP formu, ADFS (OIDC) ya da birkaçı. Kerberos için tarayıcı grup
