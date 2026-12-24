@@ -203,6 +203,8 @@ const LEVELS: ReadonlySet<string> = new Set([
   'ws.connections',
   'mesh.links',
   'search.index_documents',
+  'media.nodes_healthy',
+  'media.signal_connections',
   'process.working_set_bytes',
   'threadpool.queue_length',
 ]);

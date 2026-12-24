@@ -14,7 +14,7 @@ internal sealed class MediaProxyMetrics : IDisposable
     public const string MeterName = Core.Diagnostics.YankiInstruments.Meters.Media;
 
     /// <summary>Up-down counter, <c>{connection}</c>: proxied signalling WebSockets open now.</summary>
-    public const string ConnectionsOpen = "yanki.media.proxy.connections_open";
+    public const string ConnectionsOpen = YankiInstruments.MediaProxy.ConnectionsOpen;
 
     /// <summary>Counter, <c>{connection}</c>: proxied signalling WebSockets the media node accepted (101). Tag <c>route</c>.</summary>
     public const string ConnectionsOpened = "yanki.media.proxy.connections_opened";
@@ -23,10 +23,10 @@ internal sealed class MediaProxyMetrics : IDisposable
     public const string Refused = "yanki.media.proxy.refused";
 
     /// <summary>Counter, <c>{request}</c>: forwarded requests whose upstream failed (refused, timed out, went away). Tag <c>error</c>.</summary>
-    public const string UpstreamFailures = "yanki.media.proxy.upstream_failures";
+    public const string UpstreamFailures = YankiInstruments.MediaProxy.UpstreamFailures;
 
     private const string RouteTag = "route";
-    private const string ErrorTag = "error";
+    private const string ErrorTag = YankiInstruments.MediaProxy.ErrorTag;
 
     private readonly Meter _meter;
     private readonly UpDownCounter<long> _open;
@@ -82,8 +82,8 @@ internal sealed class MediaProxyMetrics : IDisposable
     /// <summary>The error's name in logs and tags.</summary>
     public static string Name(UpstreamError error) => error switch
     {
-        UpstreamError.Connect => "connect",
-        UpstreamError.TimedOut => "timed_out",
+        UpstreamError.Connect => YankiInstruments.MediaProxy.ErrorConnect,
+        UpstreamError.TimedOut => YankiInstruments.MediaProxy.ErrorTimedOut,
         UpstreamError.Response => "response",
         UpstreamError.Upgrade => "upgrade",
         _ => "other",
