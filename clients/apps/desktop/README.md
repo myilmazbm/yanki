@@ -764,6 +764,19 @@ sunucuda oturum açmış ikinci bir cihaz (tarayıcı yeterli), iki kullanıcı 
 Her adımda görüleni ve `%LOCALAPPDATA%\Yanki\Desktop\logs\shell.jsonl`'deki `ring.*`, `presence`, `webview.visible` ve
 `process.*` satırlarını not edin (satırlarda kişi adı yoktur). Pencere öndeyken sayfanın kendi zili 5. adımdadır.
 
+İlk açılışta, düğüm `AuthServerAllowlist`'te değilse, Windows bir kimlik penceresi açabilir (sayfa önce sessiz Windows girişini
+dener): "İptal", sonra form.
+
+**Kurulu uygulama yerine sınama derlemesiyle** (`test-run`; kopyalanıp çalıştırılır) adımlar şöyle değişir:
+
+- Gerçek bildirim yalnız `--test-real-toast` ile istenir (yoksa kaydedilir) ve kişinin Başlat menüsünde `Yanki.Desktop` kimlikli
+  bir kısayol ister. Kurulamazsa log `ring.failed` der ve sayfa çalar (ekransız oturumda `0x803e0105`).
+- 9. adımın sorusu **gösterilmez**: yanıtı kaydedilmiştir ve verilmezse "hayır"dır, yani arama sürerken "Çık" hiçbir şey yapmaz.
+     `--test-real-toast` ile başlatmada verilen `--test-quit-answer` okunmaz; yanıt çalışan kabuğa ikinci bir başlatmayla verilir
+     (`--test-quit-answer yes`). O zaman "Çık" sormadan ayrılıp kapatır ve yalnız çıkışın kendisi görülür.
+- Mesaj bildirimleri, dış bağlantılar ve ekran paylaşımının seçicisi açılmaz (kaydedilir).
+- Log, `--test-data-dir`'in altındaki `logs\shell.jsonl`'dedir ve adresleri de taşır.
+
 ## Gerçek arama (`harness/call.ts`, M5)
 
 `docs/m5-plan.md` K6, K7, T14, T18, P26, P40; `m5-shell-scenarios`. Kabuk gerçek bir aramanın bir yanıdır: düğümde gerçek

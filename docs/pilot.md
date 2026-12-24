@@ -866,8 +866,8 @@ durdur, yükselt, başlat" demektir. Pencereyi mesai dışına koyun ve katılı
 **Pencereden önce.** Veritabanının tam yedeği (§8; DBA'nın olağan yedek zinciri varsa `COPY_ONLY`): yeni sürümün göçü
 şemayı değiştirebilir ve geri alma (`-SkipMigrate`, aşağıda) göçü geri almaz. Yeni sürümün yayın klasörünü (§3.1) **ve
 aynı sürümün `deploy\windows` klasörünü** sunucuya koyun: komut aşağıda yeni sürümün betiğiyle çalışır. Eski yayın klasörünü
-geri alma için silmeyin. (Yükseltme provasında yedek alınmadı: kılavuz o gün bunu söylemiyordu; iki yapı arasında göç de
-yoktu.)
+geri alma için silmeyin. (İlk yükseltme provasında yedek alınmadı: kılavuz o gün bunu söylemiyordu. İkincisinde alındı,
+geri yüklenmedi. İkisinde de yapılar arasında göç yoktu.)
 
 ```powershell
 Stop-Service Yanki   # düğüm boşaltır (30 sn): istemcilere yeniden bağlanmalarını söyler
@@ -876,12 +876,12 @@ Stop-Service Yanki   # düğüm boşaltır (30 sn): istemcilere yeniden bağlanm
 #   appsettings.json, appsettings.Local.json ve servis hesabı korunur
 ```
 
-Yükseltme provasında (2026-12-21, laboratuvar, tek düğüm, bütün roller, göçsüz bir yükseltme; `docs/m5-pilot-rehearsal.md`,
-"Yükseltme (§7)"): `Stop-Service` boşaltma yüzünden
-30,1 sn sürdü (bu sürede `readyz` 503); komut 11 sn'de 0 ile bitti; `readyz` `Stop-Service`'ten **36 sn** sonra yeniden
-200'dü, düğüm yalnız son ~5 sn'de hiç yanıt vermedi. Bekleyen göç yoksa `migrate` "Database exists. Applied: N, pending: 0.
+İki yükseltme provasında (2026-12-21 ve 2026-12-25, laboratuvar, tek düğüm, bütün roller, göçsüz yükseltmeler;
+`docs/m5-pilot-rehearsal.md`, "Yükseltme (§7)"): `Stop-Service` boşaltma yüzünden
+30,1 ve 30,3 sn sürdü (bu sürede `readyz` 503); komut ikisinde de 11 sn'de 0 ile bitti; `readyz` `Stop-Service`'ten **36 sn**
+sonra yeniden 200'dü (35,9 ve 36,2 sn), düğüm yalnız son 5–6 sn'de hiç yanıt vermedi. Bekleyen göç yoksa `migrate` "Database exists. Applied: N, pending: 0.
 Nothing to do; the database is up to date." der; güvenlik duvarı adımı var olan kuralı "updated" diye günceller, yeni kural
-açmaz. Komutun sonundaki `doctor` kurulumdakinin aksine sağlıklıdır (provada 0 Error, dosyasız düğümün iki Warning'i). Komutun
+açmaz. Komutun sonundaki `doctor` kurulumdakinin aksine sağlıklıdır (iki provada da 0 Error, dosyasız düğümün iki Warning'i). Komutun
 yazdığı satırların sırası doğrudur ama Windows PowerShell'in çıktısı yığın yığın gelebilir: süre ölçecekseniz `readyz`'e
 ayrıca bakın.
 
@@ -897,9 +897,10 @@ Açık sekmeler ne yapar:
 - Bağlantı pencere boyunca kopar ve kendiliğinden döner. Bu sırada yazılanlar tarayıcıda kuyrukta bekler ve bağlantı
   dönünce gider; kaybolmaz. Bu sırada yenilenen sayfa **açılabildiyse** kendiliğinden yeniden dener (15 sn içinde
   yanıtlanmayan oturum sorgusunu bırakıp yenisini gönderir); düğüm hiç yanıt vermezken yenilenirse Yankı'nın ekranı değil
-  tarayıcının kendi hata sayfası çıkar, düğüm dönünce sayfayı yeniden yüklemek gerekir. Provada sekmeler boşaltmanın
-  başında "Bağlanıyor…" gösterdi; bağlantı `readyz` 200'den 4–6 sn sonra döndü ve yazı kalktı (boşaltmanın `Reconnect`'i
-  ilk denemeyi 10 sn'ye kadar geciktirir, sonra sekme geri çekilerek dener).
+  tarayıcının kendi hata sayfası çıkar, düğüm dönünce sayfayı yeniden yüklemek gerekir. İki provada sekmeler boşaltmanın
+  başında "Bağlanıyor…" gösterdi; bağlantı `readyz` 200'den 2–23 sn sonra döndü ve yazı kalktı (boşaltmanın `Reconnect`'i
+  ilk denemeyi 10 sn'ye kadar geciktirir, sonra sekme aralığı 30 sn'ye kadar uzayan denemelerle geri çekilir: dönüş
+  son denemenin nereye düştüğüne bağlıdır).
 - **Açık sekme eski sürümün kodunu, yeniden yüklenene kadar çalıştırmayı sürdürür.** Yeni sürümü ancak henüz yüklemediği ve
   yeni sürümde **değişmiş** bir ekran parçasını istediğinde fark eder: o zaman "Uygulamanın bir parçası yüklenemedi; yeni bir
   sürüm yayımlanmış olabilir" der ve "Sayfayı yeniden yükle" önerir. Değişmemiş parçalar yeni sunucudan da yüklenir ve sekme
@@ -924,15 +925,18 @@ bu olağan durumdur. Yine de bir arama sürüyorsa:
 
 - *Yankı'nın yükseltilmesi*: düğüm boşaltmaya başlar başlamaz vekilden geçen sinyal bağlantıları kapanır
   (`docs/operations.md` §18, "Durdurma"); düğüm dururken yeni arama kurulamaz, zil çalmaz. Ses ve görüntü Yankı'dan değil
-  doğrudan medya düğümünden geçer. **Yükseltme provasında** (bir laboratuvar koşusu, tek düğüm, iki tarayıcı arasında bire bir bir arama,
+  doğrudan medya düğümünden geçer. **İki yükseltme provasında** (laboratuvar, tek düğüm, iki tarayıcı arasında bire bir bir arama,
   yukarıdaki 36 sn'lik pencere) ses ve görüntü iki yanda da **hiç durmadı**: saniyede bir okunan çözülmüş kare ve ses örneği
   sayısı yanıttan kapatmaya kadar her saniye arttı, medya bağlantısı hep bağlı kaldı. İki sayfa arama penceresinde
-  "Yeniden bağlanıyor…" ve üstte "Bağlanıyor…" gösterdi (yaklaşık 40 sn, başka ileti yok); medya sinyali her denemede 503
-  aldı ve `readyz` 200'den 0–1,5 sn sonra yeniden bağlandı, sonra yazılar kalktı. Sunucuda arama ve iki koltuk pencere
+  "Yeniden bağlanıyor…" (yaklaşık 40 sn) ve üstte "Bağlanıyor…" (40–60 sn) gösterdi, başka ileti yok; medya sinyali her
+  denemede 503 aldı ve `readyz` 200'den 0–2 sn sonra yeniden bağlandı, sonra yazılar kalktı. Sunucuda arama ve iki koltuk pencere
   boyunca ve sonra "sürüyor" ve "katıldı" kaldı, hiçbir koltuk "ayrıldı" sayılmadı (5119 yok); kapatınca arama olağan biçimde
-  "tamamlandı" bitti. Buna güvenilmez: tek koşudur, pencere kısaydı. Tarayıcıdaki medya istemcisi sinyali on denemeyle
-  geri çekilerek yeniden kurmaya çalışır (taban gecikmelerin toplamı yaklaşık 45 sn; provada sekizinci deneme tuttu);
-  **pencere bundan uzun sürerse** (büyük bir göç, geç açılan bir servis) sayfa aramadan çıkabilir: bu denenmedi. Dönmeyen
+  "tamamlandı" bitti. Buna güvenilmez: iki koşudur ve pay incedir. Tarayıcıdaki medya istemcisi sinyali on denemeyle
+  geri çekilerek yeniden kurmaya çalışır; gecikmelerin toplamı ortalama 44 sn'dir ama her biri yarısı ile bir buçuk katı
+  arasında rastgeledir (toplam 22–66 sn). Dört sayfanın üçünde sekizinci deneme tuttu, birinde **onuncusu, yani sonuncusu**:
+  aynı hesapla, 36 sn'lik olağan bir pencerede bile bir sayfanın denemeleri yaklaşık yirmide bir olasılıkla erken biter.
+  Denemeler biterse (şanssız aralıklar, büyük bir göç, geç açılan bir servis) medya bağlantısı kopar ve sayfa aramanın
+  yerini sunucuya yeniden sorar: bu denenmedi. Dönmeyen
   koltuk düğüm döndükten 45 sn sonra "ayrıldı" sayılır (P48).
 - *Medya düğümünün yeniden başlaması ya da LiveKit'in değiştirilmesi* o düğümdeki **süren aramaları keser**
   (`docs/operations.md` §4.2, "Dolu bir düğümü durdurmak": LiveKit katılımcıları bekler, 30 sn sonra hizmet öldürülür).

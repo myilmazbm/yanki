@@ -119,8 +119,36 @@ yüklenene kadar çalıştırır** ve yalnız değişmiş bir parçayı isteyinc
 cümlesinin yerine bu ölçüm, temkinli biçimde, ve medya istemcisinin yeniden deneme bütçesi (~45 sn) aşılırsa ne olacağının
 denenmediği; işletim kılavuzunun 6. adımındaki `doctor`'a `--data-dir` ve `ProductVersion`. Toplam sekiz düzeltme.
 
+**İkinci koşu (2026-12-25, `m5-lab-owner-desk`).** Kurulum §7'nin bugünkü hâliyle o günün `main`'ine bir kez daha
+yükseltildi, yine süren bir bire bir aramayla ve aynı okumalarla; bu kez pencereden önce yalnız kopya (`COPY_ONLY`) tam yedek
+alındı ve doğrulandı (geri yüklenmedi). Aynı kalanlar: `Stop-Service` 30,3 sn; komut 11 sn, 0; `readyz` 200 36,2 sn sonra,
+hiç yanıt yok ~6 sn; `migrate` "Applied: 10, pending: 0"; `doctor` 0 Error, 2 Warning; kural listeleri aynı; ses ve görüntü
+iki yanda hiç durmadı; sunucuda arama ve iki koltuk sürdü (koltuklar 124 ve 122 sn, "tamamlandı"). Farklı olanlar: arayanın
+sayfasında medya sinyalini **onuncu ve son deneme** geri getirdi (`readyz` 200'den 0,5 sn sonra; yanıtlayanda sekizincisi, 2 sn
+sonra); arayanın uygulama bağlantısı `readyz` 200'den 23 sn sonra döndü ("Bağlanıyor…" 60 sn; yanıtlayanda 2 sn). `docs/pilot.md` §7'nin
+sayıları artık iki koşunun aralığıdır ve deneme payının inceliğini söyler. Sonra yeni bir arama kuruldu (ses 2,7 sn, görüntü
+3,0 sn).
+
+## Masaüstü oturumu yönetim ekranlarında (2026-12-25)
+
+P76'nın laboratuvara bıraktığı bakış. Kabuğun sınama derlemesi istemci VM'inde, ekranında kimse olmayan bir oturumda, yönetici
+olmayan bir sınama kullanıcısıyla formla oturum açtı:
+
+- **Kayıp denetimi**: yeni oturumun satırı Platform "windows", Sürüm "0.1.0" (denetim girişten 2 sn sonra tamamlandı); aynı
+  günün tarayıcı satırları "web". **İstemci hataları**: kayıt yok, yani kabuktan gelen bir satır görülemedi.
+- **Oturumlar**: "Tarayıcı ya da uygulama" sütunu tarayıcı metninin tamamını gösterir ve kabuğunki
+  `Mozilla/5.0 (Windows NT 10.0; Win64; x64) … Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0`'dır. Uygulamanın adı ya da
+  sürümü geçmez. Laboratuvarın Edge'inden tek farkı, onun başsız çalıştığı için `HeadlessChrome` demesidir; yani P76'nın
+  dediği gibi liste masaüstü oturumunu ayırt etmez.
+- **Başlangıç ekranının kendiliğinden yenilemesi**: görülmedi; açık sayfalar yükseltme boyunca oturumlarını korudu,
+  yapay bir düzen kurulmadı.
+- **Windows'un kimlik penceresi** (P51 f): kabuğun giriş sayfası sessiz Windows girişini denerken aynı saniyede makinenin
+  etkileşimli oturumunda Windows'un kimlik penceresinin süreci başladı. Pencere görülmedi ve dokunulmadı; formla giriş yine de
+  yapıldı. Düğüme adresle gidilen ve `AuthServerAllowlist` verilmeyen bir kurulumda kişinin ilk açılışta bir Windows kimlik
+  penceresi görmesi beklenmelidir ("İptal", sonra form).
+
 ## Yapılamayanlar
 
 Kişi gerektiren her şey (yukarıdaki tablo); dosyalar (kapalı); push (kapalı); kurulu masaüstü uygulaması ve güncelleme turu;
-kaldırma (kurulum pilot için ayakta). Yükseltmede: göçlü bir yükseltme, ~45 sn'den uzun bir pencere, toplantı ve masaüstü
+kaldırma (kurulum pilot için ayakta). Yükseltmede: göçlü bir yükseltme, medya istemcisinin denemelerinden uzun bir pencere, toplantı ve masaüstü
 uygulaması süren aramada, MSI yolu ve geri alma denenmedi.
