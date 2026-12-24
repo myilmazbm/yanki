@@ -22,8 +22,8 @@ export type Statistic = 'p50' | 'p95' | 'p99' | 'max' | 'sum';
  * The minute series of `metrics_1m` (docs/operations.md 12.1) as simple charts: one series at a
  * time, one chart per node (no colour tells nodes apart), the unit read from the series' name
  * (`_ms`, `_bytes`, otherwise a count; per minute unless the series is a level). A distribution
- * shows the percentile chosen; the other kinds their minute's value (`sum`). Each chart's numbers
- * are also in a table.
+ * shows the percentile chosen; the other kinds their minute's value (`sum`). A minute without a
+ * row of a per-minute series is drawn as 0 (`lineOf`). Each chart's rows are also in a table.
  */
 export function MetricsScreen() {
   const t = useT(adminMessages);
@@ -144,6 +144,7 @@ export function MetricsScreen() {
               rows={list}
               statistic={shown}
               range={range}
+              cut={rows.data?.cut === true}
             />
           ))}
         </>
@@ -226,6 +227,41 @@ function useUnitText() {
   };
 }
 
+const MINUTE = 60_000;
+/** The window's newest minutes whose rows may not be written yet: not drawn as 0. */
+const UNSETTLED = 2 * MINUTE;
+
+interface Point {
+  readonly at: number;
+  readonly value: number;
+}
+
+/**
+ * The line of a per-minute series: a total writes no row for a minute without events, so the
+ * minutes between, before and after the rows are 0; joining the rows alone would draw two single
+ * events hours apart as a failure that lasted all day. Only the ends of each gap are added. When
+ * the answer was `cut`, nothing is known after its last row.
+ */
+export function lineOf(
+  points: readonly Point[],
+  range: { from: number; to: number },
+  cut: boolean,
+): Point[] {
+  const line: Point[] = [];
+  let next = Math.ceil(range.from / MINUTE) * MINUTE;
+  const zerosTo = (end: number) => {
+    if (end >= next) line.push({ at: next, value: 0 });
+    if (end > next) line.push({ at: end, value: 0 });
+  };
+  for (const point of points) {
+    zerosTo(point.at - MINUTE);
+    line.push(point);
+    next = point.at + MINUTE;
+  }
+  if (!cut) zerosTo(Math.floor(range.to / MINUTE) * MINUTE - UNSETTLED);
+  return line;
+}
+
 const WIDTH = 600;
 const HEIGHT = 160;
 const PAD = 4;
@@ -237,12 +273,15 @@ export function Chart({
   rows,
   statistic,
   range,
+  cut = false,
 }: {
   readonly name: string;
   readonly nodeId: string;
   readonly rows: readonly AdminMetricRow[];
   readonly statistic: Statistic;
   readonly range: { from: number; to: number };
+  /** The rows end before the window does (`readWindow`). */
+  readonly cut?: boolean;
 }) {
   const t = useT(adminMessages);
   const f = useAdminFormat();
@@ -250,17 +289,18 @@ export function Chart({
   const unit = unitOf(name, statistic);
   const points = rows
     .map((row) => ({ at: Date.parse(row.bucket), value: valueOf(row, statistic) }))
-    .filter((point): point is { at: number; value: number } => point.value !== undefined)
+    .filter((point): point is Point => point.value !== undefined)
     .sort((a, b) => a.at - b.at);
-  const values = points.map((point) => point.value);
+  const line = unit.perMinute ? lineOf(points, range, cut) : points;
+  const values = line.map((point) => point.value);
   const max = values.length === 0 ? 0 : Math.max(...values);
   const min = values.length === 0 ? 0 : Math.min(...values);
-  const last = points.at(-1);
+  const last = line.at(-1);
   const top = max > 0 ? max : 1;
   const span = Math.max(1, range.to - range.from);
   const x = (at: number) => PAD + ((at - range.from) / span) * (WIDTH - 2 * PAD);
   const y = (value: number) => HEIGHT - PAD - (value / top) * (HEIGHT - 2 * PAD);
-  const path = points
+  const path = line
     .map((point) => `${x(point.at).toFixed(1)},${y(point.value).toFixed(1)}`)
     .join(' ');
   const summary = t('chartSummary', {
@@ -304,7 +344,7 @@ export function Chart({
           className="stroke-line"
           strokeDasharray="4 4"
         />
-        {points.length === 1 && last !== undefined ? (
+        {line.length === 1 && last !== undefined ? (
           <circle cx={x(last.at)} cy={y(last.value)} r={3} className="fill-accent" />
         ) : (
           <polyline

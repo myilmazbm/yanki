@@ -748,6 +748,7 @@ function FileNumbers() {
           rows={list}
           statistic={statistic}
           range={range}
+          cut={rows.data?.cut === true}
         />
       ))}
     </section>
