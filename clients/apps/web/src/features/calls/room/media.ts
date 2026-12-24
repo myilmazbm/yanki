@@ -36,6 +36,7 @@ import type {
   MediaSource,
   RoomEventName,
 } from './library.ts';
+import { keepTrying } from './reconnect.ts';
 
 // The library logs to the console at `info` by default (its own lines name no token: the signal
 // address is redacted, docs/spike-media.md §7); warnings and errors are enough here.
@@ -186,11 +187,13 @@ function adaptRoom(room: Room): LibRoom {
   };
 }
 
-export const livekitLibrary: MediaLibrary = {
+/** The library for one call window; `nodeAway` as in `reconnect.ts`. */
+const livekitLibrary = (nodeAway: () => boolean): MediaLibrary => ({
   createRoom: (speaker) =>
     adaptRoom(
       new Room({
         ...ROOM_OPTIONS,
+        reconnectPolicy: keepTrying(nodeAway),
         ...(speaker === undefined ? {} : { audioOutput: { deviceId: speaker } }),
       }),
     ),
@@ -225,9 +228,15 @@ export const livekitLibrary: MediaLibrary = {
     const made = createAudioAnalyser(track as unknown as LocalAudioTrack, { cloneTrack: true });
     return { level: () => made.calculateVolume(), cleanup: () => void made.cleanup() };
   },
-};
+});
 
 /** The call's media over the library (`callMedia.ts`). */
-export function createCallMedia(options: Omit<CallMediaOptions, 'library'>): CallMediaSession {
-  return createCallMediaSession({ ...options, library: livekitLibrary });
+export function createCallMedia({
+  nodeAway,
+  ...options
+}: Omit<CallMediaOptions, 'library'> & {
+  /** The page has no open connection to the Yanki node now (`reconnect.ts`). */
+  readonly nodeAway: () => boolean;
+}): CallMediaSession {
+  return createCallMediaSession({ ...options, library: livekitLibrary(nodeAway) });
 }

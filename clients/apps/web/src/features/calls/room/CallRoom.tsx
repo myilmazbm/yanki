@@ -39,6 +39,7 @@ import {
   useSelfId,
   useUserName,
 } from '../../../data/index.ts';
+import { getConnectionState } from '../../../platform/connection.ts';
 import { desktopShell } from '../../../platform/desktopCall.ts';
 import { lazyPart } from '../../../shell/lazyPart.ts';
 import { PartBoundary } from '../../../shell/PartBoundary.tsx';
@@ -134,6 +135,7 @@ const heldMedia = new Set<HeldMedia>();
 function newMediaSession(calls: CallsClient, report: CallReport | undefined): CallMediaSession {
   const inShell = desktopShell() !== null;
   return createCallMedia({
+    nodeAway: () => getConnectionState() !== 'online',
     signal: (signal) => {
       calls.mediaSignal(signal);
     },
