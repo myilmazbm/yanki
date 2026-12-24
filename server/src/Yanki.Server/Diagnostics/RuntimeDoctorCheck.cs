@@ -21,6 +21,9 @@ internal sealed class RuntimeDoctorCheck(INodeInfo node) : IDoctorCheck
         var details = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["yankiVersion"] = node.Version,
+
+            // The program file doctor runs from, not the service: a service not restarted since an upgrade runs an older build.
+            ["installedBuild"] = NodeInfo.ResolveBuild(),
             ["framework"] = RuntimeInformation.FrameworkDescription,
             ["runtimeIdentifier"] = RuntimeInformation.RuntimeIdentifier,
             ["serverGc"] = GCSettings.IsServerGC ? "yes" : "no",

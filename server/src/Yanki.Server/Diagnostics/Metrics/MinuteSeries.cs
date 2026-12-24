@@ -1,4 +1,6 @@
 using Yanki.Core.Diagnostics;
+using Yanki.Media.LiveKit;
+using Yanki.Server.CallJobs;
 
 namespace Yanki.Server.Diagnostics.Metrics;
 
@@ -164,6 +166,33 @@ public static class MinuteSeriesCatalog
         new("files.sweep_stopped", YankiInstruments.Meters.Files, YankiInstruments.Files.SweepPasses, MinuteSeriesKind.Total,
             "Sweeper passes stopped before their end (share unavailable, SQL error, other failure; event 4070).", "result",
             static v => Is(v, "share-unavailable") || Is(v, "sql-error") || Is(v, "failed")),
+
+        // Calls and media (P58 e, the part moved forward from M7): "calls are failing" and "the media node is away" without
+        // reading a log. Placements that moved are left out: such a call goes on, and the gauge shows why it moved.
+        new("media.nodes_healthy", YankiInstruments.Meters.Media, LiveKitMetrics.NodesHealthy, MinuteSeriesKind.Gauge,
+            "Configured media nodes this api node's probe finds healthy: below the number configured, a media node is away (event 5301); 0, no call can start and new calls are refused (in no other series). Read once, at the minute's end: a shorter outage is only in the log. A row only from an api node with at least one media node configured."),
+        new("media.signal_connections", YankiInstruments.Meters.Media, YankiInstruments.MediaProxy.ConnectionsOpen, MinuteSeriesKind.Level,
+            "Open media signalling connections through the node: about the people in calls; a sudden drop to 0 is a media node or network that went away."),
+        new("media.placements{result=none}", YankiInstruments.Meters.Media, LiveKitMetrics.Placements, MinuteSeriesKind.Total,
+            "Attempts to place a new call on a media node still believed healthy, or to place a running call again, that no node took (event 5306; attempts, not calls). Calls and joins refused at once because media.nodes_healthy is 0 are not counted: that gauge is the outage signal.",
+            YankiInstruments.Tags.Result, static v => Is(v, "none")),
+        // Only a media node that could not be reached: "upgrade" is also counted when an established socket is reset at an
+        // ordinary hang-up, so an unfiltered series would show failures on a healthy day.
+        new("media.proxy_failures", YankiInstruments.Meters.Media, YankiInstruments.MediaProxy.UpstreamFailures, MinuteSeriesKind.Total,
+            "Signalling requests whose media node refused the connection or did not answer in time (event 5402, connect and timed_out only).",
+            YankiInstruments.MediaProxy.ErrorTag,
+            static v => Is(v, YankiInstruments.MediaProxy.ErrorConnect) || Is(v, YankiInstruments.MediaProxy.ErrorTimedOut)),
+        new("media.webhook_refused", YankiInstruments.Meters.Media, LiveKitMetrics.WebhookRefused, MinuteSeriesKind.Total,
+            "Media node events refused or not taken (wrong key or clock, unknown node name, SQL away, full queue): joins and leaves reach calls late, by the reconciliation."),
+        new("calls.job_actions{action=media_gone}", YankiInstruments.Meters.CallJobs, CallJobsMetrics.Actions, MinuteSeriesKind.Total,
+            "Seats ended because their media stayed gone for 45 s (event 5119): one now and then is a closed tab or a lost network, many together a media node or network fault.",
+            "action", static v => Is(v, "media_gone")),
+        new("calls.job_actions{action=unplaced_ended}", YankiInstruments.Meters.CallJobs, CallJobsMetrics.Actions, MinuteSeriesKind.Total,
+            "Meetings whose start was cut off before they were placed (usually the Yanki node stopped at that moment), ended as failed after a minute (event 5114): should be 0. Not counted: calls refused because no media node took them, ringing calls never placed (the ring pass ends them).",
+            "action", static v => Is(v, "unplaced_ended")),
+        new("calls.job_passes_failed", YankiInstruments.Meters.CallJobs, CallJobsMetrics.Passes, MinuteSeriesKind.Total,
+            "Passes of the call jobs (ring, reconciliation, ring announcement) that failed or ran past their budget: calls ring or hang on too long while it repeats (SQL or a media node is slow or away). One call that fails inside a pass is only in the log (events 5110 to 5112, 5116, 5120).",
+            YankiInstruments.Tags.Result, static v => Is(v, "failed") || Is(v, "overrun")),
 
         // The process (the .NET runtime's own instruments).
         new("process.cpu_ms", RuntimeMeter, "dotnet.process.cpu.time", MinuteSeriesKind.Increase,

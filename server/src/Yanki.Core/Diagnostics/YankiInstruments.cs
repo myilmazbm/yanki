@@ -308,6 +308,28 @@ public static class YankiInstruments
         public const string LossAuditRecords = "yanki.ops.loss_audit_records";
     }
 
+    /// <summary>
+    /// M5: the signalling proxy's instruments of <see cref="Meters.Media"/> that the minute series read (the rest are named
+    /// in <c>MediaProxyMetrics</c>).
+    /// </summary>
+    public static class MediaProxy
+    {
+        /// <summary>Up-down counter, <c>{connection}</c>: proxied signalling WebSockets open now. No tags.</summary>
+        public const string ConnectionsOpen = "yanki.media.proxy.connections_open";
+
+        /// <summary>Counter, <c>{request}</c>: forwarded requests whose upstream failed. Tag <see cref="ErrorTag"/>.</summary>
+        public const string UpstreamFailures = "yanki.media.proxy.upstream_failures";
+
+        /// <summary>The tag of <see cref="UpstreamFailures"/> (<c>connect</c>, <c>timed_out</c>, <c>response</c>, <c>upgrade</c>, <c>other</c>).</summary>
+        public const string ErrorTag = "error";
+
+        /// <summary><see cref="ErrorTag"/>: the media node could not be reached or refused the connection.</summary>
+        public const string ErrorConnect = "connect";
+
+        /// <summary><see cref="ErrorTag"/>: the media node did not answer in time.</summary>
+        public const string ErrorTimedOut = "timed_out";
+    }
+
     /// <summary>Instruments of <see cref="Meters.Data"/> owned by m2-data.</summary>
     public static class Data
     {

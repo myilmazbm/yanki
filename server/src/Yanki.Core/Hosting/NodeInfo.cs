@@ -72,16 +72,22 @@ public sealed class NodeInfo : INodeInfo
     /// </summary>
     public static string ResolveVersion()
     {
+        var build = ResolveBuild();
+        var plus = build.IndexOf('+', StringComparison.Ordinal);
+        return plus < 0 ? build : build[..plus];
+    }
+
+    /// <summary>
+    /// The entry assembly's whole informational version, the <c>+sourceRevisionId</c> suffix included: what tells two
+    /// builds of one version apart. For <c>doctor</c> only; <see cref="Version"/>, which is stored and sent, never carries it.
+    /// </summary>
+    public static string ResolveBuild()
+    {
         var assembly = Assembly.GetEntryAssembly() ?? typeof(NodeInfo).Assembly;
         var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-
-        if (string.IsNullOrWhiteSpace(informational))
-        {
-            return assembly.GetName().Version?.ToString() ?? "0.0.0";
-        }
-
-        var plus = informational.IndexOf('+', StringComparison.Ordinal);
-        return plus < 0 ? informational : informational[..plus];
+        return string.IsNullOrWhiteSpace(informational)
+            ? assembly.GetName().Version?.ToString() ?? "0.0.0"
+            : informational;
     }
 
     private static string GenerateNodeId(string hostName)
