@@ -125,9 +125,15 @@ describe('sharing a screen', () => {
     });
     expect(await media.setScreen(true)).toBe('cancelled');
     expect(openFailures).toEqual([]);
+    // The system refused it: no picker was closed, so the administrator is told.
+    library.failNext.screen = Object.assign(new Error('Permission denied by system'), {
+      name: 'NotAllowedError',
+    });
+    expect(await media.setScreen(true)).toBe('cancelled');
+    expect(openFailures).toEqual([['screen', 'NotAllowedError']]);
     library.failNext.screen = new Error('no surface');
     expect(await media.setScreen(true)).toBe('failed');
-    expect(openFailures).toEqual([['screen', 'Error']]);
+    expect(openFailures.slice(1)).toEqual([['screen', 'Error']]);
     expect(media.getSnapshot().self.screenOn).toBe(false);
     expect(media.getSnapshot().self.screenBusy).toBe(false);
   });

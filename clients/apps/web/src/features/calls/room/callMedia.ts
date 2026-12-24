@@ -171,7 +171,8 @@ export interface CallMediaOptions {
   readonly listed?: (kind: 'microphone' | 'camera', deviceId: string) => Promise<boolean>;
   /**
    * A device or the screen could not be opened, once per failed opening. Not told: a permission the
-   * person refused, and a picker they closed. Only the error's name may go on (`devices.ts`
+   * person refused, and a share that was not allowed, unless the browser says that the system
+   * refused it (a closed picker and a refusal by policy look the same here). Only the error's name may go on (`devices.ts`
    * `openFailure`): its message may hold a device's label.
    */
   readonly openFailed?: (kind: OpenedKind, error: unknown) => void;
@@ -668,9 +669,10 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     } catch (error) {
       screenBusy = false;
       changed();
-      if (error instanceof Error && error.name === 'NotAllowedError') return 'cancelled';
-      options.openFailed?.('screen', error);
-      return 'failed';
+      const cancelled = error instanceof Error && error.name === 'NotAllowedError';
+      // "Permission denied by system" (as `devices.ts` `deviceProblem` reads it): no closed picker.
+      if (!cancelled || /system/i.test(error.message)) options.openFailed?.('screen', error);
+      return cancelled ? 'cancelled' : 'failed';
     }
     screenBusy = false;
     // Disposed while the picker was open (the window closed): read anew, not narrowed.
