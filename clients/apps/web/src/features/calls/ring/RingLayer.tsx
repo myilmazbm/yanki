@@ -344,10 +344,10 @@ export function RingLayer({
   const notes = ui.notes;
   const current = state.current;
   if (state.ringing.length === 0 && notes.length === 0 && current === null) return null;
-  // Alone, the note of a call that is over stands clear of the header's call button.
-  const onlyOutNote = !ringing && notes.length === 0 && current?.out !== undefined;
+  // Nothing but notes (a ring answered elsewhere, a call that is over): clear of the header's buttons.
+  const onlyNotes = !ringing && (current === null || current.out !== undefined);
   return (
-    <IncomingCallStack {...(ringing ? {} : { label: t('callsRegion') })} belowHeader={onlyOutNote}>
+    <IncomingCallStack {...(ringing ? {} : { label: t('callsRegion') })} belowHeader={onlyNotes}>
       {notes.map((note) => (
         <IncomingCallNote
           key={note.id}

@@ -55,8 +55,9 @@ export interface IncomingCallStackProps {
    */
   readonly label?: string;
   /**
-   * The stack holds nothing but the note of a call that is over for this device: it stands below
-   * the conversation's header and band, so the header's call button can be pressed at once.
+   * The stack holds nothing but notes (a ring answered on another device, a call that is over for
+   * this device): it stands below the conversation's header and band, so the header's buttons can
+   * be pressed at once.
    */
   readonly belowHeader?: boolean;
 }
