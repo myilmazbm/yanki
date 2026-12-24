@@ -870,10 +870,13 @@ Günün notuna bir satır: dünün arama sayıları (türe ve sonuca göre), ba�
    `shell.jsonl`. **Mikrofon, kamera ya da paylaşım açılmadıysa** Yönetim → İstemci hataları'nda o dakikanın
    `operation_failed` satırına bakın: mesaj tarayıcının hata adını ve hangi aygıt olduğunu söyler ("NotReadableError: camera
    could not be opened"); aygıtın adı ve hatanın kendi metni gönderilmez. "TrackEnded: camera ended after opening" aygıtın
-   açıldığını, sonra tarayıcının listesinde dururken kendiliğinden bittiğini söyler (olası neden: başka bir program ya da sürücü).
+   açıldığını, sonra tarayıcının listesinde dururken kendiliğinden bittiğini söyler (olası neden: başka bir program, sürücü
+   ya da Windows aldı). **`NotReadableError` nedeni ayırmaz:** aygıtı başka bir program tutuyor da olabilir, Windows'un gizlilik
+   ayarı kapatıyor da; ikisine de bakın (ayar: `docs/operations.md` 16 ve 22.3).
    **Satır olmaması bir şey açılmadı demek değildir:** aynı sayfada aynı hata on dakikada bir kez raporlanır; kişinin
    tarayıcıda reddettiği izin, arama sırasında geri aldığı izin ve çıkardığı aygıt hiç raporlanmaz (masaüstü uygulaması
-   izin sormaz: orada mikrofon ya da kameranın reddi Windows'undur ya da ilkenindir ve `NotAllowedError` ile raporlanır).
+   izin sormaz: orada ilkenin mikrofon ya da kamera reddi `NotAllowedError` ile raporlanır; Windows'un gizlilik ayarının
+   engeli `NotAllowedError` ya da `NotReadableError` olarak görünebilir, hangisi olduğu denenmedi).
    Paylaşımda kapatılan seçici raporlanmaz, ilkenin reddi de onunla aynı görünebilir: kişiye seçiciyi görüp görmediğini sorun.
 4. **Bilinen durumlarla karşılaştırın**: sessizce kopan kişiyi karşısının yaklaşık 20 sn sonra öğrenmesi (A9; belirgin
    biçimde daha geç gelen cümle ya da kalan kişinin kesilen sesi bilinen durum değildir), çöken masaüstü sayfası
@@ -898,7 +901,7 @@ tarayıcı ya da masaüstü uygulamasının sürümü ve görülen yazılır. G�
 | [ ] | **Tarayıcı kısayolları masaüstünde** (P51 c) | Masaüstü uygulamasında F5, Ctrl+F, Ctrl+P açıktır; katılımcılara hafta sonunda sorulur | Kısayolları kullanan oldu mu, yanlışlıkla bastığı için zarar gören oldu mu (ör. aramada F5: arama geri gelir) |
 | [ ] | **Windows oturum açarken parola sordu mu** (P51 f) | Masaüstü uygulamasının ve tarayıcının ilk açılışı | Windows'un kimlik penceresi çıktı mı, hangi uygulamada; çıktıysa §2'deki ilke ve masaüstü için `AuthServerAllowlist` (`docs/operations.md` §16) |
 | [ ] | **Masaüstü sayfasının çökmesi** (P55, P56) | Kendiliğinden olursa; katılımcı söyler | Zaman, aramada mıydı, sayfa geri geldi mi, kişi banttan ya da bağlantıdan döndü mü; `shell.jsonl`'deki `webview.process-failed` ve `page.*` satırları |
-| [ ] | **Açılmayan kamera ya da mikrofon** (M5 3. satırının adlı istisnası, P74) | Kendiliğinden olursa; katılımcı söyler ya da İstemci hataları'nda `operation_failed` görünür (`TrackEnded`: açılıp bitmiş; §6.6) | Zaman, tarayıcı mı masaüstü mü, rapordaki hata adı ve aygıt, ikinci basışta açıldı mı, o sırada aygıtı kullanan başka program |
+| [ ] | **Açılmayan kamera ya da mikrofon** (M5 3. satırının adlı istisnası, P74) | Kendiliğinden olursa; katılımcı söyler ya da İstemci hataları'nda `operation_failed` görünür (`TrackEnded`: açılıp bitmiş; §6.6) | Zaman, tarayıcı mı masaüstü mü, rapordaki hata adı ve aygıt, ikinci basışta açıldı mı, o sırada aygıtı kullanan başka program, Windows'un gizlilik ayarı açık mıydı |
 
 Kayıt `docs/m5-measurements.md` olmaz (orası ölçümlerin kaydıdır); pilotun kaydı sahibin ve liderin seçeceği yerdedir, M3'ün
 pilot kaydı gibi (`docs/m3-pilot.md`).
