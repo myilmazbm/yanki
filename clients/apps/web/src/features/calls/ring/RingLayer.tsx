@@ -344,8 +344,10 @@ export function RingLayer({
   const notes = ui.notes;
   const current = state.current;
   if (state.ringing.length === 0 && notes.length === 0 && current === null) return null;
+  // Nothing but notes (a ring answered elsewhere, a call that is over): clear of the header's buttons.
+  const onlyNotes = !ringing && (current === null || current.out !== undefined);
   return (
-    <IncomingCallStack {...(ringing ? {} : { label: t('callsRegion') })}>
+    <IncomingCallStack {...(ringing ? {} : { label: t('callsRegion') })} belowHeader={onlyNotes}>
       {notes.map((note) => (
         <IncomingCallNote
           key={note.id}
@@ -373,7 +375,7 @@ export function RingLayer({
           onDecline={() => void conductor?.decline(call.id)}
         />
       ))}
-      <CallWindowHost calls={calls} current={current} />
+      <CallWindowHost calls={calls} current={current} report={context.report} />
     </IncomingCallStack>
   );
 }

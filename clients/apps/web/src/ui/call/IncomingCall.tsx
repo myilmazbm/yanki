@@ -54,13 +54,32 @@ export interface IncomingCallStackProps {
    * while the stack holds only notes about a call (`IncomingCallNote`).
    */
   readonly label?: string;
+  /**
+   * The stack holds nothing but notes (a ring answered on another device, a call that is over for
+   * this device): it stands below the conversation's header and band, so the header's buttons can
+   * be pressed at once.
+   */
+  readonly belowHeader?: boolean;
 }
+
+/**
+ * Where the note stands: under the element that carries the anchor name `--yk-call-banner` (the
+ * live band's place, directly under the conversation's header, whatever its height), or, with none
+ * on the page or in a browser without anchor positioning, under the height of the window's bar and
+ * a header.
+ */
+const BELOW_HEADER =
+  'yc:mt-2 yc:top-22 yc:supports-[top:anchor(bottom)]:top-[anchor(--yk-call-banner_bottom,calc(var(--yk-size-control-lg)_+_var(--yk-size-control-lg)))]';
 
 /**
  * Fixed at the top end of the window, above the page (it is rendered into `document.body`, so no
  * scrolling pane clips it). Mount it while at least one call rings; it handles the key.
  */
-export function IncomingCallStack({ children, label }: IncomingCallStackProps) {
+export function IncomingCallStack({
+  children,
+  label,
+  belowHeader = false,
+}: IncomingCallStackProps) {
   const t = useT(callMessages);
   const region = useRef<HTMLElement>(null);
   // The element that had the focus before it entered the stack (by the key, Tab or a click).
@@ -111,7 +130,10 @@ export function IncomingCallStack({ children, label }: IncomingCallStackProps) {
       ref={region}
       aria-label={label ?? t('incomingRegion')}
       // pointer-events: a modal dialog turns them off on the body; the box stays clickable.
-      className="yc:pointer-events-auto yc:fixed yc:inset-x-4 yc:top-4 yc:z-(--yk-z-toast) yc:flex yc:max-h-full yc:flex-col yc:gap-2 yc:overflow-y-auto yc:sm:start-auto yc:sm:w-(--yk-layout-dialog-sm)"
+      className={cx(
+        'yc:pointer-events-auto yc:fixed yc:inset-x-4 yc:z-(--yk-z-toast) yc:flex yc:max-h-full yc:flex-col yc:gap-2 yc:overflow-y-auto yc:sm:start-auto yc:sm:w-(--yk-layout-dialog-sm)',
+        belowHeader ? BELOW_HEADER : 'yc:top-4',
+      )}
     >
       <Stack value={context}>{children}</Stack>
     </section>,

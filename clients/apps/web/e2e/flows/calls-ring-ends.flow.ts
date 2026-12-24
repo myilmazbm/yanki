@@ -2,7 +2,9 @@
 // one direct conversation: the callee declines; the caller cancels while it rings; nobody answers
 // and the ring ends by itself at the server's time (no device rings two seconds past it, exit line
 // 4 b); the missed call is counted in the callee's list and its card reads the same in both
-// timelines. Each time the server holds the outcome, and the media server holds no room after.
+// timelines. Between them an answered call that the callee hangs up: the caller calls back at once,
+// while the note of its end is shown; her microphone does not open then, and the administrator's
+// report holds the error's name. The server holds the outcomes, and the media server no room after.
 import { expect, test } from './fixtures.ts';
 import type { Person } from './fixtures.ts';
 import { chatList, openConversation, send, startDirectChat, textsOf } from './chat.ts';
@@ -64,8 +66,51 @@ test('ring ends: declined, cancelled, not answered; the missed call is counted a
       timeout: MEDIA_WAIT,
     });
 
+  // Answered, then Can hangs up: Ada's window says the call is over, and she calls straight back
+  // while the note is on the screen: nothing lies over the header's button (`trial`: Playwright
+  // finds the button under the pointer without pressing it; the bound is shorter than the note's ten
+  // seconds, so a button covered for as long as the note stays fails here).
+  const answered = await startCall(ada.page, t, conversationId);
+  await expect(ring).toBeVisible({ timeout: MEDIA_WAIT });
+  await ring.getByRole('button', { name: t.callKit('answer'), exact: true }).click();
+  const canWindow = callWindow(can.page, t, ada.displayName);
+  await expect(canWindow).toBeVisible({ timeout: MEDIA_WAIT });
+  await expect(adaWindow).toBeVisible({ timeout: MEDIA_WAIT });
+  await canWindow.getByRole('button', { name: t.callKit('leave'), exact: true }).click();
+  const endedNote = callNote(ada.page, t, t.calls('outEnded'));
+  await expect(endedNote).toBeVisible({ timeout: MEDIA_WAIT });
+  const callAgain = ada.page.getByRole('button', { name: t.calls('startCall'), exact: true });
+  await callAgain.click({ trial: true, timeout: 4_000 });
+  expect(await endedNote.isVisible(), 'the note is still shown when she presses').toBe(true);
+
+  // Her microphone does not open this time (another program holds it): the administrator's report
+  // gets the browser's name for it and which device, nothing of the message (it names the device).
+  await ada.page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = () =>
+      Promise.reject(new DOMException('Headset 4711 is busy', 'NotReadableError'));
+  });
+  const reported = ada.page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/v1/client-errors',
+    { timeout: MEDIA_WAIT },
+  );
+
   // 2. Ada cancels while it rings (she leaves her window): Can's ring goes, "the caller gave up".
   const cancelled = await startCall(ada.page, t, conversationId);
+  await expect(endedNote).toBeHidden();
+  const report = await reported;
+  expect(report.status(), 'the server takes the report').toBe(204);
+  expect(report.request().postDataJSON()).toEqual({
+    kind: 'operation_failed',
+    message: 'NotReadableError: microphone could not be opened',
+    occurredAt: expect.any(String) as unknown,
+    platform: 'web',
+    appVersion: expect.any(String) as unknown,
+    context: { source: 'error', device: 'microphone' },
+  });
+  // The browser's own again.
+  await ada.page.evaluate(() => {
+    delete (navigator.mediaDevices as Partial<MediaDevices>).getUserMedia;
+  });
   await expect(ring).toBeVisible({ timeout: MEDIA_WAIT });
   await expect(adaWindow).toBeVisible({ timeout: MEDIA_WAIT });
   await adaWindow.getByRole('button', { name: t.callKit('leave'), exact: true }).click();
@@ -125,12 +170,12 @@ test('ring ends: declined, cancelled, not answered; the missed call is counted a
       timeout: MEDIA_WAIT,
     });
 
-  // The media server holds none of the three rooms.
+  // The media server holds none of the rooms.
   await expect
     .poll(
       async () => {
         const rooms = await liveKitRooms(rig.runDir);
-        return [declined, cancelled, missed].filter((id) => rooms.includes(id));
+        return [declined, answered, cancelled, missed].filter((id) => rooms.includes(id));
       },
       { timeout: 60_000 },
     )

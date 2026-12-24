@@ -2,8 +2,8 @@
 // two devices (two browser profiles with the same session's cookie); both ring. He answers on the
 // second: the first stops ringing within a second of the answer (exit line 4 b) and says the call
 // was answered on another device, and its conversation's band says he is in it elsewhere and
-// offers to bring it here. The call works on the second device: each side decodes the other's
-// video.
+// offers to bring it here; the note leaves the header's buttons free. The call works on the second
+// device: each side decodes the other's video.
 import type { Request } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { openConversation, send, startDirectChat, textsOf } from './chat.ts';
@@ -71,7 +71,16 @@ test('a ring answered on another device stops on the first, which says where the
   });
 
   // The desk says where the call is: answered on another device; the band offers to bring it here.
-  await expect(callNote(canDesk.page, t, t.calls('answeredElsewhere'))).toBeVisible();
+  const answeredNote = callNote(canDesk.page, t, t.calls('answeredElsewhere'));
+  await expect(answeredNote).toBeVisible();
+  // While that note is shown nothing lies over the header's own "bring it here" (`trial`: found
+  // under the pointer, not pressed; the bound is shorter than the note's eight seconds).
+  await canDesk.page
+    .locator('[data-call-band]')
+    .locator('xpath=preceding-sibling::*[1]')
+    .getByRole('button', { name: t.calls('joinHere'), exact: true })
+    .click({ trial: true, timeout: 4_000 });
+  expect(await answeredNote.isVisible(), 'the note is still shown').toBe(true);
   await expect(band(canDesk.page)).toContainText(t.calls('bandElsewhere'), {
     timeout: MEDIA_WAIT,
   });

@@ -151,6 +151,53 @@ export function deviceProblem(
   }
 }
 
+/** What a call opens: a device, or the screen the person shares. */
+export type OpenedKind = 'microphone' | 'camera' | 'screen';
+
+/**
+ * A failed opening as the application's error report takes it: "NotReadableError: camera could not
+ * be opened". Made anew from the error's name and nothing else of it (the message may hold a
+ * device's label); a name that is not one plain word is not passed on. Without a stack, which would
+ * only name this function.
+ */
+export function openFailure(kind: OpenedKind, error: unknown): Error {
+  const name = error instanceof Error || error instanceof DOMException ? error.name : '';
+  return named(
+    /^[A-Za-z]{1,40}$/.test(name) ? name : 'UnknownError',
+    `${kind} could not be opened`,
+  );
+}
+
+/** An open device that ended by itself, as the same report takes it; the name is ours. */
+export function endedFailure(kind: 'microphone' | 'camera'): Error {
+  return named('TrackEnded', `${kind} ended after opening`);
+}
+
+function named(name: string, message: string): Error {
+  const failure = new Error(message);
+  failure.name = name;
+  delete failure.stack;
+  return failure;
+}
+
+/**
+ * Whether a track that ended while its device's id is still listed was taken from the call, and not
+ * - unplugged: Chromium ends a "default" (or "communications") microphone when the device behind it
+ *   goes, and that id then stands for the next one, in another group;
+ * - withdrawn: the person took the browser's permission back during the call.
+ */
+export async function wasTaken(
+  kind: 'microphone' | 'camera',
+  track: MediaStreamTrack,
+): Promise<boolean> {
+  if ((await permissionOf(kind)) === 'denied') return false;
+  const { deviceId, groupId } = track.getSettings();
+  const found = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  const now = found.find((d) => KINDS[d.kind] === kind && d.deviceId === deviceId)?.groupId;
+  // A browser that names no group: the listed id decides.
+  return !now || !groupId || now === groupId;
+}
+
 /** The browser's permission for a device, when the browser says (`undefined` otherwise). */
 export async function permissionOf(
   kind: 'microphone' | 'camera',

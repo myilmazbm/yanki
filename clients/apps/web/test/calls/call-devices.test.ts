@@ -7,6 +7,7 @@ import { DISCONNECT_REASON } from '../../src/features/calls/room/callMedia.ts';
 import {
   DEVICE_PREFS_KEY,
   deviceProblem,
+  openFailure,
   presentDevice,
   readDevicePrefs,
   writeDevicePrefs,
@@ -42,6 +43,21 @@ describe('what a failed device means', () => {
     ['nothing', undefined, false, 'failed'],
   ] as const)('%s (%s, shell %s) -> %s', (error, permission, shell, problem) => {
     expect(deviceProblem(error, permission, shell)).toBe(problem);
+  });
+
+  test("its report holds the device's kind and the error's name; no message, label or stack", () => {
+    const report = (error: unknown): [string, string | undefined] => {
+      const failure = openFailure('camera', error);
+      return [String(failure), failure.stack];
+    };
+    expect(report(new DOMException('Webcam 4711 is busy', 'NotReadableError'))).toEqual([
+      'NotReadableError: camera could not be opened',
+      undefined,
+    ]);
+    // Not one plain word, or no error at all: not passed on.
+    const unknown = ['UnknownError: camera could not be opened', undefined];
+    expect(report(named('Webcam 4711'))).toEqual(unknown);
+    expect(report('Webcam 4711')).toEqual(unknown);
   });
 });
 

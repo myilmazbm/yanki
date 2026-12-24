@@ -11,6 +11,9 @@ import type { CallsClient, CallView, CurrentCall } from '@yanki/core/calls';
 import { useSyncExternalStore } from 'react';
 import type { ComponentType } from 'react';
 
+/** Sends a failure of a call to the application's error report (its limits hold). */
+export type CallReport = (error: Error, context: Readonly<Record<string, string>>) => void;
+
 export interface CallWindowProps {
   readonly calls: CallsClient;
   readonly current: CurrentCall;
@@ -19,6 +22,8 @@ export interface CallWindowProps {
    * focus then (never on its own: a call that reaches this device otherwise does not move it).
    */
   readonly opened: number;
+  /** Where a device that could not be opened is told; the same function for the whole session. */
+  readonly report?: CallReport | undefined;
 }
 
 interface WindowState {
@@ -58,14 +63,21 @@ export function openCallWindow(call: CallView): void {
 export function CallWindowHost({
   calls,
   current: call,
+  report,
 }: {
   readonly calls: CallsClient;
   readonly current: CurrentCall | null;
+  readonly report?: CallReport | undefined;
 }) {
   const { component, opened: last } = useSyncExternalStore(subscribe, snapshot);
   if (call === null || component === null) return null;
   const Window = component;
   return (
-    <Window calls={calls} current={call} opened={last.callId === call.call.id ? last.count : 0} />
+    <Window
+      calls={calls}
+      current={call}
+      opened={last.callId === call.call.id ? last.count : 0}
+      report={report}
+    />
   );
 }

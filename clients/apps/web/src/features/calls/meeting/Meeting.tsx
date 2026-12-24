@@ -153,8 +153,10 @@ export function hostProblem(
 }
 
 /**
- * The people of the call as `read` gives them (seated ones), read when shown and again once the
- * room's people stop changing; `null` until the first answer.
+ * The people of the call as `read` gives them (seated ones), read when shown, and again once the
+ * room's people stop changing or `refresh` grew; `null` until the first answer. A host's control of
+ * this page (`controlled` counts them) is a read of its own, at once: one that waits for the room
+ * to settle still runs, as the server may not have recorded a departure yet when the control's does.
  */
 function usePeople(
   calls: CallsClient,
@@ -162,27 +164,51 @@ function usePeople(
   enabled: boolean,
   roomKey: string,
   refresh: number,
+  controlled: number,
 ): CallParticipant[] | null {
   const [people, setPeople] = useState<CallParticipant[] | null>(null);
   const first = useRef(true);
+  /** The controls already seen: only a new one starts a read. */
+  const seen = useRef(controlled);
+  /** The reads started, and the newest one shown: an older read's late answer is not taken. */
+  const started = useRef(0);
+  const shown = useRef(0);
+
+  /** Starts a read; the returned function lets its answer go. */
+  const read = useCallback((): (() => void) => {
+    let live = true;
+    const mine = ++started.current;
+    void calls.read(callId).then((result) => {
+      if (!live || mine < shown.current || !result.ok || result.participants === undefined) return;
+      shown.current = mine;
+      setPeople(result.participants.filter((p) => p.state === 'joined'));
+    });
+    return () => {
+      live = false;
+    };
+  }, [calls, callId]);
+
   useEffect(() => {
     if (!enabled) return undefined;
-    let live = true;
+    let letGo: (() => void) | undefined;
     const timer = setTimeout(
       () => {
         first.current = false;
-        void calls.read(callId).then((result) => {
-          if (live && result.ok && result.participants !== undefined)
-            setPeople(result.participants.filter((p) => p.state === 'joined'));
-        });
+        letGo = read();
       },
       first.current ? 0 : PEOPLE_SETTLE_MS,
     );
     return () => {
-      live = false;
       clearTimeout(timer);
+      letGo?.();
     };
-  }, [calls, callId, enabled, roomKey, refresh]);
+  }, [read, enabled, roomKey, refresh]);
+
+  useEffect(() => {
+    const isNew = seen.current !== controlled;
+    seen.current = controlled;
+    return enabled && isNew ? read() : undefined;
+  }, [read, enabled, controlled]);
   return people;
 }
 
@@ -207,6 +233,7 @@ export function MeetingRoom({
   const [panel, setPanel] = useState(false);
   const [notice, say] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [controlled, setControlled] = useState(0);
   const [removing, setRemoving] = useState<{ readonly id: string; readonly name: string } | null>(
     null,
   );
@@ -235,7 +262,14 @@ export function MeetingRoom({
       clearInterval(timer);
     };
   }, [panel]);
-  const people = usePeople(calls, call.id, meeting && (panel || hosting), roomKey, refresh);
+  const people = usePeople(
+    calls,
+    call.id,
+    meeting && (panel || hosting),
+    roomKey,
+    refresh,
+    controlled,
+  );
   const roles = new Map(people?.map((p) => [p.userId, p.role]));
 
   // The person's own role is the current call's, and the person's list of calls is read once
@@ -377,7 +411,7 @@ export function MeetingRoom({
     const result = await run();
     const text = result.ok ? done : hostProblem(t, result.problem, name);
     if (text !== null) say(text);
-    setRefresh((n) => n + 1);
+    setControlled((n) => n + 1);
   };
 
   const remoteOf = (id: string): RemoteView | undefined => remotes.find((r) => r.identity === id);

@@ -23,6 +23,8 @@ let library: FakeLibrary;
 let signals: CallMediaSignal[];
 let played: HTMLMediaElement[];
 let media: CallMediaSession;
+let openFailures: [string, string][];
+let ended: string[];
 
 function session(classify: DeviceProblem = 'failed', listed = true): CallMediaSession {
   return createCallMediaSession({
@@ -30,6 +32,8 @@ function session(classify: DeviceProblem = 'failed', listed = true): CallMediaSe
     signal: (signal) => signals.push(signal),
     classify: () => Promise.resolve(classify),
     listed: () => Promise.resolve(listed),
+    openFailed: (kind, error) => openFailures.push([kind, (error as Error).name]),
+    trackEnded: (kind) => ended.push(kind),
     audio: {
       add: (element) => played.push(element),
       remove: (element) => {
@@ -53,6 +57,8 @@ beforeEach(() => {
   library = new FakeLibrary();
   signals = [];
   played = [];
+  openFailures = [];
+  ended = [];
   media = session();
 });
 
@@ -273,6 +279,31 @@ describe('devices', () => {
     });
     await media.prepare({ cameraOn: false });
     expect(media.getSnapshot().self).toMatchObject({ micOn: false, micProblem: 'denied' });
+    // The person's own refusal is no failure to report.
+    expect(openFailures).toEqual([]);
+  });
+
+  test('each failed opening is told once, however it was opened', async () => {
+    const failure = (name: string) => Object.assign(new Error('Webcam 4711 is busy'), { name });
+    media = session('in-use');
+    library.failNext.microphone = failure('NotReadableError');
+    library.failNext.camera = failure('AbortError');
+    await media.prepare({ cameraOn: true });
+    expect(openFailures).toEqual([
+      ['microphone', 'NotReadableError'],
+      ['camera', 'AbortError'],
+    ]);
+    // Pressed again: another opening, another failure. Then it opens: nothing.
+    library.failNext.camera = failure('NotReadableError');
+    await media.setCamera(true);
+    await media.setCamera(true);
+    expect(openFailures.slice(2)).toEqual([['camera', 'NotReadableError']]);
+    // Turned on again after it was off (the library opens it anew).
+    await media.setCamera(false);
+    const camera = library.tracks.at(-1);
+    if (camera !== undefined) camera.unmuteError = failure('OverconstrainedError');
+    await media.setCamera(true);
+    expect(openFailures.slice(3)).toEqual([['camera', 'OverconstrainedError']]);
   });
 
   test('a device taken away is said and is off; turning it on opens it again and the sentence goes', async () => {
@@ -287,6 +318,9 @@ describe('devices', () => {
       micProblem: 'in-use',
       cameraProblem: 'in-use',
     });
+    // Still listed: told once each, and as no failed opening.
+    expect(ended).toEqual(['microphone', 'camera']);
+    expect(openFailures).toEqual([]);
     await media.setMicrophone(true);
     await media.setCamera(true);
     expect(media.getSnapshot().self).toMatchObject({ micOn: true, cameraOn: true });
@@ -302,8 +336,24 @@ describe('devices', () => {
     mic?.end();
     await vi.advanceTimersByTimeAsync(0);
     expect(media.getSnapshot().self).toMatchObject({ micOn: false, micProblem: 'none' });
+    expect(ended).toEqual([]);
     mic?.emit('restarted');
     expect(media.getSnapshot().self.micProblem).toBeUndefined();
+  });
+
+  test('a track stopped here is not told as ended, also when its device ends as the call is left', async () => {
+    await inCall();
+    const [mic, camera] = library.tracks;
+    await media.setCamera(false);
+    await media.setCamera(true);
+    await media.chooseDevice('camera', 'usb-cam');
+    // The device ends, and the call is left before the browser's list is read.
+    mic?.end();
+    media.port.disconnect();
+    camera?.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(library.tracks.map((t) => t.stopped)).toEqual([true, true]);
+    expect(ended).toEqual([]);
   });
 
   test('a viewer captures and publishes nothing; given the right, the person turns the microphone on', async () => {
