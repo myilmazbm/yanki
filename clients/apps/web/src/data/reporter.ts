@@ -1,6 +1,7 @@
 /**
  * Client error reports (T11) through the client-errors module (`OpsApi.reportClientError`):
- * uncaught errors, rejected promises nobody handled, render errors, CSP violations.
+ * uncaught errors, rejected promises nobody handled, render errors, CSP violations, and a call's
+ * device (microphone, camera, screen) that failed to open or ended by itself.
  *
  * Only while a session exists (reports before sign-in are not collected in v1). What a report
  * carries: the error's type and a scrubbed message (quoted text, e-mail addresses and URL queries

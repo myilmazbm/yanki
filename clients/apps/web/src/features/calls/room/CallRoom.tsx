@@ -64,6 +64,7 @@ import type { CallReport, CallWindowProps } from '../window.tsx';
 import type { CallMediaSession, MediaSnapshot, RemoteView } from './callMedia.ts';
 import {
   deviceProblem,
+  endedFailure,
   listDevices,
   NO_DEVICES,
   openFailure,
@@ -71,6 +72,7 @@ import {
   presentDevice,
   readDevicePrefs,
   speakerChoice,
+  wasTaken,
   writeDevicePrefs,
 } from './devices.ts';
 import type { DeviceKind, DeviceLists, DevicePrefs, DeviceProblem } from './devices.ts';
@@ -139,6 +141,11 @@ function newMediaSession(calls: CallsClient, report: CallReport | undefined): Ca
     listed: async (kind, deviceId) => (await listDevices())[kind].some((d) => d.id === deviceId),
     openFailed: (kind, error) => {
       report?.(openFailure(kind, error), { device: kind });
+    },
+    trackEnded: (kind, track) => {
+      void wasTaken(kind, track).then((taken) => {
+        if (taken) report?.(endedFailure(kind), { device: kind });
+      });
     },
     audio: {
       add: (element) => {

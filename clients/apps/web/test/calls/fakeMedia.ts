@@ -36,7 +36,11 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
   deviceId: string | undefined;
   /** The room whose sender carries the track (the library's `track.sender`, shared by rooms). */
   sender: FakeLocalParticipant | undefined;
-  readonly mediaStreamTrack = {} as MediaStreamTrack;
+  /** The group of the device behind the track (the browser's `groupId`). */
+  readonly groupId = 'group-1';
+  readonly mediaStreamTrack = {
+    getSettings: () => ({ deviceId: this.deviceId ?? 'default', groupId: this.groupId }),
+  } as MediaStreamTrack;
   /** The next `unmute` fails with this. */
   unmuteError: unknown;
   private readonly listeners = new Map<string, Set<() => void>>();

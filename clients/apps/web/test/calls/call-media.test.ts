@@ -24,6 +24,7 @@ let signals: CallMediaSignal[];
 let played: HTMLMediaElement[];
 let media: CallMediaSession;
 let openFailures: [string, string][];
+let ended: string[];
 
 function session(classify: DeviceProblem = 'failed', listed = true): CallMediaSession {
   return createCallMediaSession({
@@ -32,6 +33,7 @@ function session(classify: DeviceProblem = 'failed', listed = true): CallMediaSe
     classify: () => Promise.resolve(classify),
     listed: () => Promise.resolve(listed),
     openFailed: (kind, error) => openFailures.push([kind, (error as Error).name]),
+    trackEnded: (kind) => ended.push(kind),
     audio: {
       add: (element) => played.push(element),
       remove: (element) => {
@@ -56,6 +58,7 @@ beforeEach(() => {
   signals = [];
   played = [];
   openFailures = [];
+  ended = [];
   media = session();
 });
 
@@ -315,6 +318,9 @@ describe('devices', () => {
       micProblem: 'in-use',
       cameraProblem: 'in-use',
     });
+    // Still listed: told once each, and as no failed opening.
+    expect(ended).toEqual(['microphone', 'camera']);
+    expect(openFailures).toEqual([]);
     await media.setMicrophone(true);
     await media.setCamera(true);
     expect(media.getSnapshot().self).toMatchObject({ micOn: true, cameraOn: true });
@@ -330,8 +336,24 @@ describe('devices', () => {
     mic?.end();
     await vi.advanceTimersByTimeAsync(0);
     expect(media.getSnapshot().self).toMatchObject({ micOn: false, micProblem: 'none' });
+    expect(ended).toEqual([]);
     mic?.emit('restarted');
     expect(media.getSnapshot().self.micProblem).toBeUndefined();
+  });
+
+  test('a track stopped here is not told as ended, also when its device ends as the call is left', async () => {
+    await inCall();
+    const [mic, camera] = library.tracks;
+    await media.setCamera(false);
+    await media.setCamera(true);
+    await media.chooseDevice('camera', 'usb-cam');
+    // The device ends, and the call is left before the browser's list is read.
+    mic?.end();
+    media.port.disconnect();
+    camera?.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(library.tracks.map((t) => t.stopped)).toEqual([true, true]);
+    expect(ended).toEqual([]);
   });
 
   test('a viewer captures and publishes nothing; given the right, the person turns the microphone on', async () => {

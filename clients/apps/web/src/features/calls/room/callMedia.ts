@@ -176,6 +176,12 @@ export interface CallMediaOptions {
    * `openFailure`): its message may hold a device's label.
    */
   readonly openFailed?: (kind: OpenedKind, error: unknown) => void;
+  /**
+   * An open microphone or camera ended by itself while the browser still lists the device (told
+   * as `in-use`). Not told: an unplugged device, and a track stopped here (switched off, another
+   * device chosen, the call left), which raises no `ended`.
+   */
+  readonly trackEnded?: (kind: 'microphone' | 'camera', track: MediaStreamTrack) => void;
   readonly audio: AudioHost;
 }
 
@@ -782,6 +788,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
         if (!mine() || disposed) return;
         setProblem(kind, listed ? 'in-use' : 'none');
         changed();
+        if (listed) options.trackEnded?.(kind, track.mediaStreamTrack);
       })();
     });
   }

@@ -416,6 +416,72 @@ describe('the call window', () => {
     expect(library.room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
   });
 
+  test('a device that ended while still listed is told by our own name for it; unplugged or withdrawn, it is not', async () => {
+    let permission: PermissionState = 'granted';
+    let listed: Partial<MediaDeviceInfo>[] = [];
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        enumerateDevices: () => Promise.resolve(listed),
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      },
+    });
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: { query: () => Promise.resolve({ state: permission }) },
+    });
+    try {
+      const mic = { kind: 'audioinput', deviceId: 'default', label: 'Headset 4711' } as const;
+      const taken = { ...mic, groupId: 'group-1' };
+      await openCall({ via: 'ring' });
+      await waitFor(() => {
+        expect(library.room.localParticipant.published).toHaveLength(1);
+      });
+      const toggle = screen.getByRole('button', { name: 'Microphone' });
+      const endWith = async (
+        devices: Partial<MediaDeviceInfo>[],
+        state: PermissionState = 'granted',
+      ): Promise<void> => {
+        listed = devices;
+        permission = state;
+        library.tracks[0]?.end();
+        const alert = await screen.findByRole('alert');
+        expect(alert.textContent).toContain(
+          devices.length === 0 ? 'No microphone was found.' : 'microphone could not be started',
+        );
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        // On again: the next end is a new one.
+        await userEvent.click(toggle);
+        await waitFor(() => {
+          expect(screen.queryByRole('alert')).toBeNull();
+        });
+      };
+      // Unplugged and the only one; unplugged, and "default" now stands for another microphone;
+      // the browser's permission taken back.
+      await endWith([]);
+      await endWith([{ ...mic, groupId: 'group-2' }]);
+      await endWith([taken], 'denied');
+      expect(reports).toEqual([]);
+      await endWith([taken]);
+      expect(reports).toEqual([
+        {
+          kind: 'operation_failed',
+          message: 'TrackEnded: microphone ended after opening',
+          occurredAt: expect.any(Number) as number,
+          platform: 'web',
+          appVersion: '1.0.0',
+          context: { source: 'error', device: 'microphone' },
+        },
+      ]);
+    } finally {
+      Reflect.deleteProperty(navigator, 'mediaDevices');
+      Reflect.deleteProperty(navigator, 'permissions');
+    }
+  });
+
   test("the call's length comes from the entry, not from the device's wall clock", async () => {
     window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
     const wall = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 600_000); // ten minutes behind
