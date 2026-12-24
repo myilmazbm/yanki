@@ -229,8 +229,12 @@ function useUnitText() {
 }
 
 const MINUTE = 60_000;
-/** The window's newest minutes whose rows may not be written yet: not drawn as 0. */
-const UNSETTLED = 2 * MINUTE;
+/**
+ * The window's newest minutes whose rows may not be written yet: not drawn as 0. A node writes its
+ * closed minutes every `Yanki:Operations:MetricsFlushIntervalSeconds`, at most 600 s; the screen
+ * does not know the value, so this is the longest interval and the minute of the write itself.
+ */
+const UNSETTLED = 11 * MINUTE;
 
 interface Point {
   readonly at: number;

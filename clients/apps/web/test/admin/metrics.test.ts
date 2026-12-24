@@ -47,10 +47,11 @@ test('two single events hours apart are two peaks, not a line that lasts all day
   const events = [at(60, 1), at(540, 1), at(541, 2)];
   const window = { from: START, to: START + 600 * MINUTE + 5_000 };
   const until = [at(0, 0), at(59, 0), at(60, 1), at(61, 0), at(539, 0), at(540, 1), at(541, 2)];
-  // The newest minutes are left open: their rows may still be on their way.
-  expect(lineOf(events, window, false)).toEqual([...until, at(542, 0), at(598, 0)]);
-  expect(lineOf([at(598, 1)], { ...window, from: START + 598 * MINUTE }, false)).toEqual([
-    at(598, 1),
+  // The newest minutes are left open: at the longest write interval (10 min) their rows are still
+  // on their way.
+  expect(lineOf(events, window, false)).toEqual([...until, at(542, 0), at(589, 0)]);
+  expect(lineOf([at(590, 1)], { ...window, from: START + 590 * MINUTE }, false)).toEqual([
+    at(590, 1),
   ]);
   // A cut answer says nothing about the minutes after its last row.
   expect(lineOf(events, window, true)).toEqual(until);
