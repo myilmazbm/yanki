@@ -6,7 +6,8 @@ laboratuvarda bu kılavuzla baştan sona bir pilot provası kuruldu ve kılavuz 
 henüz yer seçmemiş bir kurum için de yazılmıştır: yer, kişiler, tarih ve tarayıcılar sahibin kararıdır (`docs/m5-plan.md` K10:
 "yerini ve kişilerini sahip söyler") ve bu belge onlara bağlı olmayan her şeyi yazar. Bu pilotta sahibin bugüne kadar
 söylediği (P60): önce laboratuvar; katılımcılar dizin kullanıcılarıdır, misafirler de olacaktır. Bu sürümde misafir ancak
-geçici bir dizin hesabıyla katılabilir (K9; bu, liderin P60'taki okumasıdır, sahibin sözü değildir). Açık kalanlar: tarih, kişilerin adları, tarayıcılar ve başka bilgisayarların laboratuvara nasıl ulaşacağı.
+geçici bir dizin hesabıyla katılabilir (K9; hesap yolu liderin P60'taki okumasıdır, sahibin sözü değildir). Açık kalanlar:
+tarih, kişilerin adları, tarayıcılar ve başka bilgisayarların laboratuvara nasıl ulaşacağı.
 
 Pilot iki çıkış satırını taşır. M3'ün 8. satırı (`docs/m3-plan.md` §1.3): **20 kişi, bir hafta, tek düğüm, kayıp 0**; kanıtı
 kayıp denetimidir (T12): o gün oturum açmış her istemci o gün en az bir denetim tamamlar, uyuşmazlık 0'dır, kullanıcının
