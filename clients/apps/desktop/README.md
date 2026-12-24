@@ -772,8 +772,8 @@ dener): "İptal", sonra form.
 - Gerçek bildirim yalnız `--test-real-toast` ile istenir (yoksa kaydedilir) ve kişinin Başlat menüsünde `Yanki.Desktop` kimlikli
   bir kısayol ister. Kurulamazsa log `ring.failed` der ve sayfa çalar (ekransız oturumda `0x803e0105`).
 - 9. adımın sorusu **gösterilmez**: yanıtı kaydedilmiştir ve verilmezse "hayır"dır, yani arama sürerken "Çık" hiçbir şey yapmaz.
-  `--test-real-toast` ile başlatmada verilen `--test-quit-answer` okunmaz; yanıt çalışan kabuğa ikinci bir başlatmayla verilir
-  (`--test-quit-answer yes`). O zaman "Çık" sormadan ayrılıp kapatır ve yalnız çıkışın kendisi görülür.
+     `--test-real-toast` ile başlatmada verilen `--test-quit-answer` okunmaz; yanıt çalışan kabuğa ikinci bir başlatmayla verilir
+     (`--test-quit-answer yes`). O zaman "Çık" sormadan ayrılıp kapatır ve yalnız çıkışın kendisi görülür.
 - Mesaj bildirimleri, dış bağlantılar ve ekran paylaşımının seçicisi açılmaz (kaydedilir).
 - Log, `--test-data-dir`'in altındaki `logs\shell.jsonl`'dedir ve adresleri de taşır.
 
