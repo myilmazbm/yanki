@@ -279,6 +279,40 @@ describe('the host’s controls', () => {
     expect(reads()).toBe(before + 2);
   });
 
+  test('a control soon after a departure is read at once, and the settled room is still read', async () => {
+    const reads = (): number => calls.requests.filter((r) => r.method === 'read').length;
+    const wait = (ms: number): Promise<void> =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+      });
+    calls.setParticipants(CALL, [
+      { userId: SELF, state: 'joined', role: 'host' },
+      { userId: OTHER, state: 'joined', role: 'participant' },
+    ]);
+    await openMeeting();
+    act(() => {
+      library.room.addRemote(OTHER);
+      library.room.addRemote(THIRD);
+    });
+    await wait(PEOPLE_SETTLE_MS + 300);
+    const before = reads();
+    await tileMenu('Ayşe Yılmaz');
+    act(() => {
+      library.room.remoteParticipants.delete(THIRD);
+      library.room.emit('participantDisconnected');
+    });
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Make co-host' }));
+    await waitFor(
+      () => {
+        expect(reads()).toBe(before + 1);
+      },
+      { timeout: PEOPLE_SETTLE_MS / 2 },
+    );
+    // The server may not have recorded the departure when the control's read ran.
+    await wait(PEOPLE_SETTLE_MS + 300);
+    expect(reads()).toBe(before + 2);
+  });
+
   test('a mute the media node did not carry out (503) is said, not taken for a fault', async () => {
     calls.setParticipants(CALL, [{ userId: OTHER, state: 'joined', role: 'participant' }]);
     await openMeeting();

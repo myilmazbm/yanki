@@ -153,9 +153,10 @@ export function hostProblem(
 }
 
 /**
- * The people of the call as `read` gives them (seated ones), read when shown, at once after a
- * host's control of this page (`controlled` counts them), and again once the room's people stop
- * changing or `refresh` grew; `null` until the first answer.
+ * The people of the call as `read` gives them (seated ones), read when shown, and again once the
+ * room's people stop changing or `refresh` grew; `null` until the first answer. A host's control of
+ * this page (`controlled` counts them) is a read of its own, at once: one that waits for the room
+ * to settle still runs, as the server may not have recorded a departure yet when the control's does.
  */
 function usePeople(
   calls: CallsClient,
@@ -167,27 +168,47 @@ function usePeople(
 ): CallParticipant[] | null {
   const [people, setPeople] = useState<CallParticipant[] | null>(null);
   const first = useRef(true);
-  /** The controls a read was already started for. */
-  const answered = useRef(controlled);
+  /** The controls already seen: only a new one starts a read. */
+  const seen = useRef(controlled);
+  /** The reads started, and the newest one shown: an older read's late answer is not taken. */
+  const started = useRef(0);
+  const shown = useRef(0);
+
+  /** Starts a read; the returned function lets its answer go. */
+  const read = useCallback((): (() => void) => {
+    let live = true;
+    const mine = ++started.current;
+    void calls.read(callId).then((result) => {
+      if (!live || mine < shown.current || !result.ok || result.participants === undefined) return;
+      shown.current = mine;
+      setPeople(result.participants.filter((p) => p.state === 'joined'));
+    });
+    return () => {
+      live = false;
+    };
+  }, [calls, callId]);
+
   useEffect(() => {
     if (!enabled) return undefined;
-    let live = true;
+    let letGo: (() => void) | undefined;
     const timer = setTimeout(
       () => {
         first.current = false;
-        answered.current = controlled;
-        void calls.read(callId).then((result) => {
-          if (live && result.ok && result.participants !== undefined)
-            setPeople(result.participants.filter((p) => p.state === 'joined'));
-        });
+        letGo = read();
       },
-      first.current || answered.current !== controlled ? 0 : PEOPLE_SETTLE_MS,
+      first.current ? 0 : PEOPLE_SETTLE_MS,
     );
     return () => {
-      live = false;
       clearTimeout(timer);
+      letGo?.();
     };
-  }, [calls, callId, enabled, roomKey, refresh, controlled]);
+  }, [read, enabled, roomKey, refresh]);
+
+  useEffect(() => {
+    const isNew = seen.current !== controlled;
+    seen.current = controlled;
+    return enabled && isNew ? read() : undefined;
+  }, [read, enabled, controlled]);
   return people;
 }
 
