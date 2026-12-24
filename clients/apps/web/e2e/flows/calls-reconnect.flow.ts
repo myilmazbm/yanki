@@ -13,6 +13,7 @@
 // (m5-calls-peer-cut: the cut person's page is in a browser process of its own, `meetings.ts`).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Page } from '@playwright/test';
 import { mediaSkipReason } from '../rig/media.ts';
 import { liveKitLineTime } from '../rig/livekit-log.ts';
 import { MEDIA_LIVEKIT_FOLDER } from '../rig/run-state.ts';
@@ -112,6 +113,61 @@ interface Cut {
   readonly closed: number;
   /** How long after that close Ada was told. */
   readonly toldAfterClose: number;
+  /** What Ben's tile on Ada's page showed from the cut to the sentence (`tileHistory`). */
+  readonly tile: string;
+}
+
+/** One state of the other person's tile on the page: its mark, and when its picture last moved. */
+interface TileState {
+  readonly at: number;
+  /** `none`: no tile; else the connection mark's icon on screen (`poor`, `lost`) or `good`. */
+  readonly mark: string;
+  /** What the tile says of it to a screen reader (its marks, as text). */
+  readonly text: string;
+  /** When the picture's frame count last rose. */
+  readonly lastFrameAt: number;
+}
+
+/**
+ * Keeps, from now on, every change of `identity`'s tile on `page` (looked at every 50 ms on the page's own
+ * timer): the connection mark a person sees and its text. Only recorded: when the media server calls a
+ * connection poor or lost is its own affair and no part of what D10 checks.
+ */
+async function watchTile(page: Page, identity: string): Promise<void> {
+  await page.evaluate((key) => {
+    const states: TileState[] = [];
+    (window as unknown as { __yankiE2eTile?: TileState[] }).__yankiE2eTile = states;
+    let frames = 0;
+    let lastFrameAt = 0;
+    setInterval(() => {
+      const video = document.querySelector<HTMLVideoElement>(`video[data-call-video="${key}"]`);
+      const tile = video?.closest('[role="group"]') ?? null;
+      const count = video?.getVideoPlaybackQuality().totalVideoFrames ?? 0;
+      if (count > frames) lastFrameAt = Date.now();
+      frames = count;
+      const shown = (icon: string) =>
+        tile?.querySelector(`svg.lucide-${icon}`)?.checkVisibility() === true;
+      const mark =
+        tile === null ? 'none' : shown('wifi-off') ? 'lost' : shown('signal-low') ? 'poor' : 'good';
+      const text = tile?.querySelector('.yc\\:sr-only')?.textContent ?? '';
+      const last = states.at(-1);
+      if (last?.mark !== mark || last.text !== text)
+        states.push({ at: Date.now(), mark, text, lastFrameAt });
+    }, 50);
+  }, identity);
+}
+
+/** What `watchTile` kept, as times since the cut. */
+async function tileHistory(page: Page, cutAt: number): Promise<string> {
+  const states = await page.evaluate(
+    () => (window as unknown as { __yankiE2eTile?: TileState[] }).__yankiE2eTile ?? [],
+  );
+  return states
+    .map(({ at, mark, text, lastFrameAt }) => {
+      const picture = at > cutAt ? `, picture still since ${String(lastFrameAt - cutAt)} ms` : '';
+      return `${mark}${text === '' ? '' : ` ("${text}")`} at ${String(at - cutAt)} ms${picture}`;
+    })
+    .join('; ');
 }
 
 function note(line: string): void {
@@ -151,6 +207,8 @@ async function callAndCut(
   await decodesVideo(ada.page, callId, ben.userId, { message: 'Ada decodes Ben' });
   await decodesVideo(ben.page, callId, ada.userId, { message: 'Ben decodes Ada' });
 
+  await watchTile(ada.page, ben.userId);
+  await ada.page.waitForTimeout(500);
   const cutAt = Date.now();
   await ben.cut();
   // Looked at every 0.1 s: the moment of the note is compared with the media server's close.
@@ -163,6 +221,7 @@ async function callAndCut(
     })
     .toBe(t.callRoom('otherDropped', { name: ben.displayName }));
   const toldAt = Date.now();
+  const tile = await tileHistory(ada.page, cutAt);
   let closed: number | undefined;
   await expect
     .poll(
@@ -193,6 +252,7 @@ async function callAndCut(
     toldAfter: toldAt - cutAt,
     closed: closed ?? 0,
     toldAfterClose,
+    tile,
   };
 }
 
@@ -202,7 +262,7 @@ test('D10: a 1:1 call whose one side is cut off and returns within the time goes
   rig,
 }) => {
   test.setTimeout(300_000);
-  const { ada, ben, t, callId, cutAt, toldAfter, toldAfterClose } = await callAndCut(
+  const { ada, ben, t, callId, cutAt, toldAfter, toldAfterClose, tile } = await callAndCut(
     person,
     guest,
     PEOPLE_CALLS_REAL.reconnect,
@@ -221,7 +281,7 @@ test('D10: a 1:1 call whose one side is cut off and returns within the time goes
   );
   await expect(callWindow(ben.page, t, ada.displayName)).toBeVisible();
   note(
-    `D10 back: Ada told ${String(toldAfter)} ms after the cut, ${String(toldAfterClose)} ms after the media server closed the cut session; cut for ${String(restored - cutAt)} ms; media both ways ${String(back)} ms after the connection returned`,
+    `D10 back: Ada told ${String(toldAfter)} ms after the cut, ${String(toldAfterClose)} ms after the media server closed the cut session; cut for ${String(restored - cutAt)} ms; media both ways ${String(back)} ms after the connection returned; Ben's tile: ${tile}`,
   );
   // Past the seat's time since the cut and a pass more: still the same call, both seated.
   await ada.page.waitForTimeout(Math.max(0, cutAt + 80_000 - Date.now()));
@@ -246,7 +306,7 @@ test('D10: a 1:1 call whose one side stays away ends as completed after the time
   rig,
 }) => {
   test.setTimeout(420_000);
-  const { ada, ben, t, callId, cutAt, toldAfter, closed, toldAfterClose } = await callAndCut(
+  const { ada, ben, t, callId, cutAt, toldAfter, closed, toldAfterClose, tile } = await callAndCut(
     person,
     guest,
     PEOPLE_CALLS_REAL.reconnectGone,
@@ -277,6 +337,6 @@ test('D10: a 1:1 call whose one side stays away ends as completed after the time
   expect(after.outcome).toBe('CALL_OUTCOME_COMPLETED');
   expect(seatOf(after, ben.userId)).toBe('CALL_PARTICIPANT_STATE_LEFT');
   note(
-    `D10 away: Ada told ${String(toldAfter)} ms after the cut, ${String(toldAfterClose)} ms after the media server closed the cut session (${String(closed - cutAt)} ms after the cut); the server ended the call ${String(endedAfterMark)} ms after that close; Ada saw the end ${String(endedAfter)} ms after the cut`,
+    `D10 away: Ada told ${String(toldAfter)} ms after the cut, ${String(toldAfterClose)} ms after the media server closed the cut session (${String(closed - cutAt)} ms after the cut); the server ended the call ${String(endedAfterMark)} ms after that close; Ada saw the end ${String(endedAfter)} ms after the cut; Ben's tile: ${tile}`,
   );
 });
