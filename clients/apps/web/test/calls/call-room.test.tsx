@@ -7,10 +7,12 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createFakeCallsClient } from '@yanki/core/testing/calls';
 import type { FakeCallsClient } from '@yanki/core/testing/calls';
+import type { ClientErrorReport } from '@yanki/core';
 import type { CallEntry, CallMediaPort } from '@yanki/core/calls';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { StrictMode, useSyncExternalStore } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { ErrorReporter } from '../../src/data/reporter.ts';
 import { CallWindowFrame } from '../../src/features/calls/room/frame.tsx';
 import type { CallMediaOptions } from '../../src/features/calls/room/callMedia.ts';
 import { DEVICE_PREFS_KEY } from '../../src/features/calls/room/devices.ts';
@@ -59,13 +61,24 @@ const TOKEN = 'test-media-token';
 let calls: FakeCallsClient;
 let chat: FakeChat;
 let library: FakeLibrary;
+/** The application's own error reporter; what it sends. */
+let reporter: ErrorReporter;
+let reports: ClientErrorReport[];
 
 function Host() {
   const state = useSyncExternalStore(
     (listener) => calls.subscribe(listener),
     () => calls.getState(),
   );
-  return <CallWindowHost calls={calls} current={state.current} />;
+  return (
+    <CallWindowHost
+      calls={calls}
+      current={state.current}
+      report={(error, context) => {
+        reporter.report(error, 'error', 'operation_failed', context);
+      }}
+    />
+  );
 }
 
 async function openCall(
@@ -142,6 +155,16 @@ beforeEach(() => {
   library = new FakeLibrary();
   shared.library.current = library;
   shared.inCall = [];
+  reports = [];
+  reporter = new ErrorReporter({
+    send: (report) => {
+      reports.push(report);
+      return Promise.resolve();
+    },
+    appVersion: '1.0.0',
+    platform: 'web',
+    origin: 'https://yanki.corp.example',
+  });
 });
 
 afterEach(() => {
@@ -373,11 +396,22 @@ describe('the call window', () => {
     await waitFor(() => {
       expect(library.room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
     });
-    library.failNext.camera = Object.assign(new Error('Could not start video source'), {
+    library.failNext.camera = Object.assign(new Error('Could not start Webcam 4711'), {
       name: 'NotReadableError',
     });
     await userEvent.click(screen.getByRole('button', { name: 'Camera' }));
     expect((await screen.findByRole('alert')).textContent).toContain('camera could not be started');
+    // The administrator's report: the error's name and which device; not its message, nothing else.
+    expect(reports).toEqual([
+      {
+        kind: 'operation_failed',
+        message: 'NotReadableError: camera could not be opened',
+        occurredAt: expect.any(Number) as number,
+        platform: 'web',
+        appVersion: '1.0.0',
+        context: { source: 'error', device: 'camera' },
+      },
+    ]);
     expect(document.querySelector('[data-call-window="call"]')).not.toBeNull();
     expect(library.room.localParticipant.published.map(([, s]) => s)).toEqual(['microphone']);
   });
@@ -398,6 +432,7 @@ describe('the call window', () => {
     await openCall();
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('The browser does not allow the microphone.');
+    expect(reports).toEqual([]);
   });
 
   test('minimised to the strip and restored; the call goes on', async () => {

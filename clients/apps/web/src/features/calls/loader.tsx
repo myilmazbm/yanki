@@ -18,6 +18,7 @@ import { useServices } from '../../platform/services.tsx';
 import { idle } from '../../shell/lazyPart.ts';
 import type * as CallsChunk from './calls.lazy.tsx';
 import { registerCallSlot } from './slots.tsx';
+import type { CallReport } from './window.tsx';
 
 /**
  * The level from which calls exist: `CALLS_FEATURE_LEVEL` of `@yanki/core/calls` (a copy, so the
@@ -28,6 +29,15 @@ export const CALLS_LEVEL = 5;
 
 /** A chunk that did not load is tried again this much later. */
 const RETRY_MS = 30_000;
+
+let sendReport: CallReport | null = null;
+
+/** Where the calls' failures are reported (`attach.ts`: the data layer's error report). */
+export function setCallReport(send: CallReport): void {
+  sendReport = send;
+}
+
+const report: CallReport = (error, context) => sendReport?.(error, context);
 
 let chunk: typeof CallsChunk | null = null;
 
@@ -95,7 +105,7 @@ export function CallsGate({ children }: { readonly children: ReactNode }) {
           chunk = module;
           if (!live) return;
           // One entry per running client: it reads the ringing and live calls when created.
-          module.startCalls({ chat, services, router, registerCallSlot });
+          module.startCalls({ chat, services, router, registerCallSlot, report });
           setRoot(() => module.CallsRoot);
         },
         () => {

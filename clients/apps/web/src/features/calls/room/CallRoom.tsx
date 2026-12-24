@@ -60,12 +60,13 @@ import { IncomingCallNote } from '../../../ui/call/IncomingCall.tsx';
 import { VideoTile } from '../../../ui/call/VideoTile.tsx';
 import type { MeetingRoomProps } from '../meeting/Meeting.tsx';
 import { callsMessages } from '../messages.ts';
-import type { CallWindowProps } from '../window.tsx';
+import type { CallReport, CallWindowProps } from '../window.tsx';
 import type { CallMediaSession, MediaSnapshot, RemoteView } from './callMedia.ts';
 import {
   deviceProblem,
   listDevices,
   NO_DEVICES,
+  openFailure,
   permissionOf,
   presentDevice,
   readDevicePrefs,
@@ -128,7 +129,7 @@ interface HeldMedia {
 
 const heldMedia = new Set<HeldMedia>();
 
-function newMediaSession(calls: CallsClient): CallMediaSession {
+function newMediaSession(calls: CallsClient, report: CallReport | undefined): CallMediaSession {
   const inShell = desktopShell() !== null;
   return createCallMedia({
     signal: (signal) => {
@@ -136,6 +137,9 @@ function newMediaSession(calls: CallsClient): CallMediaSession {
     },
     classify: async (error, kind) => deviceProblem(error, await permissionOf(kind), inShell),
     listed: async (kind, deviceId) => (await listDevices())[kind].some((d) => d.id === deviceId),
+    openFailed: (kind, error) => {
+      report?.(openFailure(kind, error), { device: kind });
+    },
     audio: {
       add: (element) => {
         audioHost().append(element);
@@ -154,13 +158,13 @@ function newMediaSession(calls: CallsClient): CallMediaSession {
  * it once the task's work is done. (A later window with a new session gets a fresh pair from the
  * entry: a port attached after the pair went to another port is given one.)
  */
-function holdMedia(calls: CallsClient, callId: string): HeldMedia {
+function holdMedia(calls: CallsClient, callId: string, report: CallReport | undefined): HeldMedia {
   for (const held of heldMedia)
     if (held.calls === calls && held.callId === callId) {
       held.users += 1;
       return held;
     }
-  const session = newMediaSession(calls);
+  const session = newMediaSession(calls, report);
   const held: HeldMedia = {
     calls,
     callId,
@@ -181,7 +185,7 @@ function letGoMedia(held: HeldMedia): void {
   });
 }
 
-export function CallRoom({ calls, current, opened }: CallWindowProps) {
+export function CallRoom({ calls, current, opened, report }: CallWindowProps) {
   const [media, setMedia] = useState<CallMediaSession | null>(null);
   const callId = current.call.id;
 
@@ -190,7 +194,7 @@ export function CallRoom({ calls, current, opened }: CallWindowProps) {
   // later does not import them in the middle of the call.
   useEffect(() => {
     void meetingPart.preload();
-    const held = holdMedia(calls, callId);
+    const held = holdMedia(calls, callId, report);
     let live = true;
     queueMicrotask(() => {
       if (live) setMedia(held.session);
@@ -199,7 +203,7 @@ export function CallRoom({ calls, current, opened }: CallWindowProps) {
       live = false;
       letGoMedia(held);
     };
-  }, [calls, callId]);
+  }, [calls, callId, report]);
 
   // Out of the call (the entry has released the media already): every device here goes too.
   const out = current.out !== undefined;

@@ -151,6 +151,23 @@ export function deviceProblem(
   }
 }
 
+/** What a call opens: a device, or the screen the person shares. */
+export type OpenedKind = 'microphone' | 'camera' | 'screen';
+
+/**
+ * A failed opening as the application's error report takes it: "NotReadableError: camera could not
+ * be opened". Made anew from the error's name and nothing else of it (the message may hold a
+ * device's label); a name that is not one plain word is not passed on. Without a stack, which would
+ * only name this function.
+ */
+export function openFailure(kind: OpenedKind, error: unknown): Error {
+  const name = error instanceof Error || error instanceof DOMException ? error.name : '';
+  const failure = new Error(`${kind} could not be opened`);
+  failure.name = /^[A-Za-z]{1,40}$/.test(name) ? name : 'UnknownError';
+  delete failure.stack;
+  return failure;
+}
+
 /** The browser's permission for a device, when the browser says (`undefined` otherwise). */
 export async function permissionOf(
   kind: 'microphone' | 'camera',

@@ -3,7 +3,7 @@
 // the calls sit inside it and run only in the tab that holds the chat connection.
 import { dataLayer } from '../../data/attach.ts';
 import { registerShellGate } from '../../platform/lifecycle.ts';
-import { callRunning, CallsGate, stopCalls } from './loader.tsx';
+import { callRunning, CallsGate, setCallReport, stopCalls } from './loader.tsx';
 
 registerShellGate(CallsGate);
 // The calls entry ends with the engine, before its connection and store close: on a sign-out and
@@ -14,3 +14,8 @@ dataLayer.onStopping((_cancel, why) =>
 );
 // While a call runs here another tab's "use here" asks its person first (activeTab.ts).
 dataLayer.setCallCheck(callRunning);
+// A device that could not be opened in a call is told to the administrator by the session's error
+// report, with its limits and scrubbing (`room/devices.ts` `openFailure`: two words, no label).
+setCallReport((error, context) => {
+  dataLayer.currentReporter()?.report(error, 'error', 'operation_failed', context);
+});

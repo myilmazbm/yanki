@@ -12,6 +12,7 @@ import { useSyncExternalStore } from 'react';
 import type { AppServices } from '../../platform/services.tsx';
 import { consoleLogger } from '../../platform/webPlatform.ts';
 import type { CallSlotName, CallSlotProps } from './slots.tsx';
+import type { CallReport } from './window.tsx';
 import { CallBack, HeaderCalls, LiveBand } from './surfaces/Surfaces.tsx';
 
 /** What the loader hands the chunk (first-load pieces are given, not imported). */
@@ -25,6 +26,8 @@ export interface CallsContext {
     name: CallSlotName,
     component: ComponentType<CallSlotProps>,
   ) => () => void;
+  /** The application's error report (the data layer's, given by `attach.ts`). */
+  readonly report?: CallReport;
 }
 
 export interface CallsSession {

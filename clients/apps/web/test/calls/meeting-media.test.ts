@@ -13,6 +13,7 @@ const TOKEN = 'test-media-token';
 
 let library: FakeLibrary;
 let media: CallMediaSession;
+let openFailures: [string, string][];
 
 async function inCall(): Promise<void> {
   await media.prepare({ cameraOn: false });
@@ -25,10 +26,12 @@ async function inCall(): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers();
   library = new FakeLibrary();
+  openFailures = [];
   media = createCallMediaSession({
     library,
     signal: () => undefined,
     classify: () => Promise.resolve('failed'),
+    openFailed: (kind, error) => openFailures.push([kind, (error as Error).name]),
     audio: { add: () => undefined, remove: () => undefined },
   });
 });
@@ -121,8 +124,10 @@ describe('sharing a screen', () => {
       name: 'NotAllowedError',
     });
     expect(await media.setScreen(true)).toBe('cancelled');
+    expect(openFailures).toEqual([]);
     library.failNext.screen = new Error('no surface');
     expect(await media.setScreen(true)).toBe('failed');
+    expect(openFailures).toEqual([['screen', 'Error']]);
     expect(media.getSnapshot().self.screenOn).toBe(false);
     expect(media.getSnapshot().self.screenBusy).toBe(false);
   });

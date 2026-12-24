@@ -37,7 +37,7 @@
 //   connects (the window's first, the library's full reconnect, a new pair) is counted once too
 //   (P53): a signal sent while no session was there is lost (a new session starts without it).
 import type { CallMedia as MediaPair, CallMediaPort, CallMediaSignal } from '@yanki/core/calls';
-import type { DeviceKind, DeviceProblem } from './devices.ts';
+import type { DeviceKind, DeviceProblem, OpenedKind } from './devices.ts';
 import type {
   LibLocalTrack,
   LibParticipant,
@@ -169,6 +169,12 @@ export interface CallMediaOptions {
    * it an ended track is `in-use`.
    */
   readonly listed?: (kind: 'microphone' | 'camera', deviceId: string) => Promise<boolean>;
+  /**
+   * A device or the screen could not be opened, once per failed opening. Not told: a permission the
+   * person refused, and a picker they closed. Only the error's name may go on (`devices.ts`
+   * `openFailure`): its message may hold a device's label.
+   */
+  readonly openFailed?: (kind: OpenedKind, error: unknown) => void;
   readonly audio: AudioHost;
 }
 
@@ -662,7 +668,9 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     } catch (error) {
       screenBusy = false;
       changed();
-      return error instanceof Error && error.name === 'NotAllowedError' ? 'cancelled' : 'failed';
+      if (error instanceof Error && error.name === 'NotAllowedError') return 'cancelled';
+      options.openFailed?.('screen', error);
+      return 'failed';
     }
     screenBusy = false;
     // Disposed while the picker was open (the window closed): read anew, not narrowed.
@@ -701,6 +709,13 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     else cameraProblem = problem;
   }
 
+  /** `kind` could not be opened: what it means is kept as its problem, and it is told. */
+  async function failed(kind: 'microphone' | 'camera', error: unknown): Promise<void> {
+    const problem = await options.classify(error, kind);
+    setProblem(kind, problem);
+    if (problem !== 'denied') options.openFailed?.(kind, error);
+  }
+
   /** Opens a device; a failure is kept as its problem. */
   async function open(
     kind: 'microphone' | 'camera',
@@ -720,7 +735,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       watch(track, kind);
       return track;
     } catch (error) {
-      setProblem(kind, await options.classify(error, kind));
+      await failed(kind, error);
       return null;
     } finally {
       setBusy(kind, false);
@@ -819,7 +834,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       await track.unmute();
       if (!track.isMuted) setProblem(kind, undefined);
     } catch (error) {
-      setProblem(kind, await options.classify(error, kind));
+      await failed(kind, error);
     } finally {
       setBusy(kind, false);
     }
@@ -844,7 +859,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       await track.restartTrack({ deviceId });
       setProblem(kind, undefined);
     } catch (error) {
-      setProblem(kind, await options.classify(error, kind));
+      await failed(kind, error);
     } finally {
       setBusy(kind, false);
     }

@@ -373,7 +373,7 @@ export function RingLayer({
           onDecline={() => void conductor?.decline(call.id)}
         />
       ))}
-      <CallWindowHost calls={calls} current={current} />
+      <CallWindowHost calls={calls} current={current} report={context.report} />
     </IncomingCallStack>
   );
 }
