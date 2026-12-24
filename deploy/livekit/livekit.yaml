@@ -57,6 +57,8 @@ turn:
   # (or a load balancer must forward 443 to it). 443 must be free on the address TURN
   # binds: a node that shares its server with yanki.exe (or IIS) needs a second address,
   # set in bind_addresses below and as node_ip.
+  # No client restricted to 443: the form without TURN/TLS, and so without a certificate, is
+  # described in docs/operations.md 4.2 (media node). It leaves "enabled" above as it is.
   tls_port: 443
   # PEM certificate (with its chain) and key, readable by the LiveKit service account.
   # The files are read once at start-up: after a renewal, restart the service.
