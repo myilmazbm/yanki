@@ -842,15 +842,15 @@ ms önce, Edge bitişi sorudan ~550 ms sonra görür. Güncelleme aramayı ~11 s
 **CI (`m5-ci-media`).** Masaüstü iş akışının "The shell in a real call" adımı ikiliyi web düzeneğinin kendi betiğiyle
 alır (`clients/apps/web/e2e/rig/fetch-livekit.ps1`: resmî sürüm sayfası, arşivin SHA-256'sı sürümün `checksums.txt`'si ve
 `deploy/livekit/Get-LiveKit.ps1`'in sabitiyle hiçbir şey açılmadan önce denetlenir; başka hiçbir şey indirilmez, önbellek
-yok), `YANKIE2E_LIVEKIT`'i ona çevirir ve altı senaryoyu koşar. Çıkış klasörü kendinindir (`desktop-call-scenarios`):
+yok), `YANKIE2E_LIVEKIT`'i ona çevirir ve yedi senaryoyu koşar. Çıkış klasörü kendinindir (`desktop-call-scenarios`):
 senaryoların yüklemesine girmez, adımın hiçbir şeyi yüklenmez; özeti ayrı bir adımda iş sayfasına yazılır. Medya
 düzeneği logda ikilinin yolunu ve özetini, sürüm satırını, LiveKit'in dinlediği kapıları ve medya düğümünün anahtarını hangi
 yolun koyduğunu yazar (koşucu yükseltilmiş yöneticidir: ürünün kendi `yanki media-node set-key` komutu; bu makinede sınama
 düğümünün fiili). Bir senaryo düşerse adım, düzeneğin koşu bitince `YANKIE2E_MEDIA_TAIL` klasörüne bıraktığı LiveKit ve
-medya düğümü loglarının süzülmüş son satırlarını basar (web akışlarının README'si, "CI'da"). **Adım işi düşürmez** (`continue-on-error: true`;
-hatası adımda, uyarılarda, logda ve özette görünür): koşucuda bir kez yeşil görüldü (yedi senaryo), ertesi koşuda
-`call-real` bir kez düştü (aramanın kartı bir dakikada görünmedi; nedeni aranıyor). Üst üste üç yeşil koşudan sonra
-lider o satırı siler. Bildirim koşucuda gösterilemez (yoklama, 2026-12-14): zil senaryoları kabuğun kayıtlı bildirim dikişini
+medya düğümü loglarının süzülmüş son satırlarını basar (web akışlarının README'si, "CI'da"). **Adım 2026-12-21'den beri
+sayılır** (koşucuda art arda üç yeşil koşudan sonra): bir hata işi kırmızıya çevirir. Ondan önce `call-real` bir kez düşmüştü
+(aramanın kartı bir dakikada görünmedi); o zamandan beri yinelenmedi ve bir hata artık sayfanın, gerçek zamanlı çerçevelerinin
+ve sunucunun tuttuğunu döker. Bildirim koşucuda gösterilemez (yoklama, 2026-12-14): zil senaryoları kabuğun kayıtlı bildirim dikişini
 kullanmayı sürdürür. Değişken yerel koşuda yoksa düzenek gerçek arama senaryolarını tek satırla atlar ve sonuçlarına
 `skipped` yazar. **Kabukta ekran paylaşımının M5'te otomatik bir sınaması yoktur** (P54): paylaşım WebView2'nin kendi
 seçicisinden geçer, bu makinede seçici hiç açılmaz ve seçiciyi dürüstçe süren bir senaryo yazılmadı. Kabuktan ekran

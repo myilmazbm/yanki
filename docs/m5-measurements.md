@@ -1466,9 +1466,14 @@ sonrası biçimi (etkin güvenlik duvarı deposu, yerel kuralları kapatan ilke,
 - Gönderen yön alan yönden (aynı katılımlarda istemcinin aldığı, p95 252–292 ms; bölüm 16'da 272–320 ms) bir miktar yavaştır:
   karşı uçta son gelen hep istemcinin kabulden sonra açtığı kameradır (bölüm 18'deki gibi). Kabukta 430 ms'yi geçen yedi katılımın
   (438–556 ms) hepsinde geç gelen görüntüdür; ses 379 ms'yi geçmedi.
-- Edge serisinin sırasında düğümün logunda bir 5402 vardı (bir sinyal isteğinin bağlantısı kesildi, istek 3,99 sn sonra 101
-  ile yanıtlandı); aynı serinin 35 katılımının 35'i başarılı ve en kötüsü 522 ms: kesilen istek bir katılımın yolunda değildi ya
-  da katılımı süreye yansımadan yeniden kuruldu; hangisi olduğu ayrılmadı.
+- Kabuk serisinin sırasında düğümün logunda bir 5402 vardı (16:21:46Z, `upgrade`, `ConnectionReset`, 101, 3.988 ms): kurulmuş bir
+  sinyal bağlantısı 3,99 sn yaşadıktan sonra medya sunucusunun yanından sıfırlandı. (*Düzeltme, 2026-12-25:* ilk yazım satırı Edge
+  serisine koyuyor ve "istek 3,99 sn sonra 101 ile yanıtlandı" diyordu. Edge serisi 16:21:13Z'de bitmiş, kabuk serisinin ilk
+  araması 16:21:26Z'de başlamıştı; vekil süreyi bağlantı bitince ölçer, yani yazılan süre yanıtın değil bağlantının ömrüdür,
+  `docs/operations.md` §18.) Bağlantının başı (16:21:42–43Z), kabuk serisinin üçüncü aramasının kabulüne (16:21:42,5Z) denk gelir ve
+  sonu dördüncünün davetinden (16:21:50,0Z) öncedir; üçüncü arama hatasız kaydedildi ve sayılmayan ilk beştendir. Kesilenin o
+  aramanın bağlantısı olduğu ve bunun kapatmada olduğu bu saatlerden çıkarımdır (düğümün ve istemcinin saatleri ayrı
+  makinelerindir), ayrıca gösterilmedi.
 
 **Kabul testinin bugünkü biçimi** (`deploy/livekit/Test-LiveKitInstall.ps1`, düğüm VM'inde, gerçek kurulumdan önce, Windows
 PowerShell 5.1, `-SourceDir`, TURN adı düğümün adresi; bölüm 16'daki koşuların yerine geçmez, yanına eklenir):

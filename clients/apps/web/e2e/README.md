@@ -162,9 +162,8 @@ dışında kalamaz; tek istisna, değişkene bakıp onu anmayan bir metinle atla
 - Masaüstü iş akışının "The shell in a real call" adımı kabuğun gerçek arama senaryolarını aynı biçimde alınan ikiliyle koşar
   (`clients/apps/desktop/README.md`, "Gerçek arama").
 - **Medya akışlarının işi 2026-12-20'den beri sayılır** (koşucuda üst üste üç kez yeşil: 19 akış, 12,5 dakika): bir hata
-  koşuyu kırmızıya çevirir. **Kabuğun gerçek arama adımı sayılmaz** (`continue-on-error: true`): bir kez yeşil görüldükten
-  sonra `call-real` bir kez düştü (aramanın kartı bir dakikada görünmedi; nedeni aranıyor); üst üste üç yeşil koşudan
-  sonra lider o satırı siler.
+  koşuyu kırmızıya çevirir. **Kabuğun gerçek arama adımı 2026-12-21'den beri sayılır** (art arda üç yeşil koşudan
+  sonra; ondan önce `call-real` bir kez düşmüştü, yinelenmedi).
 - Tanı logdan yapılır: getirme adımı arşivin doğrulanmış özetini, ikilinin bildirdiği sürümü ve ikilinin kendi özetini;
   iş Edge'in ve Node'un sürümünü; düzenek ilk medya akışından önce ikilinin yolunu ve özetini, sürüm satırını, LiveKit'in
   dinlediği kapıları ve anahtarı hangi yolun koyduğunu yazar; düşen akışın nedeni Playwright'ın listesindedir.

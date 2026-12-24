@@ -352,10 +352,10 @@ Bilinen açıklar:
 - Hata bayrağı iki kurulum yolunda da gerçek bir servis kurulumunda görüldü (2026-12-08, laboratuvarın sınama düğümü):
   `Test-YankiInstall.ps1` ve `Test-Msi.ps1 -RehearseService` bayrağı, tam açılmış düğümün temiz durdurmasının yeniden
   başlatılmadığını ve kendini durduran (SCM'ye 1067 bildiren) düğümün yeniden başlatıldığını gösterdi; sonuncusu çalışan
-  düğümü arıza tatbikatıyla bilerek düşürür (bölüm 12.5, "Arıza tatbikatı"; `docs/pilot.md` açık A2). Açılmakta olan düğüme
-  verilen durdurma ise düğümü 4 ile bitirdi ve SCM onu yeniden başlattı (laboratuvarda iki kez; `docs/m4-measurements.md`
+  düğümü arıza tatbikatıyla bilerek düşürür (bölüm 12.5, "Arıza tatbikatı"; pilot düğümünde ayarlanmaz,
+  `docs/pilot.md` A2). Açılmakta olan düğüme verilen durdurma ise düğümü 4 ile bitirdi ve SCM onu yeniden başlattı (laboratuvarda iki kez; `docs/m4-measurements.md`
   §9.3). Bu sürümde düzeltildi (açılış sırasında gelen durdurma istenen durdurmadır, 0 ile biter, §12.5; bir bütünleştirme
-  testi açılışın üç anında sınar); gerçek serviste bir sonraki laboratuvar penceresinde yeniden görülecek.
+  testi açılışın üç anında sınar) ve 2026-12-09'da gerçek serviste görüldü (`docs/m4-measurements.md` §11.2).
 - MSI'nin kendi servis durdurması boşaltmayı (`DrainSeconds`, varsayılan 30 sn) beklemek
   için tasarlanmamıştır. **Bir kez ölçüldü** (2026-11-25, laboratuvar VM'i, Windows Server
   2025): çalışan bir düğümde `msiexec /x … /qn /norestart` 31,3 sn sonra 0 koduyla çıktı;
@@ -593,6 +593,25 @@ görüldü), `keys` (bu düğümün API anahtar adı ve en az 32 karakterlik sı
 anahtar adı, `urls` Yankı'nın `/internal/livekit/webhook/<düğüm adı>` adresi: istemcilerin açtığı ad ve sonunda bu düğümün
 `Yanki:Media:Nodes` altındaki adı, ör. `https://yanki.corp.example/internal/livekit/webhook/media-01`). Şablon ayrıca
 `token_revocation.enabled: true` taşır (aşağıda).
+
+**Sertifikasız biçim: TURN/TLS kapalı.** Yalnız TCP 443'e çıkabilen istemcisi olmayan bir kurulumda (`docs/pilot.md` §1 madde 9,
+seçenek a) TURN sertifikası gerekmez. Kopyada tek satır değişir: `turn.tls_port: 443` yerine `turn.tls_port: 0`.
+`turn.domain`, `turn.cert_file` ve `turn.key_file` yer tutucu olarak kalabilir (LiveKit onları yalnız `tls_port` sıfırdan
+büyükken okur, `Install-LiveKitService.ps1` `"<"` ile başlayan değerleri atlar); `turn.allow_restricted_peer_cidrs` yine
+doldurulur (UDP TURN için okunur; adres olmayan bir değerle LiveKit başlamaz). **`turn.enabled: false` yazmayın**: LiveKit
+başlar, ama istemciye kendi STUN adresi yerine internetteki genel STUN sunucularını (Google, Twilio) verir
+(`docs/livekit-windows-spike.md` §1.9; `docs/m5-plan.md` T8). Portlar: istemcilerden UDP 7882–7897, 3478 ve 30000–40000 ile
+TCP 7881; betik TCP 443 kuralını yine açar, arkasında dinleyen olmaz.
+
+- *Denenen* (2026-12-25, bir geliştirme makinesi; 1.14.0'ın özeti denetlenmiş ikilisi, düz süreç; şablon bu biçimde dolduruldu,
+  ayrıca yalnız bu deneme için bütün dinleyiciler `127.0.0.1`'e bağlandı ve TCP 7881 kapatıldı): sunucu yapılandırmayı kabul etti
+  ve başladı, HTTP kapısı 200 yanıtladı, UDP 3478 ve medya aralığı açıldı, TURN/TLS dinleyicisi açılmadı; odaya katılan istemciye
+  verilen tek ICE sunucusu `turn:<node_ip>:3478?transport=udp` idi. Aynı denemede `turn.enabled: false` istemciye üç genel STUN
+  adresi verdirdi.
+- *Denenmeyen*: hizmet kurulumu, gerçek bir ağda ses ve görüntü, güvenlik duvarı kuralları. Kabul testi
+  (`Test-LiveKitInstall.ps1`) bu biçimi sınayamaz: TURN adını, sertifikayı ve anahtarı zorunlu ister ve TCP 443'ün
+  dinlendiğini denetler.
+- *Bedeli*: UDP'yi ve TCP 7881'i kesen bir ağdaki istemcinin medya düğümüne hiçbir yolu yoktur; aramaya bağlanamaz.
 
 **Medya düğümü Yankı ile aynı sunucudaysa.** TURN/TLS 443'te dinler; `yanki.exe` (ya da IIS) aynı sunucuda 443'ü
 tutuyorsa medya düğümüne ikinci bir adres verin, `rtc.node_ip` ve `turn.domain` o adresi göstersin ve
@@ -1272,8 +1291,10 @@ Invoke-WebRequest https://node-01.corp:8443/readyz -UseBasicParsing   # 200 olma
 (Get-Item 'C:\Program Files\Yanki\yanki.exe').VersionInfo.ProductVersion   # <sürüm>+<işleme>: yeni yayınınkiyle aynı olmalı
 ```
 
-`doctor`'ın `runtime` satırı ve admin panelinin Düğümler ekranı yalnız sürüm numarasını gösterir (`+<işleme>` eki atılır):
-aynı numaralı iki yapı orada ayrılmaz; yapıyı dosyanın `ProductVersion`'ı söyler (laboratuvarda 2026-12-21, `docs/pilot.md` §7).
+`doctor`'ın `runtime` denetimindeki `installedBuild` satırı kurulu programın sürümünü ve işlemesini yazar
+(`<sürüm>+<işleme>`, dosyanın `ProductVersion`'ıyla aynı); `yankiVersion` ve admin panelinin Düğümler ekranı yalnız sürüm
+numarasını gösterir, aynı numaralı iki yapıyı ayırmaz (`docs/pilot.md` §7). Satır diskteki dosyayı anlatır: yükseltmeden sonra
+yeniden başlatılmamış bir servis hâlâ eski yapıyı çalıştırıyor olabilir.
 
 Kurallar:
 
@@ -1785,7 +1806,7 @@ kayıp kanıtını `loss_audits`'e yazar; admin paneli bunları okur (`docs/admi
 
 Her düğüm, rolü ne olursa olsun, süreç içi bir dinleyiciyle aşağıdaki serileri toplar ve her UTC dakikasının sonunda dakikayı
 kapatır; satırlar `MetricsFlushIntervalSeconds` aralığıyla (varsayılan 60 sn) SQL'e yazılır, bir satır her zaman bir düğümün bir
-dakikasıdır (`bucket` dakikanın başı, UTC). SQL yazılamazsa satırlar bellekte bekler (en çok ~1.200 satır, yaklaşık yarım saat);
+dakikasıdır (`bucket` dakikanın başı, UTC). SQL yazılamazsa satırlar bellekte bekler (en çok ~1.200 satır, en az yaklaşık 20 dakika);
 daha eskileri bırakılır ve `yanki.ops.metric_rows_written{result=failed}` sayılır. Düğüm durdurulurken süren dakika da kapatılıp
 yazılır.
 
@@ -1801,9 +1822,11 @@ Satırın alanları serinin türüne göre okunur:
 | artış | 1 | önceki dakikadan beri artış | = `sum` | yok |
 
 Dağılım, toplam ve olay serileri o dakikada ölçüm yoksa satır yazmaz (satır yok = sıfır); düzey, anlık değer ve artış her dakika
-yazılır (artış süreç başladıktan sonraki ikinci dakikadan itibaren). Seri adı süzdüğü etiketi de taşır (`{tür=değer}`); adlar
-64 karakteri geçmez ve kapalı bir kümedir: kullanıcı, oturum, konuşma ya da başka bir kimlik hiçbir seride yoktur. Bir düğüm
-dakikada en çok 45 satır yazar; üç düğümde 30 günlük saklama yaklaşık 5,8M satırdır. Sıcak HTTP yollarının her biri kendi
+yazılır (artış süreç başladıktan sonraki ikinci dakikadan itibaren; `media.nodes_healthy`'nin istisnası kendi
+satırındadır). Seri adı süzdüğü etiketi de taşır (`{tür=değer}`); adlar
+64 karakteri geçmez ve kapalı bir kümedir: kullanıcı, oturum, konuşma ya da başka bir kimlik hiçbir seride yoktur. Katalogda
+55 seri vardır: bir düğüm dakikada en çok 55 satır yazar (üç düğümde 30 günlük saklama en çok yaklaşık 7,1M satır); dağılım,
+toplam ve olay serileri ölçüm yoksa satır yazmadığı için gerçek sayı bunun altındadır. Sıcak HTTP yollarının her biri kendi
 serisini taşır (`docs/m3-plan.md` P20, `m3-ops` girdisi): değer web host'unun her istek için zaten kaydettiği süredir
 (`http.server.request.duration`), seriyi yol şablonu ayırır (kapalı küme: eşlenen yollar); istek başına yeni bir ölçüm yapılmaz.
 Çekirdekte adı geçen `yanki.chat.command_duration` ve `yanki.data.call_duration` ölçü aletleri üretilmez: seriler sıcak yolların
@@ -1851,12 +1874,27 @@ zaten kaydettiği aletleri okur.
 | `http.request_ms{route=/api/v1/uploads/{id}/parts/{part}}` | dağılım | (M4) Bir yükleme parçası (8 MiB): alındı, yazıldı, diske boşaltıldı, kaydedildi; yanıt ondan sonra |
 | `files.upload_stalled_parts` | toplam | (M4) Gövdesi 30 sn ilerlemediği için kesilen parça istekleri (olay 4012): çoğunlukla istemcilerin ağı sessizce gidiyor (ağ değişimi, düşen yol); arada bir sıfırdan farklı olması olağandır. Yavaş pay ya da kesintisiyle birlikte yükselirse HTTP/2'de aynı bağlantının okumayan akışlarının alma penceresini tutması da olabilir (`docs/protocol.md` "HTTP/2'de sınır"): istemci canlıdır, parçayı yeniden gönderir |
 | `files.sweep_stopped` | toplam | (M4) Bitmeden duran süpürücü geçişleri (pay erişilemez, SQL hatası, başka hata; olay 4070) |
+| `media.nodes_healthy` | anlık değer | (M5) `api` düğümünün yoklamasının sağlıklı bulduğu medya düğümü sayısı. Yapılandırılan sayının altındaysa bir medya düğümü yok (olay 5301); 0 ise hiçbir arama başlayamaz, yeni arama ve katılma istekleri hemen 503 alır. O 503'leri ayrıca sayan bir seri yoktur (`http.5xx`'in içinde, öteki hatalarla karışıktırlar): kesintinin göstergesi bu satırdır. Dakikanın sonunda bir kez okunur: iki okuma arasına sığan kısa bir kesinti yalnız logdadır (5301, ardından 5300). Satırı yalnız en az bir medya düğümü yapılandırılmış `api` düğümü yazar: `api` rolü olmayan düğümde ve medya düğümü yapılandırılmamış kurulumda satır yoktur. Yapılandırma yalnız başlarken okunur. Düğüm yeniden başlarken ilk yoklama bitmeden (en çok ~1,5 sn) kapanan dakika da 0 yazabilir: tek bir dakikalık 0, düğümün başlama anındaysa kesinti değildir |
+| `media.signal_connections` | düzey | (M5) Düğümden geçen açık medya sinyali bağlantıları: yaklaşık olarak aramalardaki kişi sayısı. Aramalar sürerken birden 0'a inmesi medya düğümünün, ağın ya da bu düğümün gittiğini söyler. `api` olmayan düğümde hep 0'dır |
+| `media.placements{result=none}` | toplam | (M5) Bir aramayı medya düğümüne yerleştirme denemelerinden, hiçbir düğümün almadıkları (olay 5306). İki nedeni vardır: sağlıklı sayılan medya düğümü aramayı (yeni ya da süren) almadı ya da sağlıklı düğüm kalmadığı için süren bir arama taşınamadı (o zaman yanında 5301 vardır ve aynı kesintidir). Arama değil deneme sayılır: kesintide bir istemcinin süren arama için yerini her yeniden sorması bir deneme ekler. **`media.nodes_healthy` 0 iken hemen reddedilen yeni aramalar ve katılmalar burada sayılmaz**, 5306 da yazmaz: satırın olmaması kimsenin reddedilmediğini göstermez, kesinti için `media.nodes_healthy` okunur. 0 olmalıdır |
+| `media.proxy_failures` | toplam | (M5) Medya düğümünün bağlantıyı reddettiği ya da süresinde yanıtlamadığı sinyal istekleri (olay 5402'nin yalnız `connect` ve `timed_out` türleri). Kurulmuş bir bağlantının sıfırlanarak bitmesi (`upgrade`) olağan kapatmada da görülür ve sayılmaz. 0 olmalıdır |
+| `media.webhook_refused` | toplam | (M5) Medya düğümünden gelip reddedilen ya da alınamayan olaylar (yanlış anahtar ya da saat, bilinmeyen düğüm adı, SQL'e ulaşılamaması, dolu kuyruk): katılma ve ayrılma aramaya ancak mutabakatla, geç ulaşır |
+| `calls.job_actions{action=media_gone}` | toplam | (M5) Medyası 45 sn dönmediği için "ayrıldı" bulunan koltuklar (olay 5119). Tek tük olağandır (kapanan sekme, kopan ağ); aynı dakikalarda çok sayıda ise medya düğümü ya da ağ arızası, ya da Yankı'nın uzun süren bir yeniden başlatmasıdır |
+| `calls.job_actions{action=unplaced_ended}` | toplam | (M5) Başlatılması yerleşmeden yarıda kesilen (çoğunlukla o anda Yankı düğümü durmuş olan) ve bir dakika sonra "başarısız" bitirilen toplantılar (olay 5114). 0 olmalıdır. Medya düğümü almadığı için reddedilen aramalar ve hiç yerleşmemiş çalan aramalar (onları zil geçişi bitirir) burada sayılmaz |
+| `calls.job_passes_failed` | toplam | (M5) Arama işlerinin (zil, mutabakat, zil duyurusu) başarısız olan ya da süre bütçesini aşan geçişleri (olay 5100, 5101 ve duyurunun kendi olayları). Tek geçiş zararsızdır; dakikalarca sürerse zil ve bitiş gecikir (SQL ya da medya düğümü yavaş ya da yok). Geçişin içinde tek bir aramanın başarısız olması geçişi başarısız yapmaz: yalnız logdadır (5110, 5111, 5112, 5116, 5120); listeye yanıt vermeyen medya düğümü (5105) ve dolan düğüm payı (5121) da öyle |
 | `process.cpu_ms` | artış | Sürecin dakikada kullandığı işlemci süresi (60.000 = bir çekirdek tam dolu) |
 | `process.working_set_bytes` | anlık değer | Sürecin fiziksel belleği |
 | `gc.pause_ms` | artış | Dakikada çöp toplayıcının süreci durdurduğu süre (gecikme sıçramaları) |
 | `gc.collections{generation=gen2}` | artış | Dakikadaki tam toplamalar (bellek baskısı) |
 | `gc.allocated_bytes` | artış | Dakikada ayrılan bellek (ayırma hızı) |
 | `threadpool.queue_length` | anlık değer | İş parçacığı bekleyen işler (iş parçacığı havuzunun tükenmesi) |
+
+**Metrikler ekranında okuma.** Toplam serisi olaysız dakikaya satır yazmaz; ekran o dakikaları 0 çizer. Yazma aralığı en çok
+10 dakika olabildiği için pencerenin son 11 dakikası yalnız satırı varsa çizilir: bir seri olaysız kaldığında çizgi ve "son" değer
+0'a yaklaşık 11 dakika sonra iner. Grafiğin tablosu yalnız satırı olan dakikaları listeler. Düğümün kapalı olduğu ya da
+satırlarını yazamadığı dakikalar da 0 görünür: düğümün o sırada yazdığını `ws.connections` satırları gösterir. Pencerede hiç
+satırı olmayan seri listede çıkmaz. Her düğüm ayrı çizilir: arama işleri hangi `api` düğümünde koştuysa `calls.*` satırı
+onundur, kümenin toplamı için düğümler toplanır; `media.nodes_healthy` ise her `api` düğümünün kendi görüşüdür, toplanmaz.
 
 Dinleyici yalnız bu listedeki ölçü aletlerini açar; her ölçüm bir etiket denetimi, kısa bir kilit ve birkaç toplamadır (sözlük
 araması, bellek ayırma, saat okuması yok). Alıcı başına ya da yazılan çerçeve başına kaydedilen hiçbir ölçü aletini (`yanki.realtime.frames`) okumaz: bir gönderim dinleyiciye birkaç kez gelir, büyük bir kanalın üye sayısı kadar değil. Gönderim ve fan-out üzerindeki bedel için `m3-ops`'un elinde bir
@@ -1872,9 +1910,16 @@ başına döküm (`Yanki:Realtime:InstrumentDumpPath`) yük ve tanı koşuları 
 İstemciler hata raporlarını bu uca gönderir; biçimi OpenAPI belgesindedir (`api/openapi/yanki.v1.json`, `ClientErrorRequest`).
 M3'te web uygulaması şu türleri gönderir: beklenmeyen hatalar (`unhandled`), yüklenemeyen parçalar (`chunk_load`), CSP ihlalleri
 (`csp_violation`), kayıp denetiminin uyuşmazlıkları (`audit_mismatch`) ve denetimin bitiş raporu (`audit_completed`). Ucun kapalı
-kümesinde `operation_failed` ve `ws_close` da vardır, ama M3'te hiçbir istemci bunları göndermez: kalıcı hataya düşen gönderimler
+kümesinde `operation_failed` ve `ws_close` da vardır; M3'te hiçbir istemci bunları göndermiyordu, `ws_close`'u bugün de
+göndermez: kalıcı hataya düşen gönderimler
 denetimin bitiş raporundaki sayıdadır (Yönetim → Kayıp denetimi, "Kalıcı hatalı işlem"), kalıcı hataya düşen bir düzenleme,
-silme ya da tepki yalnız kullanıcının ekranında görünür ve beklenmeyen WebSocket kapanışları rapor edilmez. Uç:
+silme ya da tepki yalnız kullanıcının ekranında görünür ve beklenmeyen WebSocket kapanışları rapor edilmez. **M5'ten beri** web
+uygulaması `operation_failed`'i yalnız aramanın aygıtları için gönderir: bir mikrofon, kamera ya da ekran paylaşımı açılamadığında
+(tarayıcının hata adıyla, ör. "NotReadableError: camera could not be opened") ya da açık bir mikrofon veya kamera, aygıt hâlâ
+listedeyken kendiliğinden bittiğinde ("TrackEnded: camera ended after opening"). Hata adının yanında yalnız aygıtın türü gider
+(`context.device`); hatanın metni, aygıtın adı ve kimliği gitmez. Raporlanmayanlar: kişinin tarayıcıda reddettiği ya da
+arama sırasında geri aldığı izin, kapatılan paylaşım seçicisi (ilkenin reddi ondan ayırt edilemeyebilir), çıkarılan aygıt. Aynı
+sayfada aynı hata on dakikada bir kez gider. Uç:
 
 - **Oturum ister.** Oturum açmadan önceki hatalar v1'de toplanmaz.
 - **Sırayla denetler:** gövde boyutu (`MaxClientErrorBytes`, varsayılan 16 KB; aşarsa 413), biçim ve tür (kapalı küme; tür,
@@ -3913,13 +3958,19 @@ kendi satırları (`Yanki.Media.Proxy.MediaSignalProxy`):
 |---|---|---|---|
 | 5400 | Debug | İstek yerinde reddedildi | düğüm (yalnız yazılı bir adsa; değilse `-`), yol, neden, durum kodu |
 | 5401 | Information | Vekilli bir sinyal bağlantısı bitti | düğüm, yol, sonuç (`completed`, `client_closed`, `closed_by_drain`, `upstream_*`), süre |
-| 5402 | Warning | Medya düğümü bir isteği karşılayamadı (dakikada en çok bir satır, düğüm başına) | düğüm, yol, hata, istisnanın türü, soket hata kodu, durum, süre, yazılmayanların sayısı |
+| 5402 | Warning | Medya düğümü bir isteği karşılayamadı ya da kurulmuş bir bağlantı onun yanından koptu (`upgrade`; aşağıda). Dakikada en çok bir satır, düğüm başına | düğüm, yol, hata, istisnanın türü, soket hata kodu, durum, süre, yazılmayanların sayısı |
 | 5403 | Warning | Düğümün anahtarı okunamıyor (dakikada en çok bir satır, düğüm başına) | düğüm, neden |
 | 5404 | Debug | Bir doğrulama isteği iletildi | düğüm, yol, durum, sonuç, süre |
 | 5405 | Information | Boşaltma vekilli bağlantıları kapatıyor | sayı |
 
 "İstemciler medya düğümüne ulaşamıyor" şikâyetinde önce 5402'ye bakılır: `connect` ve `ConnectionRefused` düğümün kapalı
-olduğunu, `timed_out` ağın ya da güvenlik duvarının yolu kestiğini söyler. Medya yollarındaki 502 ve 504'ün istek satırları
+olduğunu, `timed_out` ağın ya da güvenlik duvarının yolu kestiğini söyler. Gerçek arıza bu ikisidir; dakikalık seri
+`media.proxy_failures` da yalnız bunları sayar (bölüm 12.1). **`upgrade` ve durum 101 başka bir şeydir:** istek kabul edilmiş,
+bağlantı kurulmuş ve yazılan süre kadar yaşamış, sonra medya düğümünün yanından kopmuştur (çoğunlukla `IOException`,
+`ConnectionReset`); süre bir yanıt gecikmesi değildir. Olağan bir kapatmada da görülür. Yanında 5301 varsa medya düğümünün
+gidişinin izidir; birkaç saniyede geri gelen bir medya düğümü 5301 yazdırmayabilir, o yüzden aynı anda birçok arama koptuysa
+medya düğümünün Sistem günlüğüne de bakılır (7031). Dakikada tek satır yazıldığı için bir `upgrade` satırı aynı dakikadaki bir
+`connect`'i gizleyebilir (yazılmayanların sayısı tür ayırmaz); seri gizlemez. Medya yollarındaki 502 ve 504'ün istek satırları
 Warning'dir ve Uygulama günlüğüne gitmez (5402 gider). Ölçüler (`Yanki.Media` ölçeri): `yanki.media.proxy.connections_open`,
 `yanki.media.proxy.connections_opened` (`route`), `yanki.media.proxy.refused` (`reason`: `unknown_node`, `unknown_path`,
 `method`, `body`, `token_missing`, `token_invalid`, `token_expired`, `key_unavailable`, `draining`),

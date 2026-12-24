@@ -1,10 +1,13 @@
 # Yankı pilot kılavuzu (M5: mesajlaşma, aramalar ve toplantılar)
 
-Durum: M5 (2026-12-21). M3'te yazıldı, M4'te genişledi; bu sürüm aramaları, toplantıları ve medya sunucusunu ekler. 2026-12-21'de
+Durum: M5 (2026-12-21; son güncelleme 2026-12-25). M3'te yazıldı, M4'te genişledi; bu sürüm aramaları, toplantıları ve medya sunucusunu ekler. 2026-12-21'de
 laboratuvarda bu kılavuzla baştan sona bir pilot provası kuruldu ve kılavuz eksik ya da yanlış bulunan yerlerinde düzeltildi
-(`docs/m5-pilot-rehearsal.md`); "provada" diye anılan sayılar oradandır. Pilotun
-yeri, katılımcıları, tarihi ve tarayıcıları hâlâ sahibin kararıdır (`docs/m5-plan.md` K10: "yerini ve kişilerini sahip
-söyler"); bu belge o kararlara bağlı olmayan her şeyi yazar.
+(`docs/m5-pilot-rehearsal.md`); "provada" diye anılan sayılar oradandır. Kılavuz
+henüz yer seçmemiş bir kurum için de yazılmıştır: yer, kişiler, tarih ve tarayıcılar sahibin kararıdır (`docs/m5-plan.md` K10:
+"yerini ve kişilerini sahip söyler") ve bu belge onlara bağlı olmayan her şeyi yazar. Bu pilotta sahibin bugüne kadar
+söylediği (P60): önce laboratuvar; katılımcılar dizin kullanıcılarıdır, misafirler de olacaktır. Bu sürümde misafir ancak
+geçici bir dizin hesabıyla katılabilir (K9; hesap yolu liderin P60'taki okumasıdır, sahibin sözü değildir). Açık kalanlar:
+tarih, kişilerin adları, tarayıcılar ve başka bilgisayarların laboratuvara nasıl ulaşacağı.
 
 Pilot iki çıkış satırını taşır. M3'ün 8. satırı (`docs/m3-plan.md` §1.3): **20 kişi, bir hafta, tek düğüm, kayıp 0**; kanıtı
 kayıp denetimidir (T12): o gün oturum açmış her istemci o gün en az bir denetim tamamlar, uyuşmazlık 0'dır, kullanıcının
@@ -24,23 +27,28 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
 | # | Açık | Sonucu | Ne zamana kadar |
 |---|---|---|---|
 | A1 | Kapandı: web uygulaması kayıp denetimini kendisi başlatır (ne zaman: §6.1). | — | — |
-| A2 | Düzeltmeyi taşıyan sürümlerde (2026-12-08'den sonraki `main`) kapandı; **daha eski sürümlerde, hâlâ çalışan pilotun 2026-12-06 sürümü dahil, kusur durur: yandaki sütundaki yolu izleyin** (2026-12-09, gerçek serviste görüldü: `Start-Service`'ten 771 ms sonra verilen durdurma 0 ile bitti, 3851 yazılmadı, servis yeniden başlatılmadı; `docs/m4-measurements.md` §11.2). Görüldü (2026-12-08, laboratuvarın sınama düğümü): kendini durduran (süreç kodu 4, SCM'ye 1067) düğüm iki kurulum yolunda da yeniden başlatıldı, tam açılmış düğümün istenen durdurması 0 ile bitti ve yeniden başlatılmadı (§3.6, `docs/m4-measurements.md` §9.3). Aynı gün görülen kusur (**açılmakta olan** düğüme istenen durdurma düğümü 4 ile bitirdi, olay 3851 yazıldı, SCM onu yeniden başlattı) bu sürümde düzeltildi: açılış sırasında gelen durdurma istenen durdurmadır, 0 ile biter, 3851 yazılmaz (`docs/operations.md` §12.5). | Düzeltmeden önceki bir sürümde: servis yeni başladıysa ya da kurtarma eylemiyle yeniden başlatıldıysa, durdurma (`Stop-Service`, MSI yükseltmesi ya da kaldırma) hizmeti durdurmayabilir ve 3851 yanlış bir "host failed" satırı olur: durdurmadan önce düğümün açılmasını bekleyin (`/readyz` cevap veriyor), durdurduktan birkaç saniye sonra `Get-Service Yanki` ile bakın. | Pilotu durdurmaz. Pilot düğümünde tatbikat **ayarlanmaz**. |
+| A2 | Kapandı (2026-12-08'den sonraki `main`): açılmakta olan düğüme istenen durdurma da istenen durdurmadır, 0 ile biter, 3851 yazılmaz ve servis yeniden başlatılmaz (2026-12-09, gerçek serviste görüldü: `docs/m4-measurements.md` §11.2; `docs/operations.md` §12.5). Kusuru taşıyan 2026-12-06 sürümüyle koşan betikli pilot 2026-12-10'da kapandı (§11). | Yalnız daha eski bir sürümle kurulmuş düğümde: yeni başlamış servisi durdurmak (`Stop-Service`, MSI yükseltmesi ya da kaldırma) onu 4 ile bitirir ve SCM yeniden başlatabilir; durdurmadan önce `/readyz`'in cevap vermesini bekleyin, birkaç saniye sonra `Get-Service Yanki` ile bakın. | Pilotu durdurmaz. Pilot düğümünde tatbikat **ayarlanmaz** (`docs/operations.md` §12.5, "Arıza tatbikatı"). |
 | A3 | Kapandı: karar bekleyen beş bağımlılığı sahip 2026-12-08'de koşullarıyla kabul etti; `THIRD-PARTY-NOTICES.md` onları "Accepted by the owner's decision" bölümünde koşullarıyla listeler ve karar bekleyen paket yoktur. Lisansı ya da getirdiği malzeme değişen ya da yeni gelen bir paket yine karar bekler (kural: `docs/operations.md` §4.1, "Çıkış kodu 2" ve "Sahibin kararıyla kabul edilenler"). | – | – |
 | A4 | Kapandı: `yanki config validate` düğümün bağladığı her bölümü (kayıp denetimi dahil) yazdırır; türüne çevrilemeyen bir değer (bool, sayı, süre, enum) anahtarı ve beklenen biçimi söyleyen tek satır ve çıkış kodu 3'tür. | – | – |
 | A5 | **Push kurulumda kapalıdır** (`docs/m5-plan.md` K4) ve pilotta kapalı kalır. | Uygulama ve tarayıcı sekmesi kapalıyken kişiye hiçbir bildirim (mesaj, zil, cevapsız arama) gitmez (§5). | Pilotu durdurmaz. Açmak sahibin kararıdır (`docs/operations.md` §19, §21). |
 | A6 | **Kısıtlı ağdan katılım** (yalnız TCP 443'e çıkabilen istemci) TURN/TLS ister: kurumun yetkilisinden, `.local` ile bitmeyen bir adla sertifika ve medya düğümünün TURN adresinde boş bir 443 (`docs/m5-plan.md` T7, K10). Böyle bir istemci Yankı'nın kendisine de 8443'ten ulaşamaz: tek sunucuda ya ikinci bir adres (Yankı 443'te) ya da ağ ekibinden Yankı'nın 8443'üne yol gerekir (§1, madde 9). | Bunlar yoksa pilot yalnız Yankı'ya 8443'ün ve medya düğümüne UDP'nin (ya da TCP 7881'in) açık olduğu ağlarda yapılır. | Pilottan önce sahibin kararı (§1, madde 9; adımlar §3.8). |
-| A7 | **Bir sunucunun kaç arama ve toplantı taşıdığı bilinmiyor.** Spike A yalnız laboratuvarda koştu (`docs/livekit-windows-spike.md` §4: "Söyleyemediği: bir sunucunun kaç toplantı taşıdığı ve nerede doyduğu"); gerçek donanımdaki ölçüm M7'den önce yapılır (K1). M5'in ölçüm paketleri (kurulum süresi, art arda yüz arama, 25 kişilik toplantı ve masaüstü belleği) bu sürümde daha koşmadı: sayıları `docs/m5-measurements.md`'ye yazılacak. | Pilot küçük kalır (§1, madde 8). | Pilotu durdurmaz. |
+| A7 | **Bir sunucunun kaç arama ve toplantı taşıdığı bilinmiyor.** Spike A yalnız laboratuvarda koştu (`docs/livekit-windows-spike.md` §4: "Söyleyemediği: bir sunucunun kaç toplantı taşıdığı ve nerede doyduğu"); gerçek donanımdaki ölçüm M7'den önce yapılır (K1). M5'in ölçüm paketleri koştu (2026-12-20 ve 21; `docs/m5-measurements.md` §4–§7): **tek bir geliştirme makinesinde, sahte kamera ve mikrofonla** tarayıcıdan tarayıcıya bire bir kurulumun p95'i 507 ms ve art arda yüz arama hatasız; 25 kişilik toplantı; o toplantıda masaüstü uygulamasının belleği (özel çalışma kümesi) en çok 234,8 MB (sınır 600). Bunlar tek aramanın ve tek toplantının sayılarıdır; bir sunucunun kaç tanesini birlikte taşıdığını söylemezler. | Pilot küçük kalır (§1, madde 8). | Pilotu durdurmaz. |
 | A8 | **Henüz kimsenin görmediği davranışlar**: masaüstünde gerçek zil bildirimi, düğmeleri ve "Rahatsız etmeyin" altındaki hâli (CI koşucusunda bildirim hiç gösterilemedi, `docs/m5-plan.md` T14 c); masaüstünden ekran paylaşımı, WebView2'nin seçicisiyle (P54: otomatik sınaması yok); kullanılmış bir tarayıcı profilinde, arka sekmede ve uyuyan sekmede zilin sesi (T13); yönetici olmayan kullanıcının istemci Windows'una kurulumu ve güncellemesi ve kişinin oturumuna bağlı masaüstü davranışları (M4'ün iki adlı sapması). | Pilot bunları ilk kez gösterir; gösterilemeyen her biri adıyla sahibe gider (M5 13. satır). | §6.7'deki liste. |
 | A9 | **Sessizce kopan kişiyi karşısı yaklaşık 20 sn sonra öğrenir.** Sayfasını kapatan kişiyi karşısı hemen görür (27–34 ms). Ağı sessizce kopan kişide medya sunucusu bağlantının gittiğine 20–22 sn'de karar verir; ürün bunu kalan kişiye 0,1 sn içinde söyler ("bağlantısı koptu") ve kalan kişinin kendi medyası kesilmez (`m5-calls-peer-cut`, beş koşu; akış D10 en çok 2 sn'yi ve tek medya oturumunu sınar). Bu kılavuzun ilk yazımındaki "20–30 sn geç söylenir, kalan kişinin medyası da düşer" ölçümü ürünün değil, akış düzeneğinin kesme biçiminin sonucuydu (`docs/m5-plan.md` P61). | Bire bir aramada kalan kişi yaklaşık 20 sn donmuş bir görüntüye bakar, sonra cümleyi görür; kopan kişi 45 sn içinde dönmezse arama biter. | Kusur değil, bilinen davranış. Cümlenin belirgin biçimde daha geç gelmesi ya da kalan kişinin sesinin kesilmesi kusurdur: §6.6'daki gibi kaydedin. |
 | A10 | **Masaüstünde çöken sayfa aramaya kendiliğinden dönmez** (P55): sayfa yaklaşık bir saniyede geri gelir, kişi 1:1 ve grup aramasına konuşmanın bandından, bağlantıyla girdiği toplantıya bağlantıyı yeniden açarak döner. "Yanıt vermeyen sayfa" yolu ölçülmedi (P56). | Kişi bir tıklama yapar (§5). | Pilot çöküş görürse sonraki iyileştirmenin girdisidir (P55); her çöküş kaydedilir (§6.7). |
-| A11 | **Aramaların ölçüleri admin panelinin "Metrikler" ekranında yoktur.** Dakikalık seriler (`metrics_1m`) aramaların ve medya düğümlerinin sayaçlarını taşımaz; bu sayaçlar (`yanki.calls.jobs.actions` vb., `docs/operations.md` §20) yalnız sürecin içindedir. | Sabah okuması aramalar için düğüm logundaki olaylardan, iki admin ekranından ve SQL'den yapılır (§6.5). | Pilotu durdurmaz. |
+| A11 | **Arama sayıları ve sonuçları admin panelinin "Metrikler" ekranında yoktur.** Ekran medya düğümünün sağlığını ve aramaların arızalarını sekiz dakikalık seriyle gösterir (`media.*`, `calls.*`; `docs/operations.md` §12.1); kaç arama yapıldığını, nasıl bittiğini ve hangi arama olduğunu göstermez. Gecikme, titreme ve kayıp (arama kalitesi) de yoktur. | Sabah okuması önce Metrikler ekranından; sonuçlar SQL'den, tek tek aramalar düğüm logundan (§6.5). | Pilotu durdurmaz. |
 | A12 | **Medya düğümünün anahtarı görüşme sürerken değiştirilemez**; M5'in kuralı değişimi o düğümde arama yokken ve sakin bir saatte yapmaktır (`docs/operations.md` §18, "Anahtar değişimi"; sıra §4.2, "Anahtarlar ve değişimi"). | Değişimden sonra görüşmedeki istemcinin sinyali bir sonraki yeniden bağlanmada kurulamaz. | Pilot boyunca anahtar değiştirilmez. |
 | A13 | Kapandı (2026-12-21'den sonraki `main`): kayıp denetiminin raporları web oturumunun platformunu ve sürümünü taşır; daha eski bir sürümde satır hâlâ Platform "unknown", Sürüm "—" gösterir (SQL'de 0 ve boş). Düzeltme istemcidedir: yükseltmeden önce açılmış ve yeniden yüklenmemiş bir sekme de eski satırı yazar, yükseltme günü açık oturumların satırı o gün "unknown" kalır (§7; laboratuvarda 2026-12-21'de görüldü). | — | — |
 
 ## 1. Sahibin kararları ve tedarik edilecekler (yöneticinin karşılaştığı sırayla)
 
 1. **Pilotun yeri**: hangi sunucu (laboratuvar mı, ayrı bir sunucu mu), hangi etki alanı, hangi SQL Server.
-2. **Katılımcılar**: 20 kişinin listesi (etki alanı hesapları) ve bir haftalık takvim.
+   *Bu pilotta:* sahip önce laboratuvarı seçti (P60) ve bu kılavuzla yapılan kurulum orada ayaktadır (P73). Katılımcıların
+   bilgisayarları oraya kendiliğinden ulaşmaz; yolu (yönlendirme ya da başka bir yer) sahip seçer, henüz seçilmedi.
+2. **Katılımcılar**: 20 kişinin listesi (etki alanı hesapları) ve bir haftalık takvim. Hesabı olmayan dış misafir bu
+   sürümde toplantıya giremez (`docs/m5-plan.md` K9); katılacaksa ona geçici bir dizin hesabı açmak gerekir. *Bu pilotta:*
+   sahip, katılımcıların dizin kullanıcıları olduğunu ve misafirlerin de olacağını söyledi; misafire geçici dizin hesabı
+   liderin okumasıdır (P60). Adlar, misafirlerin kim olduğu ve tarih açıktır.
 3. **Tarayıcılar**: sahibin kararıdır; **Edge ve Chrome önerilir** (ikisi de Kerberos ile sessiz girişi grup ilkesiyle
    destekler; uçtan uca testler bu iki motorla yazıldı).
 4. **Giriş yolu**: Windows tümleşik girişi (Kerberos), LDAP formu, ADFS (OIDC) ya da birkaçı. Kerberos için tarayıcı grup
@@ -64,9 +72,9 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
    varsayılan portu da 8443'tür. İki seçenek:
    - **(a) Kısıtlı ağ pilotun dışında.** Ek tedarik yok. Bedeli: pilot yalnız istemcilerin Yankı'ya 8443'ten ve medya
      düğümüne UDP 7882–7897, 3478 ve 30000–40000 ya da TCP 7881 ile ulaşabildiği ağlarda yapılır; bunun dışındaki bir
-     katılımcı aramaya bağlanamaz. Depodaki şablon olduğu gibi kullanılırsa medya düğümü yine bir TURN sertifikası bekler
-     (şablonda `turn.enabled: true` ve `tls_port: 443`; sertifika dosyası yoksa hizmet başlamaz, §3.7). TURN'ü kapatan bir
-     şablon değişikliğiyle (a) sertifikasız da kurulabilir; bu kılavuz o değişikliği yapmaz ve denenmedi.
+     katılımcı aramaya bağlanamaz. Medya düğümünün sertifikaya ihtiyacı kalmaz, ama şablon olduğu gibi kullanılırsa yine
+     bekler (`tls_port: 443`; sertifika dosyası yoksa hizmet başlamaz): `livekit.yaml`'da `turn.tls_port: 0` yazılır (§3.7,
+     "Sertifikasız biçim"; neyin denendiği orada). UDP TURN (3478) açık kalır.
    - **(b) TURN/TLS açık.** Tedarik: (1) medya düğümünün TURN adresine çözülen, **`.local` ile bitmeyen** bir DNS adı
      (Chromium `.local` adı önce yalnız çok noktaya yayınla arar ve üç saniye bekler: her TURN/TLS katılımı o kadar uzar;
      `docs/m5-plan.md` T7, `docs/operations.md` §3); etki alanı `.local` ise ad başka bir bölgeden açılır ya da ad yerine
@@ -92,14 +100,15 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
     5. satır): pilot haftasında bu kişilere **bir masaüstü güncellemesi yayımlanır** (planlı bir adımdır, bakım penceresinde;
     madde 12, `docs/operations.md` §15.2). Ön koşulu: güncelleme anahtarı ve düğümde `Yanki:Updates:TrustedKeyIds`
     (`docs/operations.md` §15.1); katılımcılara dağıtılan sürümün içine derlenmiş açık anahtar, yeni sürümü imzalayan
-    anahtarla eşleşmelidir. Pilotta hangi anahtarın (M4'ün deneme anahtarı ya da başkası) kullanılacağı pilottan önce
-    kararlaştırılır. Güncelleme turunun eksiksiz listesi: (1) bir güncelleme anahtarı (ECDSA P-256, sunucuda değil, imzalayanın
+    anahtarla eşleşmelidir. Pilotta yalnız pilot için üretilmiş bir anahtar kullanılır (`docs/m5-plan.md` P60);
+    üretim anahtarı ayrıdır ve sonra kararlaştırılır. **Açık kalan, paketleri imzalayacak Authenticode sertifikasıdır**
+    (aşağıda 2 ve 3). Güncelleme turunun eksiksiz listesi: (1) bir güncelleme anahtarı (ECDSA P-256, sunucuda değil, imzalayanın
     makinesinde; `docs/operations.md` §15.1) ve onun `keyId`'si düğümde `Yanki:Updates:TrustedKeyIds`'te; (2) katılımcılara
     kurulan sürüm **ve** yayımlanacak sürüm bu anahtarın açık anahtarıyla (`YANKI_UPDATE_KEYS`) ve paketi Authenticode ile
     imzalayan sertifikanın SubjectPublicKeyInfo'sunun SHA-256'sıyla (`YANKI_UPDATE_SIGNERS`; sertifikanın parmak izi ya da
 bütün sertifikanın özeti değil) derlenir (`clients/apps/desktop/README.md`); (3) iki paket de o
     sertifikayla imzalanır ve sertifikanın zinciri istemcilerde geçerlidir; (4) daha yüksek sürümlü ikinci paket
-    `docs/operations.md` §15.2'deki sırayla (`updates list`, `sign`, `publish`) yayımlanır. Provada (1) yapıldı; (2)–(4) pilot haftasının işidir.
+    `docs/operations.md` §15.2'deki sırayla (`updates list`, `sign`, `publish`) yayımlanır. Provada (1) yapıldı (anahtar üretildi, düğüm ona güveniyor); (2)–(4) yapılmadı: ikisi derlenmiş ve imzalanmış iki paket ister, ilki katılımcılar kurmadan önce hazır olmalıdır.
 11. **Push kapalı kalır** (A5, K4). Açmak ayrı bir karardır: tarayıcı push'u her zaman tarayıcı üreticisinin internetteki
     hizmetinden geçer ve DMZ'de bir aktarıcı ister (`docs/operations.md` §19 ve §21). Bu kılavuz push'u açmaz.
 12. **Bakım penceresi**: sunucu ve medya düğümü güncellemeleri ve BT'nin masaüstü uygulaması dağıtımları için mesai dışı bir
@@ -112,7 +121,7 @@ Ayrıntılar `docs/operations.md`'dedir; tek düğümlü pilotun seçimleri aşa
 | Ne | Nerede | Pilotun seçimi |
 |---|---|---|
 | Windows Server 2022/2025, etki alanı üyesi, x64 | `docs/operations.md` §1 | Tek Yankı sunucusu, bütün roller (`all`): `api`, `worker`, `search`, `push-relay` (aktarıcı yapılandırılmadığı için ek port açmaz; `docs/operations.md` §21). Tek medya düğümü (LiveKit), aynı ya da ayrı sunucuda (§1, madde 8; kurulumu §3.7). Dosya payı isteğe bağlıdır (§3.5); yük dengeleyici gerekmez. |
-| Medya düğümü (LiveKit 1.14.0) | `docs/operations.md` §4.2 "Medya düğümü", §4.3, §20 | Windows PowerShell 5.1 (betikler PowerShell 7'yi reddeder); kurumun yetkilisinden TURN sertifikası (PEM, ad `.local` ile bitmez; §1, madde 9); `api` düğümünden medya düğümüne TCP 7880, medya düğümünden Yankı'nın adresine (`-PublicUrl`) webhook için HTTPS; düğümlerin saati etki alanının saatine bağlı (çıkarılan katılımcının iptal anı buna dayanır, `docs/operations.md` §4.2 "Çıkarılan katılımcı"). |
+| Medya düğümü (LiveKit 1.14.0) | `docs/operations.md` §4.2 "Medya düğümü", §4.3, §20 | Windows PowerShell 5.1 (betikler PowerShell 7'yi reddeder); kurumun yetkilisinden TURN sertifikası (PEM, ad `.local` ile bitmez; §1, madde 9 b; seçenek a'da gerekmez); `api` düğümünden medya düğümüne TCP 7880, medya düğümünden Yankı'nın adresine (`-PublicUrl`) webhook için HTTPS; düğümlerin saati etki alanının saatine bağlı (çıkarılan katılımcının iptal anı buna dayanır, `docs/operations.md` §4.2 "Çıkarılan katılımcı"). |
 | Ağ ekibinden istek (medya) | `docs/operations.md` §4.3 "Medya düğümünün trafiği yön yön" | İstemci ağlarından medya düğümüne: **UDP 7882–7897 (on altı port, tek port değil: `docs/m5-plan.md` P42)**, UDP 3478, UDP 30000–40000, TCP 7881; TURN/TLS seçildiyse medya düğümünün TURN adresine TCP 443. İstemciler sinyalleşme için medya düğümüne değil Yankı'nın kendi adresine gider (8443): kısıtlı ağdan da Yankı'nın portuna yol gerekir (§1, madde 9). Windows Güvenlik Duvarı'nı medya düğümünde betik açar. |
 | SQL Server (2025 önerilir) ve veritabanı izinleri | §1, §4.1 "SQL izinleri" | Veritabanını kurulumdan önce DBA boş olarak kurar, gMSA'ya kullanıcı ve `db_datareader` + `db_datawriter`, kurulumu yapan hesaba `db_owner` verir (§3.2; komutlar `docs/operations.md` §4.1); şemayı `yanki migrate` kurar. SQL Server'ın sertifikası düğümün güvendiği bir CA'dan olmalıdır: değilse `Encrypt=true` bağlantısı "The certificate chain was issued by an authority that is not trusted" ile kurulamaz (`TrustServerCertificate=true` yalnız laboratuvar içindir). |
 | gMSA ve "Log on as a service" | §2 | `CORP\yanki$`. LocalSystem yalnız laboratuvar içindir. |
@@ -347,8 +356,8 @@ işleri dinlenir; `doctor`'ın `media-nodes` satırı o zaman Warning'dir ("No m
 Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell 7'yi reddeder). Örneklerde medya düğümünün adı
 `media-01`, TURN adı `media-01.yanki.corp.example`'dır.
 
-1. **Sertifika ve ad hazır olsun** (§1, madde 9): TURN adı medya düğümünün adresine çözülür; sertifika ve özel anahtarı PEM
-   dosyalarıdır (yetkiliden gelen PFX bir kez PEM'e çevrilir; sertifika dosyası ara sertifikaları da taşır;
+1. **Sertifika ve ad hazır olsun** (§1, madde 9; seçenek a'da bu adım atlanır): TURN adı medya düğümünün adresine çözülür;
+   sertifika ve özel anahtarı PEM dosyalarıdır (yetkiliden gelen PFX bir kez PEM'e çevrilir; sertifika dosyası ara sertifikaları da taşır;
    `docs/operations.md` §3, "TURN/TLS sertifikası"). Dosyaları ör. `C:\Program Files\LiveKit\` altına koyun; o klasörü
    2. adımdaki `Get-LiveKit.ps1` açar, dosyaları 2. adımdan sonra, 3. adımdan önce koyun.
 2. **İkiliyi alın ve hizmeti durmuş olarak kurun** (medya düğümünde, deponun kökünden):
@@ -377,6 +386,16 @@ Windows PowerShell 5.1**'de çalışır (`Install-LiveKitService.ps1` PowerShell
    | `keys` | Bu düğümün anahtar adı ve en az 32 karakterlik sırrı (aşağıda) |
    | `webhook.api_key` | Aynı anahtar adı |
    | `webhook.urls` | `https://yanki.corp.example:8443/internal/livekit/webhook/media-01`: Yankı'nın `-PublicUrl`'i (portuyla) ve sonunda düğümün Yankı'daki adı |
+
+   **Sertifikasız biçim (§1 madde 9, seçenek a).** Tablodan tek fark `turn` bölümündedir: `tls_port: 443` satırı
+   `tls_port: 0` olur; `turn.domain`, `turn.cert_file` ve `turn.key_file` yer tutucu olarak kalır (LiveKit onları bu
+   biçimde okumaz, kurulum betiği de `"<"` ile başlayanları atlar); `turn.allow_restricted_peer_cidrs` yine doldurulur
+   (yer tutucuyla LiveKit başlamaz). **`turn.enabled` `true` kalır:** `false` yapılırsa LiveKit başlar, ama istemcilere kendi
+   adresi yerine internetteki genel STUN sunucularını verir (`docs/m5-plan.md` T8). Betik TCP 443 kuralını bu biçimde de açar;
+   arkasında dinleyen yoktur. *Denenen (2026-12-25):* 1.14.0 bu biçimdeki şablonu kabul etti ve başladı; bir geliştirme
+   makinesinde, düz süreç olarak, yalnız `127.0.0.1`'de. *Denenmeyen:* bu biçimle hizmet kurulumu, gerçek bir ağda arama ve
+   kabul testi (6. adımdaki test sertifika ister ve 443'ün dinlendiğini denetler: bu biçimi sınamaz). UDP'yi ve TCP 7881'i
+   kesen bir ağın bu biçimde hiçbir yolu yoktur. Ayrıntı: `docs/operations.md` §4.2.
 
    Sırrı medya düğümünde üretin ve ekrana basmadan kendi profil klasörünüzdeki bir dosyaya yazın (profil klasörünü yalnız siz,
    SYSTEM ve yöneticiler okur; `C:\` altında yeni açılan bir klasörü ise makinenin bütün kullanıcıları okur). Dosya 5. adımda
@@ -656,8 +675,8 @@ Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" al
   İstemci hataları ekranı da aynı değeri gösterir. Bu ayrımı getiren sürümden önce yüklenmiş bir masaüstü sayfası yeniden
   yüklenene kadar "web" der. Sürüm ikisinde de web uygulamasınınkidir; masaüstü uygulamasının kendi sürümü sunucuya
   bildirilmez, katılımcının `shell.jsonl` dosyasındadır (§6.4). Kullanıcının oturum listesi (**Yönetim → Oturumlar**)
-  platform göstermez, yalnız tarayıcı bilgisini gösterir; masaüstü uygulamasınınkinin Edge'inkiyle aynı olması beklenir
-  (denenmedi), bu ekrana bakarak ayırt etmeyin.
+  platform göstermez, yalnız tarayıcı bilgisini gösterir; masaüstü uygulamasınınki Edge'inki gibidir
+  (laboratuvarda 2026-12-25'te görüldü), bu ekrana bakarak ayırt etmeyin.
 - **Platformu ve sürümü yalnız biten bir denetimin bildirimi getirir:** o gün hiç denetim bitirmemiş oturumun satırı (Sonuç
   "Tamamlanmadı") tarayıcıda da masaüstünde de Platform "unknown", Sürüm "—" gösterir; bu, eski sürüm ya da geri gelmiş bir
   kusur demek değildir. Hangisi olduğunu katılımcıya sorun; o kişinin o günkü İstemci hataları satırlarının platformu ipucu
@@ -704,7 +723,7 @@ yoktur. Böyle bir hatayı kullanıcı söylerse kaydedin (günü kendiliğinden
 
 | Ekran (Yönetim → …) | Neye bakılır |
 |---|---|
-| İstemci hataları | Son 24 saat; özellikle `audit_mismatch`, `unhandled`, `chunk_load`, `csp_violation` (web uygulamasının gönderdikleri, `docs/operations.md` §12.2). Raporlar ayıklanmıştır. |
+| İstemci hataları | Son 24 saat; özellikle `audit_mismatch`, `unhandled`, `chunk_load`, `csp_violation` ve `operation_failed` (aramada açılamayan ya da kendiliğinden biten mikrofon, kamera, ekran paylaşımı: §6.6); hepsi web uygulamasının gönderdikleridir (`docs/operations.md` §12.2). Raporlar ayıklanmıştır. |
 | Düğümler | Düğüm görünüyor mu, sürüm beklenen mi, "Başlama" zamanı bir yeniden başlatmayı gösteriyor mu. |
 | Metrikler | `ws.request_ms{type=sendMessage}` p99 (bütçe 30 ms), `delivery.resyncs` ve `delivery.queue_overflows` (0 olmalı), `http.5xx`, `ws.connections`. Serilerin anlamı: `docs/operations.md` §12.1. |
 | Arama dizini | Hazır mı, besleme gecikmesi. |
@@ -718,8 +737,9 @@ Sunucuda: `Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderNam
 Provada bu günlükte görülen ve kendi başına sorun olmayan satırlar: kurulum günü `yanki migrate`'ten iki **61496** Warning (bir
 göç adımı işlem içinde koşamaz: kurulumun kendi uyarısıdır), §3.4'ten önce bir **2302** Warning (OIDC kapalı: anahtar halkası
 yok), dosyasız düğümün **her açılışında** bir **4303** Warning ("No valid scanner proof on this node": pay yokken de yazılır) ve
-her açılışta olay numarası 0 olan "Service started successfully." Information satırı. Tek tük **5402** Warning (vekil medya
-düğümüne bir sinyal isteğinde bağlantı kesildi) §6.5'teki gibi okunur.
+her açılışta olay numarası 0 olan "Service started successfully." Information satırı. Tek tük **5402** Warning da
+böyledir, hatası `upgrade` ve yanıtı 101 ise: açılmış bir sinyal bağlantısının bitişidir, olağan bir kapatmada da görülür
+(§6.5).
 
 ### 6.4 Bir sorun olduğunda toplanacaklar
 
@@ -760,10 +780,29 @@ uygulamasının sürümüdür. O gün hiç denetim bitirmemiş oturumun satırı
 ### 6.5 Aramalar için her sabah (beş dakika daha)
 
 Aramaların kendi "başarısız gün" tanımı yoktur; sorumlu şuna bakar: bir arama **kişiler kapatmadan, kuralla** mı bitti,
-asılı kalan var mı, medya düğümü sağlıklı kaldı mı. Arama ölçüleri admin panelinin Metrikler ekranında olmadığı için (A11)
-üç yerden okunur.
+asılı kalan var mı, medya düğümü sağlıklı kaldı mı. Önce Metrikler ekranına bakılır; aramaların sayısı,
+sonucu ve kimliği orada olmadığı için (A11) gerisi SQL'den ve loglardan okunur.
 
-1. **Dünün aramaları (SQL, salt okunur).** `outcome`: 1 tamamlandı, 2 cevapsız, 3 reddedildi, 4 iptal, **5 başarısız**;
+1. **Metrikler ekranı** (Yönetim → Metrikler, pencere "Son 24 saat"). Listede yalnız pencerede satırı olan seriler çıkar: bir
+   "toplam" serisi (aşağıda son altısı) listede yoksa o serinin saydığı olay o pencerede yazılmamıştır; olağan gün budur.
+   **Seriler her olayı saymaz** (tablonun altına bakın): ekran nereye önce bakılacağını söyler, günlük okumanın yerini tutmaz.
+
+   | Seri | Olağan gün | Değilse |
+   |---|---|---|
+   | `media.nodes_healthy` | her dakika yapılandırılan medya düğümü sayısı (pilotta 1) | 0 olan dakikalar medya kesintisidir ve o sırada yeni aramalar reddedilir (kaçının reddedildiğini hiçbir seri ayrıca söylemez): saatlerini yazın, nedeni logda 5301. Yalnız Yankı'nın başladığı dakikadaki tek 0 kesinti değildir |
+   | `media.signal_connections` | aramalar sürerken sıfırın üstünde | aramalar varken 0'a düşüş: `media.nodes_healthy` ile birlikte okuyun |
+   | `media.placements{result=none}` | listede yok | iki nedeni vardır (5306): sağlıklı sayılan medya düğümü aramayı almadı ya da sağlıklı düğüm kalmadığı için süren bir arama taşınamadı (o zaman yanında 5301 vardır ve aynı kesintidir). Listede olmaması kesinti olmadığını göstermez: onu `media.nodes_healthy` gösterir |
+   | `media.proxy_failures` | listede yok | Yankı medya düğümüne ulaşamadı (5402, `connect` ya da `timed_out`) |
+   | `media.webhook_refused` | listede yok | medya düğümünün olayları alınmadı: neden Uygulama günlüğündeki 5303 ya da 5304 satırında (anahtar, saat, düğüm adı, SQL, dolu kuyruk) |
+   | `calls.job_actions{action=media_gone}` | yok ya da tek tük | aynı dakikalarda kümelenirse medya ya da ağ (5119); hangi arama olduğu logda, kimin olduğu SQL'dedir (§6.6) |
+   | `calls.job_actions{action=unplaced_ended}` | listede yok | bir toplantının başlatılması yarıda kesildi (5114): o anda Yankı düğümü durmuş ya da yeniden başlamış mı, bakın |
+   | `calls.job_passes_failed` | yok ya da tek tük | dakikalarca sürüyorsa logu toplayın (5100, 5101; §6.4) |
+
+   Serilerin göstermedikleri: bir geçişin içinde tek bir aramada kalan hatalar (5110, 5111, 5112, 5116, 5120), mutabakatın
+   listesine yanıt vermeyen medya düğümü (5105), dolan düğüm payı (5121), iki dakika okuması arasına sığan kısa bir medya
+   kesintisi (5301, ardından 5300) ve kesinti sırasında hemen reddedilen yeni aramaların sayısı. Bu yüzden bütün seriler
+   sessizken de aşağıdaki SQL ve log okuması yapılır.
+2. **Dünün aramaları (SQL, salt okunur).** `outcome`: 1 tamamlandı, 2 cevapsız, 3 reddedildi, 4 iptal, **5 başarısız**;
    `kind`: 0 bire bir, 1 grup, 2 toplantı (`docs/data-model.md`, "`calls`"):
 
    ```sql
@@ -781,28 +820,28 @@ asılı kalan var mı, medya düğümü sağlıklı kaldı mı. Arama ölçüler
    **Başarısız (5) her arama araştırılır**: medya düğümü onu alamadı ya da medya tarafı onu olağan dışı bitirdi. Sabah hâlâ
    `state` 0 ya da 1 olan dünkü bir arama (Süren aramalar ekranında da görünür) asılı kalmış olabilir: mutabakat 30 sn'de bir
    koştuğu için birkaç dakikadan eski canlı bir arama, kimse içinde değilse, bir kusurdur.
-2. **Kuralla bitenler (düğüm logu).** Aramaların olayları düğümün JSON logundadır (`docs/operations.md` §20); Information
+3. **Kuralla bitenler (düğüm logu).** Aramaların olayları düğümün JSON logundadır (`docs/operations.md` §20); Information
    olanlar Uygulama günlüğüne gitmez. Günün **bütün** dosyaları okunur (`*`; §6.4): provada yalnız `yanki<yyyyMMdd>.log`'u
    okuyan komut günün hiçbir arama olayını bulmadı, servisin satırları `_002` ekli dosyadaydı:
 
    ```powershell
    Select-String -Path D:\YankiData\logs\yanki<yyyyMMdd>*.log `
-       -Pattern '"Id":(5119|5114|5306|5301|5300|5105|5121|5402|5100|5101|5110|5120|5000)\b' |
+       -Pattern '"Id":(5119|5114|5306|5301|5300|5105|5121|5402|5100|5101|5110|5111|5112|5116|5120|5000)\b' |
        Select-Object -ExpandProperty Line
    ```
 
    | Olay | Ne söyler | Ne yapılır |
    |---|---|---|
    | 5119 | Medyası 45 sn dönmeyen bir koltuk "ayrıldı" bulundu (`docs/operations.md` §20): bire bir arama ve oturanı kalmayan grup araması burada biter; toplantıda yalnız o koltuk ayrılır, toplantı sürer | Sayısını günün notuna yazın. Tek tük olağandır (kapanan sekme, kopan ağ); aynı kişide yineleniyorsa ağına bakın (§6.6) |
-   | 5114 | Hiç yerleşmemiş bir arama bir dakikada "başarısız" bitirildi | Araştırın: o anda medya düğümü sağlıklı mıydı (5301) |
-   | 5306 | Hiçbir sağlıklı medya düğümü aramayı alamadı (aramalar 503) | Kesintidir: saatini ve süresini yazın; 5301 ile birlikte okunur |
+   | 5114 | Başlatılması yerleşmeden yarıda kesilen bir toplantı bir dakika sonra "başarısız" bitirildi | Araştırın: o anda Yankı düğümü durmuş ya da yeniden başlamış mı |
+   | 5306 | İki nedeni vardır: sağlıklı sayılan medya düğümü aramayı almadı (yeni arama 503 alır) ya da sağlıklı düğüm kalmadığı için süren bir arama taşınamadı (o zaman yanında 5301 vardır ve aynı kesintidir, ikinci bir arıza değildir). Dakikada en çok bir satır. Düğüm sağlıksız bulunduktan sonra reddedilen yeni aramalar bu olayı **yazmaz** | Saatini yazın; 5301 ile birlikte okuyun: kesintinin süresi 5301/5300 arasından okunur |
    | 5301 / 5300 | Medya düğümü sağlıksız oldu (neden: `unreachable`, `key_refused`, `key_missing`, `server_error`, `not_livekit`) / yeniden sağlıklı | Aradaki süre medya kesintisinin süresidir |
-   | 5402 | Vekil medya düğümüne bağlanamadı (`connect` düğüm kapalı, `timed_out` ağ ya da güvenlik duvarı) | 5301 ile aynı anda mı bakın |
+   | 5402 | Hatasına göre okunur. `connect` (düğüm kapalı ya da bağlantıyı reddediyor) ve `timed_out` (ağ ya da güvenlik duvarı): vekil medya düğümüne ulaşamadı, gerçek arızadır. **`upgrade`, yanıt 101**: kurulmuş bir sinyal bağlantısı medya düğümünün yanından bitti; yazılan süre bağlantının ömrüdür, gecikme değildir; olağan kapatmada da görülür | `connect`, `timed_out`: 5301 ile aynı anda mı bakın. `upgrade`: yalnız yanında 5301 varsa ya da aynı anda birçok arama koptuysa araştırın |
    | 5105, 5121 | Medya düğümü mutabakatın listesine yanıt vermedi / karşılaştırma payını doldurdu | Yineleniyorsa medya düğümünün yüküne ve ağına bakın |
-   | 5100, 5101, 5110, 5120, 5000 | Arama işlerinin bir geçişi ya da bir adımı başarısız oldu; sonraki geçiş yeniden dener | Tek satır olağan olabilir; her geçişte yineleniyorsa toplayın (§6.4) |
+   | 5100, 5101, 5110, 5111, 5112, 5116, 5120, 5000 | Arama işlerinin bir geçişi ya da bir adımı başarısız oldu; sonraki geçiş yeniden dener | Tek satır olağan olabilir; her geçişte yineleniyorsa toplayın (§6.4) |
 
    Bütün arama olayları ve anlamları: `docs/operations.md` §18 (5400–5405), §20 (5000–5020, 5100–5121, 5200–5206, 5300–5308).
-3. **Medya sunucusu.** Medya düğümünde Sistem günlüğünde Service Control Manager'ın `LiveKit` hizmetiyle ilgili 7031 olayı
+4. **Medya sunucusu.** Medya düğümünde Sistem günlüğünde Service Control Manager'ın `LiveKit` hizmetiyle ilgili 7031 olayı
    (beklenmeyen yeniden başlama; `docs/operations.md` §8) ve `livekit-service.out.log` boş olmalı (yalnız başlangıç hatası
    yazılır).
 
@@ -830,7 +869,17 @@ Günün notuna bir satır: dünün arama sayıları (türe ve sonuca göre), ba�
    "`call_participants`").
 3. **Logları toplayın** (§6.4): düğüm logu (aramanın kimliğini taşıyan satırlar ve o dakikalardaki 5119, 5301, 5402),
    medya sunucusunun logu (oda adı aramanın kimliğidir; LiveKit'in katılımcı kimliği kullanıcının kimliğidir) ve varsa
-   `shell.jsonl`.
+   `shell.jsonl`. **Mikrofon, kamera ya da paylaşım açılmadıysa** Yönetim → İstemci hataları'nda o dakikanın
+   `operation_failed` satırına bakın: mesaj tarayıcının hata adını ve hangi aygıt olduğunu söyler ("NotReadableError: camera
+   could not be opened"); aygıtın adı ve hatanın kendi metni gönderilmez. "TrackEnded: camera ended after opening" aygıtın
+   açıldığını, sonra tarayıcının listesinde dururken kendiliğinden bittiğini söyler (olası neden: başka bir program, sürücü
+   ya da Windows aldı). **`NotReadableError` nedeni ayırmaz:** aygıtı başka bir program tutuyor da olabilir, Windows'un gizlilik
+   ayarı kapatıyor da; ikisine de bakın (ayar: `docs/operations.md` 16 ve 22.3).
+   **Satır olmaması bir şey açılmadı demek değildir:** aynı sayfada aynı hata on dakikada bir kez raporlanır; kişinin
+   tarayıcıda reddettiği izin, arama sırasında geri aldığı izin ve çıkardığı aygıt hiç raporlanmaz (masaüstü uygulaması
+   izin sormaz: orada ilkenin mikrofon ya da kamera reddi `NotAllowedError` ile raporlanır; Windows'un gizlilik ayarının
+   engeli `NotAllowedError` ya da `NotReadableError` olarak görünebilir, hangisi olduğu denenmedi).
+   Paylaşımda kapatılan seçici raporlanmaz, ilkenin reddi de onunla aynı görünebilir: kişiye seçiciyi görüp görmediğini sorun.
 4. **Bilinen durumlarla karşılaştırın**: sessizce kopan kişiyi karşısının yaklaşık 20 sn sonra öğrenmesi (A9; belirgin
    biçimde daha geç gelen cümle ya da kalan kişinin kesilen sesi bilinen durum değildir), çöken masaüstü sayfası
    (A10), uyuyan ya da hiç tıklanmamış sekmede sessiz zil (§5), "Rahatsız etmeyin" altındaki bildirim (§5). Bunlardan biri
@@ -854,6 +903,7 @@ tarayıcı ya da masaüstü uygulamasının sürümü ve görülen yazılır. G�
 | [ ] | **Tarayıcı kısayolları masaüstünde** (P51 c) | Masaüstü uygulamasında F5, Ctrl+F, Ctrl+P açıktır; katılımcılara hafta sonunda sorulur | Kısayolları kullanan oldu mu, yanlışlıkla bastığı için zarar gören oldu mu (ör. aramada F5: arama geri gelir) |
 | [ ] | **Windows oturum açarken parola sordu mu** (P51 f) | Masaüstü uygulamasının ve tarayıcının ilk açılışı | Windows'un kimlik penceresi çıktı mı, hangi uygulamada; çıktıysa §2'deki ilke ve masaüstü için `AuthServerAllowlist` (`docs/operations.md` §16) |
 | [ ] | **Masaüstü sayfasının çökmesi** (P55, P56) | Kendiliğinden olursa; katılımcı söyler | Zaman, aramada mıydı, sayfa geri geldi mi, kişi banttan ya da bağlantıdan döndü mü; `shell.jsonl`'deki `webview.process-failed` ve `page.*` satırları |
+| [ ] | **Açılmayan kamera ya da mikrofon** (M5 3. satırının adlı istisnası, P74) | Kendiliğinden olursa; katılımcı söyler ya da İstemci hataları'nda `operation_failed` görünür (`TrackEnded`: açılıp bitmiş; §6.6) | Zaman, tarayıcı mı masaüstü mü, rapordaki hata adı ve aygıt, ikinci basışta açıldı mı, o sırada aygıtı kullanan başka program, Windows'un gizlilik ayarı açık mıydı |
 
 Kayıt `docs/m5-measurements.md` olmaz (orası ölçümlerin kaydıdır); pilotun kaydı sahibin ve liderin seçeceği yerdedir, M3'ün
 pilot kaydı gibi (`docs/m3-pilot.md`).
@@ -915,10 +965,12 @@ Açık sekmeler ne yapar:
   oturumunkinde hemen (provada yükseltmeden sonra formla giren üç oturumun satırı "web" ve "0.1.0", öncekiler "unknown").
 
 Yükseltmeden sonra: `readyz` 200, `doctor`'da Error yok (`media-nodes` OK), admin panelinin **Düğümler** ekranında düğümün
-"Başlama" zamanı pencerenin zamanı. **Sürüm sütunu ve `doctor`'ın `runtime` satırı yalnız sürüm numarasını gösterir**
-(provada iki yapı da "0.1.0" idi): aynı numaralı iki yapıyı ayırmaz. Hangi yapının kurulu olduğunu sunucuda dosyanın kendisi
-söyler: `(Get-Item 'C:\Program Files\Yanki\yanki.exe').VersionInfo.ProductVersion` sürümü ve yapının kaynak işlemesini
-yazar (`0.1.0+<işleme>`); bunu yeni yayın klasöründeki `yanki.exe`'ninkiyle karşılaştırın.
+"Başlama" zamanı pencerenin zamanı. **Sürüm sütunu yalnız sürüm numarasını gösterir** (provada iki yapı
+da "0.1.0" idi): aynı numaralı iki yapıyı ayırmaz. Hangi yapının **kurulu** olduğunu `doctor`'ın `runtime` denetiminin
+altındaki `installedBuild` satırı söyler (`0.1.0+<işleme>`); yeni yayın klasöründeki `yanki.exe`'nin dosya özelliklerindeki
+ürün sürümüyle (`(Get-Item <yeni-yayın>\yanki.exe).VersionInfo.ProductVersion`) aynı olmalıdır. Satır diskteki programı
+anlatır, çalışan servisi değil: servisin yeni yapıyla koştuğunu "Başlama" zamanının yükseltmeden sonra olması gösterir. Bu
+satırı taşımayan daha eski bir yapıda kurulu dosyanın `ProductVersion`'ına bakılır.
 
 **Süren aramalar ne olur.** Pencereden önce katılımcılara aramalarını bitirmeleri söylenir; pencere mesai dışında olduğu için
 bu olağan durumdur. Yine de bir arama sürüyorsa:
@@ -1011,25 +1063,26 @@ renk karşıtlığı testi okunamayan bir rengi reddeder). Ondan türetilmeyen, 
 | Sekme simgesi | `clients/apps/web/src/shell/favicon.svg` | `brand.ts`'nin logosunun açık temadaki rengiyle çizilmiş ayrı bir kopya; derleme `assets/` altına özetli adla koyar. |
 | Sayfa başlığı | `clients/apps/web/index.html` (`<title>`) | Açılıştaki başlık. Uygulama açıldıktan sonra başlığı `brand.ts`'deki adla kendisi yazar (okunmamış sayacıyla: "(3) Yankı"). |
 | Kurulum simgesi | yok | MSI'nin Programlar listesindeki simgesi (`ARPPRODUCTICON`) ve `yanki.exe`'nin simgesi (`ApplicationIcon`) bugün tanımlı değildir; eklenirse `deploy/windows/msi/Yanki.Server.wxs` ve `server/src/Yanki.Server/Yanki.Server.csproj`'a girer. MSI'nin üretici adı ve Programlar listesindeki bağlantıları da (`Manufacturer`, `ARPHELPLINK`, `ARPURLINFOABOUT`, `ARPCONTACT`) aynı `.wxs` dosyasındadır. |
-| Masaüstü simgeleri | yok | Masaüstü istemcisi M4'tedir. |
+| Masaüstü simgesi | `clients/apps/desktop/src-tauri/icons/icon.ico` | Tek dosya: uygulama onu `clients/apps/desktop/src-tauri/tauri.conf.json`'dan (`icon`) alır; `deploy/desktop/Build-DesktopMsi.ps1` aynı dosyayı MSI'nin Programlar listesindeki simgesi yapar (`ARPPRODUCTICON`, `deploy/desktop/Yanki.Desktop.wxs`). Kabuğun kendi metinlerindeki ürün adı da `brand.ts`'den gelmez: `app_name`, `clients/apps/desktop/src-tauri/src/i18n.rs`. |
 
-## 11. Sahibin kararına kadarki biçim: geliştirme makinesinde betikli istemciler ve ajanlar (K2 (b), P21)
+## 11. Tarihçe: geliştirme makinesindeki betikli pilot (2026-12-02 ile 2026-12-10 arası; K2 (b), P21)
 
-Sahip pilotun yerini seçene kadar pilot bu kılavuzun kurulumuyla değil, geliştirme makinesinde bir düzenekle koşar
-(`docs/m3-pilot.md`; düzenek `clients/tools/pilot`): tek düğüm, bütün roller, `Production` ortamı, kayıp denetimi açık
-(§3.4); depodan §3.1'deki gibi yayınlanmış `yanki.exe`, hizmet olarak değil süreç olarak; yalnız `127.0.0.1`'de; kendi LocalDB
-örneğinde kendi veritabanı. Kullanıcılar 20 betikli istemci (kurulu Edge ve Chrome'da web uygulaması) ve Sonnet ve Haiku
-ajanlarının sürdüğü koltuklardır; oturumlar uçtan uca düzeneğin yolundan, tohumlanmış oturumla açılır (dizin yok).
+Sahip pilotun yerini seçmeden önce, M3'ün 8. satırı için bir hafta bu kılavuzun kurulumuyla değil, geliştirme makinesinde bir
+düzenekle koşuldu ve temiz kapandı (kayıt: `docs/m3-pilot.md`; düzenek `clients/tools/pilot`): tek düğüm, bütün roller,
+`Production` ortamı, kayıp denetimi açık (§3.4); depodan §3.1'deki gibi yayınlanmış `yanki.exe`, hizmet olarak değil süreç
+olarak; yalnız `127.0.0.1`'de; kendi LocalDB örneğinde kendi veritabanı. Kullanıcılar 20 betikli istemciydi (kurulu Edge ve
+Chrome'da web uygulaması), bir de Sonnet ve Haiku ajanlarının sürdüğü koltuklar; oturumlar uçtan uca düzeneğin yolundan,
+tohumlanmış oturumla açıldı (dizin yok).
 
-Bu kılavuzdan değişmeden geçenler: günün raporu ve okunuşu (§6.1), başarısız günün tanımı (§6.2), yükseltmenin sırası
-(§7: yayınla, durdur, `yanki migrate`, başlat; düzenekte tek komut). Bu biçimin **sınamadıkları**: §3'teki kurulum (betik,
+Bu kılavuzdan değişmeden uygulananlar: günün raporu ve okunuşu (§6.1), başarısız günün tanımı (§6.2), yükseltmenin sırası
+(§7: yayınla, durdur, `yanki migrate`, başlat; düzenekte tek komut). O biçimin **sınamadıkları**: §3'teki kurulum (betik,
 MSI, hizmet hesabı, sertifika, güvenlik duvarı), §3.6'daki hizmetin yeniden başlatılması (düzenekte düğümü gözetmen yeniden
-başlatır), §4'teki dizinle oturum açma (Kerberos, LDAP, OIDC) ve §8'deki yedek. Bunlar gerçek pilotla birlikte M4'ün başına
-adlandırılmış istisna olarak geçer (P21 (b)).
+başlatıyordu), §4'teki dizinle oturum açma (Kerberos, LDAP, OIDC) ve §8'deki yedek. Bunlar M4'ün başına
+adlandırılmış istisna olarak geçti (P21 (b)); kurulumun ve girişin laboratuvarda gösterilenleri `docs/m5-pilot-rehearsal.md`'dedir.
 
-**Bu biçim aramalar için hiçbir şey göstermez ve M5'in 13. satırının pilotu sayılmaz.** Düzenekte medya düğümü yoktur
+**O biçim aramalar için hiçbir şey göstermedi ve M5'in 13. satırının pilotu sayılmaz.** Düzenekte medya düğümü yoktur
 (`clients/tools/pilot` LiveKit başlatmaz): medya düğümü yazılmamış bir düğüm aramaları duyurmaz, yani betikli istemciler ve
-ajanlar arama düğmesini hiç görmez. Medya düğümü eklense de bu biçimde kimsenin kulağı ve gözü yoktur: ses ve görüntünün
+ajanlar arama düğmesini hiç görmez. Medya düğümü eklense de o biçimde kimsenin kulağı ve gözü yoktur: ses ve görüntünün
 kalitesi, gerçek zil bildirimi ve düğmeleri, masaüstünden ekran paylaşımı, kullanılmış bir tarayıcı profilinde zilin sesi,
 yönetici olmayan kişinin kurulumu ve kişinin oturumuna bağlı masaüstü davranışları (§6.7'nin bütün listesi) gerçek kişiler ve
 gerçek istemci bilgisayarları ister. Aramaların otomatik kanıtı başka yerdedir: gerçek medya sunucusuyla web akışları ve
