@@ -34,6 +34,7 @@ test('a full answer is read on from its last bucket, whose rows are not counted 
 
 test('a level is a count, a total is per minute, a percentile is one value', () => {
   expect(unitOf('ws.connections', 'sum')).toEqual({ of: 'count', perMinute: false });
+  expect(unitOf('files.scan_stuck_calls', 'sum')).toEqual({ of: 'count', perMinute: false });
   expect(unitOf('media.nodes_healthy', 'sum')).toEqual({ of: 'count', perMinute: false });
   expect(unitOf('media.signal_connections', 'sum')).toEqual({ of: 'count', perMinute: false });
   expect(unitOf('media.proxy_failures', 'sum')).toEqual({ of: 'count', perMinute: true });
