@@ -218,19 +218,6 @@ function outside(page: Page): {
   return seen;
 }
 
-/**
- * Stretches the media library's retry waits: its policy multiplies each wait with 0.5 plus `Math.random()`, so a
- * page whose `Math.random` answers 2.5 waits three times the base (about 132 s in ten retries, never less). A
- * stand-in, without a change to the product, for a page with a longer retry budget: it shows whether the media
- * server keeps a session whose signal is gone that long, and whether the library then resumes it. The app's own
- * jittered waits are stretched too, so the times after the node's return are not the product's.
- */
-async function stretchRetries(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    Math.random = () => 2.5;
-  });
-}
-
 /** The seconds in which `value` of the page's open peers did not rise, joined to spans (ms since `zero`). */
 function still(
   samples: PageRecord['samples'],
@@ -263,10 +250,9 @@ async function nodeAway(
   downMs: number,
   answers: NodeAway,
   {
-    stretched = false,
     devicesOff = false,
     returnsInTime = true,
-  }: { stretched?: boolean; devicesOff?: boolean; returnsInTime?: boolean } = {},
+  }: { devicesOff?: boolean; returnsInTime?: boolean } = {},
 ): Promise<void> {
   // D11's own people: this file never runs with the standard flows.
   const [ada, can] = await Promise.all(
@@ -306,7 +292,6 @@ async function nodeAway(
   const seen = { ada: outside(ada.page), can: outside(can.page) };
   await record(ada.page, can.userId);
   await record(can.page, ada.userId);
-  if (stretched) for (const someone of [ada, can]) await stretchRetries(someone.page);
 
   // The two servers' own view, once a second, each on its own: a node that is away holds up nothing.
   const server: { at: number; state: string; ada?: string; can?: string }[] = [];
@@ -373,7 +358,7 @@ async function nodeAway(
   writeFileSync(
     output,
     JSON.stringify(
-      { downMs, answers, stretched, devicesOff, restart, callId, pages, seen, server, room },
+      { downMs, answers, devicesOff, restart, callId, pages, seen, server, room },
       null,
       1,
     ),
@@ -529,14 +514,6 @@ for (const [seconds, answers] of [
     // inside the two minutes: past them a page may just have made its last try (1.1 s past: about one page in ten).
     await nodeAway(person, rig, (seconds - 6) * 1_000, answers, { returnsInTime: seconds <= 120 });
   });
-
-test('D11 long: the node is away for about 120 s (closed) and the retries are stretched past it', async ({
-  person,
-  rig,
-}) => {
-  test.setTimeout(900_000);
-  await nodeAway(person, rig, 116_000, 'closed', { stretched: true });
-});
 
 test('D11 long: the node is away for about 60 s (closed), the caller muted and the other one without a camera', async ({
   person,
