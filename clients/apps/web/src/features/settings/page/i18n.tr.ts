@@ -19,7 +19,7 @@ export default defineCatalog({
   notifications: 'Bildirimler',
   notifyEnable: 'Masaüstü bildirimlerini göster',
   notifyEnableHint:
-    'Sessize almadığınız sohbetlerde, o an okumadığınız yeni mesajlar için. Her sohbetin bildirim düzeyi sohbet listesindeki menüsündedir.',
+    'Sessize almadığınız sohbetlerde, o an okumadığınız yeni mesajlar için; bir kanaldaki yanıtlar yalnız sizden ya da herkesten bahsedilince. Her sohbetin bildirim düzeyi sohbet listesindeki menüsündedir.',
   notifyDenied:
     'Tarayıcı bu site için bildirimleri engellemiş. Açmak için tarayıcının site ayarlarından bildirimlere izin verin.',
   notifyUnsupported: 'Bu tarayıcı bildirim göstermiyor.',

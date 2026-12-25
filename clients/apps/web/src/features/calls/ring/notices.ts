@@ -42,8 +42,8 @@ export interface Notice {
   /** A click: the tab comes forward (nothing is answered). */
   readonly onClick: () => void;
   /**
-   * The call's conversation: a missed call's notification shown through the worker's registration
-   * opens it on a click (the worker's click handler cannot run `onClick`).
+   * The call's conversation: a missed call's notification shown by the desktop shell or through the
+   * worker's registration opens it on a click (neither can run `onClick`).
    */
   readonly conversationId?: string;
   /**
@@ -68,8 +68,8 @@ export function showNotice(
   if (policy?.allowed(userId) !== true) return null;
   if (notice.ring && desktopActive()) return null;
   // The missed call, inside the shell: a message notification (a later one with the same tag
-  // replaces it).
-  if (desktopNotify(notice.tag, notice.title, notice.body)) return NOTHING;
+  // replaces it); the shell opens the conversation on a click (`onClick` does not reach it).
+  if (desktopNotify(notice.tag, notice.title, notice.body, notice.conversationId)) return NOTHING;
   const registration = noticeRegistration();
   if (registration !== null) return throughRegistration(registration, notice);
   if (typeof Notification === 'undefined') return null;

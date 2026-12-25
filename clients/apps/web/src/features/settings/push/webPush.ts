@@ -73,7 +73,9 @@ export interface RegistrationLike {
       applicationServerKey: Uint8Array<ArrayBuffer>;
     }): Promise<SubscriptionLike>;
   };
-  getNotifications(): Promise<readonly { readonly data?: unknown; close(): void }[]>;
+  getNotifications(
+    filter?: GetNotificationOptions,
+  ): Promise<readonly { readonly data?: unknown; close(): void }[]>;
   showNotification(title: string, options?: NotificationOptions): Promise<void>;
   unregister(): Promise<boolean>;
 }

@@ -15,17 +15,24 @@ import { plainText, shownName } from '../text/plainText.ts';
 import type workerCatalog from './i18n.tr.ts';
 import { workerMessages } from './messages.ts';
 import type { WorkerLocale, WorkerPrefs } from './prefs.ts';
-import { closeStaleRings, idOf, OPEN_MESSAGE } from './shared.ts';
+import { closeStaleRings, idOf, messageOptions, OPEN_MESSAGE } from './shared.ts';
 
 export type PushKind = 'message' | 'missed_call' | 'incoming_call';
 
 /** A push's payload as the protocol defines it, checked. */
-export interface PushPayload {
-  readonly kind: PushKind;
-  readonly conversationId: string;
-  readonly messageId?: string;
-  readonly callId?: string;
-}
+export type PushPayload =
+  | {
+      readonly kind: 'message';
+      readonly conversationId: string;
+      readonly messageId: string;
+      readonly callId?: undefined;
+    }
+  | {
+      readonly kind: 'missed_call' | 'incoming_call';
+      readonly conversationId: string;
+      readonly messageId?: string;
+      readonly callId: string;
+    };
 
 /** `POST /api/v1/push/notification`'s answer (docs/protocol.md; every field but the type optional). */
 export interface PushContent {
@@ -47,6 +54,8 @@ export interface PushContent {
 export interface NotificationData {
   readonly kind: PushKind;
   readonly conversationId: string;
+  /** A message's: what it announced, so that the same message does not alert twice. */
+  readonly messageId?: string;
   readonly callId?: string;
   /** A ring a page showed: the latest moment it can still ring (epoch ms; `closeStaleRings`). */
   readonly ringEndsAt?: number;
@@ -243,16 +252,6 @@ export function compose(
   return { title: conversation, body: dm ? text : t('sender', { name, text }) };
 }
 
-/**
- * The tag a notification of this push has: the page's tags (conversation; call for a call). The
- * same tag replaces only a notification shown through this worker's registration (Chromium keys a
- * page's own `new Notification` apart): the page's message notifications and its call notices
- * (`features/calls/ring/notices.ts`) go through it while push is on.
- */
-export function tagOf(payload: PushPayload): string {
-  return payload.kind === 'message' ? payload.conversationId : (payload.callId ?? '');
-}
-
 async function readContent(payload: PushPayload, deps: WorkerDeps): Promise<PushContent | null> {
   const controller = new AbortController();
   const timeout = deps.sleep(deps.contentTimeoutMs ?? CONTENT_TIMEOUT_MS).then(() => {
@@ -277,8 +276,11 @@ async function readContent(payload: PushPayload, deps: WorkerDeps): Promise<Push
 }
 
 /**
- * A push: one notification, always. `data` is the payload as the browser decrypted it (already
- * JSON-parsed, `undefined` when it was not JSON).
+ * A push: one notification, always, with the page's tags (the conversation for a message, the call
+ * for a call). The same tag replaces only a notification shown through this worker's registration
+ * (Chromium keys a page's own `new Notification` apart): the page's message notifications and its
+ * call notices (`features/calls/ring/notices.ts`) go through it while push is on. `data` is the
+ * payload as the browser decrypted it (already JSON-parsed, `undefined` when it was not JSON).
  */
 export async function handlePush(data: unknown, deps: WorkerDeps): Promise<void> {
   // A ring a page showed whose tab went away before the ring ended goes at the next push (P38 c).
@@ -311,11 +313,17 @@ export async function handlePush(data: unknown, deps: WorkerDeps): Promise<void>
     await deps.show(title, { body });
     return;
   }
-  const tag = tagOf(payload);
+  if (payload.kind === 'message') {
+    const { conversationId, messageId } = payload;
+    const open = await deps.notifications(conversationId).catch(() => []);
+    await deps.show(title, messageOptions(conversationId, messageId, body, open));
+    return;
+  }
+  const tag = payload.callId;
   const notificationData: NotificationData = {
     kind: payload.kind,
     conversationId: payload.conversationId,
-    ...(payload.callId === undefined ? {} : { callId: payload.callId }),
+    callId: payload.callId,
   };
   await deps.show(title, { body, tag, data: notificationData });
   if (payload.kind !== 'incoming_call') return;

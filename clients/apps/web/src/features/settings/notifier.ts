@@ -45,10 +45,16 @@ const READ_BACK = 20;
  * what it had seen (and above the read cursor) and shows at most one notification for the
  * conversation: the newest message that
  * - someone else sent (never one's own, from this or another device),
- * - is not deleted and is a message of the main timeline, or a reply that mentions the user,
+ * - is not deleted,
  * - is not a call card (M5: the ring and the missed-call notice already told the people rung),
  * - passes the conversation's settings: never when muted, never at level `none`, at level
  *   `mentions` only when it mentions the user or everyone (T6; the counters do not change),
+ * - is not a channel's reply, unless it mentions the user, or everyone at level `all`: a reply
+ *   reaches whom the push table names (docs/protocol.md "Push kuralı (T15 a)"), so in a direct
+ *   chat or a group it is a message like any other (and still not one the unread count counts),
+ *   A channel's root message does not follow that table: it passes by the settings above alone (at
+ *   level `all` without a mention, at `mentions` also when it calls everyone; the table sends a
+ *   push for neither),
  * and only while the user is not reading that conversation. The first state it sees is the
  * starting point: what the device catches up on at sign-in is not announced. A conversation the
  * device knows only from a live message (no `/sync` row yet) is waited for, a few seconds at most,
@@ -166,11 +172,14 @@ export class MessageNotifier {
       // The rule's one exception (M5): a call card raises nothing. Who was rung was told by the
       // ring and is told of a missed call by its own notice; a card counts as unread all the same.
       if (message.kind === CALL_KIND) continue;
-      const mentionsMe =
-        self !== null &&
-        (message.mentions?.userIds.includes(self) === true || message.mentions?.everyone === true);
-      if (message.parentId !== undefined && !mentionsMe) continue;
-      if (onlyMentions && !mentionsMe) continue;
+      const named = self !== null && message.mentions?.userIds.includes(self) === true;
+      const everyone = message.mentions?.everyone === true;
+      if (onlyMentions && !named && !everyone) continue;
+      // A kind not known (no row in time) is taken for a channel's: a reply is not announced to
+      // someone it may not reach.
+      const channelReply =
+        message.parentId !== undefined && view.type !== 'dm' && view.type !== 'group';
+      if (channelReply && !named && (onlyMentions || !everyone)) continue;
       // The title names the sender: a first message often comes from someone not looked up yet.
       const { nameReady } = this.deps;
       if (nameReady !== undefined) {

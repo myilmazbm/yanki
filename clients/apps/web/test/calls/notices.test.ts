@@ -17,16 +17,17 @@ import type {
 import type { NotificationData } from '../../src/sw/handlers.ts';
 import { closeStaleRings } from '../../src/sw/shared.ts';
 
-const shell = vi.hoisted(() => ({ active: false, notified: [] as string[] }));
+const shell = vi.hoisted(() => ({ active: false, notified: [] as [string, string | undefined][] }));
 vi.mock('../../src/platform/desktop.ts', () => ({
   desktopActive: () => shell.active,
-  desktopNotify: (tag: string) => {
+  desktopNotify: (tag: string, _title: string, _body: string, conversationId?: string) => {
     if (!shell.active) return false;
-    shell.notified.push(tag);
+    shell.notified.push([tag, conversationId]);
     return true;
   },
 }));
 
+const CONVERSATION = '0193c3f0-0000-7000-8000-000000000001';
 const made: string[] = [];
 class FakeNotification {
   onclick: (() => void) | null = null;
@@ -105,8 +106,11 @@ describe('a call notification', () => {
     vi.stubGlobal('Notification', FakeNotification);
     shell.active = true;
     expect(showNotice(on, null, notice(true, 'ring'))).toBeNull();
-    expect(showNotice(on, null, notice(false, 'missed'))).not.toBeNull();
-    expect(shell.notified).toEqual(['missed']);
+    expect(
+      showNotice(on, null, { ...notice(false, 'missed'), conversationId: CONVERSATION }),
+    ).not.toBeNull();
+    // A click on it opens this conversation (the shell knows nothing of `onClick`).
+    expect(shell.notified).toEqual([['missed', CONVERSATION]]);
     expect(made).toEqual([]);
   });
 
@@ -147,12 +151,12 @@ describe('a call notification', () => {
     // The page's missed call goes through the registration too, and replaces the push's.
     const missed = showNotice(on, null, {
       ...notice(false, 'call-2'),
-      conversationId: '0193c3f0-0000-7000-8000-000000000001',
+      conversationId: CONVERSATION,
     });
     expect(registration.open.get('call-2')?.data).toEqual({
       kind: 'missed_call',
       callId: 'call-2',
-      conversationId: '0193c3f0-0000-7000-8000-000000000001',
+      conversationId: CONVERSATION,
     });
     missed?.close();
     await settle();
@@ -183,7 +187,7 @@ describe('a call notification', () => {
     shell.active = true;
     expect(showNotice(on, null, notice(true, 'ring'))).toBeNull();
     expect(showNotice(on, null, notice(false, 'missed'))).not.toBeNull();
-    expect(shell.notified).toEqual(['missed']);
+    expect(shell.notified).toEqual([['missed', undefined]]);
     expect(registration.kinds()).toEqual([]);
     expect(made).toEqual([]);
   });

@@ -88,6 +88,37 @@ test('the rule of notifications', async () => {
   expect(shown).toHaveLength(3);
 });
 
+test('a reply is announced by the push table: as a message in a direct chat and a group, as a mention in a channel', async () => {
+  const mentions = (userIds: string[], everyone: boolean) => ({ mentions: { userIds, everyone } });
+  const plain = {};
+  const me = mentions([SELF], false);
+  const all = mentions([], true);
+  const cases: [string, Partial<ConversationView>, Partial<StoredMessage>, boolean][] = [
+    ['dm', { type: 'dm', dmPeerId: OTHER }, plain, true],
+    ['group', { type: 'group' }, plain, true],
+    ['group, muted', { type: 'group', muted: true }, plain, false],
+    ['group, none', { type: 'group', notifyLevel: 'none' }, me, false],
+    ['group, mentions', { type: 'group', notifyLevel: 'mentions' }, plain, false],
+    ['group, mentions, everyone', { type: 'group', notifyLevel: 'mentions' }, all, true],
+    ['channel', { type: 'channel' }, plain, false],
+    ['channel, me', { type: 'channel' }, me, true],
+    ['channel, everyone', { type: 'channel' }, all, true],
+    ['channel, mentions, me', { type: 'channel', notifyLevel: 'mentions' }, me, true],
+    ['channel, mentions, everyone', { type: 'channel', notifyLevel: 'mentions' }, all, false],
+  ];
+  const stored = new Map(
+    cases.map(([id, , patch]) => [id, [message(id, 2, { ...patch, parentId: 'root' })]]),
+  );
+  const { notifier, shown } = setUp(stored);
+  const start = cases.map(([id, patch]) => view(id, { ...patch, lastSeq: 1n }));
+  notifier.update(start);
+  notifier.update(start.map((v) => ({ ...v, lastSeq: 2n })));
+  await flush();
+  expect(shown.map(([id]) => id)).toEqual(
+    cases.filter(([, , , announced]) => announced).map(([id]) => id),
+  );
+});
+
 test('a conversation known only from a live message waits for its row; without it in time, no kind is guessed', async () => {
   const stored = new Map<string, StoredMessage[]>([
     ['fresh', [message('fresh', 1, { senderId: OTHER, body: 'hello' })]],

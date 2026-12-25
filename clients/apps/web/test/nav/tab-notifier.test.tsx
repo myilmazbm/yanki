@@ -13,21 +13,25 @@ import {
 } from '@tanstack/react-router';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { pagePush } from '../../src/features/settings/push/usePush.ts';
 import { TabNotifier } from '../../src/features/settings/TabNotifier.tsx';
 import { setNotifyPrefs } from '../../src/features/settings/notifyPrefs.ts';
 import { notificationsPart } from '../../src/features/settings/parts.ts';
-import { FakeChat, message, providers, SELF } from '../timeline/chat.tsx';
+import { CONVERSATION, FakeChat, message, providers, SELF } from '../timeline/chat.tsx';
 
-const shown: { title: string; body: string | undefined }[] = [];
+const shown: { title: string; body: string | undefined; options: unknown; closed: boolean }[] = [];
 
 class FakeNotification extends EventTarget {
   static permission: NotificationPermission = 'granted';
   onclick: (() => void) | null = null;
+  private readonly entry: (typeof shown)[number];
   constructor(title: string, options?: NotificationOptions) {
     super();
-    shown.push({ title, body: options?.body });
+    this.entry = { title, body: options?.body, options, closed: false };
+    shown.push(this.entry);
   }
   close(): void {
+    this.entry.closed = true;
     this.dispatchEvent(new Event('close'));
   }
 }
@@ -153,4 +157,63 @@ test('code that failed is tried again later and starts then: what arrived meanwh
     expect(shown).toHaveLength(1);
   });
   expect(shown[0]?.body).toBe('arrived later');
+});
+
+/** The page with its notifications part drawn. */
+async function renderIdle(chat: FakeChat): Promise<void> {
+  renderTab(chat);
+  await waitFor(() => {
+    expect(idleCallbacks).toHaveLength(1);
+  });
+  await runIdle();
+}
+
+const announced = { tag: CONVERSATION, renotify: true };
+
+test("a conversation's later message replaces the earlier notification aloud; reading it closes it", async () => {
+  const chat = new FakeChat();
+  await renderIdle(chat);
+  for (const seq of [1, 2]) {
+    chat.add(message(seq));
+    await waitFor(() => {
+      expect(shown).toHaveLength(seq);
+    });
+  }
+  expect(shown.map((entry) => entry.options)).toEqual([
+    expect.objectContaining(announced),
+    expect.objectContaining(announced),
+  ]);
+
+  // Read up to the message before it (another device): it stays; read: it goes.
+  act(() => {
+    chat.patch({ lastReadSeq: 1n });
+  });
+  expect(shown[1]?.closed).toBe(false);
+  act(() => {
+    chat.patch({ lastReadSeq: 2n });
+  });
+  expect(shown[1]?.closed).toBe(true);
+});
+
+test("while web push is on, the later message replaces aloud through the worker's registration too", async () => {
+  // The third message was already announced by a push.
+  const open = [{ data: { kind: 'message', messageId: message(3).id } }];
+  const showNotification = vi.fn((_title: string, _options: object) => Promise.resolve());
+  vi.spyOn(pagePush(), 'activeRegistration').mockReturnValue({
+    showNotification,
+    getNotifications: () => Promise.resolve(open),
+  } as unknown as ServiceWorkerRegistration);
+  const chat = new FakeChat();
+  await renderIdle(chat);
+  for (const seq of [1, 2, 3]) {
+    chat.add(message(seq));
+    await waitFor(() => {
+      expect(showNotification).toHaveBeenCalledTimes(seq);
+    });
+  }
+  const options = expect.objectContaining(announced) as unknown;
+  expect(showNotification).toHaveBeenNthCalledWith(1, expect.anything(), options);
+  expect(showNotification).toHaveBeenNthCalledWith(2, expect.anything(), options);
+  expect(showNotification.mock.calls[2]?.[1]).not.toHaveProperty('renotify');
+  expect(shown).toEqual([]);
 });
