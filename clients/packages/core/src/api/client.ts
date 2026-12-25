@@ -114,10 +114,12 @@ export function createChatApi(options: ChatApiOptions): ChatApi {
     sync: () =>
       http.object('GET', '/api/v1/sync', [200], (body) => {
         const serverTime = Date.parse(typeof body.serverTime === 'string' ? body.serverTime : '');
-        return {
+        const result: SyncResult = {
           conversations: requireArray(body, 'conversations').map(parseConversation),
           serverTime: Number.isNaN(serverTime) ? 0 : serverTime,
         };
+        if (typeof body.lineage === 'string') result.lineage = body.lineage;
+        return result;
       }),
 
     history: (conversationId, query = {}) =>

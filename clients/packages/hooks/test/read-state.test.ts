@@ -284,3 +284,46 @@ test('a reply arriving while the reader is at the end moves the cursor to the ne
   await until(r.clock, () => view()?.lastReadSeq === 61n && r.chat.engine.idle, 'read to W');
   expect(view()?.mentionCount).toBe(0);
 });
+
+test('an open window forgets what it saw when the store was restored (rule 6)', async () => {
+  const r = rig();
+  const them = r.server.actor(r.other);
+  for (let i = 0; i < 10; i++) them.send(r.conversationId, 'old line');
+  const window = await open(r);
+  window.markSeen(10n);
+  const stored = () =>
+    r.server.truth(r.self).conversations.find((c) => c.id === r.conversationId)?.lastReadSeq;
+  await until(r.clock, () => stored() === '10' && r.chat.engine.idle, 'read to 10');
+
+  // Away across the restore: the server's cursor is back at 5, the seqs it gives out are new ones.
+  r.server.dropClients();
+  const { conversations } = r.server.reference as unknown as {
+    conversations: Map<string, { members: Map<string, { lastReadSeq: number }> }>;
+  };
+  const member = conversations.get(r.conversationId)?.members.get(r.self);
+  if (member === undefined) throw new Error('no member');
+  member.lastReadSeq = 5;
+  r.server.reference.lineage = 'after-restore';
+  for (let i = 0; i < 10; i++) them.send(r.conversationId, 'new line');
+  let restored = false;
+  r.chat.engine.on('restored', () => {
+    restored = true;
+    // The list still draws the old rows and reports them until the window is placed anew.
+    window.markSeen(10n);
+  });
+  const before = window.getSnapshot().placement.epoch;
+  await until(r.clock, () => restored, 'the new line');
+  await until(
+    r.clock,
+    () => window.getSnapshot().placement.epoch > before && r.chat.engine.idle,
+    'placed again',
+  );
+  await r.clock.advanceAsync(5_000);
+  expect(stored()).toBe('5');
+  const { placement, entries } = window.getSnapshot();
+  const first = entries.find((entry) => entry.key === placement.key);
+  expect(first?.kind === 'message' ? first.message.seq : undefined).toBe(6n);
+  // What is seen from here on is read.
+  window.markSeen(7n);
+  await until(r.clock, () => stored() === '7', 'read to 7');
+});

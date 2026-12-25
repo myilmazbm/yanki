@@ -325,6 +325,11 @@ public static class ChatEndpoints
 
         try
         {
+            // Before the rows: a value from before a restore with rows from after it is corrected by the next /sync;
+            // the other way round the client would keep rows of the old line under the new value. Before the admission
+            // too: until the node's first read of it ends this waits, and an aborted wait must hold no slot.
+            string? lineage = services.Lineage is { } held ? await held.GetAsync(cancellationToken) : null;
+
             // M3 (m3-wave): the catch-up admission; its slot covers the SQL read only, not the JSON of the answer.
             (ProblemHttpResult? refused, IDisposable? slot) = await services.AdmitCatchUpAsync(context, CatchUpKind.Sync, principal.UserId, cancellationToken);
             if (refused is not null)
@@ -353,7 +358,7 @@ public static class ChatEndpoints
                 ChatEndpointServices.RecordSyncAfterResponse(context, services.LossAudit, new LossAuditSighting(principal.SessionId, principal.UserId, now.UtcDateTime));
             }
 
-            return TypedResults.Ok(new SyncResponse(conversations, now));
+            return TypedResults.Ok(new SyncResponse(conversations, now, lineage));
         }
         catch (DataUnavailableException ex)
         {

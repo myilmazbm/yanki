@@ -12038,6 +12038,13 @@
             "type": "string",
             "description": "Server clock.",
             "format": "date-time"
+          },
+          "lineage": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The line of history the node serves (opaque, at most 64 characters): another value than the last one means that the\nstore went back or was replaced, and the client drops the conversations it holds. Omitted while the node does not know it."
           }
         },
         "description": "Response of `GET /api/v1/sync`: every current membership of the caller, unpaged."

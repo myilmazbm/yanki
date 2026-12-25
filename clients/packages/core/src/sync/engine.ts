@@ -140,6 +140,12 @@ export interface SyncEngineEvents extends Record<string, unknown[]> {
   operations: [];
   /** The Activity log grew (docs/m3-plan.md P19 h). */
   activity: [];
+  /**
+   * The server's store went back or was replaced (`/sync` named another `lineage`): every held
+   * conversation was dropped and starts over from that `/sync`. The queued sends stay. Emitted
+   * before that write's `changed`: a listener lets go of old positions before it sees the new rows.
+   */
+  restored: [];
   /** `GET /api/v1/teams` answered. */
   teams: [teams: readonly Team[]];
   /** The store was cleared because another user signed in on this device. */
@@ -218,6 +224,8 @@ interface UnreadIndex {
 }
 
 const OWNER_KEY = 'yanki.sync.owner';
+/** The `lineage` of the `/sync` the store last followed (docs/protocol.md, watermark rule 6). */
+const LINEAGE_KEY = 'yanki.sync.lineage';
 /** Rows `pruneStub` and the unread index read per page (well inside every adapter's range). */
 const PRUNE_PAGE = 1_000;
 /** Replies read to decide whether the user has a reply in a thread (an Activity item). */
@@ -413,7 +421,7 @@ function addRange(ranges: readonly DetachedRange[], range: DetachedRange): Detac
  * rev rule (every `rev`-state field, M3 ones included), authoritative reads, the visibility
  * frontier, the skip of a large gap, resume and `ReplayComplete`, `ResyncRequired`, `/sync`
  * reconciliation with jitter and coalescing, removal of conversations the user left, the
- * server-went-backwards reset (rule 5); M3: the thread base merge (T1), "my reaction" facts, the
+ * server-went-backwards reset (rules 5 and 6); M3: the thread base merge (T1), "my reaction" facts, the
  * mention base and marks (T4), the operation queue's acks and layers (T14), detached ranges
  * (P19 f), the Activity log (P19 h) and the hints.
  */
@@ -1406,13 +1414,23 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   /** Apply a `/sync` response. `snapshot` is the watermark state when the request left. */
   applySync(result: SyncResult, snapshot: SyncSnapshot = this.snapshot()): Promise<void> {
     const behind = new Map<string, bigint>();
+    const { lineage } = result;
+    let known: string | undefined;
     return this.enqueueOp(async (tx) => {
+      // Rule 6: no value held (the first run that knows it) or none sent (an older server) is no reset.
+      if (lineage !== undefined) known = await this.storage.kv.get(LINEAGE_KEY);
+      const restored = known !== undefined && known !== lineage;
+      if (restored) {
+        tx.restored = true;
+        // An event that arrived while the request was out went with the held state: read once more.
+        tx.needSync = true;
+      }
       const listed = new Set<string>();
       const teams = new Set(this.teamList.map((t) => t.id));
       for (const row of result.conversations) {
         listed.add(row.id);
         await this.pruneStub(tx, row);
-        this.applySyncRow(tx, row, snapshot.get(row.id), behind);
+        this.applySyncRow(tx, row, snapshot.get(row.id), behind, restored);
         // P5: a team this client does not know → read the teams.
         if (row.teamId !== undefined && !teams.has(row.teamId)) tx.needTeams = true;
       }
@@ -1421,7 +1439,10 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       for (const id of snapshot.keys()) {
         if (!listed.has(id) && tx.peek(id) !== undefined) tx.deleteConversation(id);
       }
-    }).then(() => {
+    }).then(async () => {
+      // After the rows: a crash in between only starts over once more.
+      if (lineage !== undefined && known !== lineage)
+        await this.storage.kv.set(LINEAGE_KEY, lineage);
       // Committed: the reads the server never got go again (one request per finding).
       for (const [id, seq] of behind) this.emitSafe('readBehind', id, seq);
     });
@@ -1748,6 +1769,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     for (const id of tx.operationDelete) this.operationMirror.delete(id);
     for (const [id, op] of tx.operationPut) this.operationMirror.set(id, op);
     const conversations = [...new Set([...tx.drafts.keys(), ...tx.deleted])];
+    if (tx.restored) {
+      // Message ids of the old line: an operation queued from now on waits for its send's new id.
+      this.storedSends.clear();
+      this.emitSafe('restored');
+    }
     if (resolved.length > 0) this.emitSafe('outboxResolved', resolved);
     if (operationsChanged) this.emitSafe('operations');
     if (conversations.length > 0 || tx.messagesChanged.size > 0) {
@@ -2275,6 +2301,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     row: SyncConversation,
     snapshot: SyncSnapshotRow | undefined,
     behind: Map<string, bigint>,
+    restored: boolean,
   ): void {
     const current = tx.peek(row.id);
     if (current === undefined) {
@@ -2284,17 +2311,19 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     // Rule 5 names the watermarks; the highest known values are checked too (stricter, never
     // contradicting it): a server restored below an applied span would otherwise leave a stale
     // message and a hole that no page can close. Compared with the state when the request left,
-    // as events that arrived since may be newer than the response.
+    // as events that arrived since may be newer than the response. Rule 6 (another `lineage`)
+    // resets whatever the numbers say: they were given out again.
     const regressed =
       snapshot !== undefined &&
-      (row.lastSeq < snapshot.seq ||
+      (restored ||
+        row.lastSeq < snapshot.seq ||
         row.lastRev < snapshot.rev ||
         row.lastSeq < snapshot.lastSeq ||
         row.lastRev < snapshot.lastRev);
     // A stub's visibility frontier is unknown (default 1), so only a synced row can be raised.
     const raised = current.synced && row.visibleFromSeq > current.visibleFromSeq;
     if (regressed || raised) {
-      // Rule 5 (the server state went back, e.g. a restored database) or a raised visibility
+      // Rules 5 and 6 (the server state went back, e.g. a restored database) or a raised visibility
       // frontier (removed and re-added without history): drop what is held and start over.
       this.logger.info('conversation state reset from /sync', {
         reason: regressed ? 'server-regressed' : 'visibility-raised',

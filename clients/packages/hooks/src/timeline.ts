@@ -294,6 +294,11 @@ export class TimelineWindow {
   private holdRead = false;
   /** Whether the connection was open when last looked at while {@link holdRead} is set. */
   private holdOpen = false;
+  /**
+   * The server's store was restored (docs/protocol.md, watermark rule 6): the rows on screen are of
+   * the old line of history until the window is placed anew, and seeing them says nothing.
+   */
+  private oldLine = false;
   private initial: TimelineStart;
   /** `Timeline.listState`: the screen's, kept and dropped with the window. */
   private readonly listState: { current: unknown } = { current: undefined };
@@ -339,9 +344,18 @@ export class TimelineWindow {
     this.refreshQueued = false;
     this.loadingOlder = false;
     this.loadingNewer = false;
-    this.unsubscribe = this.client.store.subscribe(() => {
+    const unsubscribe = this.client.store.subscribe(() => {
       this.onStore();
     });
+    // A test double may come without the engine or its events.
+    const engine = this.client.engine as Partial<ChatClient['engine']> | undefined;
+    const offRestored = engine?.on?.('restored', () => {
+      this.onRestored();
+    });
+    this.unsubscribe = () => {
+      unsubscribe();
+      offRestored?.();
+    };
     const view = this.client.store.conversation(this.conversationId);
     this.outbox = view?.outbox ?? [];
     for (const entry of this.outbox) this.knownSends.add(entry.clientMsgId);
@@ -455,6 +469,7 @@ export class TimelineWindow {
   };
 
   readonly markSeen = (seq: bigint): void => {
+    if (this.oldLine) return;
     if (seq > this.seen) this.seen = seq;
     if (seq > this.seenHere) this.seenHere = seq;
     this.flushSeen();
@@ -504,6 +519,25 @@ export class TimelineWindow {
     return newest !== undefined && this.seenHere >= newest ? watermark : this.seen;
   }
 
+  /**
+   * The held conversations start over on another line of history: the `seq` seen so far name
+   * messages the reader never saw, so none of them moves the cursor. The window is placed as if the
+   * conversation was opened now. Comes before the store shows the new state (`restored` precedes
+   * `changed`), hence the start that is read when the placement runs.
+   */
+  private onRestored(): void {
+    this.oldLine = true;
+    this.seen = -1n;
+    this.seenHere = -1n;
+    this.jump = undefined;
+    this.replan(() => {
+      const view = this.client.store.conversation(this.conversationId);
+      return view !== undefined && view.unread > 0n
+        ? { at: 'unread', after: view.lastReadSeq }
+        : LATEST;
+    });
+  }
+
   private onStore(): void {
     const view = this.client.store.conversation(this.conversationId);
     if (view === undefined) return;
@@ -549,7 +583,7 @@ export class TimelineWindow {
   }
 
   /** Places the window anew: everything queued or running for the previous placement is dropped. */
-  private replan(start: TimelineStart): void {
+  private replan(start: TimelineStart | (() => TimelineStart)): void {
     if (this.holdRead) {
       // What was seen while held lies above rows never shown: it moves no cursor later either.
       this.holdRead = false;
@@ -561,7 +595,9 @@ export class TimelineWindow {
     this.loadingNewer = false;
     this.chain = Promise.resolve();
     this.rebuild();
-    this.enqueue((generation) => this.place(generation, start));
+    this.enqueue((generation) =>
+      this.place(generation, typeof start === 'function' ? start() : start),
+    );
   }
 
   private enqueue(run: (generation: number) => Promise<void>): void {
@@ -970,6 +1006,7 @@ export class TimelineWindow {
     };
     this.jump = jump;
     this.seenHere = -1n;
+    this.oldLine = false;
     this.loaded = true;
     this.readVersion = this.placingAt;
     this.trim(place.key === undefined ? 'top' : 'both');

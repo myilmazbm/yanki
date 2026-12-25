@@ -158,6 +158,16 @@ kopyalanan blob orada okunmaz. Ayar dosyasında, günlükte ve tanılama çıkt�
 kimlik kaynağının sırrı gibi okur: hizmet hesabı anahtar halkasının tanımlayıcısının adlandırdığı grubun üyesidir
 (`Yanki:Identity:KeyRing:ProtectionDescriptor`; `docs/configuration.md`). Okumalar düğümde en çok 60 saniye bellekten
 verilir. Erişim yalnız `IMediaNodeKeyStore` ve `IWebPushKeyStore` (`Yanki.Data/Secrets/SqlClusterSecretStore`) üzerindendir.
+**`chat-lineage` satırı sır değildir**, `/sync`'in `lineage` değeridir (`docs/protocol.md`, "İstemcinin imleçleri", kural 6):
+`public_part` = `<kimlik>` ya da `<kimlik>/<çatal>`, `protected_value` boş. İstemci yalnız kimliği görür. Çatal, SQL Server'ın
+`sys.database_recovery_status.recovery_fork_guid`'inin düğümlerin son gördüğü değeridir: her `RESTORE` (en yeni yedekten de) ve
+anlık görüntüye dönüş onu değiştirir; yeniden başlatma, tam ve günlük yedeği, offline/online ve detach/attach değiştirmez (SQL
+Server 2025 LocalDB'de denendi). Okumak için servis hesabının `db_datareader` üyeliği yeter. `api` düğümü açılışta ve 30 sn'de bir
+okur; satır yoksa yazar, çatal değişmişse kimliği yeniler. Her değişiklik yerine geçtiği metni adlandırır, bu yüzden düğümler
+tek değerde birleşir. Çatal kimliğin içinde değil yanındadır: çatalı okuyabilen ve okuyamayan düğümler aynı değeri verir. Veritabanı
+bir kullanılabilirlik grubundaysa yeni çatal yalnız kaydedilir, kimlik değişmez (kayıpsız bir yük devretmenin çatalı koruduğu
+doğrulanmadı ve bütün istemcileri baştan yükletmemelidir); orada `yanki lineage renew` gerekir. Okuyan ve yazan:
+`Yanki.Data/Lineage`.
 
 **`data_protection_keys`** — Tüm düğümlerin paylaştığı ASP.NET Data Protection anahtar halkası (karar K6): anahtar başına bir
 XML satırı, DPAPI-NG ile yapılandırılmış tanımlayıcıya (düğüm grubu) şifreli. Satırlar **asla güncellenmez veya silinmez**:
@@ -1379,6 +1389,7 @@ aşımı soğuk LocalDB için 60 s'ye çıkarılır.
 | `IPushSubscriptionStore` → `SqlPushSubscriptionStore` | singleton | M5: web push abonelikleri |
 | `IMediaNodeKeyStore`, `IWebPushKeyStore` → `SqlClusterSecretStore` | singleton | M5: `cluster_secrets`; kimlik modülünün `ISecretProtector`'ını ister |
 | `MediaOptions`, `PushOptions` | seçenek | M5: `Yanki:Media` ve `Yanki:Push` (`docs/configuration.md`); medya ve push modülleri kendi kayıtlarını yapana dek burada bağlanır |
+| `IHistoryLineageStore` → `SqlHistoryLineageStore`; `IHistoryLineage` → `HistoryLineage` | singleton; `api` düğümünde barındırılan hizmet | `/sync`'in `lineage` değeri (`cluster_secrets`, `chat-lineage`) |
 | `IClusterNodeRegistry` → `SqlClusterNodeRegistry` | singleton | |
 | `IDoctorCheck` → `SqlDoctorCheck` | singleton (enumerable) | `yanki doctor` kontrolü, adı `sql` |
 | `SqlConnectionSource` | singleton | EF dışı yolların ADO.NET bağlantıları |

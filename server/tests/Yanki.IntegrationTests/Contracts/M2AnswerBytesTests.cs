@@ -56,7 +56,9 @@ public sealed class M2AnswerBytesTests(YankiApplicationFactory factory) : IClass
         Assert.Equal(200, sync.Status);
         Assert.Equal(
             """{"conversations":[{"id":"0190f0a1-0000-7000-8000-000000000001","type":"group","lastSeq":"2","lastRev":"1","lastReadSeq":"1","visibleFromSeq":"1","membersRev":"3","role":"owner","title":"Ekip","lastMessageAt":"2026-11-28T09:00:00.123Z"},{"id":"0190f0a1-0000-7000-8000-000000000002","type":"dm","lastSeq":"0","lastRev":"0","lastReadSeq":"0","visibleFromSeq":"1","membersRev":"1","role":"member","dmPeerId":"0190f0a1-0000-7000-8000-00000000000b"}],"serverTime":"""
-            + Quote(sync.Json.GetProperty("serverTime").GetString()!) + "}",
+            + Quote(sync.Json.GetProperty("serverTime").GetString()!)
+            // The one later addition: the line of history (docs/protocol.md, client watermark rule 6), the last member.
+            + ",\"lineage\":" + Quote(sync.Json.GetProperty("lineage").GetString()!) + "}",
             sync.Body);
 
         Assert.Equal(200, history.Status);

@@ -61,6 +61,8 @@ export interface SyncResult {
   /** Every current membership of the caller. A conversation not listed is not the caller's. */
   conversations: SyncConversation[];
   serverTime: number;
+  /** The line of history the server serves (opaque); absent from an older server. */
+  lineage?: string;
 }
 
 /** Query of `GET /api/v1/conversations/{id}/messages`: at most one of the two cursors. */

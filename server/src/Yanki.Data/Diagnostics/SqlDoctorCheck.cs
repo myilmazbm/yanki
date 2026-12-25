@@ -4,6 +4,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Yanki.Core.Data;
 using Yanki.Core.Diagnostics;
+using Yanki.Data.Lineage;
 
 namespace Yanki.Data.Diagnostics;
 
@@ -21,7 +22,8 @@ namespace Yanki.Data.Diagnostics;
 /// missing, not accessible, or has no migration applied at all is an error: there is no schema to
 /// serve. The session lookups and the session end poll log in with an <c>Application Name</c> of their own
 /// (<see cref="SqlConnectionSource.OpenSessionCheckAsync"/>); a login refused under that name is an error, because
-/// a node then cannot check a session that is not in its cache.
+/// a node then cannot check a session that is not in its cache. The line ends with whether the nodes notice a restore of
+/// the database by themselves (<see cref="StoredLineage"/>) or <c>yanki lineage renew</c> is needed after one.
 /// </remarks>
 public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScopeFactory scopeFactory)
     : IDoctorCheck
@@ -169,6 +171,8 @@ public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScop
                 details);
         }
 
+        string restore = await DescribeRestoreAsync(details, cancellationToken);
+
         var problems = new List<string>(3);
         if (!readCommittedSnapshot)
         {
@@ -189,7 +193,36 @@ public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScop
             $"database '{connections.DatabaseName}', checked as {checkedAs}";
 
         return problems.Count == 0
-            ? DoctorResult.Ok($"{summary}: ready.", details)
-            : DoctorResult.Warning($"{summary}: {string.Join("; ", problems)}.", details);
+            ? DoctorResult.Ok($"{summary}: ready. {restore}", details)
+            : DoctorResult.Warning($"{summary}: {string.Join("; ", problems)}. {restore}", details);
+    }
+
+    /// <summary>What the nodes wrote, not what the doctor's own account could read: the nodes' account decides.</summary>
+    private async Task<string> DescribeRestoreAsync(Dictionary<string, string> details, CancellationToken cancellationToken)
+    {
+        const string Manual = "After a restore run 'yanki lineage renew' before the nodes start";
+        SqlHistoryLineageStore.State state;
+        try
+        {
+            await using var connection = await connections.OpenProbeAsync(cancellationToken);
+            state = await SqlHistoryLineageStore.ReadStateAsync(connection, connections.CommandTimeoutSeconds, cancellationToken);
+        }
+        catch (SqlException)
+        {
+            details["restoreDetection"] = "unreadable";
+            return $"{Manual}: whether the nodes notice one could not be read.";
+        }
+
+        (string detection, string sentence) = StoredLineage.Parse(state.Text) switch
+        {
+            _ when state.Replicated => ("manual", $"{Manual}: the database is in an availability group, where the nodes do not decide it."),
+            null => ("not recorded", "Whether the nodes notice a restore is known once an api node has started on this version."),
+            { Fork: null } => ("manual", $"{Manual}: the nodes' account has not recorded SQL Server's recovery fork (normal for 30 s after the first start or the command)."),
+            { Fork: { } seen } when state.Fork is { } now && now != seen =>
+                ("restore pending", "The database was restored and no api node has noticed it yet; a running one does within 30 s."),
+            _ => ("automatic", "A restore of the database is noticed by the nodes themselves."),
+        };
+        details["restoreDetection"] = detection;
+        return sentence;
     }
 }

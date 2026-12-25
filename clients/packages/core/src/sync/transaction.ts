@@ -36,6 +36,8 @@ export class Transaction {
   needSync = false;
   /** `GET /api/v1/teams` is needed (an unknown team id in a `/sync` row). */
   needTeams = false;
+  /** This write drops what was held of an older line of history (`lineage`, watermark rule 6). */
+  restored = false;
   /**
    * Messages stored for the first time in this write, with the conversation state at that moment:
    * the engine decides their Activity items before the write (docs/m3-plan.md P19 h).

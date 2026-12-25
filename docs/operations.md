@@ -1503,7 +1503,18 @@ Geri yükleme sırası:
 4. `search` düğümlerinde, servisler başlamadan, indeks dizininin içini silin
    (`Yanki:Search:IndexDirectory`); servis açılışta indeksi geri yüklenen veritabanından yeniden kurar. Geri
    yükleme `message_changes`'i ve mesajları geri götürdüğü için eski indeks yeni veritabanıyla uyuşmaz.
-5. Her düğümde `yanki doctor`.
+5. İstemcilere veritabanının geri gittiği bildirilmelidir. `RESTORE` ile yapılan dönüşü `api` düğümleri açılışta kendileri fark
+   eder (düğüm logunda ve Uygulama günlüğünde olay **3806**, Warning; küme başına bir kez). `yanki doctor`'ın `sql` satırı "After a
+   restore run 'yanki lineage renew'" diyorsa (kullanılabilirlik grubundaki veritabanı; çatalı okuyamayan servis hesabı) ya da
+   veritabanı `RESTORE` olmadan geri götürüldüyse (disk ya da sanal makine anlık görüntüsü, kopyalanıp geri konan `.mdf`/`.ldf`:
+   bunu ne SQL Server ne `doctor` söyler) servisler başlamadan **bir** düğümde, yükseltilmiş istemde ve veritabanına yazabilen bir
+   hesapla `yanki lineage renew` çalıştırın. Gereksiz yere çalıştırmanın bedeli herkesin listesinin bir kez yeniden yüklenmesidir.
+6. Servisleri başlatın (`Start-Service Yanki`); her düğümde `yanki doctor`.
+
+Geri yüklemeden sonra kullanıcıların konuşma listesi ve mesajları kendiliğinden bir kez yeniden yüklenir, yedekten sonra yazılmış
+mesajlar ekranlardan kalkar; gönderilmemiş mesajlar korunur ve gönderilir. Bunun için düğümün de açık sayfanın da `lineage`'ı bilen
+bir sürümde olması gerekir: daha eski bir sürüme dönüldüyse kullanıcılar oturumu kapatıp yeniden açar (yerel veriler silinir;
+kapatmadan önce bekleyen mesajların gitmesini beklesinler).
 
 Kurtarma hedefleri: RPO 15 dakika (log yedeği aralığı), RTO 1 saat (tek veritabanı +
 pay geri yükleme).
@@ -1566,7 +1577,7 @@ Bugün var olan denetimler (tam liste):
 | `files-scanner` | (M4) Kötü amaçlı yazılım taraması (§14): tarama açık mı, AMSI sağlayıcısı kayıtlı mı, bu `worker` düğümünün geçerli bir kanıtı var mı ve hangi boyut için (yoksa Error: `yanki doctor --prove-scanner`; pay yazılmamış düğümde Warning, §14.4), hangi düğümler tarar ve yayınlar, son 24 saatte taranamayan (varsa Warning) ve taranmayan dosya sayısı. Kendisi tarama yapmaz |
 | `push-relay` | (M5) Aktarıcı portu açık düğümde: kip, sertifika, kabul edilen iç düğümler, her izinli son ek için aktarıcıda ad çözümü ve 443'te TLS el sıkışması (hiçbir şey gönderilmez; §21.4) |
 | `push-relay-link` | (M5) Push'u aktarıcı üzerinden gönderen `api` düğümünde: aktarıcıya karşılıklı TLS, sabitlenen kimlik ve aktarıcının hiçbir şey göndermeden reddettiği bir çağrı (§21.4) |
-| `sql` | `doctor`'ın hangi hesapla bağlandığı (`checkedAs`: çalıştıran kişinin Windows kimliği ya da bağlantı dizesindeki SQL girişi; servis hesabı değildir, servisin girip giremediğini `/readyz` söyler), veritabanına erişim (ana bağlantı dizesiyle ve oturum denetimi havuzunun `Application Name`'iyle; ikincisi reddedilirse Error, `docs/configuration.md` "Oturum denetimi havuzu"), beklenen ayarlar (`READ_COMMITTED_SNAPSHOT` ve `AUTO_UPDATE_STATISTICS_ASYNC` açık; kapalıysa uyarı, `docs/data-model.md` "İstatistikler") ve bekleyen göçler (bekleyen göç uyarıdır: `yanki migrate`) |
+| `sql` | `doctor`'ın hangi hesapla bağlandığı (`checkedAs`: çalıştıran kişinin Windows kimliği ya da bağlantı dizesindeki SQL girişi; servis hesabı değildir, servisin girip giremediğini `/readyz` söyler), veritabanına erişim (ana bağlantı dizesiyle ve oturum denetimi havuzunun `Application Name`'iyle; ikincisi reddedilirse Error, `docs/configuration.md` "Oturum denetimi havuzu"), beklenen ayarlar (`READ_COMMITTED_SNAPSHOT` ve `AUTO_UPDATE_STATISTICS_ASYNC` açık; kapalıysa uyarı, `docs/data-model.md` "İstatistikler") ve bekleyen göçler (bekleyen göç uyarıdır: `yanki migrate`). Satırın sonu geri yüklemeyi düğümlerin kendilerinin mi fark ettiğini, yoksa `yanki lineage renew`'un mu gerektiğini söyler (`restoreDetection`: `automatic`, `manual`, `not recorded`, `restore pending`, `unreadable`; düğümlerin kaydettiğine bakar, `doctor`'ı çalıştıran hesabın hakkına değil; düzeyi değiştirmez, §7) |
 
 Mesh eşleri ve `jobs` gecikmesi (M2) ve LiveKit (M5) denetimleri ilgili
 özellikle gelir; SQL'e göre saat kayması denetimi M2 için açık bir iştir. Disk alanı ve saat

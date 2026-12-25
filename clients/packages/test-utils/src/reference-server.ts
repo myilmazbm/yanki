@@ -925,6 +925,8 @@ export class ReferenceServer {
    * real node changes its level only by restarting, so callers drop the connections too.
    */
   featureLevel: number;
+  /** `lineage` of `/sync`: a test that restores the store gives another value, `undefined` an older server. */
+  lineage: string | undefined = 'reference';
   private readonly allowDeleteOwnMessage: boolean;
   private readonly createTeamsRestrictedToAdmins: boolean;
   private readonly liveThread: () => boolean;
@@ -3653,7 +3655,9 @@ export class ReferenceServer {
     const conversations = [...this.conversations.values()]
       .filter((c) => c.members.has(userId))
       .map((c) => this.syncRow(c, userId));
-    return { conversations, serverTime: iso(this.now()) };
+    const body: Json = { conversations, serverTime: iso(this.now()) };
+    if (this.lineage !== undefined) body.lineage = this.lineage;
+    return body;
   }
 
   private intParam(
