@@ -99,7 +99,7 @@ client.close('logout'); // Bye gönderir, 1000 ile kapatır, yeniden bağlanmay�
 | --- | --- |
 | `state` | `'idle' \| 'connecting' \| 'authenticating' \| 'open' \| 'reconnecting' \| 'closed'` |
 | `rttMs` | Son RTT örneği (ms) ya da `null`. |
-| `welcome` | Açık oturumun `Welcome`'ı ya da `null`. |
+| `welcome` | Açık oturumun `Welcome`'ı ya da `null` (`open` dışında hep `null`; uygulamanın `close()`'unda soket kapanınca). |
 | `endpoint` | Şu anki (ya da son) denemenin ucu. |
 | `connect()` | Bağlanmaya başlar; `close()` sonrası yeniden bağlanmayı tekrar etkinleştirir. Planlanmış bir yeniden bağlanma sırasında (bir `reconnectScheduled` dinleyicisinin içinden bile) zamanlayıcıyı iptal edip hemen dener. |
 | `close(reason?)` | `Bye` gönderir, 1000 ile kapatır, yeniden bağlanmayı kapatır. |
@@ -161,6 +161,13 @@ stateDiagram-v2
     reconnecting --> closed: close()
     closed --> connecting: connect()
 ```
+
+İstemci kapanışı kendisi başlattığında (Pong zaman aşımı, `Reconnect`) `open`'dan **o anda** çıkar, soketin `onclose`'unu
+beklemez: kapanan soket yeni çerçeve almaz ve ölü bağlantıda `onclose` ancak 3 sn'lik bekçiden gelir. Yeniden bağlanmanın
+gecikmesi yine kapanıştan sonra başlar; bu arada gelen `connect()` bir şey yapmaz. Düşürme (`too_many_connections`) de kapanana
+dek `reconnecting` görünür, sonra `closed` olur. Kapanana dek gelen çerçeveler yine işlenir; yalnız presence ve
+`Focus` yanıtı yok sayılır (ikisi de bağlantıya aittir). İki durumda soket kapanırken `state` hâlâ `open`'dır: uygulamanın kendi
+`close()`'u ve karşı tarafın başlattığı kapanış; o sırada yapılan istek `disconnected` (ya da `closed`) ile hemen reddedilir.
 
 ## El sıkışma
 
@@ -404,6 +411,12 @@ M2'den kalan kurallar:
   hatasını bekler. Geçici hatalar (`RATE_LIMITED` en erken `retryAfterMs` sonra, `UNAVAILABLE`,
   `INTERNAL`, zaman aşımı: 1 sn → ×2 → 30 sn) aynı `clientMsgId` ile yinelenir; kopuşta uçan
   gönderim yeni bağlantıda yeniden gider.
+- Bağlantısı gittiği için reddedilen bir istekten sonra kuyruk o bağlantıda (`Welcome`'da) bir şey denemez, `state` ne derse
+  desin; bir sonraki `Welcome` hemen, beklemeden sürdürür. Aynı kayıt arada bir zamanlayıcı ya da yeni bir bağlantı olmadan iki
+  kez gönderilmez (yoksa kapanan sokette söz işleri döngüye girer ve sayfa donar).
+- Gövde (ve `metadata`) `send` ve `edit`'te, doğrulamadan ve saklamadan önce iyi biçimli yapılır (`text/wellFormed.ts`: her
+  eşsiz vekil U+FFFD olur, uzunluk değişmez); ekrandaki, depodaki ve sunucudaki metin aynıdır. Eski sürümün sakladığı gönderim
+  kuyruk yüklenirken, saklanmış düzenleme gönderilirken aynı biçimde düzelir.
 - Kayıt yalnız `Ack`'in sonucunu (ya da aynı `clientMsgId`'li kendi olayını) uygulayan yazımla
   silinir. Kalıcı hata (`CONFLICT`, `LIMIT_EXCEEDED`, `INVALID_FRAME`, `NOT_FOUND`, `FORBIDDEN`)
   kaydı `failed` yapar ve saklar; sıradaki gönderim devam eder. `retrySend`/`discardSend` kullanıcı

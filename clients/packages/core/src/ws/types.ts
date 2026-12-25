@@ -17,6 +17,10 @@ import type { WebSocketFactory } from './WebSocketLike.js';
  *   │                     └────────── timer ────── reconnecting ◄──── drop ────┘
  *   └──────────────────── close() / fatal ──────────► closed
  * ```
+ *
+ * A drop starts when the client asks the socket to close (a missed `Pong`, a `Reconnect` frame), not
+ * when the socket reports it: `open` means that a request can be written. The one window left is a
+ * close the other side started: a request made then rejects with `disconnected`.
  */
 export type WsClientState =
   'idle' | 'connecting' | 'authenticating' | 'open' | 'reconnecting' | 'closed';

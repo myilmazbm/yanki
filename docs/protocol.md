@@ -34,6 +34,8 @@ tarafın testlerinde çalıştırılır. HTTP uçlarının gövde biçimleri de 
 - Bilinmeyen veya boş `oneof` gövdesi: `Welcome`'dan önce her Hello-dışı çerçeve gibi `Error{HELLO_REQUIRED}` + 1008;
   `Welcome`'dan sonra `Error{INVALID_FRAME, rid}` ve bağlantı **açık kalır** (eski düğümde yeni istemci için ileri
   uyumluluk). Ayrıştırılamayan JSON ve binary çerçeve `Error{INVALID_FRAME}` + 1003.
+- İstemci yalnız iyi biçimli UTF-16 metin gönderir: eşsiz vekil (yarım emoji) taşıyan çerçeve ayrıştırılamaz ve bağlantıyı
+  1003 ile kalıcı kapatır; istemci gövdeyi göndermeden, yerelde saklamadan **önce** iyi biçimli yapar (her eşsiz vekil U+FFFD olur).
 - İstemci tarafında bilinmeyen ya da boş gövdeli sunucu çerçevesi sessizce yok sayılır (**M3 değişikliği**, "Duyuru ve sürüm
   uyumu (T8)").
 - Azami çerçeve boyutu varsayılan 64 KiB (`Yanki:Realtime:MaxFrameBytes`); aşılırsa `Error{INVALID_FRAME}` ve kapatma kodu 1009.
@@ -75,7 +77,7 @@ Sunucunun kullandığı WebSocket kapatma kodları ve istemcinin zorunlu davran�
 | 1000 | İstemcinin `Bye`'ına veya istemcinin başlattığı kapatmaya yanıt | `closed`; yeniden bağlanmaz |
 | 1001 | Drain (`Reconnect{reason:"draining"}` sonrası), düşürme (`Reconnect{reason:"too_many_connections"}` sonrası) veya bağlantıda beklenmeyen sunucu hatası (çerçevesiz) | `Reconnect` alındıysa `reason`'a göre (aşağıya bakın), yoksa backoff ile yeniden bağlan |
 | 1002 | `PROTOCOL_VERSION_UNSUPPORTED` | kalıcı; `closed` |
-| 1003 | Ayrıştırılamayan JSON, binary çerçeve | kalıcı; `closed` (istemci hatası) |
+| 1003 | Ayrıştırılamayan JSON (eşsiz vekil taşıyan metin dahil, "Kodlama"), binary çerçeve | kalıcı; `closed` (istemci hatası) |
 | 1008 | `HELLO_REQUIRED` (Welcome öncesi Hello-dışı çerçeve veya Hello zaman aşımı), `UNAUTHENTICATED` (el sıkışmada veya açık bağlantıda oturum sona erince, aşağıya bakın) | `Error{HELLO_REQUIRED}` sonrası: backoff ile yeniden bağlan (Hello geç ulaştı). `Error{UNAUTHENTICATED}` sonrası veya öncesinde `Error` çerçevesi yoksa: kalıcı; `closed` (istemci `retryOnAuthFailure` ile yeniden deneyebilir) |
 | 1009 | Çerçeve `MaxFrameBytes`'ı aştı (`Error{INVALID_FRAME}` sonrası) | backoff ile yeniden bağlan |
 | 1013 | Drain sırasında yeni bağlantı reddedildi (`Reconnect` çerçevesi **yok**) | backoff ile yeniden bağlan |
