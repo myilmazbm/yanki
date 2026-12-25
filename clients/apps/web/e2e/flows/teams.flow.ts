@@ -132,7 +132,9 @@ test('team and open channel: create, add, join, write both ways', async ({ perso
   await expect(channelDetails).toBeHidden();
 });
 
-test('private channel: invitation, name and topic, archive, notify level', async ({ person }) => {
+test('private channel: invitation, name and topic, admin role, archive, notify level', async ({
+  person,
+}) => {
   const [ownerOrdinal, invitedOrdinal, otherOrdinal] = PEOPLE_B.privateChannel;
   const ada = await person(ownerOrdinal);
   const can = await person(invitedOrdinal);
@@ -206,6 +208,32 @@ test('private channel: invitation, name and topic, archive, notify level', async
   });
   await expect(renamed.getByText('Kesinleşen bütçe')).toBeVisible();
   await expect(chatList(can.page, t).getByRole('link', { name: 'bütçe 2027' })).toBeVisible();
+
+  // Ada makes Can a channel admin, then takes the role back: an admin's action comes and goes in
+  // the details Can has open, without a reload.
+  await chatList(can.page, t).getByRole('link', { name: 'bütçe 2027' }).click();
+  await can.page.getByRole('button', { name: t.timeline('channelDetails') }).click();
+  const canDetails = can.page.getByRole('dialog', {
+    name: `${t.teams('channelDetailsTitle', { name: 'bütçe 2027' })} · ${team}`,
+  });
+  const adminAction = canDetails.getByRole('button', { name: t.teams('addMembers') });
+  await expect(canDetails.getByText(t.teams('roleMember')).first()).toBeVisible();
+  await expect(adminAction).toHaveCount(0);
+  for (const give of [true, false]) {
+    await renamed
+      .getByRole('button', { name: t.teams('memberActions', { name: can.displayName }) })
+      .click();
+    const action = t.teams(give ? 'makeAdmin' : 'removeAdmin');
+    await ada.page.getByRole('menuitem', { name: action }).click();
+    const role = ada.page.getByRole('dialog', {
+      name: t.teams(give ? 'makeAdminTitle' : 'removeAdminTitle', { name: can.displayName }),
+    });
+    await role.getByRole('button', { name: t.teams('changeRole') }).click();
+    await expect(role).toBeHidden();
+    await expect(adminAction).toHaveCount(give ? 1 : 0);
+  }
+  await can.page.keyboard.press('Escape');
+  await expect(canDetails).toBeHidden();
 
   // Archived after a confirmation: Can can read, not write.
   await renamed.getByRole('button', { name: t.teams('archive') }).click();
