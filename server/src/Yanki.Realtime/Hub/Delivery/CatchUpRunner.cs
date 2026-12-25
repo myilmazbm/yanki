@@ -108,6 +108,8 @@ internal sealed class CatchUpRunner
         }
     }
 
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Any failed read but the stop is retried with the back-off, then logged and given up.")]
     private async Task<RecentPage?> ReadPageAsync(string trigger, DateTime fromUtc, Guid? afterId, CancellationToken cancellationToken)
     {
         for (int attempt = 0; ; attempt++)
@@ -116,8 +118,9 @@ internal sealed class CatchUpRunner
             {
                 return await _readers.Delivery.ReadRecentAsync(fromUtc, afterId, PageSize, cancellationToken);
             }
-            catch (DataUnavailableException ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
+                // Whatever the failure: the bus already counts this window as run, so no later run would read it again.
                 if (attempt < RetryBackoff.Length)
                 {
                     await Task.Delay(RetryBackoff[attempt], _timeProvider, cancellationToken);

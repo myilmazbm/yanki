@@ -733,9 +733,9 @@ internal sealed class LocalDelivery : IHubDelivery, IChatEventSink, IClusterRece
                         Targets.RemoveFocus(target, conversationId);
                     }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
-                    // Kept until the next sweep.
+                    // Kept until it is due again; a cancellation that is not the stop does not end the walk either.
                 }
             }
 
