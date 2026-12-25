@@ -3,9 +3,9 @@
     Tests how deploy\windows\Install-Yanki.ps1 grants the service account read access to a certificate's private key.
 
 .DESCRIPTION
-    Without -RealKeys: the script's own functions, taken out of it by the parser (nothing else of the script runs), against
-    stand-in key objects and files in a folder of the temp directory. No certificate, key or setting of the machine is
-    read or changed; safe on a workstation.
+    Without -RealKeys: the script's own functions, taken out of it by the parser, against stand-in key objects and
+    files in a folder of the temp directory; then what the script prints about the grant in a dry run (-ConfigOnly
+    -WhatIf, which writes nothing). No certificate, key or setting of the machine is changed; safe on a workstation.
 
     With -RealKeys (a GitHub Actions runner only, with -AcknowledgeThrowAwayRunner, elevated): also makes throw-away
     certificates in LocalMachine\My, one with a CNG key, one with a legacy CSP key, one without its private key, and runs

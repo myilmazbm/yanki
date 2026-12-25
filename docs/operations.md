@@ -134,9 +134,10 @@ diske konmaz.
    `Install-Yanki.ps1 -AclOnly -ServiceAccount 'CORP\yanki$' -CertificateThumbprint <yeni-parmak-izi>` ile (klasör izinlerini de
    yeniden uygular, bunun için hesabı ister; program varsayılan klasörde değilse `-InstallDir`'i de verin). Push aktarıcısında komut
    rolü de ister, yoksa aktarıcının sertifikasına bakmaz: `Install-Yanki.ps1 -AclOnly -Roles push-relay
-   -ServiceAccount 'NT AUTHORITY\LocalService' -RelayCertificateThumbprint <yeni-parmak-izi>`. (b) Betik anahtarın dosyasını bulamadıysa: iletinin adlandırdığı
-   sertifikada izni bloğun altında anlatılan yoldan verin, sonra kurulumu `-SkipKeyGrant` ekleyerek yeniden çalıştırın: betik
-   yalnız izin veremediği anahtarı atlar (sertifikayı adlandıran bir uyarıyla), öteki sertifikalara izni yine verir. Blok, yükseltilmiş PowerShell'de, tamamı bir kerede
+   -ServiceAccount 'NT AUTHORITY\LocalService' -RelayCertificateThumbprint <yeni-parmak-izi>`.
+   (b) Betik anahtarın dosyasını bulamadıysa: iletinin adlandırdığı sertifikada izni bloğun altında anlatılan yoldan verin,
+   sonra kurulumu `-SkipKeyGrant` ekleyerek yeniden çalıştırın: betik yalnız izin veremediği anahtarı atlar (sertifikayı
+   adlandıran bir uyarıyla), öteki sertifikalara izni yine verir. Blok, yükseltilmiş PowerShell'de, tamamı bir kerede
    yapıştırılarak:
 
 ```powershell
