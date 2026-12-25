@@ -142,7 +142,8 @@ export interface SyncEngineEvents extends Record<string, unknown[]> {
   activity: [];
   /**
    * The server's store went back or was replaced (`/sync` named another `lineage`): every held
-   * conversation was dropped and starts over from that `/sync`. The queued sends stay.
+   * conversation was dropped and starts over from that `/sync`. The queued sends stay. Emitted
+   * before that write's `changed`: a listener lets go of old positions before it sees the new rows.
    */
   restored: [];
   /** `GET /api/v1/teams` answered. */
@@ -1415,13 +1416,15 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     const behind = new Map<string, bigint>();
     const { lineage } = result;
     let known: string | undefined;
-    let restored = false;
     return this.enqueueOp(async (tx) => {
       // Rule 6: no value held (the first run that knows it) or none sent (an older server) is no reset.
       if (lineage !== undefined) known = await this.storage.kv.get(LINEAGE_KEY);
-      restored = known !== undefined && known !== lineage;
-      // An event that arrived while the request was out went with the held state: read once more.
-      if (restored) tx.needSync = true;
+      const restored = known !== undefined && known !== lineage;
+      if (restored) {
+        tx.restored = true;
+        // An event that arrived while the request was out went with the held state: read once more.
+        tx.needSync = true;
+      }
       const listed = new Set<string>();
       const teams = new Set(this.teamList.map((t) => t.id));
       for (const row of result.conversations) {
@@ -1437,11 +1440,6 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         if (!listed.has(id) && tx.peek(id) !== undefined) tx.deleteConversation(id);
       }
     }).then(async () => {
-      if (restored) {
-        // Message ids of the old line: an operation queued from now on waits for its send's new id.
-        this.storedSends.clear();
-        this.emitSafe('restored');
-      }
       // After the rows: a crash in between only starts over once more.
       if (lineage !== undefined && known !== lineage)
         await this.storage.kv.set(LINEAGE_KEY, lineage);
@@ -1771,6 +1769,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     for (const id of tx.operationDelete) this.operationMirror.delete(id);
     for (const [id, op] of tx.operationPut) this.operationMirror.set(id, op);
     const conversations = [...new Set([...tx.drafts.keys(), ...tx.deleted])];
+    if (tx.restored) {
+      // Message ids of the old line: an operation queued from now on waits for its send's new id.
+      this.storedSends.clear();
+      this.emitSafe('restored');
+    }
     if (resolved.length > 0) this.emitSafe('outboxResolved', resolved);
     if (operationsChanged) this.emitSafe('operations');
     if (conversations.length > 0 || tx.messagesChanged.size > 0) {

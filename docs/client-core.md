@@ -318,8 +318,10 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
   farklıysa aynı sıfırlama isteğin çıktığı anda bilinen her konuşmaya, sayaçlara bakılmadan uygulanır. Satırlar tek yazmada
   değişir, yeni değer ondan **sonra** yazılır: arada bir çökme yalnız sıfırlamayı yineler. Outbox ve işlemler kalır (yalnız
   `acked` katmanlar düşer); kaybolmuş bir mesajı adlandıran işlem sunucudan `NOT_FOUND` alır ve `operationFailed` olur. Motor
-  `restored` olayını yayınlar, istemci bekleyen `MarkRead`'lerini bırakır; ardından `[0, 2 sn]` içinde bir `/sync` daha gider
-  (istek yoldayken gelen olaylar için). Açık konuşma son sayfasını yeniden okur.
+  `restored` olayını o yazmanın `changed`'inden **önce** yayınlar: istemci bekleyen `MarkRead`'lerini, açık konuşma penceresi
+  (`@yanki/hooks`) görülen en yüksek `seq`'i bırakır; ardından `[0, 2 sn]` içinde bir `/sync` daha gider
+  (istek yoldayken gelen olaylar için). Açık pencere, konuşma o an açılmış gibi
+  yeniden yerleşir (okunmamış varsa ilk okunmamışta); o ana kadar ekranda kalan eski satırlar okuma imlecini ilerletmez.
 - **Taslak konuşma.** `/sync`'in henüz bilmediği bir konuşmanın olayı bir taslak (`synced: false`)
   yaratır ve `/sync` ister; taslak imleçlerini `H = 0`'dan sayar, `/sync` onu listeleyince normal
   satıra döner ve delikleri doldurulur.
@@ -730,7 +732,8 @@ silinmekte olan veritabanına yazılmaz (reddedilir, yeniden denenmez).
 **`MarkRead`.** Konuşma başına saniyede en çok bir; bağlantı kopması, zaman aşımı ya da geçici hata (`RATE_LIMITED`,
 `UNAVAILABLE`, `INTERNAL`) sonrası aynı değer yeniden gönderilir (sunucu en büyüğü tutar); `RATE_LIMITED` sonrası en erken
 `retryAfterMs` geçince. Bağlantı yokken bekleyen değer `Welcome`'da değil, yeni bağlantının ilk `/sync`'inden sonra gider
-(`synced`; başka bir `lineage` gelirse hiç gitmez, kural 6). Süreç içinde istenmiş bir değer ya da yerel imlecin zaten ulaştığı bir değer gönderilmez.
+(`synced`; başka bir `lineage` gelirse hiç gitmez, kural 6). `Welcome` ile o `/sync` arasında yeni istenen bir
+okuma ise hemen gider: soy o arada değişmişse kural 6 onu tutamaz (açık konu). Süreç içinde istenmiş bir değer ya da yerel imlecin zaten ulaştığı bir değer gönderilmez.
 **Onarım (karar, 2026-12-01):** yerel imleç `Ack`'ten önce ilerlediğinden, arada bir çökme ya da kopma sunucuya hiç
 ulaşmamış bir okuma bırakabilir; bunu uygulama değil motor onarır. Bir `/sync` satırının `lastReadSeq`'i, istek yola
 çıktığında yerel imlecin zaten ulaştığı değerden küçükse (konuşma o satırla sıfırlanmadıysa) motor bunu yazma commit
