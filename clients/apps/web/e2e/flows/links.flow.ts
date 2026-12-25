@@ -129,7 +129,8 @@ test('a copied message link pasted into another conversation opens that message 
     .getByRole('button', { name: t.timeline('newMessagesButton', { count: 0 }) })
     .click();
   await expect(ada.page).not.toHaveURL(/[?&]seq=/);
-  await again.scrollIntoViewIfNeeded();
+  // The list is drawn anew when the jump ends: a link found a moment earlier may be gone, so the scroll is tried again.
+  await expect(async () => again.scrollIntoViewIfNeeded()).toPass();
   await expect(reply).not.toBeInViewport();
   await again.click();
   await expect(reply).toBeInViewport();
