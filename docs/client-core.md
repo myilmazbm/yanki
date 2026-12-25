@@ -321,6 +321,10 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
   anındaki su işaretinin ya da bilinen en yüksek değerin (`lastSeq`/`lastRev`) altındaysa (sunucu
   geri gitmiş; kural 5'ten sıkı) ya da görünürlük sınırı yükselmişse yerel durum atılıp yeniden
   kurulur.
+- **Üyelik ipucu (`MembershipChanged`).** Kullanıcının kendisi eklendiyse ya da çıkarıldıysa veya konuşma bilinmiyorsa `/sync`
+  istenir; öteki durumlarda yalnız üye listesi eskimiş sayılır. **Açık konu:** `docs/protocol.md` ("Üyelik ipuçları", M3
+  değişikliği) listeleri boş çerçevede de `/sync` ister, motor istemez: çerçeve kanalın her üyesine gider ve kimin rolünün
+  değiştiğini söylemez. Rolü değişen kişi yeni rolünü bu yüzden ancak bir sonraki `/sync`'te görür.
 - **Geri yüklenmiş sunucu (`lineage`, kural 6).** `/sync`'in `lineage` değeri `kv`'de (`yanki.sync.lineage`) saklanandan
   farklıysa aynı sıfırlama isteğin çıktığı anda bilinen her konuşmaya, sayaçlara bakılmadan uygulanır. Satırlar tek yazmada
   değişir, yeni değer ondan **sonra** yazılır: arada bir çökme yalnız sıfırlamayı yineler. Listelenen konuşmaların outbox'ı ve
@@ -433,10 +437,14 @@ M2'den kalan kurallar:
   `failed` olanlar da bekleyenler de, onlara `clientMsgId` ile bağlı işlemlerle aynı yazımda (sunucu onları kalıcı olarak
   reddeder, hiçbir ekran da artık göstermez). Kararı `MembershipChanged` değil `/sync` verir: istek yola çıkarken kuyrukta olan,
   konuşması yanıtta listelenmeyen ve yerelde de bulunmayan kayıt düşer; o sırada daha yeni bir `/sync` istenmişse karar
-  onundur. Böylece çıkarılıp hemen geri eklenen kişinin gönderimleri kalır, eski bir sürümün bıraktığı kayıtlar da ilk
-  `/sync`'te temizlenir. Sıfırlanan ama listelenen konuşma (kural 5 ve 6, yükselen görünürlük sınırı) kuyruğuna dokunmaz; geri
-  yüklemeden sonra artık var olmayan bir konuşmanınkiler düşer. Düşen kayıt `failedOperations`'ta sayılmaz ve bildirilmez:
+  onundur. Böylece yeniden eklenmesinin ipucu o yanıt uygulanmadan ulaşan kişinin gönderimleri kalır; eski bir sürümün
+  bıraktığı kayıtlar da ilk `/sync`'te temizlenir. **Açık konu:** kişi, sunucu o `/sync`'i okuduktan sonra geri eklenmiş ve
+  ipucu yanıt uygulandıktan sonra gelmişse gönderimleri silinmiş olur (kısa bir pencere; metin geri gelmez).
+  Sıfırlanan ama listelenen konuşma (kural 5 ve 6, yükselen görünürlük sınırı) kuyruğuna dokunmaz; geri yüklemeden sonra artık
+  var olmayan bir konuşmanınkiler düşer. Düşen kayıt `failedOperations`'ta sayılmaz ve bildirilmez:
   `audit_completed`'in alanlarında ona yer yoktur, sayısı yalnız istemcinin log satırındadır.
+  **Açık konu:** `docs/protocol.md` bu istisnayı henüz yazmaz ("Outbox kuralları (T11)" ve "İşlem kuyruğu (T14)" kural 5:
+  kalıcı hatada kayıt silinmez; "İstemcinin imleçleri" kural 6: geri yüklemede gönderilmemiş mesajlar kalır).
 
 ## Store ve API modülü
 
