@@ -14,7 +14,7 @@
 //     (about 0.2 kB); the upload path itself is the separate entry below; to 37 kB for the fixes before
 //     the pilot, 2026-12-25: 36.05 kB measured before m5-fix-sync-roles, 36.22 kB after; to 37.5 kB
 //     for the loss audit's undecided conversations, the same day: 36.82 kB before, 37.25 kB after; to 38 kB for
-//     the report of a difference whose range a skip took away, the same day: 37.25 kB before, 37.85 kB
+//     the report of a difference whose range a skip took away, the same day: 37.25 kB before, 37.88 kB
 //     after);
 //   * the upload entry (`@yanki/core/uploads`, `createFileSender`): 7 kB (M4, docs/m4-plan.md T12: a
 //     separate, lazily loaded entry with its own budget; 5.90 kB when it was written, 6.56 kB after its

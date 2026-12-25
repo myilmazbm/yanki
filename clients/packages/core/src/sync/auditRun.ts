@@ -36,7 +36,8 @@ import { auditDigest, DEFAULT_LOSS_AUDIT_BUDGET } from './lossAudit.js';
  * judged or reported as lost to a skip (below), was reset by a `/sync`, or the user left it. One is judged over the range in question and
  * then over what follows it, range by range up to `W`, in the same run when it can. A mismatch
  * stays stored the same way until a completion report that counts it was delivered; its
- * `audit_mismatch` is sent once per range and UTC day meanwhile.
+ * `audit_mismatch` is sent once per range and UTC day meanwhile. A run in which one of these could
+ * not be delivered sends no completion report, so the next run sends both.
  *
  * Only `(H, W]` is compared, so a difference whose range `H` entered (the skip of a gap of more
  * than 500 messages) can no longer be judged. It is reported as an `audit_mismatch` that says so
@@ -193,6 +194,8 @@ export async function runLossAudit(
   let ended = false as boolean;
   /** A `/sync` for a first difference while caught up was awaited in this run (at most one). */
   let reconciled = false;
+  /** A mismatch report did not reach the server: no completion report may close its conversation. */
+  let untold = false as boolean;
   const save = (value: AuditState): Promise<void> =>
     kv.set(STATE_KEY, JSON.stringify(value)).catch(() => undefined);
 
@@ -366,7 +369,9 @@ export async function runLossAudit(
       })
       .then(
         () => state.sent.push(key + (h > t.to ? h : t.to).toString()),
-        () => undefined,
+        () => {
+          untold = true;
+        },
       );
   };
 
@@ -515,7 +520,7 @@ export async function runLossAudit(
   const failedOperations = deps.failedOperations();
   const mismatches = found.size;
   let reported = false;
-  if (!aborted && Object.keys(state.open).every((id) => found.get(id))) {
+  if (!aborted && !untold && Object.keys(state.open).every((id) => found.get(id))) {
     try {
       await deps.ops.reportClientError({
         kind: 'audit_completed',

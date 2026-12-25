@@ -85,7 +85,7 @@ export interface LossAuditResult {
   /**
    * `true` when the completion report reached the server. A run sends none while a conversation is
    * undecided, in it or since an earlier run: a difference whose second check or `/sync` could not
-   * be made, or a client ahead of every answer. Run it again, with a growing pause.
+   * be made, or a client ahead of every answer; nor when a mismatch report did not arrive. Run it again, with a growing pause.
    */
   reported: boolean;
   /**

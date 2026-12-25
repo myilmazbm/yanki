@@ -164,6 +164,8 @@ describe('a loss audit difference that lasts', () => {
       synced?: readonly (Partial<StoredConversation> | undefined)[];
       /** Whether the completion report is taken. */
       delivered?: boolean;
+      /** Whether the reports of mismatches are taken. */
+      told?: boolean;
       /** The announcement is withdrawn during this `/sync`. */
       withdrawnAt?: number;
     } = {},
@@ -231,7 +233,7 @@ describe('a loss audit difference that lasts', () => {
       api,
       ops: {
         reportClientError: (report) => {
-          if (options.delivered === false && report.kind === 'audit_completed')
+          if (options[report.kind === 'audit_completed' ? 'delivered' : 'told'] === false)
             return Promise.reject(new Error('Unavailable'));
           reports.push(report);
           return Promise.resolve();
@@ -481,6 +483,34 @@ describe('a loss audit difference that lasts', () => {
       open: [],
     });
   });
+
+  // The completion report closes the conversation: alone it would leave the operator a count without
+  // a range.
+  it.each([
+    ['a mismatch', [], {}],
+    ['one that could not be judged', [true, false], { digests: missing(), first: jumped }],
+  ] as const)(
+    'holds the completion report back while %s was refused',
+    async (_, before, change) => {
+      const storage = new MemoryStorage();
+      if (before.length > 0) await run(before, { storage });
+      const later = { storage, ...change };
+      expect(await run([true, true], { ...later, told: false })).toMatchObject({
+        mismatches: 1,
+        reports: [],
+        open: [conversation(1).id],
+      });
+      expect(await run([true, true], later)).toMatchObject({
+        mismatches: 1,
+        reports: ['audit_mismatch', 'audit_completed'],
+        open: [],
+      });
+      expect(await run([true, true], { ...later, digests: missing() })).toMatchObject({
+        mismatches: 0,
+        reports: ['audit_completed'],
+      });
+    },
+  );
 
   it.each([
     ['a /sync reset it, also when a skip followed', { first: { ...jumped, heldSince: 2 } }],
