@@ -22,7 +22,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import type { Browser, BrowserContext, Page, Request } from 'playwright-core';
 import { send, startDirectChat, timeline } from '../../web/e2e/flows/chat.ts';
-import { MEDIA_BROWSER_ARGS } from '../../web/e2e/flows/fixtures.ts';
+import { drawingArgs, MEDIA_BROWSER_ARGS } from '../../web/e2e/flows/fixtures.ts';
 import { texts } from '../../web/e2e/flows/text.ts';
 import type { Texts } from '../../web/e2e/flows/text.ts';
 import { deviceLines, recordDevices } from '../../web/e2e/rig/device-record.ts';
@@ -417,7 +417,8 @@ async function inEdge(
     viewport: { width: 1280, height: 800 },
     locale: 'tr-TR',
     timezoneId: 'Europe/Istanbul',
-    args: [...MEDIA_BROWSER_ARGS],
+    // In software, as the web flows' browsers: a locked Windows session ends its cameras otherwise (fixtures.ts).
+    args: [...MEDIA_BROWSER_ARGS, ...drawingArgs('software')],
   });
   try {
     await context.grantPermissions(['camera', 'microphone'], { origin: rig.nodeUrl });

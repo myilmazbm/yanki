@@ -60,6 +60,19 @@ export const MEDIA_BROWSER_ARGS = [
   '--allow-loopback-in-peer-connection',
 ] as const;
 
+/**
+ * How a run's browsers draw. The flows' draw in software (`--disable-gpu`), as on the CI runners, which have no
+ * graphics processor: while the Windows session is locked, the browser's capture process dies in the display
+ * driver about a second after a camera opens, unless the graphics processor is off (../README.md). A
+ * measurement keeps the graphics path it was recorded with: the long forms (rig/long.config.ts) ask for `hardware`,
+ * and the desktop harness's measurements take `MEDIA_BROWSER_ARGS` alone. Not a `--disable-features` switch:
+ * Chromium honours only the last one, and Playwright passes its own.
+ */
+export type Drawing = 'software' | 'hardware';
+
+export const drawingArgs = (drawing: Drawing): readonly string[] =>
+  drawing === 'software' ? ['--disable-gpu'] : [];
+
 export interface Person {
   readonly ordinal: number;
   readonly userId: string;
@@ -237,7 +250,12 @@ export interface MediaAccess {
   browser(): Promise<Browser>;
 }
 
-interface WorkerFixtures {
+/** The option a configuration may set (rig/long.config.ts); every browser of a run follows it. */
+export interface DrawingOption {
+  drawing: Drawing;
+}
+
+interface WorkerFixtures extends DrawingOption {
   media: MediaAccess;
 }
 
@@ -255,12 +273,23 @@ async function nodeUrl(
 // A fixture hands its value on through its second argument; it is named `provide` here, not
 // Playwright's usual `use`, which the React hooks lint rules would take for React's `use`.
 export const test = base.extend<Fixtures, WorkerFixtures>({
+  drawing: ['software', { scope: 'worker', option: true }],
+  // The rig's first browser (people of the other nodes, strangers).
+  launchOptions: [
+    async ({ drawing, launchOptions }, provide) => {
+      await provide({
+        ...launchOptions,
+        args: [...(launchOptions.args ?? []), ...drawingArgs(drawing)],
+      });
+    },
+    { scope: 'worker' },
+  ],
   // eslint-disable-next-line no-empty-pattern -- Playwright's fixture signature
   rig: async ({}, provide) => {
     await provide(readRigInfo());
   },
   media: [
-    async ({ playwright }, provide) => {
+    async ({ playwright, drawing }, provide) => {
       let node: Promise<Exclude<MediaRigInfo, { error: string }>> | undefined;
       let browser: Promise<Browser> | undefined;
       await provide({
@@ -279,7 +308,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
           (browser ??= playwright.chromium.launch({
             channel: 'msedge',
             headless: true,
-            args: [...MEDIA_BROWSER_ARGS],
+            args: [...MEDIA_BROWSER_ARGS, ...drawingArgs(drawing)],
           })),
       });
       // LiveKit and the media node stay for the run (a later worker uses them); the browser is
@@ -335,7 +364,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       pageGuard.allowed.push(pattern);
     });
   },
-  person: async ({ browser, rig, playwright, pageGuard, media }, provide, testInfo) => {
+  person: async ({ browser, rig, playwright, pageGuard, media, drawing }, provide, testInfo) => {
     const opened: (() => Promise<void>)[] = [];
     const contexts: BrowserContext[] = [];
     await provide(async (ordinal, options = {}) => {
@@ -350,7 +379,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
           ? await playwright.chromium.launch({
               channel: 'msedge',
               headless: true,
-              ...(withMedia ? { args: [...MEDIA_BROWSER_ARGS] } : {}),
+              args: [...(withMedia ? MEDIA_BROWSER_ARGS : []), ...drawingArgs(drawing)],
             })
           : undefined;
       if (own !== undefined) opened.push(() => own.close());
