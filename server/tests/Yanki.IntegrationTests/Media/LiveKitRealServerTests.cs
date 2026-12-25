@@ -153,6 +153,8 @@ public sealed class LiveKitRealServerTests : IAsyncLifetime
               node_ip: 127.0.0.1
               use_external_ip: false
               enable_loopback_candidate: true
+              stun_servers:
+                - 127.0.0.2:{udp}
               ips:
                 includes:
                   - 127.0.0.1/32

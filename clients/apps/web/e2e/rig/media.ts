@@ -143,8 +143,15 @@ function freeUdpPort(): Promise<number> {
 
 /**
  * LiveKit's configuration (docs/spike-media.md section 1): every listener on 127.0.0.1, ICE/TCP
- * off (it takes no address and would listen on every interface), TURN off, no STUN lookup, the
- * webhook to the node, the installation's room rules. The keys are not in it (`LIVEKIT_KEYS`).
+ * off (it takes no address and would listen on every interface), TURN off, the webhook to the node,
+ * the installation's room rules. The keys are not in it (`LIVEKIT_KEYS`). Nothing asks an outside
+ * service for an address: LiveKit itself does not (`node_ip` set, `use_external_ip: false`), and
+ * `stun_servers` is what it tells the joining pages to ask; left out, with TURN off, that is a list
+ * of public STUN servers (LiveKit 1.14.0, `iceServersForParticipant`). It names a loopback address
+ * nobody answers at: 127.0.0.2, with the run's own media port number. Not the media address itself:
+ * Chromium takes everything from a STUN server's address for STUN answers, and no call connects (tried).
+ * No page gets a candidate from it; the media runs between host candidates, as before.
+ * rig/ice-guard.ts fails a flow whose page holds any other server.
  */
 function liveKitConfig(spec: {
   port: number;
@@ -162,6 +169,8 @@ function liveKitConfig(spec: {
     '  node_ip: 127.0.0.1',
     '  use_external_ip: false',
     '  enable_loopback_candidate: true',
+    '  stun_servers:',
+    `    - 127.0.0.2:${String(spec.udpPort)}`,
     '  ips:',
     '    includes:',
     '      - 127.0.0.1/32',
