@@ -142,7 +142,8 @@ aktör yok (sistem). `data`:
 `status`: `succeeded`, `completed_with_errors` veya `failed` (o zaman yalnız `failure` metni). Hata türleri:
 `missing_upn`, `upn_too_long`, `name_collision`, `sid_collision`, `vanish_guard`. Rapor kişisel veri taşımaz (UPN, ad
 yok); nesne `objectGUID`'iyle, çakışan kullanıcı Yankı kimliğiyle gösterilir. En çok `ReportErrorLimit` (200) hata
-satırı tutulur, sayılar her zaman tamdır. `withoutExpiry`, `accountExpires`'sız okunan hesapların sayısıdır. Zamanlayıcı da bu satıra bakar (son rapor + aralık).
+satırı tutulur, sayılar her zaman tamdır. `withoutExpiry`, `accountExpires`'sız okunan hesapların
+sayısıdır. Zamanlayıcı da bu satıra bakar (son rapor + aralık).
 
 ## Giriş yollarının kullandığı arama
 
