@@ -1,10 +1,14 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Yanki.Core.Configuration;
+using Yanki.Core.Data;
+using Yanki.Core.Domain;
+using Yanki.Core.Hosting;
 using Yanki.Core.Push;
 using Yanki.Push;
 using Yanki.Push.Rule;
@@ -22,6 +26,9 @@ public sealed class PushSenderTests
 
     /// <summary>The configured ring length (<c>Yanki:Media:RingSeconds</c>), not the default, so the TTL is seen to come from it.</summary>
     private const int RingSeconds = 45;
+
+    /// <summary>The longest a test waits for the running workers.</summary>
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
 
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));
     private readonly FakePushService _service = new();
@@ -119,6 +126,120 @@ public sealed class PushSenderTests
         await sender.SendAsync(Work(Message()) with { Attempt = 2 }, CancellationToken.None);
         Assert.Equal(1, sender.RetriesWaiting);
         Assert.Empty(_subscriptions.Gone);
+    }
+
+    [Fact]
+    public async Task A_key_read_that_fails_for_a_while_ends_no_worker_loses_no_push_and_does_not_spin()
+    {
+        var store = new FailingKeyStore(_keys, failures: 8);
+        PushSender sender = Sender(keys: store);
+        for (int i = 0; i < 8; i++)
+        {
+            Assert.True(sender.Queue(Work(Message())));
+        }
+
+        using var stop = new CancellationTokenSource();
+        Task running = sender.RunAsync(8, stop.Token);
+
+        // SQL answers again: the ninth push finds a worker.
+        PushWork ninth = Work(Message());
+        Assert.True(sender.Queue(ninth));
+        Assert.NotNull(await _service.WaitForAsync(_ => true, Limit, CancellationToken.None));
+
+        // The eight wait for their time and are not read for again before it (no hot spin): eight failures, one success.
+        sender.PumpRetries();
+        Assert.Equal(8, sender.RetriesWaiting);
+        Assert.Equal(9, store.Reads);
+        Assert.Single(_service.Records);
+
+        // Then each goes once.
+        _time.Advance(PushSender.RetryDelay(1, retryAfter: null));
+        sender.PumpRetries();
+        Assert.NotNull(await _service.WaitForAsync(_ => _service.Records.Count == 9, Limit, CancellationToken.None));
+        Assert.Equal(9, _service.Records.Select(r => r.Header(PushHeader.Topic)).Distinct().Count());
+        Assert.Equal(0, sender.RetriesWaiting);
+
+        await stop.CancelAsync();
+        await running.WaitAsync(Limit);
+        Assert.Equal(9, _service.Records.Count);
+    }
+
+    [Fact]
+    public async Task A_push_that_fails_unexpectedly_is_dropped_logged_once_and_ends_no_worker()
+    {
+        int built = 0;
+        var services = new ServiceCollection();
+        services.AddSingleton<IPushTransport>(_ => ++built <= 8 ? throw new NotSupportedException("Not for a log: " + Endpoint) : _service);
+        var log = new Lines();
+        PushSender sender = Sender(services: services, logger: log);
+        for (int i = 0; i < 8; i++)
+        {
+            Assert.True(sender.Queue(Work(Message())));
+        }
+
+        using var stop = new CancellationTokenSource();
+        Task running = sender.RunAsync(8, stop.Token);
+        Assert.True(sender.Queue(Work(Message())));
+
+        Assert.NotNull(await _service.WaitForAsync(_ => true, Limit, CancellationToken.None));
+        Assert.Equal(0, sender.RetriesWaiting);
+        (int id, string text) = Assert.Single(log.Written);
+        Assert.Equal(PushLog.SendFailedId, id);
+        Assert.Contains(nameof(NotSupportedException), text, StringComparison.Ordinal);
+        Assert.DoesNotContain("example.net", text, StringComparison.Ordinal);
+
+        await stop.CancelAsync();
+        await running.WaitAsync(Limit);
+    }
+
+    [Fact]
+    public async Task A_key_that_cannot_be_used_drops_the_push_and_one_that_SQL_kept_back_retries_it()
+    {
+        // SqlClient's own error when no pooled connection was free (seen with 6.1.8: a plain exception, told by its source).
+        Assert.Equal(1, await RetriesAfterAsync(() => new InvalidOperationException("No connection.") { Source = "Microsoft.Data.SqlClient" }));
+        Assert.Equal(1, await RetriesAfterAsync(() => new CryptographicException("The key ring.", new DatabaseError())));
+        Assert.Equal(1, await RetriesAfterAsync(() => new OperationCanceledException("Not the stop.")));
+
+        Assert.Equal(0, await RetriesAfterAsync(() => new InvalidOperationException("The key ring is not protected.")));
+        Assert.Equal(0, await RetriesAfterAsync(() => new CryptographicException("Another slot's value.")));
+        Assert.Equal(0, await RetriesAfterAsync(() => new FormatException("Not base64url.")));
+        Assert.Empty(_service.Records);
+
+        async Task<int> RetriesAfterAsync(Func<Exception> error)
+        {
+            PushSender sender = Sender(keys: new FailingKeyStore(_keys, failures: 1, error));
+            await sender.SendAsync(Work(Message()), CancellationToken.None);
+            return sender.RetriesWaiting;
+        }
+    }
+
+    [Fact]
+    public async Task A_node_that_does_not_own_the_rule_still_sends_the_pushes_it_put_aside()
+    {
+        // The outage that failed the key read can also cost the node its claim: another node owns the rule afterwards.
+        PushSender sender = Sender(keys: new FailingKeyStore(_keys, failures: 1));
+        await sender.SendAsync(Work(Message()), CancellationToken.None);
+        Assert.Equal(1, sender.RetriesWaiting);
+
+        IOptions<PushOptions> options = Options(enabled: true);
+        var transports = new PushTransportResolver(options, new ServiceCollection().BuildServiceProvider());
+        using var metrics = new PushMetrics();
+        var engine = new PushRuleEngine(_rows, _subscriptions, new Nobody(), sender, metrics, _time, NullLogger<PushRuleEngine>.Instance);
+        using var worker = new PushRuleWorker(
+            options, new JobsOfAnotherNode(), new Node(), engine, sender, transports, _time, NullLogger<PushRuleWorker>.Instance);
+        await worker.StartAsync(CancellationToken.None);
+
+        Task<FakePushRecord?> sent = _service.WaitForAsync(_ => true, Limit, CancellationToken.None);
+        while (!sent.IsCompleted)
+        {
+            _time.Advance(TimeSpan.FromSeconds(1));
+            await Task.WhenAny(sent, Task.Delay(20));
+        }
+
+        Assert.NotNull(await sent);
+        Assert.False(worker.Owns);
+        await worker.StopAsync(CancellationToken.None);
+        Assert.Single(_service.Records);
     }
 
     [Fact]
@@ -307,7 +428,8 @@ public sealed class PushSenderTests
         Relay = new PushRelayOptions { Url = "https://relay.corp.example:9445", AllowedThumbprints = [new string('a', 40)] },
     });
 
-    private PushSender Sender(bool enabled = true, ServiceCollection? services = null, string? subject = "mailto:push-admin@corp.example")
+    private PushSender Sender(bool enabled = true, ServiceCollection? services = null, string? subject = "mailto:push-admin@corp.example",
+        IWebPushKeyStore? keys = null, ILogger<PushSender>? logger = null)
     {
         if (services is null)
         {
@@ -318,14 +440,93 @@ public sealed class PushSenderTests
         IOptions<PushOptions> options = Options(enabled, subject);
         return new PushSender(
             new PushTransportResolver(options, services.BuildServiceProvider()),
-            _keys,
+            keys ?? _keys,
             _subscriptions,
             _rows,
             options,
             Microsoft.Extensions.Options.Options.Create(new MediaOptions { RingSeconds = RingSeconds }),
             new PushMetrics(),
             _time,
-            NullLogger<PushSender>.Instance);
+            logger ?? NullLogger<PushSender>.Instance);
+    }
+
+    /// <summary>A key store whose first reads fail as SQL Server does while it is away (<see cref="TimeoutException"/> unless told otherwise).</summary>
+    private sealed class FailingKeyStore(IWebPushKeyStore inner, int failures, Func<Exception>? error = null) : IWebPushKeyStore
+    {
+        private int _reads;
+
+        public int Reads => Volatile.Read(ref _reads);
+
+        public ValueTask<WebPushKeyPair?> GetAsync(CancellationToken cancellationToken) =>
+            Interlocked.Increment(ref _reads) <= failures ? throw (error?.Invoke() ?? new TimeoutException("SQL is away.")) : inner.GetAsync(cancellationToken);
+
+        public ValueTask<byte[]?> GetPublicKeyAsync(CancellationToken cancellationToken) => inner.GetPublicKeyAsync(cancellationToken);
+
+        public Task SetAsync(WebPushKeyPair pair, CancellationToken cancellationToken) => inner.SetAsync(pair, cancellationToken);
+    }
+
+    private sealed class DatabaseError : System.Data.Common.DbException;
+
+    /// <summary>The written lines: event id and text.</summary>
+    private sealed class Lines : ILogger<PushSender>
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<(int Id, string Text)> Written { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Written.Enqueue((eventId.Id, formatter(state, exception) + exception));
+    }
+
+    private sealed class Nobody : IPushPresence
+    {
+        public bool IsUserOnline(Guid userId) => false;
+
+        public bool IsSessionConnected(Guid sessionId) => false;
+    }
+
+    private sealed class Node : INodeInfo
+    {
+        public string NodeId => "node-b";
+
+        public NodeRole Roles => NodeRole.Api;
+
+        public string Version => "1.0.0";
+
+        public string HostName => "node-b";
+
+        public DateTimeOffset StartedAt => default;
+    }
+
+    /// <summary>The job queue while another node holds the rule's job: every offer finds it taken.</summary>
+    private sealed class JobsOfAnotherNode : IJobQueue
+    {
+        public Task<Guid> EnqueueAsync(
+            string jobType, string payload, DateTimeOffset? runAt = null, string? dedupeKey = null, int maxAttempts = 5, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Guid.Empty);
+
+        public Task<IReadOnlyList<ClaimedJob>> ClaimAsync(string workerId, IReadOnlyCollection<string> jobTypes, int maxJobs, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ClaimedJob>>([]);
+
+        public Task<int> RequeueStaleAsync(string jobType, TimeSpan lockTimeout, CancellationToken cancellationToken = default) => Task.FromResult(0);
+
+        public Task<int> RequeueStaleAsync(TimeSpan lockTimeout, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<bool> CompleteAsync(ClaimedJob claim, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<bool> RenewAsync(ClaimedJob claim, string workerId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<bool> CompletePendingAsync(string dedupeKey, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<bool> RescheduleAsync(
+            ClaimedJob claim, string payload, DateTimeOffset runAt, int maxAttempts = 5, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<bool> RemovePendingAsync(string dedupeKey, DateTimeOffset dueBefore, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<JobState?> FailAsync(ClaimedJob claim, string errorMessage, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     /// <summary>The ring state the sender reads before each attempt of an incoming call.</summary>

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
@@ -29,7 +30,8 @@ public sealed record PushWork(PushTarget Target, WebPushPayload Payload, DateTim
 /// it to the one transport the settings name. What the push service answers decides what follows: 2xx is done; 404 and
 /// 410 remove the subscription; 429 and 5xx are retried later, at most <see cref="MaxAttempts"/> attempts in all and never
 /// past the push's expiry; anything else is counted and dropped. An incoming call is sent only while the person's row
-/// still rings, read again before every attempt. Runs on the api node that owns the rule, off the send
+/// still rings, read again before every attempt. A read of the server's key that fails for a passing reason (SQL Server
+/// away) is retried the same way, and no failure of one push ends a worker. Runs on the api node that owns the rule, off the send
 /// path: the rule queues, <see cref="RunAsync"/>'s workers send. Nothing of a subscription reaches a log, a tag or an
 /// error text.
 /// </summary>
@@ -73,6 +75,7 @@ internal sealed class PushSender : Rule.IPushQueue
     private long _overflow;
     private long _lastOverflowLog;
     private long _lastNotOperableLog;
+    private long _lastFailedLog;
 
     /// <summary>Creates the sender.</summary>
     public PushSender(
@@ -167,13 +170,27 @@ internal sealed class PushSender : Rule.IPushQueue
         return Task.WhenAll(tasks);
     }
 
+    /// <summary>One worker: ends only when <paramref name="cancellationToken"/> fires, whatever a push does.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Nothing restarts a worker, and the node keeps the rule's claim: a push that fails is counted, logged and dropped.")]
     private async Task ConsumeAsync(CancellationToken cancellationToken)
     {
         try
         {
             await foreach (PushWork work in _queue.Reader.ReadAllAsync(cancellationToken))
             {
-                await SendAsync(work, cancellationToken);
+                try
+                {
+                    await SendAsync(work, cancellationToken);
+                }
+                catch (Exception) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Failed(work.Payload.Kind, ex);
+                }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -215,9 +232,17 @@ internal sealed class PushSender : Rule.IPushQueue
         {
             pair = await _keys.GetAsync(cancellationToken);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or CryptographicException)
+        catch (Exception ex) when (IsUnusableKey(ex))
         {
             NotOperable(kind, "the web push key cannot be read on this node");
+            return;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // SQL Server is away for a moment: the push waits and is tried again. The wait and the attempts bound the
+            // reads, and the owner of the rule releases no retry while its own passes fail (PushRuleWorker).
+            LogNotOperable("the web push key could not be read for now; the push is tried again later");
+            RetryLater(work, retryAfter: null, statusCode: 0);
             return;
         }
 
@@ -302,27 +327,56 @@ internal sealed class PushSender : Rule.IPushQueue
 
         if (delivery.Refusal == PushRefusal.None && delivery.StatusCode is 429 or >= 500)
         {
-            int attempts = work.Attempt + 1;
-            DateTimeOffset due = _time.GetUtcNow() + RetryDelay(attempts, delivery.RetryAfter);
-            if (attempts >= MaxAttempts || due >= work.Expires)
-            {
-                _metrics.Attempt(kind, PushMetrics.Outcomes.RetryExhausted);
-                PushLog.Dropped(_logger, WebPushPayload.KindName(kind), PushMetrics.Outcomes.RetryExhausted, delivery.StatusCode);
-                return;
-            }
-
-            _metrics.Attempt(kind, PushMetrics.Outcomes.Retry);
-            lock (_retryGate)
-            {
-                _retries.Enqueue(work with { Attempt = attempts }, due);
-            }
-
+            RetryLater(work, delivery.RetryAfter, delivery.StatusCode);
             return;
         }
 
         string outcome = delivery.Refusal == PushRefusal.None ? PushMetrics.Outcomes.Rejected : PushMetrics.Outcomes.Refused;
         _metrics.Attempt(kind, outcome);
         PushLog.Dropped(_logger, WebPushPayload.KindName(kind), delivery.Refusal == PushRefusal.None ? outcome : RefusalName(delivery.Refusal), delivery.StatusCode);
+    }
+
+    /// <summary>Puts <paramref name="work"/> aside for its next attempt; dropped (and counted) after the last one or past its expiry.</summary>
+    private void RetryLater(PushWork work, TimeSpan? retryAfter, int statusCode)
+    {
+        PushPayloadKind kind = work.Payload.Kind;
+        int attempts = work.Attempt + 1;
+        DateTimeOffset due = _time.GetUtcNow() + RetryDelay(attempts, retryAfter);
+        if (attempts >= MaxAttempts || due >= work.Expires)
+        {
+            _metrics.Attempt(kind, PushMetrics.Outcomes.RetryExhausted);
+            PushLog.Dropped(_logger, WebPushPayload.KindName(kind), PushMetrics.Outcomes.RetryExhausted, statusCode);
+            return;
+        }
+
+        _metrics.Attempt(kind, PushMetrics.Outcomes.Retry);
+        lock (_retryGate)
+        {
+            _retries.Enqueue(work with { Attempt = attempts }, due);
+        }
+    }
+
+    /// <summary>
+    /// Whether a failed key read says that this node cannot use the key (configuration, a damaged or foreign value), which
+    /// no retry helps. Not so when SQL Server is behind it: an error of the database anywhere in the chain (the key ring
+    /// is read from SQL too), or SqlClient's own <see cref="InvalidOperationException"/> when no pooled connection was free.
+    /// </summary>
+    private static bool IsUnusableKey(Exception exception)
+    {
+        if (exception is not (InvalidOperationException or CryptographicException or FormatException))
+        {
+            return false;
+        }
+
+        for (Exception? e = exception; e is not null; e = e.InnerException)
+        {
+            if (e is DbException or InvalidOperationException { Source: "Microsoft.Data.SqlClient" })
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>The wait before a retry: the service's <c>Retry-After</c>, or 2 s then 4 s; between 1 s and a minute.</summary>
@@ -399,7 +453,7 @@ internal sealed class PushSender : Rule.IPushQueue
         {
             return await _rows.IsRingingAsync(callId, work.Target.UserId, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             return true;
         }
@@ -413,7 +467,7 @@ internal sealed class PushSender : Rule.IPushQueue
         {
             await _subscriptions.RemoveGoneAsync(endpoint, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             // The next push to it answers gone again.
         }
@@ -422,9 +476,24 @@ internal sealed class PushSender : Rule.IPushQueue
     private void NotOperable(PushPayloadKind kind, string reason)
     {
         _metrics.Attempt(kind, PushMetrics.Outcomes.NotOperable);
+        LogNotOperable(reason);
+    }
+
+    private void LogNotOperable(string reason)
+    {
         if (Throttle(ref _lastNotOperableLog))
         {
             PushLog.NotOperable(_logger, reason);
+        }
+    }
+
+    /// <summary>A push that failed in a way nothing above expects: counted as one this node could not send, and dropped.</summary>
+    private void Failed(PushPayloadKind kind, Exception exception)
+    {
+        _metrics.Attempt(kind, PushMetrics.Outcomes.NotOperable);
+        if (Throttle(ref _lastFailedLog))
+        {
+            PushLog.SendFailed(_logger, WebPushPayload.KindName(kind), exception);
         }
     }
 

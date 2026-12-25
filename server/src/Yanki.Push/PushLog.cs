@@ -38,6 +38,9 @@ internal static class PushLog
     /// <summary>5508: the web push key was replaced and every subscription removed (Warning; the verb).</summary>
     public const int KeyReplacedId = YankiLogEventIds.PushFirst + 8;
 
+    /// <summary>5509: sending one push failed unexpectedly; it was dropped and the sender goes on (Warning, at most once a minute).</summary>
+    public const int SendFailedId = YankiLogEventIds.PushFirst + 9;
+
     private static readonly Action<ILogger, string, Exception?> RuleOwnedLine = LoggerMessage.Define<string>(
         LogLevel.Information, new EventId(RuleOwnedId, "PushRuleOwned"),
         "This node runs the push rule now (route {Route}).");
@@ -70,6 +73,10 @@ internal static class PushLog
         LogLevel.Warning, new EventId(KeyReplacedId, "PushKeyReplaced"),
         "The web push key was replaced; {Removed} subscriptions were removed and their browsers subscribe again.");
 
+    private static readonly Action<ILogger, string, string, Exception?> SendFailedLine = LoggerMessage.Define<string, string>(
+        LogLevel.Warning, new EventId(SendFailedId, "PushSendFailed"),
+        "Sending a {Kind} push failed unexpectedly ({ExceptionType}); it was dropped and the sender goes on.");
+
     public static void RuleOwned(ILogger logger, string route) => RuleOwnedLine(logger, route, null);
 
     public static void RuleReleased(ILogger logger) => RuleReleasedLine(logger, null);
@@ -89,4 +96,11 @@ internal static class PushLog
     public static void Overflow(ILogger logger, string queue, long dropped) => OverflowLine(logger, queue, dropped, null);
 
     public static void KeyReplaced(ILogger logger, int removed) => KeyReplacedLine(logger, removed, null);
+
+    /// <summary>The exception's type only: its message could carry a push's address.</summary>
+    public static void SendFailed(ILogger logger, string kind, Exception exception)
+    {
+        string type = exception.GetType().Name;
+        SendFailedLine(logger, kind, type, null);
+    }
 }
