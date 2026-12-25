@@ -212,4 +212,28 @@ describe('outbox while the socket is closing', () => {
     expect(typings).toBe(0);
     s.client.stop();
   });
+
+  it('drops a typing signal while the server closes the connection, without an exception', async () => {
+    const s = await setup();
+    let typings = 0;
+    s.server.onRequest('typing', () => {
+      typings += 1;
+      return undefined;
+    });
+    s.server.onRequest('focus', () => ({ ack: {} }));
+    await s.client.focus([C1]);
+    await CLOSINGS['the server started the close']?.(s);
+    expect(s.client.ws.state).toBe('open');
+    expect(() => {
+      s.client.typing(C1);
+    }).not.toThrow();
+    await s.clock.advanceAsync(CLOSE_MS);
+    for (let i = 0; i < 100 && s.server.sockets.length < 2; i += 1) await s.clock.advanceAsync(100);
+    await s.settle();
+    // The dropped one does not use up the interval: the next key press on the new connection goes.
+    s.client.typing(C1);
+    await s.settle();
+    expect(typings).toBe(1);
+    s.client.stop();
+  });
 });

@@ -511,6 +511,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private readonly replayGateTimer: OneShotTimer;
   private connected = false;
   private opens = 0;
+  /** {@link opens} when the latest `/sync` applied had left. */
+  private syncedOpens = 0;
 
   // Reconciliation
   private readonly syncTimer: OneShotTimer;
@@ -786,6 +788,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       }
     }
     return count;
+  }
+
+  /** A `/sync` that left on the open connection has been applied: the line of history is known. */
+  get syncedSinceOpen(): boolean {
+    return this.connected && this.syncedOpens === this.opens;
   }
 
   isOwnSeq(conversationId: string, seq: bigint): boolean {
@@ -1186,11 +1193,19 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
    */
   failSend(entry: OutboxEntry, code: string): Promise<void> {
     return this.enqueueOp((tx) => {
+      // Dropped meanwhile (discarded, or gone with its conversation): it does not come back.
+      if (!this.outboxIndex.has(entry.clientMsgId)) return;
+      this.dropSend(tx, entry.clientMsgId);
       tx.putOutbox({ ...entry, state: 'failed', error: code });
-      for (const op of this.operationMirror.values()) {
-        if (op.clientMsgId === entry.clientMsgId) tx.deleteOperation(op);
-      }
     });
+  }
+
+  /** Remove an outbox entry and the operations that wait for its id (rule 4). */
+  private dropSend(tx: Transaction, clientMsgId: string): void {
+    tx.deleteOutbox(clientMsgId);
+    for (const op of this.operationMirror.values()) {
+      if (op.clientMsgId === clientMsgId) tx.deleteOperation(op);
+    }
   }
 
   /** Move the local read cursor forward (never back, never past `lastSeq`). */
@@ -1411,8 +1426,16 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   // Applying HTTP results (public so a fixture runner can feed scripted responses)
   // ---------------------------------------------------------------------------------------
 
-  /** Apply a `/sync` response. `snapshot` is the watermark state when the request left. */
-  applySync(result: SyncResult, snapshot: SyncSnapshot = this.snapshot()): Promise<void> {
+  /**
+   * Apply a `/sync` response. `snapshot` is the watermark state when the request left, `sends` the
+   * outbox then (`clientMsgId → conversationId`): entries of a conversation the user is no longer in
+   * leave with it (docs/client-core.md "İşlem kuyruğu (outbox)").
+   */
+  applySync(
+    result: SyncResult,
+    snapshot: SyncSnapshot = this.snapshot(),
+    sends: ReadonlyMap<string, string> = new Map(),
+  ): Promise<void> {
     const behind = new Map<string, bigint>();
     const { lineage } = result;
     let known: string | undefined;
@@ -1439,6 +1462,21 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       for (const id of snapshot.keys()) {
         if (!listed.has(id) && tx.peek(id) !== undefined) tx.deleteConversation(id);
       }
+      // The server refuses these for good, and no view shows them any more. Only this answer decides,
+      // never a MembershipChanged alone; and not when a newer `/sync` is asked for already (the user
+      // may have been added back since this one was read): that one decides.
+      if (this.syncPendingDeadline !== null) return;
+      let dropped = 0;
+      for (const [id, conversationId] of sends) {
+        if (listed.has(conversationId) || tx.peek(conversationId) !== undefined) continue;
+        if (!this.outboxIndex.has(id)) continue;
+        this.dropSend(tx, id);
+        dropped += 1;
+      }
+      if (dropped > 0)
+        this.logger.info('sends to conversations the user is no longer in dropped', {
+          count: dropped,
+        });
     }).then(async () => {
       // After the rows: a crash in between only starts over once more.
       if (lineage !== undefined && known !== lineage)
@@ -2425,11 +2463,14 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     const scope = this.syncScope;
     this.syncScope = new Set();
     const snapshot = this.snapshot();
+    const sends = new Map(this.outboxIndex);
+    const { opens } = this;
     let ok = false;
     try {
       const result = await this.api.sync();
-      await this.applySync(result, snapshot);
+      await this.applySync(result, snapshot, sends);
       ok = true;
+      this.syncedOpens = opens;
       this.syncFailures = 0;
       this.emitSafe('synced');
       const targets = scope === 'full' ? [...this.mirror.keys()] : [...scope];

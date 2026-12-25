@@ -401,6 +401,11 @@ export async function runConvergence(
     const removed = new Set<string>(); // conversations the client was removed from
     const own = new Map<string, string[]>(); // `${actor}|${conversation}` → message ids
     const sent = new Map<string, string[]>(); // conversation → client clientMsgIds, send order
+    /**
+     * Sends not on the server when the client was removed from their conversation: they may leave the
+     * queue with it (a `/sync` read meanwhile), or go out after it was added back in time.
+     */
+    const mayGo = new Set<string>();
     const edits = new Map<string, string>(); // message id → the client's last edit body
     const sendEdits = new Map<string, string>(); // clientMsgId → the body after its edit
     const exempt: Exempt = new Map();
@@ -639,6 +644,8 @@ export async function runConvergence(
           if (removed.delete(c)) {
             h.server.addMembers(owner, c, [h.userId], step.includeHistory);
           } else {
+            const stored = new Set(serverMessages(owner, c).map((m) => m.clientMsgId));
+            for (const id of sent.get(c) ?? []) if (!stored.has(id)) mayGo.add(id);
             h.server.removeMember(owner, c, h.userId);
             removed.add(c);
           }
@@ -742,11 +749,12 @@ export async function runConvergence(
     const refused = new Set(failed.map((entry) => entry.clientMsgId));
     // Exactly once and in send order, per conversation, as the owner (always a member) sees it.
     for (const [c, ids] of sent) {
-      const expected = ids.filter((id) => !refused.has(id));
       const owner = owners[conversations.indexOf(c)] ?? bob;
       const onServer = (h.server.truth(owner).messages.get(c) ?? []).filter(
         (m) => m.senderId === h.userId && !deviceIds.has(m.id),
       );
+      const stored = new Set(onServer.map((m) => m.clientMsgId));
+      const expected = ids.filter((id) => !refused.has(id) && (stored.has(id) || !mayGo.has(id)));
       expect(onServer.map((m) => m.clientMsgId)).toEqual(expected);
       // An edit of a send lands, whether it rewrote the entry or followed it.
       for (const m of onServer) {

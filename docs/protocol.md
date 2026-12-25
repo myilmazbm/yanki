@@ -442,7 +442,8 @@ konuşmada da kabul edilir. Değer gerçekten arttıysa kullanıcının **her** 
 `ReadUpdated` arasında sıra garantisi yoktur. Okunmamış sayısı `lastSeq − lastReadSeq`'tir.
 İstemci aynı konuşma için en çok saniyede bir `MarkRead` gönderir. `/sync` isteği yola çıktığında yerel okuma
 imleci satırın `lastReadSeq`'inin önündeyse istemci okumasını (yerel imleci) `MarkRead` ile yeniden gönderir.
-Bağlantı yokken istenmiş ya da yanıtsız kalmış bir okuma `Welcome`'da değil, yeni bağlantının ilk `/sync`'inden sonra gider:
+Her `MarkRead` bağlantının ilk başarılı `/sync`'ini (`Welcome`'dan sonra yola çıkanı) bekler: bağlantı yokken istenmiş ya da
+yanıtsız kalmış bir okuma da, `Welcome` ile o `/sync` arasında istenen de ondan sonra gider (ekranda okuma hemen görünür).
 `/sync` başka bir `lineage` getirirse o `seq` artık kullanıcının görmediği bir mesajındır ve gönderilmez (kural 6).
 Başka üyelere okundu bilgisi (görüldü) M2'de yoktur.
 

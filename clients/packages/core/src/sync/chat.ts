@@ -563,7 +563,8 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   const lastTyping = new Map<string, number>();
   /**
    * `MarkRead` per conversation in this process: the last send, the value waiting for the
-   * interval or a connection, the highest value asked for and the highest one not yet answered.
+   * interval or a connection's first `/sync`, the highest value asked for and the highest one not
+   * yet answered.
    */
   const reads = new Map<
     string,
@@ -660,7 +661,9 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     if (state?.pending == null) return;
     const now = timers.now();
     const due = state.sentAt + MARK_READ_INTERVAL_MS;
-    if (ws.state !== 'open') return;
+    // Not before the connection's first `/sync` (its `synced` flushes): on another line of history
+    // (rule 6) the seq names a message this user never saw.
+    if (ws.state !== 'open' || !engine.syncedSinceOpen) return;
     if (now < due) {
       if (!state.timer.armed) {
         state.timer.arm(due - now, () => {
@@ -800,8 +803,7 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   engine.on('reset', () => {
     outbox.handleReset();
   });
-  // A read asked for while the connection was down goes after the connection's first `/sync`, not at
-  // its `Welcome`: on another line of history (rule 6) its seq names a message this user never saw.
+  // The reads that waited for the connection's first `/sync` (`flushRead`).
   engine.on('synced', () => {
     for (const id of reads.keys()) flushRead(id);
   });
@@ -958,8 +960,13 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
       if (!focusAcked.has(cid) || ws.state !== 'open') return;
       const now = timers.now();
       if (now - (lastTyping.get(cid) ?? Number.NEGATIVE_INFINITY) < TYPING_INTERVAL_MS) return;
+      try {
+        ws.send({ case: 'typing', value: create(TypingSchema, { conversationId: cid }) });
+      } catch {
+        // The server started a close: the socket refuses while `state` still says open. A hint, dropped.
+        return;
+      }
       lastTyping.set(cid, now);
-      ws.send({ case: 'typing', value: create(TypingSchema, { conversationId: cid }) });
     },
 
     async subscribePresence(userIds) {
