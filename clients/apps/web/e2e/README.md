@@ -70,7 +70,8 @@ LiveKit logu, aşağıdaki kuyrukların süzgecinden geçirilip bütünüyle `re
 üzerine yazmaz; CI yüklemez). Mikrofon açılırken kameranın `NotReadableError: Could not start video source` ile hemen
 reddinin bilinen nedeni Windows oturumunun kilitlenmesidir: Chromium, oturum kilitlenirken açık olan tarayıcıda kilit
 kalkana dek yeni kamera başlatmaz; medya akışları koşarken oturum kilitlenmemelidir. İki sayfanın aygıtlarını aynı anda
-açan deneme `flows/device-pairs.long.ts`'dir: elle koşar, hiçbir standart koşuda ve CI'da yoktur.
+açan deneme `flows/device-pairs.long.ts`'dir: elle koşar, hiçbir standart koşuda ve CI'da yoktur; saatler sürdüğü için
+`YANKIE2E_PAIRS` ya da `YANKIE2E_CALLS` verilmedikçe uzun koşularda da atlanır.
 
 ## Gerçek medya (`m5-e2e-rig`)
 

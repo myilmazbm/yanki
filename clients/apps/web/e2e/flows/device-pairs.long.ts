@@ -1,17 +1,20 @@
 // The trial of m5-rig-device-evidence: can a page's camera be refused because of what another page does with its own
 // devices at the same moment? In flow C1 the caller's camera was refused once while the other person's page, in the
 // same browser process, was loading its call window (docs/m5-plan.md P63, P64, P74); openings one after another never
-// failed. By hand only (rig/long.config.ts): no standard run and no CI job takes this file. From clients/apps/web:
+// failed. By hand only (rig/long.config.ts): no standard run and no CI job takes this file, and a run of all long
+// files skips it: it takes hours, so each part runs only when its number is given. From clients/apps/web:
 //   pnpm exec playwright test -c e2e/rig/long.config.ts device-pairs [-g <title>]
-//   YANKIE2E_PAIRS   pairs per condition (default 2013)
+//   YANKIE2E_PAIRS   pairs per condition; none: the conditions are skipped (the answer below: 2013)
 //   YANKIE2E_LANES   pairs running at once, each in browser processes of its own (default 1)
-//   YANKIE2E_CALLS   real calls of the last test (default 300)
+//   YANKIE2E_CALLS   real calls of the last test; none: it is skipped (the answer below: 600, 18 minutes)
+// At 2013 pairs the conditions other than "within 20 ms" are about ten hours of one lane, three of them the
+// five-second one's.
 //
 // A condition runs with its two pages in one browser process and, as the control, in two. The second page starts
-// 0 to 300 ms after the first, in steps of 5 ms (two conditions: within 20 ms). The pages open plain `getUserMedia` with the constraints the product's
-// library sends (features/calls/room/media.ts). The record (`pairs.jsonl` in the test's folder) has a line for each
-// pair with every step's time and answer; the summary is printed. A trial records, it does not judge: it fails only
-// when it could not run.
+// 0 to 300 ms after the first, in steps of 5 ms (two conditions: within 20 ms). The pages open plain `getUserMedia`
+// with the constraints the product's library sends (features/calls/room/media.ts). The record (`pairs.jsonl` in the
+// test's folder) has a line for each pair with every step's time and answer; the summary is printed. A trial records,
+// it does not judge: it fails only when it could not run.
 //
 // Its answer (2026-12-25): no order or distance of the two pages refuses a camera. The Windows session's lock does:
 // from the lock to the unlock Chromium starts no new camera in any browser that was open when the session locked
@@ -28,13 +31,15 @@ import { callWindow, MEDIA_WAIT, ringBox, startCall } from './calls-real.ts';
 import { openConversation, send, startDirectChat, textsOf } from './chat.ts';
 import { expect, MEDIA_BROWSER_ARGS, test } from './fixtures.ts';
 
-const PAIRS = Number(process.env.YANKIE2E_PAIRS ?? '2013');
+const PAIRS = Number(process.env.YANKIE2E_PAIRS ?? '0');
 const LANES = Number(process.env.YANKIE2E_LANES ?? '1');
-const CALLS = Number(process.env.YANKIE2E_CALLS ?? '300');
+const CALLS = Number(process.env.YANKIE2E_CALLS ?? '0');
 /** The people of the real calls: the seeded users of the other flows, which do not run here. */
 const FIRST_PERSON = 91;
 const PEOPLE_PAIRS = 26;
 const CALLS_PER_PAIR = 3;
+/** A test's time limit: `each` seconds (several times what one took) for every pair of a lane or call, and ten minutes. */
+const limit = (turns: number, each: number) => (600 + Math.ceil(turns) * each) * 1000;
 const OFFSETS = Array.from({ length: 61 }, (_, i) => i * 5);
 
 type What = 'list' | 'microphone' | 'camera' | 'stop';
@@ -243,7 +248,9 @@ for (const condition of CONDITIONS)
   for (const processes of condition.alone === true ? ([1] as const) : ([1, 2] as const)) {
     const title = `${condition.name}: ${processes === 1 ? 'one browser process' : 'two browser processes'}`;
     test(title, async ({ playwright }, testInfo) => {
-      test.setTimeout(3 * 3_600_000);
+      test.skip(!(PAIRS > 0), 'takes hours: runs only with YANKIE2E_PAIRS');
+      // The five-second condition takes about 5.5 s a pair, the others less than 4.
+      test.setTimeout(limit(PAIRS / LANES, 15));
       const launch = () =>
         playwright.chromium.launch({
           channel: 'msedge',
@@ -288,8 +295,9 @@ test('real calls: the camera pressed while the other window loads', async ({
   person,
   pageGuard,
 }, testInfo) => {
+  test.skip(!(CALLS > 0), 'runs only with YANKIE2E_CALLS');
   test.skip(mediaSkipReason() !== null, mediaSkipReason() ?? '');
-  test.setTimeout(3 * 3_600_000);
+  test.setTimeout(limit(CALLS, 20));
   const record = testInfo.outputPath('pairs.jsonl');
   let refused = 0;
   // Any context of the person: the same people come back in new ones (rig/device-record.ts).
