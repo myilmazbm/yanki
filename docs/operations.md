@@ -134,16 +134,16 @@ diske konmaz.
     $cert = Get-Item -LiteralPath "Cert:\LocalMachine\My\$thumbprint"
     $key = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
     if (-not $key) { $key = [Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($cert) }
+    if ($key -is [Security.Cryptography.RSACryptoServiceProvider]) { $name = $key.CspKeyContainerInfo.UniqueKeyContainerName }
+    else { $name = $key.Key.UniqueName }
+    # Klasör anahtar nesnesinin türünden anlaşılmaz (Windows CSP anahtarını da CNG ile açar): ikisine de bakılır.
     $keyPath = $null
-    if ($key -is [Security.Cryptography.RSACryptoServiceProvider]) {      # CSP anahtarı
-        $keyPath = Join-Path $env:ProgramData "Microsoft\Crypto\RSA\MachineKeys\$($key.CspKeyContainerInfo.UniqueKeyContainerName)"
+    if ($name) {
+        $keyPath = 'Keys', 'RSA\MachineKeys' |                            # CNG, CSP
+            ForEach-Object { Join-Path $env:ProgramData "Microsoft\Crypto\$_\$name" } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
     }
-    elseif ($key.Key.UniqueName) {                                        # CNG anahtarı
-        $keyPath = Join-Path $env:ProgramData "Microsoft\Crypto\Keys\$($key.Key.UniqueName)"
-    }
-    if (-not $keyPath -or -not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
-        throw 'Anahtar dosyası bulunamadı, izin verilmedi.'
-    }
+    if (-not $keyPath) { throw 'Anahtar dosyası bulunamadı, izin verilmedi.' }
     $acl = Get-Acl -LiteralPath $keyPath
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($account, 'Read', 'Allow')))
     Set-Acl -LiteralPath $keyPath -AclObject $acl
@@ -155,8 +155,8 @@ diske konmaz.
    **İznin anahtara gittiği nasıl görülür:** ilk satır bir klasörün değil bir **dosyanın** yoludur (`…\Crypto\Keys\` ya da
    `…\Crypto\RSA\MachineKeys\` altında uzun bir ad) ve altındaki tabloda `CORP\yanki$`, `Read, Synchronize`, `Allow` satırı
    vardır. Aynı izin `certlm.msc`'de de görünür: Personal → Certificates, sertifikaya sağ tık → All Tasks → **Manage
-   Private Keys…**. Blok "Anahtar dosyası bulunamadı" derse (anahtar yazılım deposunda değildir, ör. bir donanım
-   modülündedir) hiçbir şey değişmemiştir: izni bu pencereden verin (Add → Object Types → **Service Accounts** işaretli →
+   Private Keys…**. Blok "Anahtar dosyası bulunamadı" derse anahtarın dosyası bu iki klasörde yoktur (ör. anahtar
+   bir donanım modülünde olabilir) ve hiçbir şey değişmemiştir: izni bu pencereden verin (Add → Object Types → **Service Accounts** işaretli →
    `yanki$` → yalnız Read) ya da anahtarı tutan ürünün kendi aracıyla.
 
    **İzin yoksa** servis başlamaz: `yanki serve` açılışta anahtarla bir deneme imzası atar, atamazsa 3 koduyla çıkar.
