@@ -2,7 +2,8 @@
 // who is offered "everyone", a reply sent with its parent, nothing offered below feature level 3.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeAll, expect, test } from 'vitest';
+import type { DirectoryUser } from '@yanki/core';
+import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { Composer } from '../../src/features/composer/index.ts';
 import { fromWire, mentionQuery, toWire } from '../../src/features/composer/mentionText.ts';
 import { CONVERSATION, FakeChat, OTHER, providers, SELF, loadParts } from '../timeline/chat.tsx';
@@ -245,6 +246,100 @@ test('Escape closes the list for that @ only: one typed anew or a new message of
   await screen.findByRole('option', { name: /Name a1/ });
 });
 
+/** A group of 201: people come from the directory's search, answered by the test. */
+function groupOfMany() {
+  const chat = new FakeChat();
+  chat.patch({ type: 'group', title: 'Kurum' });
+  chat.members = Array.from({ length: 201 }, (_, index) => ({
+    userId: `0193a2b4-0000-7000-8000-${String(index).padStart(12, '0')}`,
+    role: 'member',
+  }));
+  const asked: string[] = [];
+  let answer: { ok: (users: DirectoryUser[]) => void; fail: (error: Error) => void } | undefined;
+  Object.assign(chat.client, {
+    directoryApi: {
+      search: (query: string) => {
+        asked.push(query);
+        return new Promise<DirectoryUser[]>((ok, fail) => {
+          answer = { ok, fail };
+        });
+      },
+    },
+  });
+  const zeynep = { id: chat.members[7]?.userId ?? '', displayName: 'Zeynep Kaya', active: true };
+  return { chat, asked, zeynep, answer: () => answer };
+}
+
+test('Enter waits for the people of the @ as typed: neither sent nor picked before the answer', async () => {
+  const { chat, asked, zeynep, answer } = groupOfMany();
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  await user.type(field(), '@zey{Enter}');
+  await waitFor(() => {
+    expect(asked).toEqual(['zey']);
+  });
+  await user.keyboard('{Enter}');
+  expect(chat.sends).toEqual([]);
+  expect(field().value).toBe('@zey');
+
+  act(() => answer()?.ok([zeynep]));
+  await screen.findByRole('option', { name: /Zeynep/ });
+  // One more letter: she still matches and stays drawn, but the answer to this text is on its way.
+  await user.keyboard('n');
+  expect(screen.getByRole('option', { name: /Zeynep/ }).getAttribute('aria-selected')).toBe(
+    'false',
+  );
+  await user.keyboard('{Enter}');
+  expect(field().value).toBe('@zeyn');
+  await waitFor(() => {
+    expect(asked).toEqual(['zey', 'zeyn']);
+  });
+  act(() => answer()?.ok([zeynep]));
+  await waitFor(() => {
+    expect(field().hasAttribute('aria-activedescendant')).toBe(true);
+  });
+  await user.keyboard('{Enter}{Enter}');
+  expect(chat.sendsWith).toEqual([
+    [`<@${zeynep.id}>`, undefined, { userIds: [zeynep.id], everyone: false }],
+  ]);
+});
+
+test('a directory that fails holds no message back: Enter sends the text as typed', async () => {
+  const { chat, asked, answer } = groupOfMany();
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  await user.type(field(), '@zey');
+  await waitFor(() => {
+    expect(asked).toEqual(['zey']);
+  });
+  await user.keyboard('{Enter}');
+  expect(chat.sends).toEqual([]);
+  await act(async () => {
+    answer()?.fail(new Error('unreachable'));
+    await Promise.resolve();
+  });
+  await user.keyboard('{Enter}');
+  expect(chat.sends).toEqual(['@zey']);
+});
+
+test('names that do not come hold Enter for a moment only', async () => {
+  const chat = groupOfOne();
+  // The directory cache asks again by itself and tells nobody that it failed.
+  vi.spyOn(chat.directory, 'request').mockReturnValue(undefined);
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+    await user.type(field(), '@name{Enter}');
+    expect(chat.sends).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    await user.keyboard('{Enter}');
+    expect(chat.sends).toEqual(['@name']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('a restored draft keeps its picks and labels; token-shaped text typed by the user stays text', async () => {
   const chat = new FakeChat();
   chat.patch({ type: 'group', title: 'Ekip' });
@@ -278,6 +373,7 @@ test('everyone is offered up to the announced size, beyond it to owners and admi
   });
   const user = userEvent.setup();
   await user.type(field(), '@');
+  await screen.findByRole('option', { name: /Name 0b/ });
   await screen.findByRole('option', { name: /@kanal|@channel/ });
   await user.keyboard('{Enter}hepiniz{Enter}');
   expect(chat.sendsWith.at(-1)).toEqual([

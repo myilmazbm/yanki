@@ -248,6 +248,14 @@ test('an edit in progress outlives its row: the list drawn anew, the message del
   const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name });
   expect(field.value).toBe('eski metin yarım');
   expect(removed.closest('article')?.contains(field)).toBe(true);
+  // A save could only be refused, and the text would go with it: neither Enter nor Save acts.
+  await user.type(field, '{Enter}');
+  const save = screen.getByRole<HTMLButtonElement>('button', { name: /^Save$|^Kaydet$/ });
+  expect(save.disabled).toBe(true);
+  expect(chat.changes).toEqual([]);
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name }).value).toBe('eski metin yarım');
+  const why = document.getElementById(field.getAttribute('aria-describedby') ?? '');
+  expect(why?.textContent).toMatch(/cannot be saved|kaydedilemez/);
 
   await user.click(screen.getByRole('button', { name: /^Cancel$|^Vazgeç$/ }));
   expect(screen.queryByRole('textbox', { name })).toBeNull();
@@ -256,6 +264,134 @@ test('an edit in progress outlives its row: the list drawn anew, the message del
     expect(removed.isConnected).toBe(false);
   });
   expect(screen.queryByRole('textbox', { name })).toBeNull();
+});
+
+test('a half-written edit comes back with its conversation, on its own message; not to another person', async () => {
+  const chat = new FakeChat();
+  chat.add(
+    message(1, { senderId: SELF, body: 'ilk' }),
+    message(2, { senderId: SELF, body: 'ikinci' }),
+  );
+  const name = /Edit message|Mesajı düzenle/;
+  const user = userEvent.setup();
+  const edit = async (body: string): Promise<HTMLElement> => {
+    await openMenu(user, rowOf(body));
+    await user.click(await screen.findByRole('menuitem', { name: /^Edit$|^Düzenle$/ }));
+    return screen.findByRole('textbox', { name });
+  };
+  let view = render(<Screen />, { wrapper: providers(chat) });
+  await screen.findByText('ilk');
+  await user.type(await edit('ilk'), ' yarım');
+  view.unmount();
+
+  // Another person's session on this page: other drafts, the same conversation.
+  const other = new FakeChat();
+  other.stored = chat.stored;
+  other.patch({ messagesVersion: 1 });
+  view = render(<Screen />, { wrapper: providers(other) });
+  await screen.findByText('ilk');
+  expect(screen.queryByRole('textbox', { name })).toBeNull();
+  view.unmount();
+
+  // Back: the field with its text, on its message; the focus is left where it was.
+  view = render(<Screen />, { wrapper: providers(chat) });
+  const back = await screen.findByRole<HTMLTextAreaElement>('textbox', { name });
+  expect(back.value).toBe('ilk yarım');
+  expect(back.closest('article')?.contains(screen.queryByText('ikinci'))).toBe(false);
+  expect(document.activeElement).not.toBe(back);
+  await user.type(back, '{Enter}');
+  expect(chat.changes).toEqual([['edit', message(1).id, 'ilk yarım']]);
+
+  // Ended by the save, by Escape, or never changed: nothing comes back.
+  await user.type(await edit('ilk'), ' daha{Escape}');
+  await edit('ikinci');
+  view.unmount();
+  view = render(<Screen />, { wrapper: providers(chat) });
+  await screen.findByText('ikinci');
+  expect(screen.queryByRole('textbox', { name })).toBeNull();
+
+  // The person was removed from the conversation: the edit is not kept for a return.
+  await user.type(await edit('ikinci'), ' yarım');
+  act(() => {
+    chat.drop(CONVERSATION);
+  });
+  await waitFor(() => {
+    expect(screen.queryByRole('textbox', { name })).toBeNull();
+  });
+  view.unmount();
+  act(() => {
+    chat.patch({ messagesVersion: 7 });
+  });
+  render(<Screen />, { wrapper: providers(chat) });
+  await screen.findByText('ikinci');
+  expect(screen.queryByRole('textbox', { name })).toBeNull();
+});
+
+test('the delete question and "who reacted" outlive their row; a message already gone is not deleted', async () => {
+  const chat = new FakeChat();
+  chat.add(...Array.from({ length: 30 }, (_, index) => message(index + 1)));
+  chat.add(
+    message(31, {
+      senderId: SELF,
+      body: 'benim',
+      reactions: [{ emoji: '👍', count: 1, userIds: [OTHER] }],
+    }),
+  );
+  Object.assign(chat.client, {
+    api: { reactionUsers: () => Promise.resolve({ userIds: [OTHER] }) },
+  });
+  let target = 1n;
+  const view = render(<Screen />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  /** Opens a dialog from the row's menu, then draws the list anew: its row is another one. */
+  const ask = async (item: RegExp): Promise<HTMLElement> => {
+    await screen.findByText('benim');
+    await openMenu(user, rowOf('benim'));
+    await user.click(await screen.findByRole('menuitem', { name: item }));
+    await screen.findByRole('dialog');
+    const row = rowOf('benim');
+    target += 2n;
+    view.rerender(<Screen targetSeq={target} />);
+    await waitFor(() => {
+      expect(row.isConnected).toBe(false);
+    });
+    return screen.getByRole('dialog');
+  };
+
+  const who = await ask(/reacted|Tepki verenleri/);
+  expect(await within(who).findByText('Name 0b')).toBeDefined();
+  // The summary goes on as the store holds it.
+  patchView(chat, 31, { displayReactions: [{ emoji: '👍', count: 2, userIds: [OTHER, SELF] }] });
+  await waitFor(() => {
+    expect(control(who, '👍 2')).toBeDefined();
+  });
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  // The menu's button went with its row: the focus goes to the list, not to the page.
+  await waitFor(() => {
+    expect(document.activeElement?.closest('[role="feed"]')).not.toBeNull();
+  });
+
+  const remove = { name: /^Delete$|^Sil$/ };
+  const first = await ask(/^Delete$|^Sil$/);
+  await user.click(within(first).getByRole('button', remove));
+  await waitFor(() => {
+    expect(chat.changes).toEqual([['delete', message(31).id, '']]);
+  });
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  const second = await ask(/^Delete$|^Sil$/);
+  act(() => {
+    chat.stored = chat.stored.map((m) => (m.seq === 31n ? { ...m, body: '', deletedAt: T0 } : m));
+    chat.patch({ messagesVersion: 99 });
+  });
+  await screen.findByText(/This message was deleted|Bu mesaj silindi/);
+  await user.click(within(second).getByRole('button', remove));
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  expect(chat.changes).toHaveLength(1);
 });
 
 test('a row says whom it mentions: the user before everyone, everyone alone in its own words; an edit of another is one word', async () => {

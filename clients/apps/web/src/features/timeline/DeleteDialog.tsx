@@ -9,7 +9,8 @@ import { timelineMessages } from './messages.ts';
  * or admin, the owner of its team) removes another's, which the server records in the audit log
  * and which shows "removed by an administrator" in its place. The delete is a queued operation:
  * the row shows the message as deleted at once (the pending layer); a refusal comes back near the
- * message and the row returns to its server state.
+ * message and the row returns to its server state. A message removed by someone else while the
+ * question stood is not deleted again: nothing is sent, and what its row says is announced.
  */
 export function DeleteDialog({
   open,
@@ -30,19 +31,29 @@ export function DeleteDialog({
   const outdated = useOutdated();
   const confirm = (): void => {
     onOpenChange(false);
+    const { conversationId } = message;
     const ref = { messageId: message.id };
-    failures.forget(message.conversationId, ref, message.clientMsgId);
-    client.deleteMessage(message.conversationId, ref).then(
-      () => {
-        // Queued while not connected: said as the row's stub says it (P20 (gm)).
-        announce(
-          online ? t(moderator ? 'removedAnnounce' : 'deletedAnnounce') : tRow('deletingOffline'),
-        );
-      },
-      () => {
-        announce(t(outdated ? 'notQueuedOutdated' : 'notQueued'), 'assertive');
-      },
-    );
+    const send = async (): Promise<void> => {
+      const view = await client.messageView(conversationId, ref);
+      if (
+        view === undefined ||
+        view.stored?.deletedAt !== undefined ||
+        view.pending.includes('delete')
+      ) {
+        const byModerator = view?.stored?.deletedByModerator === true;
+        announce(tRow(byModerator ? 'deletedByModerator' : 'deleted'));
+        return;
+      }
+      failures.forget(conversationId, ref, message.clientMsgId);
+      await client.deleteMessage(conversationId, ref);
+      // Queued while not connected: said as the row's stub says it (P20 (gm)).
+      announce(
+        online ? t(moderator ? 'removedAnnounce' : 'deletedAnnounce') : tRow('deletingOffline'),
+      );
+    };
+    send().catch(() => {
+      announce(t(outdated ? 'notQueuedOutdated' : 'notQueued'), 'assertive');
+    });
   };
   return (
     <Dialog

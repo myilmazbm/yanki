@@ -1,21 +1,27 @@
 import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { MessageView, StoredMessage } from '@yanki/core';
 import { Link, MessageSquareReply, MoreHorizontal, Pencil, Trash2, Users } from 'lucide-react';
-import { Suspense, use, useState } from 'react';
+import { Suspense, use, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useConversation, useFeatureLevel, useMessageLimits } from '../../data/index.ts';
 import { formatMessageLink } from '../../data/messageLink.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { announce, IconButton, Menu, MenuItem, MenuSeparator, useT } from '../../ui/index.ts';
 import { timelineActionMessages } from './actions/messages.ts';
+import { deleteDialogPart } from './parts.ts';
 import { isModerator, withinEditWindow } from './permissions.ts';
+import { LiveReactionDetail, openRowDialog } from './RowDialog.tsx';
+import type { DialogState } from './RowDialog.tsx';
 import { isEditableKind, isKnownKind } from './rows.ts';
 import { MessageSlotsContext } from './slots.ts';
 
-/** What the row does when an action is chosen (its dialogs and its editor live in the row). */
+const DeleteDialog = deleteDialogPart.Component;
+
+/** What the row does when an action is chosen (its editor lives in the row). */
 export interface RowActionHandlers {
   readonly onEdit: () => void;
-  readonly onDelete: (asModerator: boolean) => void;
-  readonly onShowReactions: () => void;
+  /** A dialog of the message opened or closed: the row keeps its actions while one is open. */
+  readonly onDialogChange: (open: boolean) => void;
   /** A menu or picker opened or closed: the row keeps its actions shown while one is open. */
   readonly onOpenChange: (open: boolean) => void;
 }
@@ -59,6 +65,8 @@ export function MessageActions({
   const editable = own && isEditableKind(message.kind) && !deleted;
   // The clock when the actions appeared (they mount on hover or focus, so it is fresh).
   const [shownAt] = useState(Date.now);
+  const group = useRef<HTMLDivElement>(null);
+  const ReactionDetail = slots.ReactionDetail;
   const editOpen = withinEditWindow(message, limits, shownAt);
 
   const copyLink = (): void => {
@@ -78,8 +86,18 @@ export function MessageActions({
     );
   };
 
+  const ask = (draw: (state: DialogState) => ReactNode): void => {
+    openRowDialog({
+      conversationId,
+      from: group.current,
+      onOpenChange: handlers.onDialogChange,
+      draw,
+    });
+  };
+
   return (
     <div
+      ref={group}
       role="group"
       aria-label={t('actionsLabel')}
       className="flex items-center gap-0.5 rounded-md border border-line bg-raised p-0.5 shadow-popover"
@@ -128,8 +146,13 @@ export function MessageActions({
             {editOpen ? t('edit') : t('editWindowPassed')}
           </MenuItem>
         ) : null}
-        {m3 && view.displayReactions.length > 0 && !deleted ? (
-          <MenuItem icon={<Users aria-hidden />} onSelect={handlers.onShowReactions}>
+        {m3 && view.displayReactions.length > 0 && !deleted && ReactionDetail !== undefined ? (
+          <MenuItem
+            icon={<Users aria-hidden />}
+            onSelect={() => {
+              ask((props) => <LiveReactionDetail Detail={ReactionDetail} view={view} {...props} />);
+            }}
+          >
             {t('showReactions')}
           </MenuItem>
         ) : null}
@@ -145,7 +168,7 @@ export function MessageActions({
               icon={<Trash2 aria-hidden />}
               danger
               onSelect={() => {
-                handlers.onDelete(!own);
+                ask((props) => <DeleteDialog moderator={!own} message={message} {...props} />);
               }}
             >
               {own ? t('delete') : t('removeAsModerator')}

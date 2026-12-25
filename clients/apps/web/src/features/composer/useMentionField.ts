@@ -1,6 +1,6 @@
 import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { MessageMentions } from '@yanki/core';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type {
   ChangeEvent,
   CompositionEvent,
@@ -32,9 +32,37 @@ import type { FieldState, FieldText, MentionQuery, PickedMention } from './menti
 export interface PickerHandle {
   /** Suggestions shown now. */
   readonly count: number;
+  /** The answer to what is typed is on its way: Enter neither picks nor sends until it is there. */
+  readonly pending: boolean;
   move(delta: number): void;
   /** Picks the active suggestion; `false` when there is none. */
   pick(): boolean;
+}
+
+/** What does not come and tells no failure (the picker's code, the names) holds Enter this long. */
+export const WAIT_MS = 3_000;
+
+/**
+ * Stands for the picker while its code loads: Enter waits then too, for {@link WAIT_MS} at most (a
+ * stalled import neither arrives nor fails). When the code cannot be loaded the boundary's note
+ * takes its place, and Enter sends.
+ */
+export function PickerLoading({ handleRef }: Pick<PickerProps, 'handleRef'>): null {
+  const [pending, setPending] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setPending(false);
+    }, WAIT_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+  useImperativeHandle(
+    handleRef,
+    () => ({ count: 0, pending, move: () => undefined, pick: () => false }),
+    [pending],
+  );
+  return null;
 }
 
 /** A suggestion chosen in the picker. */
@@ -89,7 +117,8 @@ export interface MentionField {
 /**
  * A writing field with mentions (K6, T4): typing `@` offers people of the conversation (and,
  * where the writer may use it, everyone) in a picker that loads when first used; the arrow keys
- * move in it, Enter or Tab picks, Escape closes it. After either the keys at that `@` are the
+ * move in it, Enter or Tab picks (once the people for the text as typed are there: until then
+ * Enter does nothing), Escape closes it. After either the keys at that `@` are the
  * field's again ({@link isClosed}); an `@` typed anew offers people. A pick puts `@Name` in the
  * field; what is sent is the body with tokens and the typed list ({@link toWire}). Below feature
  * level 3 nothing is offered (a mention would wait in the queue until the server announces it).
@@ -235,7 +264,10 @@ export function useMentionField(
         return true;
       case 'Enter':
       case 'Tab':
-        if (event.shiftKey || handle?.pick() !== true) return false;
+        if (event.shiftKey || handle === null) return false;
+        // Tab leaves the field when nothing is offered, also while the people are on their way.
+        if (handle.pending ? event.key === 'Tab' && handle.count === 0 : !handle.pick())
+          return false;
         event.preventDefault();
         return true;
       case 'Escape':

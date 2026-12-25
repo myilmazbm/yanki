@@ -2,14 +2,16 @@ import type { MessageView } from '@yanki/core';
 import { Suspense, use, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode, SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { useDrafts } from '../../data/index.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
-import { keep, keptEdit } from './kept.tsx';
+import { editDraftKey, keep, keptEdit } from './kept.tsx';
 import { MessageSlotsContext } from './slots.ts';
 
 /**
  * The place of an own message's editor in its row. The editor itself is a kept part, drawn into an
  * element of its own that this place takes in: when the row leaves, the field stays as it is (its
- * text, the people picked, the caret) and the row's next place takes it in again.
+ * text, the people picked, the caret) and the row's next place takes it in again. What is typed is
+ * also kept with the drafts until the edit ends: it comes back with the conversation.
  */
 export function EditorPlace({
   id,
@@ -27,6 +29,7 @@ export function EditorPlace({
   const { Editor } = use(MessageSlotsContext);
   const place = useRef<HTMLDivElement>(null);
   const { conversationId } = view;
+  const drafts = useDrafts();
 
   // Drawn only once its element is on the page: the editor takes the focus and its height then.
   useLayoutEffect(() => {
@@ -34,24 +37,38 @@ export function EditorPlace({
     const edit = keptEdit(id) ?? { box: document.createElement('div'), done: onDone };
     edit.done = onDone;
     if (edit.box.parentNode !== place.current) place.current?.append(edit.box);
+    const draftKey = editDraftKey(conversationId, id);
     const end = (): void => {
+      // A save may end after the person left and came back: it ends the field shown now.
+      const current = keptEdit(id) ?? edit;
       keep(id, undefined);
-      edit.done();
+      drafts?.set(draftKey, '');
+      current.done();
     };
+    const onDraft = (draft: string): void => {
+      if (keptEdit(id) === edit) drafts?.set(draftKey, draft);
+    };
+    const draft = drafts?.get(draftKey) ?? '';
     const node = createPortal(
       // Not a control: it hands on what the row around the field would have heard (`handOn`).
       // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- see above
       <div onKeyDown={handOnKey} onDragOver={handOn} onDragLeave={handOn} onDrop={handOn}>
         <PartBoundary className="mt-1" keep={body}>
           <Suspense fallback={body}>
-            <Editor conversationId={conversationId} view={view} onDone={end} />
+            <Editor
+              conversationId={conversationId}
+              view={view}
+              onDone={end}
+              draft={draft === '' ? undefined : draft}
+              onDraft={onDraft}
+            />
           </Suspense>
         </PartBoundary>
       </div>,
       edit.box,
     );
     keep(id, { conversationId, node, edit });
-  }, [id, conversationId, view, body, onDone, Editor]);
+  }, [id, conversationId, view, body, onDone, Editor, drafts]);
 
   // The focus goes with the row (to the page's body) and comes back with it, unless the person
   // took it elsewhere meanwhile.

@@ -15,5 +15,6 @@ export default {
   editSave: 'Save',
   editCancel: 'Cancel',
   editEmpty: 'A message cannot be empty. To delete it, use the message menu.',
+  editRemoved: 'This message was deleted; the edit cannot be saved. You can copy the text here.',
   editCancelled: 'Edit cancelled.',
 } satisfies TranslationOf<typeof tr>;

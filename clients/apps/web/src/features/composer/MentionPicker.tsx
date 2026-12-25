@@ -12,7 +12,10 @@ import {
 import { cx, Spinner, useLocale, useT } from '../../ui/index.ts';
 import { textMessages } from '../../text/messages.ts';
 import { composerPartMessages } from './picker/messages.ts';
+import { WAIT_MS } from './useMentionField.ts';
 import type { MentionChoice, PickerProps } from './useMentionField.ts';
+
+type DirectoryCache = ReturnType<typeof useDirectoryCache>;
 
 /** Suggestions shown at most. */
 const MAX_SHOWN = 8;
@@ -94,14 +97,20 @@ export default function MentionPicker({
   const limits = useMessageLimits();
   const self = useSelfId();
   const [load, setLoad] = useState<Load>({ state: 'loading' });
-  const [found, setFound] = useState<readonly DirectoryUser[]>([]);
+  // The last search that ended (one that failed keeps the people of the one before), and its text.
+  const [search, setSearch] = useState<{
+    readonly query: string;
+    readonly users: readonly DirectoryUser[];
+  }>({ query: '', users: [] });
+  const [waited, setWaited] = useState<string>();
   const [active, setActive] = useState(0);
-  // Names arrive in the directory cache; any change draws the suggestions again.
-  const [, setNamesSeen] = useState(0);
+  // The names, as a value that is new whenever the directory cache changed: read from the cache
+  // itself during the render, the compiler would keep the first answer.
+  const [names, setNames] = useState(() => namesOf(directory));
   useEffect(
     () =>
       directory.onChange(() => {
-        setNamesSeen((seen) => seen + 1);
+        setNames(namesOf(directory));
       }),
     [directory],
   );
@@ -125,20 +134,22 @@ export default function MentionPicker({
 
   const members = load.state === 'ready' ? load.members : undefined;
   const large = members !== undefined && members.ids.size > LOCAL_MEMBERS;
-  const folded = foldName(query.trim());
+  const wanted = query.trim();
+  const folded = foldName(wanted);
 
   useEffect(() => {
     if (!large || folded === '') return undefined;
     let live = true;
     const timer = setTimeout(() => {
-      client.directoryApi.search(query.trim(), 20).then(
+      client.directoryApi.search(wanted, 20).then(
         (users) => {
           if (!live) return;
           directory.remember(users);
-          setFound(users);
+          setSearch({ query: wanted, users });
         },
         () => {
           // The directory is busy or unreachable: the names already known still match.
+          if (live) setSearch((previous) => ({ ...previous, query: wanted }));
         },
       );
     }, SEARCH_DEBOUNCE_MS);
@@ -146,7 +157,27 @@ export default function MentionPicker({
       live = false;
       clearTimeout(timer);
     };
-  }, [client, directory, large, folded, query]);
+  }, [client, directory, large, folded, wanted]);
+
+  // The people for the text as it stands are on their way: the member list, the search, or the
+  // names of a small conversation's members.
+  const waiting =
+    load.state === 'loading' ||
+    (large
+      ? folded !== '' && search.query !== wanted
+      : members !== undefined &&
+        [...members.ids].some((id) => id !== self && names.get(id) === undefined));
+  const waitedFor = large ? wanted : '';
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setTimeout(() => {
+      setWaited(waitedFor);
+    }, WAIT_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [waiting, waitedFor]);
+  const pending = waiting && waited !== waitedFor;
 
   const suggestions: Suggestion[] = [];
   if (members !== undefined) {
@@ -159,10 +190,10 @@ export default function MentionPicker({
     if (everyoneAllowed && matches(folded, foldName(everyoneName.replace(/^@/, '')), undefined))
       suggestions.push({ id: 'everyone', name: everyoneName, detail: t('everyoneDetail') });
     const candidates = new Map<string, DirectoryUser>();
-    const ids = large ? found.map((user) => user.id) : [...members.ids];
+    const ids = large ? search.users.map((user) => user.id) : [...members.ids];
     for (const id of ids) {
       if (id === self || !members.ids.has(id)) continue;
-      const user = directory.get(id);
+      const user = names.get(id);
       if (user === undefined || user === null) continue;
       if (matches(folded, foldName(user.displayName), user.upn)) candidates.set(id, user);
     }
@@ -178,7 +209,9 @@ export default function MentionPicker({
   const shown = suggestions.slice(0, MAX_SHOWN);
   const current = Math.min(active, Math.max(0, shown.length - 1));
   const optionId = (index: number): string => `${listId}-${String(index)}`;
-  const activeOption = shown.length === 0 ? undefined : optionId(current);
+  // None is active while the answer is on its way (the people picker's rule): the rows drawn then
+  // are an older text's that still match.
+  const activeOption = pending || shown.length === 0 ? undefined : optionId(current);
 
   useEffect(() => {
     onActiveChange(activeOption);
@@ -188,8 +221,9 @@ export default function MentionPicker({
     handleRef,
     () => ({
       count: shown.length,
+      pending,
       move: (delta: number) => {
-        if (shown.length === 0) return;
+        if (pending || shown.length === 0) return;
         setActive((current + delta + shown.length) % shown.length);
       },
       pick: () => {
@@ -199,12 +233,12 @@ export default function MentionPicker({
         return true;
       },
     }),
-    [shown, current, onPick],
+    [shown, current, onPick, pending],
   );
 
   return (
     <div className="absolute inset-x-0 bottom-full mb-1 rounded-md border border-line bg-raised p-1 text-md shadow-popover">
-      {load.state === 'loading' ? (
+      {load.state === 'loading' || (pending && shown.length === 0) ? (
         <Spinner size="sm" label={t('mentionLoading')} className="m-2" />
       ) : load.state === 'failed' ? (
         <p role="status" className="p-2 text-sm text-fg-muted">
@@ -228,10 +262,10 @@ export default function MentionPicker({
                 key={suggestion.id}
                 id={optionId(index)}
                 role="option"
-                aria-selected={index === current}
+                aria-selected={!pending && index === current}
                 className={cx(
                   'flex cursor-default items-baseline gap-2 rounded-sm px-2 py-1',
-                  index === current ? 'bg-hover' : '',
+                  !pending && index === current ? 'bg-hover' : '',
                 )}
                 // The field keeps the focus: a press picks without blurring it.
                 onMouseDown={(event) => {
@@ -252,6 +286,10 @@ export default function MentionPicker({
       )}
     </div>
   );
+}
+
+function namesOf(directory: DirectoryCache): Pick<DirectoryCache, 'get'> {
+  return { get: (id) => directory.get(id) };
 }
 
 /** The folded name (any of its words) or the UPN starts with the folded query. */

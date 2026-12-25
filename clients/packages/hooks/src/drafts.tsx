@@ -105,6 +105,11 @@ export class DraftStore {
     return this.drafts.get(conversationId)?.text ?? '';
   }
 
+  /** The keys of the drafts held that start with `prefix`. */
+  keys(prefix: string): string[] {
+    return [...this.drafts.keys()].filter((key) => key.startsWith(prefix));
+  }
+
   /** Changes a conversation's draft; blank text removes it. Ignored once closed. */
   set(conversationId: string, text: string): void {
     if (this.closed) return;

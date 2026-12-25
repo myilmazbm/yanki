@@ -25,7 +25,7 @@ import { fromDraft, putBack, toDraft } from './mentionText.ts';
 import type { FieldText } from './mentionText.ts';
 import { composerMessages } from './messages.ts';
 import { mentionPickerPart } from './parts.ts';
-import { useMentionField } from './useMentionField.ts';
+import { PickerLoading, useMentionField } from './useMentionField.ts';
 
 /**
  * The mention picker loads when `@` is first typed, or on idle (out of the first load). When it
@@ -251,7 +251,7 @@ function Field({
       >
         {mention.picker === undefined ? null : (
           <PartBoundary className={MENTION_NOTE}>
-            <Suspense fallback={null}>
+            <Suspense fallback={<PickerLoading handleRef={mention.picker.handleRef} />}>
               <MentionPicker {...mention.picker} />
             </Suspense>
           </PartBoundary>
