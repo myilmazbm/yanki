@@ -587,6 +587,18 @@ function TimelineList({
   const typing = useSyncExternalStore(never, () => typedRow(frame.current) !== null);
   const [held, setHeld] = useState(false);
   if (typing ? !held : held && atBottom) setHeld(typing);
+  // The list's last follow, from before the hold, is not over yet: it scrolls to its target again
+  // at each change of the rows that comes within 150 ms of the last one, so quick messages would
+  // take it to its end all the same, past the row. Its target becomes the row's top: the end while
+  // the row is still below that, and never further.
+  useLayoutEffect(() => {
+    if (!held || !atBottom) return;
+    const key = typedRow(frame.current)?.getAttribute('data-row');
+    const index = entries.findIndex((entry) => entry.key === key);
+    if (index >= 0) virtuoso.current?.scrollToIndex({ index, align: 'start', behavior: 'auto' });
+    // Once, when the hold begins.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [held]);
 
   // A jump ends here too (the address then drops its `seq`, see OpenTimeline).
   const goToLatest = (): void => {
