@@ -122,6 +122,13 @@ test('edit, delete, moderator removal, administrator removal by link', async ({
   await expect(editor).toBeFocused();
   await expect(editor).toBeInViewport();
   await editor.pressSequentially('yalım');
+  // The app's shortcuts work from the field, as from the writing field (P20 (ha) 3).
+  await editor.press('Control+G');
+  const jump = ada.page.getByRole('dialog', { name: t.jump('jumpTitle') });
+  await expect(jump).toBeVisible();
+  await ada.page.keyboard.press('Escape');
+  await expect(jump).toBeHidden();
+  await expect(editor).toBeFocused();
   await down.click();
   await expect(messageRows(ada.page, t, 'ara 40')).toBeInViewport();
   await expect(editor).toHaveCount(0);

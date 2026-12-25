@@ -83,9 +83,10 @@ function handOn(event: SyntheticEvent<HTMLElement>): void {
     event.preventDefault();
 }
 
-/** A key of the editor's buttons (Escape closes the thread panel); the field keeps its own. */
+/**
+ * A key of the editor's buttons (Escape closes the thread panel). The field's own keys are nothing
+ * to the row, and are left on their way: the app's shortcuts listen on the document and the window.
+ */
 function handOnKey(event: KeyboardEvent<HTMLElement>): void {
-  if (event.defaultPrevented || event.target instanceof HTMLTextAreaElement)
-    event.stopPropagation();
-  else handOn(event);
+  if (!event.defaultPrevented && !(event.target instanceof HTMLTextAreaElement)) handOn(event);
 }
