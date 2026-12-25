@@ -616,14 +616,18 @@ Aramalar ve toplantılar için aynı mailin ikinci yarısı:
 >   hiç tıklanmamış bir sekmede zilin sesini çalmaz (zil yine ekranda görünür). Edge'in kullanılmayan sekmeleri
 >   "uyutması" o sekmenin çalmasını da durdurur; Yankı sekmesi uyumuşsa arama gelmez. Gelen aramaya klavyeyle
 >   Ctrl+Shift+Boşluk ile ulaşırsınız.
-> - **Toplantılar.** Bir konuşmanın başlığından toplantı başlatabilirsiniz; konuşmaya bağlı olmayan bir toplantının
->   bağlantısını yeni sohbet sayfasından oluşturup paylaşabilirsiniz. Bağlantıyla yalnız şirket hesabıyla oturum açmış kişiler katılır; şirket dışından misafir katılamaz. Toplantıya
+> - **Toplantılar.** Bir grubun ya da kanalın başlığındaki "Toplantı başlat" düğmesiyle toplantı başlatabilirsiniz. Birebir
+>   konuşmada bu düğme yoktur, yalnız "Arama başlat (çaldır)" vardır. Konuşmaya bağlı olmayan bir toplantı için sohbet
+>   listesinin üstündeki "Yeni sohbet"e, açılan sayfada "Toplantı başlat"a, sonra "Toplantıyı başlat"a basın; toplantıya
+>   girince "Toplantı bağlantısını kopyala" ile bağlantıyı alıp istediğiniz kişilere yazın. Bağlantıyla yalnız şirket hesabıyla oturum açmış kişiler katılır; şirket dışından misafir katılamaz. Toplantıya
 >   girmeden önce kameranızı ve mikrofonunuzu deneyebilirsiniz. Ekranda aynı anda en çok on altı kişinin görüntüsü
 >   görünür, fazlası sonraki sayfadadır; herkesin sesi duyulur. Toplantıyı başlatan kişi birini susturabilir (sesinizi
 >   yalnız siz açarsınız), toplantıdan çıkarabilir ya da toplantıyı herkes için bitirebilir.
 > - **Webinar.** İzleyici olarak katıldıysanız toplantıyı görür ve duyarsınız; mikrofonunuz ve kameranız açılmaz, ekran
 >   paylaşamazsınız. Toplantının sahibi sizi konuşmacı (ortak sahip) yapabilir.
-> - **Ekran paylaşımı.** Aynı anda tek kişi paylaşır. Paylaş'a basınca tarayıcının (masaüstü uygulamasında Windows'un web
+> - **Ekran paylaşımı.** "Ekran paylaşımı" düğmesi toplantılardadır; birebir aramada ve dört kişiye kadar olan grup aramasında
+>   yoktur (aramaya beşinci kişi katılınca çıkar). Tek bir kişiye ekranınızı göstermek için yukarıdaki gibi "Yeni sohbet"ten
+>   bir toplantı başlatın ve bağlantısını ona yazın. Aynı anda tek kişi paylaşır. "Ekran paylaşımı"na basınca tarayıcının (masaüstü uygulamasında Windows'un web
 >   görünümünün) kendi seçicisi açılır: bir sekme, bir pencere ya da bütün ekran seçersiniz. Bitirmek için Yankı'daki
 >   düğmeye ya da tarayıcının "paylaşmayı durdur"una basın. Paylaştığınız pencerede başkasının görmemesi gereken bir şey
 >   olmasın.
@@ -636,7 +640,13 @@ Aramalar ve toplantılar için aynı mailin ikinci yarısı:
 >   konuşmanın üstündeki banttan ("Buraya taşı") yeniden katılın; bağlantıyla girdiğiniz bir toplantıya bağlantıyı yeniden
 >   açarak dönersiniz. Bunu <sorumlu kişi>'ye de söyleyin.
 > - **Uygulamayı kapatırken.** Arama sürerken tepsiden "Çık" bir kez "Aramadasınız; ayrılıp çıkılsın mı?" diye sorar.
-> - **Bildirimler.** Pilotta Yankı yalnız açıkken haber verir: masaüstü uygulaması ve tarayıcı sekmesi kapalıyken mesaj,
+> - **Bildirimler.** Mesaj ve cevapsız arama bildirimleri siz açana kadar **kapalıdır**. İlk girişinizde açın: sol şeritte
+>   **Ayarlar** → "Bildirimler" → "Masaüstü bildirimlerini göster". Tarayıcı bildirim için izin isteyince izin verin;
+>   vermezseniz anahtar açılmaz (engellediyseniz önce tarayıcının site ayarlarından bildirimlere izin verin). Masaüstü
+>   uygulaması izin sormaz, ama anahtarı orada da açın: kapalıyken uygulama yalnız gelen aramayı bildirir, mesajları ve
+>   cevapsız aramaları bildirmez. Tarayıcıda, sekme arkadayken gelen aramanın bildirimi de bu anahtara bağlıdır. Seçim
+>   kullandığınız her tarayıcıda ve masaüstü uygulamasında ayrı saklanır: her birinde bir kez açın.
+>   Pilotta Yankı yalnız açıkken haber verir: masaüstü uygulaması ve tarayıcı sekmesi kapalıyken mesaj,
 >   arama ya da cevapsız arama bildirimi gelmez. Aramaların size ulaşmasını istiyorsanız masaüstü uygulamasını açık tutun
 >   (pencereyi kapatmak onu tepside bırakır).
 > - **Bir arama kötü giderse.** <sorumlu kişi>'ye şunları yazın: saat (dakikasıyla), aramada kimler vardı, masaüstü
@@ -645,7 +655,9 @@ Aramalar ve toplantılar için aynı mailin ikinci yarısı:
 
 **Push kapalı (paragrafın sorumlu için okunuşu).** Push pilotta kapalıdır (A5; `docs/m5-plan.md` K4): sunucu tarayıcı
 üreticilerinin push hizmetlerine hiçbir istek atmaz, web uygulaması push'a abone olmaz. Katılımcı için anlamı yukarıdaki
-"Bildirimler" maddesidir: sekme açıkken tarayıcı ve masaüstü uygulaması haber verir, ikisi de kapalıyken hiçbir şey gelmez;
+"Bildirimler" maddesidir: sekme açıkken tarayıcı ve masaüstü uygulaması, kişi Ayarlar'da "Masaüstü bildirimlerini göster"i
+açtıysa haber verir (varsayılan kapalıdır ve yönetici başkası için açamaz; masaüstü uygulamasının gelen arama bildirimi bu
+anahtara bağlı değildir), ikisi de kapalıyken hiçbir şey gelmez;
 güvenilir çalan istemci masaüstü uygulamasıdır (K5). Push'u açmak sahibin kararıdır ve kendi bölümü vardır
 (`docs/operations.md` §19, aktarıcı §21).
 
@@ -661,6 +673,15 @@ ayrı yazılır. Ses için ağda DSCP işaretlemesi (`docs/operations.md` §22.4
 
 Kayıp denetiminin günleri **UTC günüdür**: Türkiye saatiyle 03:00'ten ertesi gün 03:00'e. Bir günün raporu 03:00'ten sonra,
 o gün açık kalan sekmelerin son denetimlerine zaman tanımak için sabah iş başında okunur.
+
+**Hangi satır hangi günün mesajlarını kanıtlar.** Bir oturum UTC gününde bir kez, günün ilk fırsatında denetler ve son
+denetiminden beri değişen konuşmaları sınar (aşağıda). D gününün satırındaki **uyuşmazlık** sonucu bu yüzden en çok D−1'in
+mesajları içindir; D'de denetimden sonra yazılanlar D+1'in satırında sınanır (oturum D+1'de hiç açılmazsa, açıldığı ilk günün
+satırında). Örnek: 9 Aralık sabahı okunan 8 Aralık satırı 7 Aralık'ın mesajlarını kanıtlar, 8 Aralık'ınkileri 9 Aralık'ın
+satırı. "Kalıcı hatalı işlem" ve "Tamamlanmadı" ise satırın kendi gününü anlatır. Kayda bir günün "mesaj kaybı yok"
+sonucunu ertesi günün satırından yazın. Pilotun ilk gününün satırı başlangıç çizgisidir; son günün mesajlarını ancak ertesi
+günün satırı kanıtlar: **o satır okunmadan pilot kapatılmaz** (§9, 1. adım). Oturumunu kapatan kişinin yerel verileri silindiği
+için son denetiminden sonraki mesajları sınanmadan kalır.
 
 Admin paneli: sol şeritte **Yönetim** → **Kayıp denetimi**. "Gün (UTC)" alanında dünü seçin. Ekran şunları gösterir:
 
@@ -712,7 +733,8 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
    **Yönetim → Oturumlar**'da kullanıcıyı arayın (oturum hâlâ etkinse "Açılış" zamanı ve tarayıcısı görünür), aynı oturumun
    İstemci hataları ekranındaki raporları ve kullanıcının kendisi (o gün sekme açık mıydı, ne kadar).
 3. Sonuç **"Uyuşmazlık"** (Uyuşmazlık sütunu > 0): istemcinin elindeki mesajlar sunucudakilerle tutmadı. Bu, kayıp şüphesidir; o gün
-   §6.4'teki her şeyi toplayın.
+   §6.4'teki her şeyi toplayın. Tutmayan mesaj çoğunlukla satırın gününden değil bir önceki gündendir (§6.1): iki günün
+   kayıtlarını da alın.
 4. Sonuç **"Kalıcı hatalı işlem"** (o sütun > 0): istemcinin o günkü son denetiminde, gönderilemeyip kalıcı hataya düşmüş
    ve kullanıcının henüz çözmediği (yeniden denemediği ya da silmediği) gönderimler vardı. Sayı değiştikçe istemci yeniden
    denetlediğinden (§6.1) bu, oturumun o günkü son durumudur; gün içinde düşüp aynı gün çözülen bir gönderim sayılmaz.
@@ -898,10 +920,10 @@ tarayıcı ya da masaüstü uygulamasının sürümü ve görülen yazılır. G�
 |---|---|---|---|
 | [ ] | **Gerçek zil bildirimi ve iki düğmesi** (M5 8. satır) | `clients/apps/desktop/README.md`, "Kişinin ekranında beş dakika": dokuz adım (küçültülmüş pencerede bildirim, Yanıtla, tepsideyken Reddet, başka cihazda yanıtlanınca bildirimin kalkması, öndeki pencerede bildirimsiz zil ve sayfanın kendi zili, "Rahatsız etmeyin", aramada simge durumu, aramada simge durumundan tepsiye, aramada tepsiden Çık) | Her adımda görülen; pencerenin **öne gelmediği**; `shell.jsonl`'deki `ring.*` satırları |
 | [ ] | **Aramada gizli sayfa ve zorlamasız çıkış** (T14 f, K7; laboratuvarda ekranında kimse olmayan oturumda gösterilemedi, kayıt bölüm 19) | Aynı README'nin 3., 7., 8. ve 9. adımları: pencere tepsideyken (zilden önce ve aramada) ve simge durumundayken sayfa gizli; simge durumundan sonra aramada pencere tepsiye gider; aramada tepsiden Çık'tan sonra süreç kendiliğinden biter | `shell.jsonl`'de `webview.visible` (`false` / `true`) ve `presence` satırları; çıkışta `process.quit`'ten sonra `process.exit` mi, `process.exit-forced` mı |
-| [ ] | **Masaüstünden ekran paylaşımı** (P54) | Masaüstü uygulamasında toplantıda Paylaş: WebView2'nin seçicisi neleri listeliyor (ekranlar, pencereler), ses seçeneği var mı; bir pencere paylaşılır, öteki taraf görür; paylaşım sürerken Görev Yöneticisi'nde (Ayrıntılar, "Bellek (özel çalışma kümesi)") Yankı'nın ve altındaki `msedgewebview2.exe` süreçlerinin toplamı okunur (M5 6. satırının sınırı 600 MB; kabuğun kendisi paylaşırkenki görünüm ölçülmedi) | Seçicinin listesi, öteki tarafta görüntü, durdurma; paylaşım sürerken uygulamanın belleği (MB) |
+| [ ] | **Masaüstünden ekran paylaşımı** (P54) | Masaüstü uygulamasında toplantıda "Ekran paylaşımı" düğmesi: WebView2'nin seçicisi neleri listeliyor (ekranlar, pencereler), ses seçeneği var mı; bir pencere paylaşılır, öteki taraf görür; paylaşım sürerken Görev Yöneticisi'nde (Ayrıntılar, "Bellek (özel çalışma kümesi)") Yankı'nın ve altındaki `msedgewebview2.exe` süreçlerinin toplamı okunur (M5 6. satırının sınırı 600 MB; kabuğun kendisi paylaşırkenki görünüm ölçülmedi) | Seçicinin listesi, öteki tarafta görüntü, durdurma; paylaşım sürerken uygulamanın belleği (MB) |
 | [ ] | **Tarayıcıda zilin sesi** (T13) | Katılımcının her gün kullandığı Edge profilinde: (1) sekme öndeyken, (2) sekme arkadayken, (3) sekme uyumuşken bir arama. Hiç tıklanmamış sekme ile bir kez tıklanmış sekme ayrı denenir | Üç durumda ses var mı, görsel zil var mı; BT'nin ilkesi (§5, "BT'nin tarayıcı için yapabilecekleri") açık mıydı |
 | [ ] | **Yönetici olmayan kişinin kurulumu ve güncellemesi** (M4'ün 5. satırının adlı sapması: ikisi birlikte) | (1) §4.1'deki komut, istemci Windows'unda, yönetici olmayan bir hesapla; (2) pilot haftasında yayımlanan güncelleme (§1 madde 10, `docs/operations.md` §15.2) aynı kişinin aynı bilgisayarına gelir | Kurulumda: UAC sorusu çıktı mı, çıkış kodu, kurulum klasörü. Güncellemede: UAC sorusu çıktı mı, güncellemeden önceki ve sonraki sürüm; ikisinden biri görülemediyse hangisi ve nedeni |
-| [ ] | **Kişinin oturumuna bağlı masaüstü davranışları** (M4'ün öteki adlı sapması: tepsi, ön plan, bildirimler, kişinin oturumunda yeniden başlatma) | Bir hafta boyunca olağan kullanım; tepsi sayacı, okunmamış iletinin bildirimi, pencerenin kendiliğinden öne geçmemesi; haftada yayımlanan güncellemeden sonra kişinin oturumundaki yeniden başlatma | Gözlenen her sapma |
+| [ ] | **Kişinin oturumuna bağlı masaüstü davranışları** (M4'ün öteki adlı sapması: tepsi, ön plan, bildirimler, kişinin oturumunda yeniden başlatma) | Bir hafta boyunca olağan kullanım; tepsi sayacı, okunmamış iletinin bildirimi (kişi uygulamada Ayarlar → "Bildirimler" → "Masaüstü bildirimlerini göster"i açmış olmalıdır, varsayılan kapalıdır: §5), pencerenin kendiliğinden öne geçmemesi; haftada yayımlanan güncellemeden sonra kişinin oturumundaki yeniden başlatma | Gözlenen her sapma |
 | [ ] | **Arama kalitesi, kulakla ve gözle** | En az bir bire bir arama ve en az bir toplantı (olabildiğince çok kişiyle, ekran paylaşımıyla), farklı ağlardan | Katılımcıların sözüyle: ses (kesilme, gecikme, yankı), görüntü (donma, bulanıklık), paylaşımın okunurluğu |
 | [ ] | **Tarayıcı kısayolları masaüstünde** (P51 c) | Masaüstü uygulamasında F5, Ctrl+F, Ctrl+P açıktır; katılımcılara hafta sonunda sorulur | Kısayolları kullanan oldu mu, yanlışlıkla bastığı için zarar gören oldu mu (ör. aramada F5: arama geri gelir) |
 | [ ] | **Windows oturum açarken parola sordu mu** (P51 f) | Masaüstü uygulamasının ve tarayıcının ilk açılışı | Windows'un kimlik penceresi çıktı mı, hangi uygulamada; çıktıysa §2'deki ilke ve masaüstü için `AuthServerAllowlist` (`docs/operations.md` §16) |
@@ -1036,12 +1058,20 @@ Bu beklenen bir sonuçtur; geri yükleme günü raporda not edilir.
 
 ## 9. Pilotun sonunda kaldırma
 
-1. Kanıtı saklayın: haftanın `loss_audits` ve `client_errors` satırları (§6.4'teki sorgular, her gün için), metrikler
+1. **Son günün mesajlarını denetletin; bu bitmeden kimse oturumunu kapatmaz, düğüm kaldırılmaz.** Son pilot gününün
+   mesajlarını ancak ertesi UTC gününün denetimi kanıtlar (§6.1). Ertesi gün, Türkiye saatiyle 03:00'ten sonra, her katılımcı
+   Yankı'yı pilotta kullandığı her tarayıcıda ve masaüstü uygulamasında bir kez açar ve birkaç dakika açık bırakır (gece
+   açık kalan sekme 03:05–04:05 arasında kendisi denetler). Sonra **Yönetim** → **Kayıp denetimi**'nde "Gün (UTC)" alanında
+   **o günü** (dünü değil) seçin: hafta içinde satırı olan ve kapatılmamış her oturumun bir satırı olmalı, Sonucu "Tamam"
+   olmalı. **Sonucu "Tamam" olmayan satır varsa** önce §6.2'yi izleyin ve §6.4'tekileri toplayın; kanıt toplanana kadar o kişi
+   oturumunu kapatmaz (kapatmak istemcideki kopyayı siler). Bu satırlar son pilot gününün sonucudur. Satırı olmayan kişiden açmasını isteyin; başka bir gün açarsa o günün
+   satırına bakın. Hiç gelmeyen oturumun son mesajları kanıtsızdır, kayda böyle yazılır.
+2. Kanıtı saklayın: haftanın ve 1. adımda okunan günün `loss_audits` ve `client_errors` satırları (§6.4'teki sorgular, her gün için), metrikler
    gerekiyorsa `metrics_1m`. Saklama süresi 30 gündür; sonra kendiliğinden silinirler. Aramalar için §6.5'in günlük notları
    ve haftanın `calls` sayımı (§6.5'teki ilk sorgu, haftanın her günü), §6.7'nin doldurulmuş listesi.
-2. Katılımcılardan **oturumu kapatmalarını** isteyin: tarayıcıdaki yerel veriler ancak böyle silinir (kapatmayan
+3. Katılımcılardan **oturumu kapatmalarını** isteyin: tarayıcıdaki yerel veriler ancak böyle silinir (kapatmayan
    kullanıcının bilgisayarında veriler kalır; tarayıcının site verilerini silmek de yeter).
-3. Düğümü kaldırın:
+4. Düğümü kaldırın:
 
 ```powershell
 .\deploy\windows\Uninstall-Yanki.ps1 -DataDir D:\YankiData -WhatIf
@@ -1051,7 +1081,7 @@ Bu beklenen bir sonuçtur; geri yükleme günü raporda not edilir.
 
    MSI ile kurulmuşsa: `docs/operations.md` §10, "Kaldırma" (`Stop-Service`, `msiexec /x`, sonra veri klasörü,
    `HKLM\SOFTWARE\Yanki` ve güvenlik duvarı kuralları elle).
-4. Medya düğümünü kaldırın (medya düğümünde, yükseltilmiş Windows PowerShell 5.1):
+5. Medya düğümünü kaldırın (medya düğümünde, yükseltilmiş Windows PowerShell 5.1):
 
    ```powershell
    .\deploy\livekit\Install-LiveKitService.ps1 -Remove -WhatIf
@@ -1060,11 +1090,11 @@ Bu beklenen bir sonuçtur; geri yükleme günü raporda not edilir.
 
    `-Remove` `InstallDir`'deki ve log klasöründeki dosyaları bırakır (`docs/operations.md` §4.2). Onları elle silin:
    `C:\Program Files\LiveKit` (API sırrını taşıyan `livekit.yaml` ve TURN sertifikasının özel anahtarı oradadır) ve
-   `%ProgramData%\Yanki\logs\livekit`. Medya düğümü Yankı ile aynı sunucudaysa bunu 3. adımdan önce ya da sonra yapmak
+   `%ProgramData%\Yanki\logs\livekit`. Medya düğümü Yankı ile aynı sunucudaysa bunu 4. adımdan önce ya da sonra yapmak
    fark etmez. Medya düğümünün anahtarı Yankı'nın veritabanındaki anahtar halkasındadır ve veritabanıyla gider.
-5. Veritabanını DBA kaldırır (betikler veritabanına hiç dokunmaz). İndeks klasörü silinmiş olsa da birimde şifresiz bir kopya
+6. Veritabanını DBA kaldırır (betikler veritabanına hiç dokunmaz). İndeks klasörü silinmiş olsa da birimde şifresiz bir kopya
    kalmamalıdır: §3.3'teki şifreleme bunun içindir.
-6. Kurumun tarafında: SPN, DNS kayıtları (Yankı ve TURN adı), sertifikalar (Yankı'nınki ve TURN'ünki; yetkiliden iptal),
+7. Kurumun tarafında: SPN, DNS kayıtları (Yankı ve TURN adı), sertifikalar (Yankı'nınki ve TURN'ünki; yetkiliden iptal),
    gMSA, tarayıcı ilkesi (§5'teki Edge ilkeleri dahil), yönetici grubu, medya düğümü için ağ ekibinin açtığı yollar ve
    verildiyse ikinci adres; masaüstü uygulamasını kuran katılımcılar onu "Yüklü uygulamalar"dan kaldırır (kullanıcı verisi
    `%LOCALAPPDATA%\Yanki\Desktop`'ta kalır; `docs/operations.md` §17.6).

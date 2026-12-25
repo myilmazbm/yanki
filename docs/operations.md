@@ -123,17 +123,49 @@ diske konmaz.
 
 1. Sertifikayı `LocalMachine\My` deposuna, özel anahtarıyla birlikte içe aktarın
    (konu adı `yanki.corp`, SAN'larda kullanılan tüm adlar).
-2. gMSA'ya özel anahtar okuma izni verin — bu adım unutulursa servis başlar ama TLS el
-   sıkışması başarısız olur:
+2. gMSA'ya özel anahtar okuma izni verin; kurulum betiği bu izni düğümün sertifikalarına vermez (yalnız push
+   aktarıcısınınkine verir, bölüm 21). Yükseltilmiş PowerShell'de, bloğun tamamını bir kerede yapıştırarak:
 
 ```powershell
-$cert = Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Thumbprint -eq '<parmak-izi>' }
-$keyFile = $cert.PrivateKey.Key.UniqueName          # CNG
-$keyPath = Join-Path $env:ProgramData "Microsoft\Crypto\Keys\$keyFile"
-$acl = Get-Acl $keyPath
-$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('CORP\yanki$','Read','Allow')))
-Set-Acl -Path $keyPath -AclObject $acl
+& {
+    $ErrorActionPreference = 'Stop'                                     # ilk hatada durur
+    $account = 'CORP\yanki$'
+    $thumbprint = '<parmak-izi>' -replace '[^0-9A-Fa-f]', ''
+    $cert = Get-Item -LiteralPath "Cert:\LocalMachine\My\$thumbprint"
+    $key = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+    if (-not $key) { $key = [Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($cert) }
+    if ($key -is [Security.Cryptography.RSACryptoServiceProvider]) { $name = $key.CspKeyContainerInfo.UniqueKeyContainerName }
+    else { $name = $key.Key.UniqueName }
+    # Klasör anahtar nesnesinin türünden anlaşılmaz (Windows CSP anahtarını da CNG ile açar): ikisine de bakılır.
+    $keyPath = $null
+    if ($name) {
+        $keyPath = 'Keys', 'RSA\MachineKeys' |                            # CNG, CSP
+            ForEach-Object { Join-Path $env:ProgramData "Microsoft\Crypto\$_\$name" } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    }
+    if (-not $keyPath) { throw 'Anahtar dosyası bulunamadı, izin verilmedi.' }
+    $acl = Get-Acl -LiteralPath $keyPath
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($account, 'Read', 'Allow')))
+    Set-Acl -LiteralPath $keyPath -AclObject $acl
+    $keyPath
+    (Get-Acl -LiteralPath $keyPath).Access | Format-Table IdentityReference, FileSystemRights, AccessControlType -AutoSize
+}
 ```
+
+   **İznin anahtara gittiği nasıl görülür:** ilk satır bir klasörün değil bir **dosyanın** yoludur (`…\Crypto\Keys\` ya da
+   `…\Crypto\RSA\MachineKeys\` altında uzun bir ad) ve altındaki tabloda `CORP\yanki$`, `Read, Synchronize`, `Allow` satırı
+   vardır. Aynı izin `certlm.msc`'de de görünür: Personal → Certificates, sertifikaya sağ tık → All Tasks → **Manage
+   Private Keys…**. Blok "Anahtar dosyası bulunamadı" derse anahtarın dosyası bu iki klasörde yoktur (ör. anahtar
+   bir donanım modülünde olabilir) ve hiçbir şey değişmemiştir: izni bu pencereden verin (Add → Object Types → **Service Accounts** işaretli →
+   `yanki$` → yalnız Read) ya da anahtarı tutan ürünün kendi aracıyla.
+
+   **İzin yoksa** servis başlamaz: `yanki serve` açılışta anahtarla bir deneme imzası atar, atamazsa 3 koduyla çıkar.
+   `Install-Yanki.ps1` her şeyi kurduktan sonra "Service Yanki did not start" ile biter; asıl neden Uygulama günlüğünde
+   (kaynak `Yanki`) ve `<veri klasörü>\logs\yanki-startup.log`'dadır: "The private key of … is not accessible to
+   CORP\yanki$. Grant the service account read access to the key (Manage Private Keys) …". İzni verin, sonra
+   `Start-Service Yanki`. `Test-YankiPrerequisites.ps1` ve `doctor` bu eksiği göstermez: yalnız sertifikanın bir özel anahtarı
+   olduğuna, sizin hesabınızla bakarlar. Mesh sertifikası (`-MeshCertificateThumbprint`) için adım onun parmak
+   iziyle yinelenir; yeni bir anahtarla yenilenen sertifika için de.
 
 3. Parmak izini `Install-Yanki.ps1 -CertificateThumbprint` ile verin; betik onu
    `Yanki:Server:Certificate:Thumbprint` alanına yazar (kaynak `Store`). `-Urls` içinde
@@ -1539,7 +1571,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | `yanki config validate` ya da servis açılışı "…: the value is not valid; expected …" (çıkış kodu 3) | Bir değer ayarının türüne çevrilemiyor (bool, sayı, süre, enum) | Satırdaki anahtar ve beklenen biçim; değerin kendisi güvenlik için yazılmaz |
 | Servis başlamıyor, Olay Günlüğü "logon failure" | gMSA host'a kurulmamış ya da "Log on as a service" yok; parolalı hesapta MSI yükseltmesi `SERVICE_PASSWORD=` verilmeden yapılmış | `Test-ADServiceAccount -Identity yanki`, GPO kullanıcı hakları; bölüm 4.1 "MSI … hatırlar" |
 | MSI yükseltmesi 1603 ile duruyor, logda `Error 1327. Invalid Drive` | Hatırlanan veri klasörünün sürücüsü artık yok | Komuta `DATADIR=<klasör>` ekleyin (bölüm 4.1) |
-| TLS el sıkışması başarısız, servis ayakta | gMSA sertifikanın özel anahtarını okuyamıyor | Bölüm 3, anahtar dosyası ACL'i |
+| Servis başlamıyor (çıkış kodu 3); Uygulama günlüğünde (kaynak `Yanki`) ve `yanki-startup.log`'da "The private key of … is not accessible to …" | gMSA sertifikanın özel anahtarını okuyamıyor | Bölüm 3, 2. adım: izin anahtar dosyasına gitmiş mi; sonra `Start-Service Yanki` |
 | İstemci 401, tarayıcıda kimlik istemi | SPN eksik veya iki hesapta kayıtlı | `setspn -Q HTTP/yanki.corp` |
 | (M4) Yeni açılan `api` düğümü `/readyz` 503, yalnız `sessions` girdisi `Unhealthy` ("The session end poll has not succeeded yet …") | Düğümün oturum sonu yoklaması açılıştan beri hiç başarılı olmadı: oturum tablosunu okuyamıyor (SQL yavaş ya da kilit arkasında; `sql` denetimi yeşil olabilir, o ayrı bir bağlantı havuzunu dener). Bu sürede düğüm oturumu SQL'den okunacak her isteği 503 ile geri çevirir; hazır olmaması yük dengeleyicinin oraya kimseyi göndermemesi içindir | Düğüm logunda olay **2103** (Warning, yoklama başarısız; başarısızlık serisinin başında bir kez, istisnasıyla) ve **2104** (toparlandı); `yanki doctor` (`sql`). Bir kez geçtikten sonra `sessions` düğüm kapanana dek düşmez |
 | Yük dengeleyici bütün düğümleri "down" görüyor | Prob `/healthz` yerine `/readyz` olmalı ya da düğüm boşaltmada | `Invoke-WebRequest .../readyz` |
