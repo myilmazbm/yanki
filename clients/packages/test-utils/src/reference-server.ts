@@ -4542,6 +4542,8 @@ export class ReferenceServer {
       target.role = next;
       channel.membersRev += 1;
       this.publishMembership(channel, [], []);
+      // The frame names nobody: the person whose role changed is told alone.
+      this.publishHint({ conversationUpdated: { conversationId: channel.id } }, [targetId]);
     }
     return { membersRev: channel.membersRev.toString() };
   }
