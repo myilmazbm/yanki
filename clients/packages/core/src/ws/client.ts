@@ -192,13 +192,8 @@ class YankiWsClient implements WsClient {
   connect(): void {
     this.closedByUser = false;
     this.watchNetwork();
-    if (
-      this.currentState === 'connecting' ||
-      this.currentState === 'authenticating' ||
-      this.currentState === 'open'
-    ) {
-      return;
-    }
+    // With a socket still there the client is authenticating, open, or closing it: the close decides.
+    if (this.currentState === 'connecting' || this.socket !== null) return;
     this.clearTimer('reconnect');
     this.attempt = 0;
     void this.openConnection();
@@ -808,6 +803,10 @@ class YankiWsClient implements WsClient {
   /**
    * Ask the socket to close. The client only ever sends close code 1000; `reason` carries the
    * detail (`client-close`, `pong-timeout`, `server-reconnect`, `protocol-error`, …).
+   *
+   * An open client leaves the open state here, not at `onclose`: the socket takes nothing more, and
+   * on a dead link the close comes only from the watchdog. The app's own `close()` keeps `open`
+   * until the socket is gone: `closed` is its end, and nothing reconnects.
    */
   private initiateClose(reason: string): void {
     const socket = this.socket;
@@ -815,6 +814,10 @@ class YankiWsClient implements WsClient {
     if (socket === null) {
       this.handleClose(id, CLOSE_NORMAL, reason);
       return;
+    }
+    if (this.currentState === 'open' && !this.closedByUser) {
+      this.currentWelcome = null;
+      this.setState('reconnecting');
     }
     try {
       socket.close(CLOSE_NORMAL, reason);

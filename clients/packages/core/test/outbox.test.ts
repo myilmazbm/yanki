@@ -470,4 +470,76 @@ describe('outbox', () => {
     expect(reads).toEqual(['5', '5']);
     s.client().stop();
   });
+
+  // The server cannot parse a frame with half a surrogate pair and closes with 1003, for good
+  // (docs/protocol.md "Kodlama"; server: FrameCodecTests).
+  describe('half a surrogate pair', () => {
+    const HALF = 'cut \ud83d';
+    const WELL = 'cut \ufffd';
+
+    it('is replaced in a send and an edit: one text on screen, in the store and on the wire', async () => {
+      const s = await setup(() => 'ack', 3);
+      const edits: string[] = [];
+      s.server.onRequest('editMessage', (frame: ClientFrameJson) => {
+        edits.push(frame.editMessage?.body ?? '');
+        return { ack: { rev: '1' } };
+      });
+      const client = s.client();
+      // Two in one conversation: the second waits, so its stored entry is seen (and rewritten).
+      await client.send(C1, `${HALF} 1`);
+      const waiting = await client.send(C1, `${HALF} \ude00\ud83d\ude00`);
+      expect((await s.storage.listOutbox()).map((e) => e.body)).toContain(
+        `${WELL} \ufffd\ud83d\ude00`,
+      );
+      await client.editMessage(C1, { clientMsgId: waiting }, HALF);
+      expect(await client.messageView(C1, { clientMsgId: waiting })).toMatchObject({
+        displayBody: WELL,
+      });
+      await s.settle();
+      expect(s.received.map((r) => r.body)).toEqual([`${WELL} 1`, WELL]);
+      expect(await s.storage.listOutbox()).toEqual([]);
+      const messages = await client.listMessages(C1, { limit: 10 });
+      expect(messages.map((m) => m.body)).toEqual([`${WELL} 1`, WELL]);
+
+      await client.editMessage(C1, { messageId: messages[0]?.id ?? '' }, `${HALF}!`);
+      await s.settle();
+      expect(edits).toEqual([`${WELL}!`]);
+      expect(
+        (await client.messageView(C1, { messageId: messages[0]?.id ?? '' }))?.displayBody,
+      ).toBe(`${WELL}!`);
+      client.stop();
+    });
+
+    it('stored by an older version heals: the send and the edit go out well formed', async () => {
+      const s = await setup(() => 'ack', 3);
+      const edits: string[] = [];
+      s.server.onRequest('editMessage', (frame: ClientFrameJson) => {
+        edits.push(frame.editMessage?.body ?? '');
+        return { ack: { rev: '1' } };
+      });
+      await s.client().send(C1, 'a');
+      await s.settle();
+      const [held] = await s.client().listMessages(C1, { limit: 10 });
+      const stored = {
+        conversationId: C1,
+        createdAt: s.clock.now(),
+        state: 'pending' as const,
+        body: HALF,
+      };
+      await s.storage.write({
+        putOutbox: [{ ...stored, clientMsgId: PEER, metadata: '', order: 100, transmitted: true }],
+        putOperations: [
+          { ...stored, opId: OTHER, kind: 'edit', order: 101, messageId: held?.id ?? '' },
+        ],
+      });
+      await s.restart();
+      await s.settle();
+      expect(s.received.map((r) => r.body)).toEqual(['a', WELL]);
+      expect(edits).toEqual([WELL]);
+      expect(await s.storage.listOutbox()).toEqual([]);
+      const views = await s.client().messageViews(C1, { limit: 10 });
+      expect(views.map((v) => v.displayBody)).toEqual([WELL, WELL]);
+      s.client().stop();
+    });
+  });
 });

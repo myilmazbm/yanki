@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf';
-import type { Ack } from '@yanki/protocol/v1';
+import type { Ack, Welcome } from '@yanki/protocol/v1';
 import {
   AddReactionSchema,
   DeleteMessageSchema,
@@ -23,6 +23,7 @@ import type { SyncEngine } from '../sync/engine.js';
 import { FEATURE_LEVEL_M3, FEATURE_LEVEL_M4 } from '../sync/featureLevel.js';
 import { OneShotTimer } from '../sync/timer.js';
 import { isStandardEmoji } from '../text/emoji.js';
+import { wellFormed } from '../text/wellFormed.js';
 import type { TimerHost } from '../time.js';
 import { backoffDelayMs } from '../ws/backoff.js';
 import type { ClientFrameBody } from '../ws/codec.js';
@@ -124,6 +125,9 @@ function isM3Operation(kind: StoredOperationKind): boolean {
  *   delete of a send not transmitted yet rewrites or removes the entry instead.
  * - M3 requests wait while the effective level is below 3 (rule 6); a held reply or mention send
  *   holds the later sends of its conversation (rule 1).
+ * - A request the socket client refused because its connection is gone waits for the next
+ *   `Welcome`; nothing more is tried on that connection, whatever the client's state says. So the
+ *   same entry never goes twice without a timer or a new connection in between.
  * - Transient failures retry with the same id (a rate limit waits `retryAfterMs` at least); a
  *   permanent one (or an unknown code) is reported through `failed`: a send stays as `failed`
  *   (retried or discarded by the user, M2) and the operations on it fall with it, unreported
@@ -143,6 +147,8 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
   private readonly timer: OneShotTimer;
   private nextOrder = 1;
   private disposed = false;
+  /** The `Welcome` of the last connection found gone: nothing is tried on it again. */
+  private gone: Welcome | null = null;
 
   constructor(private readonly options: OutboxOptions) {
     this.timer = new OneShotTimer(options.timers);
@@ -164,7 +170,8 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
   /** Resume from the committed outbox and operations (after a restart or a crash). */
   load(entries: readonly OutboxEntry[]): void {
     for (const entry of entries) {
-      this.entries.set(entry.clientMsgId, { ...entry });
+      // An older version stored bodies as typed; a stored edit heals when it is sent.
+      this.entries.set(entry.clientMsgId, { ...entry, body: wellFormed(entry.body) });
       if (entry.order >= this.nextOrder) this.nextOrder = entry.order + 1;
     }
     for (const op of this.options.engine.operations()) {
@@ -208,6 +215,9 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     extras?: SendExtras,
   ): Promise<string> {
     const limits = this.limits();
+    // Before anything is stored: the row, the entry and the server's message are one text.
+    body = wellFormed(body);
+    metadata = wellFormed(metadata);
     const attachments = extras?.attachments?.map((a) => ({ ...a, id: a.id.toLowerCase() }));
     const files = attachments !== undefined && attachments.length > 0;
     if (files) validateAttachments(attachments.map((a) => a.id));
@@ -246,6 +256,7 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     mentions?: MessageMentions,
   ): Promise<void> {
     const limits = this.limits();
+    body = wellFormed(body);
     const entry =
       'clientMsgId' in ref ? this.entries.get(ref.clientMsgId.toLowerCase()) : undefined;
     // M4 ("Düzenleme (M4)"): only a file message's caption may be emptied.
@@ -460,7 +471,8 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
   private pump(): void {
     if (this.disposed) return;
     this.timer.clear();
-    if (this.options.ws.state !== 'open') return;
+    const { ws } = this.options;
+    if (ws.state !== 'open' || ws.welcome === this.gone) return;
     const now = this.options.timers.now();
     const level = this.level();
     const m3 = level >= FEATURE_LEVEL_M3;
@@ -528,6 +540,7 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
       })
       .catch((error: unknown) => {
         this.options.logger.error('outbox settlement failed', { error });
+        this.delay(clientMsgId, this.backoff(clientMsgId));
       })
       .finally(settle);
   }
@@ -568,18 +581,31 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     if (current.mentions !== undefined) value.mentions = create(MentionsSchema, current.mentions);
     if (current.attachments !== undefined)
       value.attachmentIds = current.attachments.map((a) => a.id);
-    return { entry: current, request: this.options.ws.request({ case: 'sendMessage', value }) };
+    return { entry: current, request: this.request({ case: 'sendMessage', value }) };
   }
 
-  private fireOperation(op: StoredOperation, messageId: string): void {
+  /** A request on the open connection; a refusal that says it is gone holds the queue until the next. */
+  private async request(body: ClientFrameBody): Promise<Ack> {
+    const { ws } = this.options;
+    const { welcome } = ws;
+    try {
+      return await ws.request(body);
+    } catch (error) {
+      if (isConnectionGone(error)) this.gone = welcome;
+      throw error;
+    }
+  }
+
+  private fireOperation(stored: StoredOperation, messageId: string): void {
+    // An edit stored by an older version may hold half a surrogate pair (see `load`).
+    const op = stored.body === undefined ? stored : { ...stored, body: wellFormed(stored.body) };
     this.opInFlight.set(messageId, op.opId);
     this.attempts.set(op.opId, (this.attempts.get(op.opId) ?? 0) + 1);
     const settle = (): void => {
       if (this.opInFlight.get(messageId) === op.opId) this.opInFlight.delete(messageId);
       this.pump();
     };
-    this.options.ws
-      .request(operationFrame(op, messageId))
+    this.request(operationFrame(op, messageId))
       .then(
         async (ack) => {
           try {
@@ -598,6 +624,7 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
       )
       .catch((error: unknown) => {
         this.options.logger.error('operation settlement failed', { error });
+        this.delay(op.opId, this.backoff(op.opId));
       })
       .finally(settle);
   }
@@ -608,7 +635,7 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
       this.delay(id, this.backoff(id));
       return null;
     }
-    if (error.reason === 'disconnected' || error.reason === 'closed') return null; // resent on open
+    if (isConnectionGone(error)) return null; // held by `gone`, resent on the next open
     const code = error.code;
     if (error.reason === 'protocol' && code !== undefined) {
       if (PERMANENT.has(code) || !isKnownCode(code)) return codeName(code);
@@ -679,6 +706,11 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
       this.options.logger.error('an outbox listener threw', { cause });
     }
   }
+}
+
+/** The request was refused or lost because its connection is closing or closed. */
+function isConnectionGone(error: unknown): boolean {
+  return isYankiWsError(error) && (error.reason === 'disconnected' || error.reason === 'closed');
 }
 
 /** A mention list in canonical form; an empty one is none. */
