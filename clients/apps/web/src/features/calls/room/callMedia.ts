@@ -859,7 +859,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       await track.unmute();
       // Another device chosen while this one was opening.
       const now = chosen[kind];
-      if (now !== undefined && now !== id) await track.restartTrack({ deviceId: now });
+      if (now !== undefined && now !== id) await track.setDeviceId({ exact: now });
       if (!track.isMuted) setProblem(kind, undefined);
     } catch (error) {
       await failed(kind, error);
@@ -885,12 +885,12 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       return;
     }
     if (track.isMuted) {
-      await track.setDeviceId(deviceId);
+      await track.setDeviceId({ exact: deviceId });
       return;
     }
     setBusy(kind, true);
     try {
-      await track.restartTrack({ deviceId });
+      await track.setDeviceId({ exact: deviceId });
       setProblem(kind, undefined);
     } catch (error) {
       await failed(kind, error);

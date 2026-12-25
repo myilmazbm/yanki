@@ -41,7 +41,7 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
   readonly mediaStreamTrack = {
     getSettings: () => ({ deviceId: this.deviceId ?? 'default', groupId: this.groupId }),
   } as MediaStreamTrack;
-  /** Every device this track opened again on (`restartTrack`, an unmute after `setDeviceId`). */
+  /** Every device this track opened again on (`setDeviceId`, or the unmute after it). */
   readonly restarts: (string | undefined)[] = [];
   /** The device a muted track opens when it is turned on (`setDeviceId`). */
   private pending: string | undefined;
@@ -78,18 +78,16 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
     this.emit('unmuted');
     return Promise.resolve(this);
   }
-  restartTrack(options: { readonly deviceId: string }): Promise<void> {
-    this.deviceId = options.deviceId;
-    this.restarts.push(options.deviceId);
-    this.ended = false;
-    this.emit('restarted');
-    return Promise.resolve();
-  }
   /** As the library: a muted track captures the device only when it is turned on. */
-  async setDeviceId(deviceId: string): Promise<boolean> {
-    if (this.isMuted) this.pending = deviceId;
-    else await this.restartTrack({ deviceId });
-    return true;
+  setDeviceId({ exact }: { readonly exact: string }): Promise<boolean> {
+    if (this.isMuted) this.pending = exact;
+    else {
+      this.deviceId = exact;
+      this.restarts.push(exact);
+      this.ended = false;
+      this.emit('restarted');
+    }
+    return Promise.resolve(true);
   }
   /** As the browser: a track opened without a device id captures the default one. */
   getDeviceId(): Promise<string | undefined> {
