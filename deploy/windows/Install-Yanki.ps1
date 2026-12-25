@@ -747,9 +747,14 @@ function Get-YankiCertificateKeyFile {
     return $path
 }
 
-# Grants $Identity Read on one existing file, and nothing else to anybody. Only the DACL is read and written, never
-# the owner. An account that can already read is left as it is, so a second run changes nothing. The result is read
-# back: a grant that a Deny entry overrides is an error, not a success.
+# Grants $Identity Read on one existing file, and nothing else to anybody: one entry is added to the file's access
+# list, and every other entry, their order, the inheritance flags and the owner stay as they are. An account that can
+# already read is left as it is, so a second run changes nothing. The result is read back: a grant that a Deny entry
+# overrides is an error, not a success.
+#
+# The list goes through Get/SetFileSecurityW, which store it as given. Set-Acl, .NET's SetAccessControl and icacls
+# go through SetNamedSecurityInfo, which also works out inheritance again: on the file of a CNG key it turns the entry
+# for CREATOR OWNER (S-1-3-0, a placeholder that gives nobody access) into full control for the file's owner.
 function Grant-YankiKeyRead {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -758,20 +763,59 @@ function Grant-YankiKeyRead {
         [Parameter(Mandatory)][string] $Description
     )
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "$Path is not a file." }
+    if (-not ('YankiFileDacl' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class YankiFileDacl
+{
+    private const uint DaclSecurityInformation = 4;
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool GetFileSecurityW(string path, uint information, byte[] descriptor, uint length, out uint needed);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool SetFileSecurityW(string path, uint information, byte[] descriptor);
+
+    public static byte[] Read(string path)
+    {
+        uint needed;
+        byte[] descriptor = new byte[0];
+        while (!GetFileSecurityW(path, DaclSecurityInformation, descriptor, (uint)descriptor.Length, out needed))
+        {
+            int error = Marshal.GetLastWin32Error();
+            if (error != 122 || needed <= descriptor.Length) { throw new Win32Exception(error); } // 122: buffer too small
+            descriptor = new byte[needed];
+        }
+        return descriptor;
+    }
+
+    public static void Write(string path, byte[] descriptor)
+    {
+        if (!SetFileSecurityW(path, DaclSecurityInformation, descriptor)) { throw new Win32Exception(Marshal.GetLastWin32Error()); }
+    }
+}
+'@
+    }
     $sid = (New-Object Security.Principal.NTAccount($Identity)).Translate([Security.Principal.SecurityIdentifier])
-    $file = New-Object IO.FileInfo($Path)
-    $read = [int][Security.AccessControl.FileSystemRights]::Read
-    # On .NET (PowerShell 7) the two ACL methods are extension methods, not instance methods.
-    $core = $PSVersionTable.PSEdition -eq 'Core'
+    $read = [int][Security.AccessControl.FileSystemRights]'Read, Synchronize'
 
     foreach ($attempt in 'before', 'after') {
-        $acl = if ($core) { [IO.FileSystemAclExtensions]::GetAccessControl($file, 'Access') } else { $file.GetAccessControl('Access') }
+        $descriptor = New-Object Security.AccessControl.RawSecurityDescriptor([YankiFileDacl]::Read($Path), 0)
+        # Without a list everybody has full access; a list with one entry would take that from all others.
+        if ($null -eq $descriptor.DiscretionaryAcl) { throw "$Path has no access list, so everybody can read it; give it one first." }
         $allowed = 0
         $denied = 0
-        foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-            if ($rule.IdentityReference.Value -ne $sid.Value) { continue }
-            if ($rule.AccessControlType -eq 'Deny') { $denied = $denied -bor [int]$rule.FileSystemRights }
-            else { $allowed = $allowed -bor [int]$rule.FileSystemRights }
+        $position = 0
+        foreach ($ace in $descriptor.DiscretionaryAcl) {
+            # The new entry goes behind the file's own entries (Deny comes first there) and before the inherited ones.
+            if (-not $ace.IsInherited) { $position++ }
+            if ($ace -isnot [Security.AccessControl.QualifiedAce] -or $ace.SecurityIdentifier -ne $sid) { continue }
+            if ($ace.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+            if ($ace.AceQualifier -eq 'AccessDenied') { $denied = $denied -bor $ace.AccessMask }
+            elseif ($ace.AceType -eq 'AccessAllowed') { $allowed = $allowed -bor $ace.AccessMask }
         }
         if ($denied -band $read) { throw "$Path has a Deny entry for $Identity, which overrides any grant; remove it first." }
         if (($allowed -band $read) -eq $read) {
@@ -782,8 +826,15 @@ function Grant-YankiKeyRead {
         if ($attempt -eq 'after') { throw "the grant to $Identity did not take effect on $Path." }
 
         if (-not $PSCmdlet.ShouldProcess($Path, "Grant Read to $Identity (private key, $Description)")) { return }
-        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'Read', 'Allow')))
-        if ($core) { [IO.FileSystemAclExtensions]::SetAccessControl($file, $acl) } else { $file.SetAccessControl($acl) }
+        $descriptor.DiscretionaryAcl.InsertAce($position, (New-Object Security.AccessControl.CommonAce(
+                    [Security.AccessControl.AceFlags]::None, [Security.AccessControl.AceQualifier]::AccessAllowed, $read, $sid, $false, $null)))
+        # Windows stores the flag "auto-inherited" only when the request for it is set as well.
+        if ($descriptor.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclAutoInherited) {
+            $descriptor.SetFlags($descriptor.ControlFlags -bor [Security.AccessControl.ControlFlags]::DiscretionaryAclAutoInheritRequired)
+        }
+        $bytes = New-Object byte[] $descriptor.BinaryLength
+        $descriptor.GetBinaryForm($bytes, 0)
+        [YankiFileDacl]::Write($Path, $bytes)
     }
 }
 
