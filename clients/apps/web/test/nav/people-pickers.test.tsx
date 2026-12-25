@@ -112,3 +112,28 @@ test.each([
   expect(screen.getAllByRole('option')).toHaveLength(1);
   expect(chosen()).toEqual([expect.stringContaining('Ayla')]);
 });
+
+test('Enter submits the form around an empty picker, not while an answer is on its way', async () => {
+  const user = userEvent.setup();
+  let submitted = 0;
+  const answer = open(() => (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        submitted += 1;
+      }}
+    >
+      <Shared />
+      <button type="submit">go</button>
+    </form>
+  ));
+  const field = await screen.findByRole('combobox');
+  await user.type(field, '{Enter}');
+  expect(submitted).toBe(1);
+  await user.type(field, 'ay{Enter}');
+  expect(submitted).toBe(1);
+  await answer('ay', [AYBARS]);
+  await user.keyboard('{Enter}');
+  expect(submitted).toBe(1);
+  expect(chosen()).toEqual([expect.stringContaining('Aybars')]);
+});

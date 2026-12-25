@@ -195,7 +195,9 @@ function Picker({
           navigation.onKeyDown(event);
           if (event.key === 'Enter' && !event.defaultPrevented) {
             const user = rows === 0 ? undefined : users[active];
-            if (user !== undefined || !current) event.preventDefault();
+            // An empty field has nothing to wait for: its Enter is the form's around it.
+            if (user !== undefined || (!current && search.status !== 'idle'))
+              event.preventDefault();
             if (user !== undefined) toggle(user);
           } else if (event.key === 'Escape' && query !== '') {
             event.preventDefault();
