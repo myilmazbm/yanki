@@ -454,6 +454,34 @@ describe('a loss audit difference that lasts', () => {
     });
   });
 
+  // The day's reports are remembered by range: one that a skip took away later is not hidden by an
+  // earlier one from the same first seq, and none is sent twice.
+  it('is reported when it follows a mismatch sent on the same day', async () => {
+    const storage = new MemoryStorage();
+    const undelivered = { storage, delivered: false };
+    // A mismatch in 1-10; the skip that takes it away tells nothing new.
+    expect((await run([true, true], undelivered)).sent).toHaveLength(1);
+    for (let i = 0; i < 2; i += 1) {
+      let asked = 0; // for 901-1000: the first answer differs, the second check fails
+      const digests = (_: number, from: bigint) =>
+        from !== 901n ? { digest: auditDigest([]) } : (asked += 1) === 2 ? unavailable : {};
+      const retry = await run([true, true], { ...undelivered, digests, first: jumped });
+      expect(retry).toMatchObject({ mismatches: 1, sent: [], open: [conversation(1).id] });
+      expect(asked).toBe(2);
+    }
+    // The difference in 901-1000 stayed undecided, and a second skip takes it away too.
+    const again = { historyFrontier: 1_900n, lastSeq: 2_000n, seqWatermark: 2_000n };
+    const second = { ...undelivered, digests: missing(), first: again };
+    expect((await run([true], second)).sent).toMatchObject([
+      { message: unjudged.message, context: { fromSeq: '1', toSeq: '1000' } },
+    ]);
+    expect(await run([true], { ...second, delivered: true })).toMatchObject({
+      sent: [],
+      mismatches: 1,
+      open: [],
+    });
+  });
+
   it.each([
     ['a /sync reset it, also when a skip followed', { first: { ...jumped, heldSince: 2 } }],
     ['the /sync before the report resets it', { first: jumped, synced: [{ heldSince: 2 }] }],

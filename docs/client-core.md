@@ -734,7 +734,7 @@ bütçesi için 7 kB önerilir.
 
 **Pilot öncesi düzeltmeler (2026-12-25):** sohbet istemcisi girişinin bütçesi 38 kB'tır (aynı gün 37 kB'tan 37,5 kB'a, sonra 38 kB'a); `m5-fix-sync-roles` (üyesi olunmayan
 konuşmanın gönderimleri, `/sync`'i bekleyen `MarkRead`, delik doldurma) 36,05 kB'tan 36,31 kB'a çıkardı. `m5-fix-convergence-rare` (yanlış `audit_mismatch`, `Ack`'ten önce okunan
-tarihçe mesajı) 36,82 kB'a, ikinci oturumu (denetimin dördüncü koşulu ve kararsız konuşmaları) 37,25 kB'a, üçüncü oturumu (atlanan aralıktaki farkın bildirilmesi) 37,76 kB'a çıkardı.
+tarihçe mesajı) 36,82 kB'a, ikinci oturumu (denetimin dördüncü koşulu ve kararsız konuşmaları) 37,25 kB'a, üçüncü oturumu (atlanan aralıktaki farkın bildirilmesi) 37,85 kB'a çıkardı.
 
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
 WebSocket istemcisi) için 34 kB gzip'tir (web uygulamasında bağlayıcı kapı ilk yüklemenin 250 kB'sidir; motor ayrı, tembel bir parçadır). Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
@@ -770,13 +770,15 @@ bağlanınca aynı koşu ondan sonraki mesajları da `W`'ye kadar 1.000'lik aral
 aralık kendi `/sync`'ini ister); koşu yarıda biterse konuşma sınanmamış ilk `seq`'le kararsız kalır ve sonraki koşu oradan
 sürdürür. Bulunan uyuşmazlık da onu sayan `audit_completed` sunucuya ulaşana kadar orada kalır: her koşu onu yeniden bulur ve
 sayar, ama `audit_mismatch`'i aynı aralık için UTC gününde bir kez gönderir (rapor ulaşmadıysa ya da sayfa koşu bitmeden
-kapandıysa yeniden).
+kapandıysa yeniden). **Bilinen açık durum:** `audit_mismatch` ulaşmaz, ama aynı koşunun `audit_completed`'i ulaşırsa konuşma
+kapanır ve o rapor bir daha gönderilmez: günün satırı uyuşmazlığı sayar, aralığı ise hiçbir yerde yazmaz.
 
 **Aralığı artık tutulmayan fark:** denetim yalnız `(H, W]`'yi karşılaştırır, `H` ise sıfırlama olmadan da yükselebilir: 500'den
 büyük delikte motor son sayfaya atlar. `H`, fark görülmüş bir aralığın başına ulaştıysa o fark bir daha sınanamaz. Koşu bir `/sync`
 yapar; konuşma hâlâ sıfırlanmamışsa saklanan aralık `audit_mismatch` olarak bildirilir (iletisi `loss audit difference could not be
 judged: its range left the held history`; sunucu sayısı taşımaz), uyuşmazlık sayılır ve onu sayan `audit_completed` ulaşınca
-kapanır; `H`'nin üstünde kalan aynı koşuda olağan yoldan sınanır. `/sync` başarısızsa kararsız kalır. Atlama ile sıfırlamayı satırın
+kapanır; `H`'nin üstünde kalan aynı koşuda olağan yoldan sınanır ve o da karara bağlanmadan koşu tamamlanmaz. Aynı ilk `seq`'le
+o gün gönderilmiş bir rapor varsa yenisi ancak aralığın o raporda adı geçmeyen bir bölümü de tutulan tarihçeden çıktıysa gider. `/sync` başarısızsa kararsız kalır. Atlama ile sıfırlamayı satırın
 `heldSince` alanı ayırır: onu yalnız `/sync`, satırı başlattığında ya da sıfırladığında yazar (doldurma yolunda iş yoktur), denetim
 de aralıkla birlikte saklar; değer değişmişse ya da kullanıcı ayrılmışsa kayıt sessizce kapanır. Hiç fark görülmemiş (yalnız her
 yanıtı geride kalmış) bir konuşma atlanırsa da sessizce kapanır. Yanlış alarm mümkündür: ikinci

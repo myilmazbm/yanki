@@ -42,7 +42,9 @@ import { auditDigest, DEFAULT_LOSS_AUDIT_BUDGET } from './lossAudit.js';
  * than 500 messages) can no longer be judged. It is reported as an `audit_mismatch` that says so
  * and counted like a mismatch, unless a `/sync` reset the conversation meanwhile
  * (`StoredConversation.heldSince` changed) or the user left it; what is still held is compared as
- * usual. A conversation in which no difference was seen (every answer overtaken) is given up silently.
+ * usual, and the run is not completed before that was judged. A report of the same first seq sent
+ * earlier that day holds this one back unless more of the range left the held history than it
+ * named. A conversation in which no difference was seen (every answer overtaken) is given up silently.
  *
  * Completion is reported with the counts (`audit_completed`). The day's request budget is kept in
  * the key/value area.
@@ -79,7 +81,7 @@ interface AuditState {
   checked: Record<string, string>;
   /** Undecided conversations of any day: no run is completed while one is left. */
   open: Record<string, OpenRange>;
-  /** `"<conversationId>:<first seq>"` of the open mismatches already sent on `day`. */
+  /** `"<conversationId>:<first seq>:<told up to>"` of the open mismatches already sent on `day`. */
   sent: string[];
 }
 
@@ -341,8 +343,15 @@ export async function runLossAudit(
         ? 'loss audit difference could not be judged: its range left the held history'
         : 'loss audit digest differs after a fill';
     deps.logger.warn(message);
-    const key = `${t.id}:${t.from.toString()}`;
-    if (state.sent.includes(key)) return;
+    const key = `${t.id}:${t.from.toString()}:`;
+    // A difference that could not be judged is news only if more of its range left the held history
+    // than the operator was told: the rest is compared as usual and has a report of its own.
+    const h = digest === undefined ? (engine.conversation(t.id)?.historyFrontier ?? 0n) : 0n;
+    const told = h < t.to ? h : t.to;
+    if (state.sent.some((k) => k.startsWith(key) && BigInt(k.slice(key.length)) >= told)) {
+      if (h > 0n) state.sent.push(key + h.toString());
+      return;
+    }
     await deps.ops
       .reportClientError({
         kind: 'audit_mismatch',
@@ -356,7 +365,7 @@ export async function runLossAudit(
         },
       })
       .then(
-        () => state.sent.push(key),
+        () => state.sent.push(key + (h > t.to ? h : t.to).toString()),
         () => undefined,
       );
   };
