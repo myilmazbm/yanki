@@ -625,6 +625,45 @@ describe('devices', () => {
     },
   );
 
+  test.each([
+    ['the person', () => media.setMicrophone(false)],
+    ['a host', () => library.tracks[0]?.mute()],
+  ] as const)(
+    "turned off by %s after a switch that failed: the problem was that switch's and is over",
+    async (_, off) => {
+      media = session('in-use');
+      await inCall();
+      library.refused.set('headset', new Error('busy'));
+      await media.chooseDevice('microphone', 'headset');
+      expect(media.getSnapshot().self).toMatchObject({ micOn: true, micProblem: 'in-use' });
+      await off();
+      const { self } = media.getSnapshot();
+      expect([self.micOn, self.micProblem]).toEqual([false, undefined]);
+    },
+  );
+
+  test('turned off while a failed switch is being classified: said, and turning it on tries the chosen one', async () => {
+    let answer: ((problem: DeviceProblem) => void) | undefined;
+    media = createCallMediaSession({
+      library,
+      signal: () => undefined,
+      classify: () => new Promise((resolve) => (answer = resolve)),
+      audio: { add: () => undefined, remove: () => undefined },
+    });
+    await inCall();
+    library.refused.set('headset', new Error('busy'));
+    const choosing = media.chooseDevice('microphone', 'headset');
+    await vi.advanceTimersByTimeAsync(0);
+    await media.setMicrophone(false);
+    answer?.('in-use');
+    await choosing;
+    expect(media.getSnapshot().self).toMatchObject({ micOn: false, micProblem: 'in-use' });
+    library.refused.clear();
+    await media.setMicrophone(true);
+    expect(library.tracks[0]).toMatchObject({ isMuted: false, deviceId: 'headset' });
+    expect(media.getSnapshot().self.micProblem).toBeUndefined();
+  });
+
   test('another device chosen while a switch is failing: the later one decides', async () => {
     media = session('in-use');
     await inCall();

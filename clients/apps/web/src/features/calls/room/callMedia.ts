@@ -795,7 +795,13 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     const update = (): void => {
       if (mine()) changed();
     };
-    track.on('muted', update);
+    track.on('muted', () => {
+      if (!mine()) return;
+      // Off now, whoever turned it off: a problem it had while on was a failed switch's, and that
+      // is over. One that turned it off is said after this.
+      problems[kind] = undefined;
+      changed();
+    });
     track.on('unmuted', update);
     track.on('restarted', () => {
       // It captures again (also after the library's own restart): the problem is over.
@@ -873,8 +879,9 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     } catch (error) {
       if (!wanted()) return;
       if (opened !== undefined) await track.mute().catch(() => undefined);
-      else if (!track.isMuted) chosen[kind] = captured(track);
       await failed(kind, error);
+      // Turned off meanwhile: the choice stays, for "Try again".
+      if (opened === undefined && wanted() && !track.isMuted) chosen[kind] = captured(track);
     } finally {
       opened?.stop();
     }
