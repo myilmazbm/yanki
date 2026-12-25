@@ -221,13 +221,22 @@ function useMessageNotifications(
         const registration = pagePush().activeRegistration();
         if (registration !== null) {
           void registration
-            .showNotification(title, messageOptions(view.id, body))
+            .getNotifications({ tag: view.id })
+            .catch(() => [])
+            .then((open) => {
+              // Push went off meanwhile (a sign-out closes what is shown): nothing after it.
+              if (pagePush().activeRegistration() !== registration) return undefined;
+              return registration.showNotification(
+                title,
+                messageOptions(view.id, message.id, body, open),
+              );
+            })
             .catch(() => undefined);
           return;
         }
         let shown: Notification;
         try {
-          shown = new Notification(title, messageOptions(view.id, body));
+          shown = new Notification(title, messageOptions(view.id, message.id, body));
         } catch {
           return;
         }

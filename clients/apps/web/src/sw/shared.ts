@@ -14,16 +14,25 @@ export const OPEN_MESSAGE = 'yanki.push.open';
  * The options of a message's notification, the page's and the worker's alike: a later message of
  * the conversation replaces the earlier notification (`tag`) and alerts again (`renotify`; without
  * it a browser replaces in silence). TypeScript's DOM types do not list `renotify`.
+ *
+ * `open`: the registration's open notifications with this tag. With web push on, one message can
+ * reach both sides (the push while the page had no connection, then the page as it catches up):
+ * when an open notification already announced this message, its replacement stays silent.
  */
 export function messageOptions(
   conversationId: string,
+  messageId: string,
   body: string,
-): NotificationOptions & { readonly renotify: true } {
+  open: readonly { readonly data?: unknown }[] = [],
+): NotificationOptions & { readonly renotify?: true } {
+  const announced = open.some(
+    (shown) => (shown.data as { messageId?: unknown } | null | undefined)?.messageId === messageId,
+  );
   return {
     body,
     tag: conversationId,
-    renotify: true,
-    data: { kind: 'message', conversationId },
+    ...(announced ? {} : { renotify: true }),
+    data: { kind: 'message', conversationId, messageId },
   };
 }
 

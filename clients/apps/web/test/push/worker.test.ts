@@ -6,7 +6,7 @@ import { expect, test } from 'vitest';
 import { handleClick, handlePush, parsePayload } from '../../src/sw/handlers.ts';
 import type { WindowClientLike, WorkerDeps } from '../../src/sw/handlers.ts';
 import type { WorkerPrefs } from '../../src/sw/prefs.ts';
-import { OPEN_MESSAGE } from '../../src/sw/shared.ts';
+import { messageOptions, OPEN_MESSAGE } from '../../src/sw/shared.ts';
 
 const CONVERSATION = '0193a6f0-0000-7000-8000-000000000001';
 const MESSAGE = '0193a6f0-0000-7000-8000-000000000002';
@@ -173,6 +173,16 @@ test("a conversation's later message replaces the earlier notification aloud", a
   await handlePush({ ...message, messageId: CALL }, deps);
   const announced = { tag: CONVERSATION, renotify: true };
   expect(shown).toMatchObject([{ options: announced }, { options: announced }]);
+});
+
+test('the same message a second time replaces its notification in silence', async () => {
+  const { deps, shown } = setUp(full, { status: 401 });
+  // The page's, through the registration; then the push of the same message; then a new one.
+  await deps.show('page', messageOptions(CONVERSATION, message.messageId, 'text'));
+  await handlePush(message, deps);
+  await handlePush({ ...message, messageId: CALL }, deps);
+  expect(shown.map((entry) => 'renotify' in entry.options)).toEqual([true, false, true]);
+  expect(shown.map((entry) => entry.options.tag)).toEqual(Array(3).fill(CONVERSATION));
 });
 
 test("tags: the conversation's id for a message, the call's for a call; a ring closes", async () => {

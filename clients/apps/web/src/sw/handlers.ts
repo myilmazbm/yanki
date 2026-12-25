@@ -20,12 +20,19 @@ import { closeStaleRings, idOf, messageOptions, OPEN_MESSAGE } from './shared.ts
 export type PushKind = 'message' | 'missed_call' | 'incoming_call';
 
 /** A push's payload as the protocol defines it, checked. */
-export interface PushPayload {
-  readonly kind: PushKind;
-  readonly conversationId: string;
-  readonly messageId?: string;
-  readonly callId?: string;
-}
+export type PushPayload =
+  | {
+      readonly kind: 'message';
+      readonly conversationId: string;
+      readonly messageId: string;
+      readonly callId?: undefined;
+    }
+  | {
+      readonly kind: 'missed_call' | 'incoming_call';
+      readonly conversationId: string;
+      readonly messageId?: string;
+      readonly callId: string;
+    };
 
 /** `POST /api/v1/push/notification`'s answer (docs/protocol.md; every field but the type optional). */
 export interface PushContent {
@@ -47,6 +54,8 @@ export interface PushContent {
 export interface NotificationData {
   readonly kind: PushKind;
   readonly conversationId: string;
+  /** A message's: what it announced, so that the same message does not alert twice. */
+  readonly messageId?: string;
   readonly callId?: string;
   /** A ring a page showed: the latest moment it can still ring (epoch ms; `closeStaleRings`). */
   readonly ringEndsAt?: number;
@@ -305,14 +314,16 @@ export async function handlePush(data: unknown, deps: WorkerDeps): Promise<void>
     return;
   }
   if (payload.kind === 'message') {
-    await deps.show(title, messageOptions(payload.conversationId, body));
+    const { conversationId, messageId } = payload;
+    const open = await deps.notifications(conversationId).catch(() => []);
+    await deps.show(title, messageOptions(conversationId, messageId, body, open));
     return;
   }
-  const tag = payload.callId ?? '';
+  const tag = payload.callId;
   const notificationData: NotificationData = {
     kind: payload.kind,
     conversationId: payload.conversationId,
-    ...(payload.callId === undefined ? {} : { callId: payload.callId }),
+    callId: payload.callId,
   };
   await deps.show(title, { body, tag, data: notificationData });
   if (payload.kind !== 'incoming_call') return;

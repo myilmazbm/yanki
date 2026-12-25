@@ -196,13 +196,16 @@ test("a conversation's later message replaces the earlier notification aloud; re
 });
 
 test("while web push is on, the later message replaces aloud through the worker's registration too", async () => {
-  const showNotification = vi.fn(() => Promise.resolve());
+  // The third message was already announced by a push.
+  const open = [{ data: { kind: 'message', messageId: message(3).id } }];
+  const showNotification = vi.fn((_title: string, _options: object) => Promise.resolve());
   vi.spyOn(pagePush(), 'activeRegistration').mockReturnValue({
     showNotification,
+    getNotifications: () => Promise.resolve(open),
   } as unknown as ServiceWorkerRegistration);
   const chat = new FakeChat();
   await renderIdle(chat);
-  for (const seq of [1, 2]) {
+  for (const seq of [1, 2, 3]) {
     chat.add(message(seq));
     await waitFor(() => {
       expect(showNotification).toHaveBeenCalledTimes(seq);
@@ -211,5 +214,6 @@ test("while web push is on, the later message replaces aloud through the worker'
   const options = expect.objectContaining(announced) as unknown;
   expect(showNotification).toHaveBeenNthCalledWith(1, expect.anything(), options);
   expect(showNotification).toHaveBeenNthCalledWith(2, expect.anything(), options);
+  expect(showNotification.mock.calls[2]?.[1]).not.toHaveProperty('renotify');
   expect(shown).toEqual([]);
 });
