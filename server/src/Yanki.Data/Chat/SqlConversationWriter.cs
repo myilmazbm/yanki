@@ -190,6 +190,7 @@ public sealed class SqlConversationWriter(SqlConnectionSource connections, TimeP
         SET XACT_ABORT ON;
         SET NOCOUNT ON;
         DECLARE @type tinyint, @last_seq bigint, @members_rev bigint, @status tinyint, @count int, @new int;
+        DECLARE @actor_visible_from bigint;
         DECLARE @add TABLE (user_id uniqueidentifier NOT NULL PRIMARY KEY);
 
         BEGIN TRANSACTION;
@@ -198,8 +199,12 @@ public sealed class SqlConversationWriter(SqlConnectionSource connections, TimeP
         FROM dbo.conversations AS c WITH (UPDLOCK, ROWLOCK)
         WHERE c.id = @conversation_id;
 
-        IF @type IS NULL
-           OR NOT EXISTS (SELECT 1 FROM dbo.conversation_members WHERE conversation_id = @conversation_id AND user_id = @actor_id)
+        -- Under the conversation lock, which every member write takes: the actor's row cannot change before the insert.
+        SELECT @actor_visible_from = visible_from_seq
+        FROM dbo.conversation_members
+        WHERE conversation_id = @conversation_id AND user_id = @actor_id;
+
+        IF @type IS NULL OR @actor_visible_from IS NULL
         BEGIN
             SET @status = 2;
         END
@@ -239,10 +244,11 @@ public sealed class SqlConversationWriter(SqlConnectionSource connections, TimeP
                  WHERE id = @conversation_id;
                 SET @members_rev = @members_rev + 1;
 
+                -- K7: included history reaches back as far as the actor's own does, never further.
                 INSERT INTO dbo.conversation_members
                     (conversation_id, user_id, role, last_read_seq, mention_count, muted, notify_level, joined_at, visible_from_seq)
                 SELECT @conversation_id, a.user_id, 0, @last_seq, 0, 0, 0, @now,
-                       CASE WHEN @include_history = 1 THEN 1 ELSE @last_seq + 1 END
+                       CASE WHEN @include_history = 1 THEN @actor_visible_from ELSE @last_seq + 1 END
                 FROM @add AS a;
 
                 SET @status = 0;

@@ -277,7 +277,7 @@ internal sealed class InMemoryChatStore :
         lock (_lock)
         {
             ThrowIfUnavailable();
-            if (!TryMember(conversationId, actorId, out Conversation? c, out _))
+            if (!TryMember(conversationId, actorId, out Conversation? c, out Member? actor))
             {
                 return Task.FromResult(new AddMembersResult(MemberChangeStatus.NotMember, 0, []));
             }
@@ -305,7 +305,7 @@ internal sealed class InMemoryChatStore :
 
             foreach (Guid user in added)
             {
-                c.Members[user] = new Member(ConversationRole.Member, includeHistory ? 1 : c.LastSeq + 1, c.LastSeq, Tick());
+                c.Members[user] = new Member(ConversationRole.Member, includeHistory ? actor.VisibleFromSeq : c.LastSeq + 1, c.LastSeq, Tick());
             }
 
             c.MembersRev++;

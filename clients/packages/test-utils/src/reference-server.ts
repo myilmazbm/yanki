@@ -3970,7 +3970,7 @@ export class ReferenceServer {
   }
 
   private addMembers(userId: string, conversationId: string | null, body: unknown): Json {
-    const { conversation } = this.memberConversation(userId, conversationId);
+    const { conversation, member } = this.memberConversation(userId, conversationId);
     if (conversation.type !== 'group') throw badRequest('Members can only be added to a group.');
     // Order: membership → type → body format → (rate) → cap by list length → user lookup → total cap.
     const request = this.requireBodyObject(body);
@@ -3987,7 +3987,7 @@ export class ReferenceServer {
           conversation,
           id,
           'member',
-          includeHistory ? 1 : conversation.lastSeq + 1,
+          includeHistory ? member.visibleFromSeq : conversation.lastSeq + 1,
           conversation.lastSeq,
         );
       conversation.membersRev += 1;

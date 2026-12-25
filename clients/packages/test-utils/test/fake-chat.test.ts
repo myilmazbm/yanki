@@ -382,4 +382,25 @@ describe('fake chat server (M3)', () => {
     actor.send(group, '@everyone again', { everyone: true });
     expect(row(carol)?.lastEveryoneSeq).toBe('3');
   });
+
+  it('gives an added member at most the history its adder can read (K7)', () => {
+    const server = startFakeChatServer();
+    const alice = server.addUser('alice');
+    const [bob, carol, dave] = [
+      server.addUser('bob'),
+      server.addUser('carol'),
+      server.addUser('dave'),
+    ];
+    const group = server.createGroup(alice, []);
+    server.actor(alice).send(group, 'before');
+    server.addMembers(alice, group, [bob]);
+    server.actor(alice).send(group, 'after');
+    server.addMembers(bob, group, [carol], true);
+    server.addMembers(alice, group, [dave], true);
+    const visibleFrom = (userId: string): unknown =>
+      (server.httpOk(userId, 'GET', '/api/v1/sync').conversations as Json[]).find(
+        (c) => c.id === group,
+      )?.visibleFromSeq;
+    expect([bob, carol, dave].map(visibleFrom)).toEqual(['2', '2', '1']);
+  });
 });

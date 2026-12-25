@@ -1,8 +1,10 @@
 using System.Globalization;
 using Microsoft.Data.SqlClient;
+using Yanki.Core.Configuration;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Core.Domain;
+using Yanki.Core.Search;
 
 namespace Yanki.IntegrationTests.Data;
 
@@ -339,6 +341,70 @@ public sealed class ChatWriteTests(YankiDatabaseFixture fixture) : IClassFixture
         RemoveMemberResult left = await Conversations.RemoveMemberAsync(conversationId, owner, owner, Ct);
         Assert.Equal(expectedOwner, left.NewOwnerId);
         Assert.Equal(4, left.MembersRev);
+    }
+
+    /// <summary>
+    /// K7: an adder passes on at most what they can read. Added without history, a member cannot open the earlier
+    /// messages to anyone, nor to themselves through someone they added; every read path holds the inherited bound.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task Included_history_never_reaches_below_the_adders_own_bound()
+    {
+        Guid[] users = await fixture.CreateUsersAsync(6, "grant-", Ct);
+        (Guid owner, Guid b, Guid c, Guid d, Guid full, Guid fullToo) = (users[0], users[1], users[2], users[3], users[4], users[5]);
+        Guid conversationId = await CreateGroupAsync([owner]);
+        var early = new List<ChatMessageRecord>();
+        for (int i = 0; i < 3; i++)
+        {
+            early.Add((await Writer.AppendAsync(Request(conversationId, owner, $"early {i}"), Ct)).Message!);
+        }
+
+        await AddAsync(owner, b, includeHistory: false);
+        ChatMessageRecord reply = (await Writer.AppendAsync(Request(conversationId, owner, "reply") with { ParentId = early[0].Id }, Ct)).Message!;
+        await AddAsync(b, c, includeHistory: true);
+        await Writer.AppendAsync(Request(conversationId, owner, "late"), Ct);
+        await AddAsync(c, d, includeHistory: true);
+        await Writer.DeleteAsync(conversationId, early[1].Id, owner, Ct);
+
+        var reader = fixture.Resolve<IConversationReader>();
+        Assert.Equal(new[] { 4L, 4L, 4L }, await BoundsAsync(b, c, d));
+        foreach (Guid user in new[] { c, d })
+        {
+            HistoryPage history = (await reader.ReadHistoryAsync(conversationId, user, new HistoryQuery(HistoryDirection.Latest, 0, 50), Ct))!;
+            Assert.Equal((4L, 5L), (history.RangeFrom, history.RangeTo));
+            Assert.Equal([4L, 5L], history.Messages.Select(m => m.Seq));
+            Assert.Empty((await reader.ReadChangesAsync(conversationId, user, 0, 50, Ct))!.Changes);
+            ThreadPage thread = (await reader.ReadThreadAsync(conversationId, user, early[0].Id, new HistoryQuery(HistoryDirection.Latest, 0, 50), Ct))!;
+            Assert.Null(thread.Root);
+            Assert.Equal([reply.Seq], thread.Replies.Select(m => m.Seq));
+            ReplayReadResult replay = Assert.Single(await fixture.Resolve<IDeliveryReader>().ReadReplayAsync(
+                user, [new ReplayRead(conversationId, 0, null, 0, null, 50)], Ct));
+            Assert.Equal([4L, 5L], replay.Appended.Select(m => m.Seq));
+            Assert.Empty(replay.Changed);
+            SearchScopeRead scopes = await fixture.Resolve<ISearchScopeReader>().ReadScopesAsync(user, conversationId, SearchOptions.MaxScopes, Ct);
+            Assert.Equal([new SearchScope(conversationId, 4, 5)], scopes.Scopes);
+        }
+
+        // The way back in: B leaves and is added again, with history, by the one B added.
+        Assert.Equal(MemberChangeStatus.Changed, (await Conversations.RemoveMemberAsync(conversationId, b, b, Ct)).Status);
+        await AddAsync(c, b, includeHistory: true);
+        Assert.Equal(new[] { 4L }, await BoundsAsync(b));
+
+        // Whoever reads everything still passes on everything, along a chain too.
+        await AddAsync(owner, full, includeHistory: true);
+        await AddAsync(full, fullToo, includeHistory: true);
+        Assert.Equal(new[] { 1L, 1L }, await BoundsAsync(full, fullToo));
+
+        async Task AddAsync(Guid actor, Guid added, bool includeHistory) =>
+            Assert.Equal(
+                MemberChangeStatus.Changed,
+                (await Conversations.AddMembersAsync(conversationId, actor, [added], includeHistory, 250, Ct)).Status);
+
+        async Task<long[]> BoundsAsync(params Guid[] of)
+        {
+            ConversationMembersSnapshot snapshot = (await reader.ReadMembersAsync(conversationId, Ct))!;
+            return [.. of.Select(id => snapshot.Members.Single(m => m.UserId == id).VisibleFromSeq)];
+        }
     }
 
     private async Task<Guid> CreateGroupAsync(Guid[] users)
