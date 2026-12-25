@@ -216,7 +216,7 @@ test('edit in place and delete through the actions; pending shown until the stat
   expect(chat.changes.at(-1)).toEqual(['delete', message(1).id, '']);
 });
 
-test('an edit in progress outlives its row: the list drawn anew, the message deleted; only Cancel ends it', async () => {
+test('an edit in progress outlives its row: the list drawn anew, the message deleted; Cancel ends it', async () => {
   const chat = new FakeChat();
   chat.add(...Array.from({ length: 30 }, (_, index) => message(index + 1)));
   chat.add(message(31, { senderId: SELF, body: 'eski metin' }));

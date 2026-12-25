@@ -335,7 +335,8 @@ function StoredContent({
       <Body body={view.displayBody} mentions={view.displayMentions} />
     );
   // Drawn also under a deleted message: removed while it was being edited, what was typed stays
-  // until the person drops it.
+  // to be copied until the person cancels or saves. A save ends the edit too, though the server can
+  // only refuse it: the editor (the composer's) does not look at the message's state.
   const shown = deleted ? null : body;
   const editor = editing ? (
     <PartBoundary className="mt-1" keep={shown}>
