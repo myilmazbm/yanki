@@ -894,6 +894,9 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       changed();
       return;
     }
+    // The call was left (or the right to publish taken back) while the browser was asked for its
+    // devices: the library would forget that the track was stopped, and open the device for good.
+    const left = (): boolean => own[kind] !== track;
     setBusy(kind, true);
     const id = chosen[kind];
     try {
@@ -902,14 +905,18 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       if (
         id !== undefined &&
         (track.mediaStreamTrack.readyState === 'ended' || captured(track) !== id) &&
-        (await listed(kind, id))
+        (await listed(kind, id)) &&
+        !left()
       )
         await track.setDeviceId({ exact: id });
+      if (left()) return;
       try {
         await track.unmute();
       } catch (error) {
         // The chosen device was unplugged: the system's default stands in for it.
-        if (await listed(kind, id)) throw error;
+        const there = await listed(kind, id);
+        if (left()) return;
+        if (there) throw error;
         await track.setDeviceId('default');
         await track.unmute();
       }

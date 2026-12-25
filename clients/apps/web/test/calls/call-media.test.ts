@@ -590,6 +590,41 @@ describe('devices', () => {
     },
   );
 
+  test.each([1, 2])(
+    'the call left while the device list is asked (the %i. time) as the camera is turned on: nothing is opened',
+    async (asked) => {
+      const answers: ((there: boolean) => void)[] = [];
+      media = createCallMediaSession({
+        library,
+        signal: () => undefined,
+        classify: () => Promise.resolve('none'),
+        listed: () => new Promise((resolve) => answers.push(resolve)),
+        openFailed: (failed) => openFailures.push([failed, '']),
+        audio: { add: () => undefined, remove: () => undefined },
+      });
+      await inCall();
+      const [, camera] = library.tracks;
+      await media.chooseDevice('camera', 'usb');
+      await media.setCamera(false);
+      const before = camera?.restarts.length;
+      // Asked before the chosen device is opened, and again when it could not be.
+      if (asked === 2) library.refused.set('usb', new Error('gone'));
+      const on = media.setCamera(true);
+      if (asked === 2) {
+        answers[0]?.(true);
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(answers).toHaveLength(asked);
+      media.port.disconnect();
+      answers[asked - 1]?.(asked === 1);
+      await on;
+      expect(camera).toMatchObject({ stopped: true, isMuted: true });
+      expect(camera?.mediaStreamTrack.readyState).toBe('ended');
+      expect(camera?.restarts).toHaveLength(before ?? -1);
+      expect(openFailures).toEqual([]);
+    },
+  );
+
   test('another device chosen while a switch is failing: the later one decides', async () => {
     media = session('in-use');
     await inCall();
