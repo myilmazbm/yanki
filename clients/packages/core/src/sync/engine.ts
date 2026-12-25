@@ -101,6 +101,9 @@ export const DEFAULT_SYNC_TUNING: Readonly<SyncTuning> = {
   maxResumeConversations: 50,
 };
 
+/** Reads of an acknowledged history message before its entry goes back to the outbox. */
+const ACK_READ_ATTEMPTS = 3;
+
 export interface SyncEngineOptions {
   storage: Storage;
   api: ChatApi;
@@ -1071,17 +1074,33 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
    * outbox entry, in one write.
    */
   async applySendAck(entry: OutboxEntry, ack: Ack): Promise<void> {
-    if (await this.applyAck(entry, ack)) return;
     const query: HistoryQuery = { beforeSeq: ack.seq + 1n, limit: 1 };
-    let page: MessagePage | undefined;
-    try {
-      page = await this.api.history(entry.conversationId, query);
-    } catch (error) {
-      // Not a member any more: nothing to read, the conversation goes with the next `/sync`. Any
-      // other failure leaves the entry in the outbox, which sends it again.
-      if (!isYankiApiError(error) || error.status !== 404) throw error;
+    for (let attempt = 1; !(await this.applyAck(entry, ack)); attempt += 1) {
+      let page: MessagePage | undefined;
+      try {
+        await this.waitUntil(this.catchUpNotBefore);
+        page = await this.api.history(entry.conversationId, query);
+      } catch (error) {
+        // Not a member any more (404): nothing to read, the conversation goes with the next
+        // `/sync`. Any other failure is tried again with the Ack in hand: giving the entry back
+        // to the outbox sends the message again, to every member, so that comes last.
+        if (!isYankiApiError(error) || error.status !== 404) {
+          this.noteRetryAfter(error);
+          if (attempt >= ACK_READ_ATTEMPTS || this.isDisposed()) throw error;
+          await this.waitUntil(this.timers.now() + this.retryDelay(attempt));
+          continue;
+        }
+      }
+      await this.applyAck(entry, ack, { query, page });
+      return;
     }
-    await this.applyAck(entry, ack, { query, page });
+  }
+
+  /** Resolves at `at` (now, when that has passed); rejects when the engine was disposed. */
+  private async waitUntil(at: number): Promise<void> {
+    const wait = at - this.timers.now();
+    if (wait > 0) await new Promise<void>((resolve) => this.timers.setTimeout(resolve, wait));
+    if (this.isDisposed()) throw new SyncEngineDisposedError();
   }
 
   /**

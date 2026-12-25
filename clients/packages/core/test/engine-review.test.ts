@@ -502,7 +502,11 @@ describe('sync engine (review fixes)', () => {
       body: '',
       deletedAt: 1_725_540_000_100,
     };
-    let failures = 1;
+    // The first read is refused with a wait; the later refusals say nothing about one.
+    const refusals = [
+      new YankiApiError({ reason: 'http', status: 429, message: 'Slow down', retryAfterMs: 5_000 }),
+    ];
+    const clock = createFakeClock();
     const queries: unknown[] = [];
     const storage = new MemoryStorage();
     const engine = new SyncEngine({
@@ -510,14 +514,12 @@ describe('sync engine (review fixes)', () => {
       api: {
         history: (_id: string, query: unknown) => {
           queries.push(query);
-          if (failures-- > 0)
-            return Promise.reject(
-              new YankiApiError({ reason: 'http', status: 503, message: 'Unavailable' }),
-            );
+          const refusal = refusals.shift();
+          if (refusal !== undefined) return Promise.reject(refusal);
           return Promise.resolve({ messages: [now], rangeFrom: 5n, rangeTo: 5n, hasMore: true });
         },
       } as unknown as ChatApi,
-      timers: createFakeClock(),
+      timers: clock,
       random: () => 0,
     });
     await engine.open(USER);
@@ -537,12 +539,15 @@ describe('sync engine (review fixes)', () => {
     await engine.applySync({ conversations: [synced], serverTime: 0 }, new Map());
     const ack = create(AckSchema, { id: now.id, seq: 5n });
 
-    // The read failed: nothing is stored and the entry stays, so the outbox sends it again.
-    await expect(engine.applySendAck(entry, ack)).rejects.toThrow();
+    // A refused read stores nothing and is made again with the same Ack, not before the server's
+    // retryAfterMs: the message is not sent again for it.
+    const applied = engine.applySendAck(entry, ack);
+    await clock.advanceAsync(4_900);
+    expect(queries).toHaveLength(1);
     expect(await storage.listOutbox()).toHaveLength(1);
     expect(await storage.getMessages([now.id])).toEqual([undefined]);
-
-    await engine.applySendAck(entry, ack);
+    await clock.advanceAsync(200);
+    await applied;
     expect(await storage.listOutbox()).toEqual([]);
     expect(await storage.getMessages([now.id])).toEqual([now]);
 
