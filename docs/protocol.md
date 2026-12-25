@@ -2291,7 +2291,9 @@ yerde o kuralın yanında "**M5 değişikliği**" notu bu bölüme gösterir.
   LiveKit aynı kimliğin ikinci bağlantısında ilkini düşürür. Kabul boş bir koltuk alır, ilk kabul kazanır; kabul ve `locate` koltuğu
   hiçbir zaman devralmaz: koltuğu başka bir istek tutuyorsa `409 seat_moved` alır ("başka cihazda yanıtlandı"; ikinci cihazın
   çalmasını durduran budur). İki cihazın aynı anda kabulü ve kopan medyanın yeniden bağlanması koltuğu iki cihaz arasında gidip
-  getirmez; koltuğu yalnız kullanıcının açık "burada sürdür" eylemi (`join`) devralır.
+  getirmez; koltuğu yalnız kullanıcının açık "burada sürdür" eylemi (`join`) devralır. `locate`'in `409 seat_moved`'u yalnız
+  koltuğu bu isteğin tutmadığını söyler: başka bir istek tutuyordur ya da koltuk bırakılmıştır (medya kaybından sonra, P48).
+  Grup aramasında ve toplantıda istemci bu yüzden "başka cihazda sürüyor" demeden önce aramayı okur (istemci kuralı 6).
 - **Koltuğun ardındaki oturum** (P1). Koltuğu tutan oturum bitince (çıkış, iptal, süre dolması, hesabın kapatılması) sunucu kişiyi
   aramadan çıkarır (satır `LEFT`, ayrılışın sonuçlarıyla), en geç T4'ün mutabakatında; iyi niyetli bir istemciye dayanmaz.
 - **Medyanın gitmesi ayrılış değildir** (P48). Koltuk yalnız kişinin kendi ayrılışıyla, çıkarmayla, aramanın konuşmasının
@@ -2376,7 +2378,13 @@ sıralayıcıdan geçmez, kaçırılan ipucu yeniden gönderilmez; doğrusu `GET
      `ResyncRequired`'dan sonra `/sync` ile aynı `[0, 1 sn]` gecikmeyle. Listedeki her arama sürüm kuralıyla, aynı alanları taşıyan
      bir ipucu gibi uygulanır (`seat` kişiye ait alanlardır). Okuma gönderilmeden önce tutulan ve listede olmayan arama bu kişi
      için bitmiştir: istemci susar ve aramayı kapatır (sonucu isterse `GET /api/v1/calls/{id}`'den okur). Okuma uçarken bir ipucuyla
-     ilk kez gelen arama tutulur.
+     ilk kez gelen arama tutulur. **Kişinin kendisini ekleyen ya da çıkaran `MembershipChanged`** de listeyi aynı `[0, 1 sn]`
+     gecikmeyle okutur (toplantı sürerken konuşmaya eklenen kişi bandı böyle görür, çıkarılan böyle yitirir). **Bu cihazın içinde
+     olduğu** grup araması ya da toplantı listede yoksa, ya da cihazın satırı `LEFT` gelmişse, istemci bir şey söylemeden önce
+     aramayı `GET /api/v1/calls/{id}` ile okur: okuma geçici bir hatayla düşerse arama açık kalır ve okuma artan aralıkla
+     yinelenir; cihazın aramadan çıkıp çıkmadığını ve nedenini (arama bitti; koltuk medya kaybıyla bırakıldı; kişi artık üye
+     değil; başka cihazda sürüyor) okumanın yanıtı söyler, koltuk duruyorsa hiçbir şey söylenmez. Bitmeden listeden çıkmış bir
+     arama aynı sürümle bir okumadan geri gelebilir, bir ipucundan gelmez.
   7. **Ayrılmış çerçeve** (`ServerFrame.callList`, `CallList`). T1'in açık bıraktığı seçenek (aynı listeyi sunucunun `Welcome`'dan
      hemen sonra kendiliğinden göndermesi) ölçümle kapandı (P18): **düzey 5'te gönderilmez**, numarası ayrılmış kalır; istemci
      listeyi kural 6'daki gibi okur.
@@ -2591,7 +2599,7 @@ WebSocket'te yeni kod yoktur. HTTP'de yeni `code`'lar yalnız M5 uçlarındadır
 | 409 | `call_ended` | kabul, katılım, `locate` ya da başlatma tekrarı bitmiş aramaya, ya da kimsenin yanıtlamadığı, bitişi geçmiş zile | kalıcı; çalmayı durdurur, aramayı okur |
 | 403 | `call_removed` | çıkarılmış kişinin kabulü, katılımı, `locate`'i ya da canlı aramaya başlatmayla girişi | kalıcı; "toplantıdan çıkarıldınız" |
 | 422 | `call_full` | koltuk sınırı (`maxCallParticipants`) | kalıcı; kullanıcı isterse yeniden dener |
-| 409 | `seat_moved` | kabul ya da `locate`: kişinin koltuğunu başka bir istek tutuyor | kalıcı; çalmayı durdurur, "başka cihazda yanıtlandı" ya da "başka cihazda sürüyor"; bu cihaz ancak kullanıcı isterse yeni bir istekle `join` eder |
+| 409 | `seat_moved` | kabul ya da `locate`: kişinin koltuğunu bu istek tutmuyor (başka bir istek tutuyor ya da, `locate`'te, koltuk bırakılmış) | kalıcı; çalmayı durdurur, "başka cihazda yanıtlandı" ya da "başka cihazda sürüyor" (grup aramasında ve toplantıda önce aramayı okur); bu cihaz ancak kullanıcı isterse yeni bir istekle `join` eder |
 | 503 | `media_unavailable` | sağlıklı medya düğümü yok, hiç yapılandırılmamış ya da oda yerleştirilemedi (sohbet sürer; `api` düğümü hazır kalır, T6) | başlatma, kabul ve katılım kendiliğinden yinelenmez, kullanıcıya söylenir; `locate` (medya kitaplığı yeniden bağlanırken) geri çekilmeyle yinelenir |
 
 Öteki yanıtlar sohbet API'sinin kodlarıdır: `400 bad_request`, `403 forbidden` (eylem yetkisi: arayan olmayanın iptali, sahip olmayanın
