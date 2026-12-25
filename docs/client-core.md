@@ -732,9 +732,9 @@ düzeltmelerinden sonra giriş 35,53 kB'tır (+0,02 kB: dosya mesajının `Ack`'
 düzeltmelerle 5,90 kB'tan 6,56 kB'a çıktı (0,16 kB'ı açıklamanın bahsetme ve thread kökünün seçimde denetlenmesi); kendi
 bütçesi için 7 kB önerilir.
 
-**Pilot öncesi düzeltmeler (2026-12-25):** sohbet istemcisi girişinin bütçesi 37 kB'tır; `m5-fix-sync-roles` (üyesi olunmayan
+**Pilot öncesi düzeltmeler (2026-12-25):** sohbet istemcisi girişinin bütçesi 38 kB'tır (aynı gün 37 kB'tan 37,5 kB'a, sonra 38 kB'a); `m5-fix-sync-roles` (üyesi olunmayan
 konuşmanın gönderimleri, `/sync`'i bekleyen `MarkRead`, delik doldurma) 36,05 kB'tan 36,31 kB'a çıkardı. `m5-fix-convergence-rare` (yanlış `audit_mismatch`, `Ack`'ten önce okunan
-tarihçe mesajı) 36,82 kB'a çıkardı.
+tarihçe mesajı) 36,82 kB'a, ikinci oturumu (denetimin dördüncü koşulu ve kararsız konuşmaları) 37,25 kB'a, üçüncü oturumu (atlanan aralıktaki farkın bildirilmesi) 37,88 kB'a çıkardı.
 
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
 WebSocket istemcisi) için 34 kB gzip'tir (web uygulamasında bağlayıcı kapı ilk yüklemenin 250 kB'sidir; motor ayrı, tembel bir parçadır). Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
@@ -751,21 +751,45 @@ Web paketleri yalnız `@yanki/core`'un `index.ts`'inden içe aktarır (bilinmeye
 
 **Kayıp denetimi** (`ChatClient.runLossAudit`, T12). Son tamamlanan denetimden beri `lastSeq` ya da `lastRev`'i değişen
 konuşmalar için tutulan en yeni aralık (`max(H + 1, visibleFromSeq, W − 999)`…`W`) istenir; karşılaştırma yalnız yetişilmişse
-yapılır (`W ≥ B'`, `Wr ≥ R`, aralık `H`'nin üstünde). Yetişilmemişse ya da fark varsa olağan doldurma yapılır ve aynı aralık
+yapılır (`W ≥ B'`, `Wr ≥ R`, aralık `H`'nin üstünde) ve istemci yanıttan ileride değilse (`[A, B']` içinde `rev > R` olan satır
+yok). İleriyse (yanıt yoldayken bir düzenleme, tepki ya da silme uygulandı) yanıt karşılaştırılmaz: aynı aralık doldurma
+yapılmadan yeniden istenir, bir koşuda konuşma başına en çok iki kez daha. Yetişilmemişse ya da fark varsa olağan doldurma yapılır ve aynı aralık
 bir kez daha istenir; ancak ikinci denetimde de süren fark `audit_mismatch` olarak bildirilir (konuşma kimliği taşımadan:
 aralık ve sayılar). Süren fark, yanıtından sonra yola çıkan bir `/sync` uygulanmadan kayıp sayılmaz: görünürlük sınırını yalnız
-o söyler. Bu yüzden bir koşu en çok iki `/sync` yapar: ilk farkta (doldurma farkı kapatabilsin diye) ve son konuşmadan sonra,
-süren farkların hepsi için bir kez. İkincisi başarısız olursa farklar karara bağlanmaz: bildirilmez, konuşmaları denetlenmiş
-sayılmaz ve koşu tamamlanmış sayılmaz (`audit_completed` gitmez, `reported: false`); web böyle bir koşuyu 1 dk sonra yineler ve
-yalnız kalan konuşmalara bakar. Karara bağlanmamış farkların konuşmaları saklanır (`yanki.audit.v1`, `open`): her biri yeniden
-sınanana, `/sync` ile sıfırlanana ya da kullanıcı konuşmadan ayrılana kadar hiçbir koşu `audit_completed` göndermez. Bulunan
-uyuşmazlık da onu sayan `audit_completed` sunucuya ulaşana kadar orada kalır (`audit_mismatch` bu yüzden iki kez gidebilir).
-**Bilinen açık durum:** elde tutulan bir satır özetin anlık görüntüsünden yeni olabilir (`rev > R`: yanıt yoldayken uygulanan bir
-düzenleme, tepki ya da silme). İki yanıt da böyle geride kalırsa fark kayıp olmadan bildirilir; protokolün karşılaştırma koşulları
-bunu dışlamaz. Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim sayısıyla bildirilir (`failedOperations`;
+o söyler. Bu yüzden bir koşu iki `/sync` yapar: ilk farkta (doldurma farkı kapatabilsin diye) ve son konuşmadan sonra,
+süren farkların hepsi için bir kez; ikincisinden sonra istemci yanıttan ileri düşmüşse yeniden istenen yanıtın farkı için birer
+tane daha (en çok iki). Bir aralık bir koşuda en çok dört özet isteği harcar.
+
+**Kararsız konuşma:** farkı görülmüş ama ikinci denetimi ya da `/sync`'i yapılamamış (istek başarısız, bütçe bitti, istemci artık
+yetişmiş değil) ya da istemcinin her yanıttan ileride olduğu konuşma. Bildirilmez, denetlenmiş sayılmaz ve koşu tamamlanmış
+sayılmaz (`audit_completed` gitmez, `reported: false`); web böyle bir koşuyu 1, 2, 4 … 60 dk'lık aralarla yineler ve yalnız kalan
+ya da değişen konuşmalara bakar. Kararsız konuşmalar farkın görüldüğü anda, sorulan aralığın başıyla saklanır (`yanki.audit.v1`,
+`open`): her biri aynı aralıkta yeniden sınanana (araya binlerce mesaj girse de), aşağıdaki kuralla bildirilene, `/sync` ile
+sıfırlanana ya da kullanıcı konuşmadan ayrılana kadar hiçbir koşu `audit_completed` göndermez. O aralık karara
+bağlanınca aynı koşu ondan sonraki mesajları da `W`'ye kadar 1.000'lik aralıklarla sınar (1.000 mesaja bir istek; fark çıkan
+aralık kendi `/sync`'ini ister); koşu yarıda biterse konuşma sınanmamış ilk `seq`'le kararsız kalır ve sonraki koşu oradan
+sürdürür. Bulunan uyuşmazlık da onu sayan `audit_completed` sunucuya ulaşana kadar orada kalır: her koşu onu yeniden bulur ve
+sayar, ama `audit_mismatch`'i aynı aralık için UTC gününde bir kez gönderir (rapor ulaşmadıysa ya da sayfa koşu bitmeden
+kapandıysa yeniden). Bir `audit_mismatch`'i sunucuya ulaşmayan koşu (`429`, `503`, ağ hatası) `audit_completed` göndermez:
+konuşma açık kalır, aralığı açarak yinelenen sonraki koşu ikisini de gönderir. Karara bağlanamayan farkın raporu için de böyledir.
+
+**Aralığı artık tutulmayan fark:** denetim yalnız `(H, W]`'yi karşılaştırır, `H` ise sıfırlama olmadan da yükselebilir: 500'den
+büyük delikte motor son sayfaya atlar. `H`, fark görülmüş bir aralığın başına ulaştıysa o fark bir daha sınanamaz. Koşu bir `/sync`
+yapar; konuşma hâlâ sıfırlanmamışsa saklanan aralık `audit_mismatch` olarak bildirilir (iletisi `loss audit difference could not be
+judged: its range left the held history`; sunucu sayısı taşımaz), uyuşmazlık sayılır ve onu sayan `audit_completed` ulaşınca
+kapanır; `H`'nin üstünde kalan aynı koşuda olağan yoldan sınanır ve o da karara bağlanmadan koşu tamamlanmaz. Aynı ilk `seq`'le
+o gün gönderilmiş bir rapor varsa yenisi ancak aralığın o raporda adı geçmeyen bir bölümü de tutulan tarihçeden çıktıysa gider. `/sync` başarısızsa kararsız kalır. Atlama ile sıfırlamayı satırın
+`heldSince` alanı ayırır: onu yalnız `/sync`, satırı başlattığında ya da sıfırladığında yazar (doldurma yolunda iş yoktur), denetim
+de aralıkla birlikte saklar; değer değişmişse ya da kullanıcı ayrılmışsa kayıt sessizce kapanır. Hiç fark görülmemiş (yalnız her
+yanıtı geride kalmış) bir konuşma atlanırsa da sessizce kapanır; `H`'nin üstünde kalanda sonradan görülen fark o eski başla değil,
+kendi aralığıyla saklanır. Yanlış alarm mümkündür: ikinci
+denetimin (olağan doldurmadan sonra) kapatacağı bir ilk fark, o denetim yapılamadan atlanmışsa da bildirilir.
+
+Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim sayısıyla bildirilir (`failedOperations`;
 kalıcı hataya düşen düzenleme, silme ve tepki kuyruktan çıktığından yalnız gönderimler kalır, P20 (be)). Günlük istek
 bütçesi (`LossAuditBudget`, varsayılan 1.000) ve son denetimin izi `kv`'dedir (`yanki.audit.v1`). Sunucu bir özet isteğine
-`429` dönerse (ya da etkin düzey 3'ün altına inmişse) koşu orada durur ve o ana kadar denetleneni bildirir. **Duyuru:**
+`429` dönerse (ya da etkin düzey 3'ün altına inmişse) koşu orada durur ve kararsız konuşma yoksa o ana kadar denetleneni
+bildirir; sonuçtaki `retryAfterMs` (sunucunun söylediği süre, söylemediyse bir saat) dolmadan web yeni koşu başlatmaz. **Duyuru:**
 koşu yalnız bu istemcinin son `Welcome`'ı `limits.lossAuditEnabled` duyurduysa yapılır (`ChatState.limits.lossAuditEnabled`;
 sayfa yüklemeleri arasında saklanmaz, ilk `Welcome`'a kadar `false`); duyurulmadıysa hiçbir istek ve bildirim gitmez, sonuç
 `disabled: true` der. Kural çekirdektedir, böylece web, masaüstü ve mobil kendi kodu olmadan uyar. **İptal:** `signal` ile
@@ -798,7 +822,7 @@ okuma) yeni sürecin ilk `/sync`'inde onarılır; uygulamanın konuşmayı yenid
 ve sunucunun mention sıfırlaması buna dayanır. Yakınsama özelliği sonda kendisi okumaz; onarımı o yargılar.
 
 **Kayıp denetimi ve görünürlük.** Denetim yetiştiğini sandığı bir aralıkta fark bulursa doldurmadan önce motorun olağan
-uzlaştırmasını (`reconcile()`, `/sync`) bekler, bir koşuda en çok bir kez: o `/sync` her konuşmayı kapsar, aynı koşuda
+uzlaştırmasını (`reconcile()`, `/sync`) bekler, bu adımda koşu başına en çok bir kez: o `/sync` her konuşmayı kapsar, aynı koşuda
 sonra fark çıkan konuşma doğrudan doldurmaya gider. Son `/sync`'ten beri geçmişsiz yeniden eklenmeyle yükselen görünürlük
 sınırını istemci yalnız `/sync` satırından öğrenir; sunucunun özeti sınırın altını dışarıda bırakır, satır ise konuşmayı
 sıfırlar. Denetimin sunucuyu okumak için motorun sahip olmadığı ikinci bir yolu yoktur. `reconcile()` çağrıdan sonra yola

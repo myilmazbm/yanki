@@ -730,8 +730,10 @@ bu bir eksik değildir.
 Web uygulaması denetimi kendisi başlatır; kullanıcı bir şey yapmaz. Oturum sunucunun sohbet listesini aldıktan 1–3 sn sonra
 (açılış ekranını geciktirmez), oturum başına UTC gününde bir kez: aynı gün yeniden yüklenen sayfa ya da ikinci sekme yeniden
 denetlemez. Açık kalan sekme ertesi UTC gününün ilk saatinde (00:05–01:05 UTC, Türkiye saatiyle 03:05–04:05) yeniden denetler;
-bilgisayar uyuyorsa uyandığında. Bağlantı yokken beklemez, bağlantı dönünce denetler; bildirimi sunucuya ulaşmayan ya da farkı karara bağlayamayan denetim
-1, 2, 4 … 30 dakikalık aralarla yeniden denenir. UTC gece yarısından hemen önce açılan oturum denetimi gece yarısından önce
+bilgisayar uyuyorsa uyandığında. Bağlantı yokken beklemez, bağlantı dönünce denetler; bildirimi sunucuya ulaşmayan ya da bir konuşmayı karara bağlayamayan denetim
+1, 2, 4 … dakikalık, en çok bir saatlik aralarla yeniden denenir; tamamlanan bir denetimden ya da yeniden yüklenen sayfadan sonra
+aralar 1 dakikadan başlar. Sunucu özet isteğini bütçe yüzünden geri çevirdiyse (`429`) açık sayfa, sunucunun söylediği süre
+(söylemediyse bir saat) dolmadan yeniden denetlemez. UTC gece yarısından hemen önce açılan oturum denetimi gece yarısından önce
 bitirmeye çalışır. Denetim yalnız son denetimden beri değişen konuşmalara özet ister (elli konuşmalı biri için sıradan bir
 günde birkaç on istek, sunucunun kişi başına günlük 2.000 bütçesinin çok altında). O gün denetim bittikten sonra kalıcı hatalı
 gönderimlerin sayısı değişirse (bir gönderim sonradan kalıcı hataya düşer ya da kullanıcı birini yeniden dener veya siler)
@@ -743,8 +745,12 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
 
 1. Ekran o gün için "kapalı" diyor.
 2. Bir satırın Sonucu **"Tamamlanmadı"**: o oturum o gün hiç denetim bitirmedi ya da bitirdiğini bildiremedi. Üçüncü bir neden daha vardır: istemci
-   bir fark gördü ama karara bağlayamadı (farkı açıklayacak eşitleme ya da yeniden sorulan özet başarısız oldu); karara
-   bağlanana kadar denetim bitmiş sayılmaz. Bu bir kayıp olabilir: yalnız bildirim sorunu aramayın. Birkaç saniye
+   bir fark gördü ama karara bağlayamadı (farkı açıklayacak eşitleme ya da yeniden sorulan özet başarısız oldu), ya da çok işlek
+   bir konuşmada her özet yanıtı yoldayken bir düzenleme, tepki ya da silme geldi ve hiçbir yanıt karşılaştırılamadı; karara
+   bağlanana kadar denetim bitmiş sayılmaz. Bu bir kayıp olabilir: yalnız bildirim sorunu aramayın. Aynı oturum o gün İstemci
+   hataları ekranına `audit_mismatch` de yazmışsa bulunmuş bir uyuşmazlık vardır, satır yalnız başka bir konuşma karara
+   bağlanmadığı için "Tamamlanmadı"dır: 3. maddedeki gibi davranın. Uyuşmazlık raporu sunucuya ulaşmayan (geri çevrilen) oturum
+   da, biri ulaşana kadar "Tamamlanmadı" görünür. Aynı fark ertesi gün yeniden yazılabilir. Birkaç saniye
    yaşamış bir oturum da sayılır (sohbet listesi geldikten sonraki 1–3 sn dolmadan kapanan sekme denetlemez): çıkış kriteri
    ancak eksiksiz kapsamayla kapanır. Böyle bir satırda "Son denetim" boştur; "İlk görülme" oturumun o günkü ilk eşitlemesidir ve oturumun ne
    kadar yaşadığını söylemez. Bütün gün açık kalmış ama bağlantısı hiç dönmemiş bir sekme de, birkaç saniyelik bir sekme de
@@ -754,7 +760,11 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
    İstemci hataları ekranındaki raporları ve kullanıcının kendisi (o gün sekme açık mıydı, ne kadar).
 3. Sonuç **"Uyuşmazlık"** (Uyuşmazlık sütunu > 0): istemcinin elindeki mesajlar sunucudakilerle tutmadı. Bu, kayıp şüphesidir; o gün
    §6.4'teki her şeyi toplayın. Tutmayan mesaj çoğunlukla satırın gününden değil bir önceki gündendir (§6.1): iki günün
-   kayıtlarını da alın.
+   kayıtlarını da alın. İstemci hataları satırının iletisi `loss audit difference could not be judged: its range left the held
+   history` ise istemci bir fark gördü ama yeniden sınayamadan o mesajları elinde tutmaz oldu (uzun bir kopukluktan sonra 500'den
+   çok mesaj atladı); kayıp kesin değildir, yine de uyuşmazlık gibi ele alınır: satırdaki aralığın (`fromSeq`–`toSeq`) sunucudaki
+   mesajlarını katılımcının gördükleriyle karşılaştırın. Satır konuşmayı adıyla söylemez: katılımcının uzun kopukluktan sonra çok
+   mesaj biriken konuşmalarından başlayın.
 4. Sonuç **"Kalıcı hatalı işlem"** (o sütun > 0): istemcinin o günkü son denetiminde, gönderilemeyip kalıcı hataya düşmüş
    ve kullanıcının henüz çözmediği (yeniden denemediği ya da silmediği) gönderimler vardı. Sayı değiştikçe istemci yeniden
    denetlediğinden (§6.1) bu, oturumun o günkü son durumudur; gün içinde düşüp aynı gün çözülen bir gönderim sayılmaz.

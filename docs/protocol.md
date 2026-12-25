@@ -1695,11 +1695,17 @@ kovadır (P19 (d)); yaklaşıktır: birden çok `api` düğümünde etkin sını
 doldurur. `loss_audits`'teki istek sayısı rapor içindir, sınırı o uygulamaz.
 
 İstemci (kayıp kararı yalnız yetiştiğinde verilir): aynı özeti yerel deposunun `(H, W]` içindeki `[A, B']` aralığı için
-hesaplar ve yalnız şu üçü birlikte doğruyken karşılaştırır: `W ≥ B'`, `[A, B']` içinde açık `seq` deliği yok ve `Wr ≥ R`. Değilse
-önce olağan doldurmayı yapar (`afterSeq` ve `sinceRev` sayfaları, "İstemcinin imleçleri" kural 4) ve aynı aralığı **bir kez**
-yeniden ister; yalnız bu ikinci denetimde de süren farkı bildirir. Yetişmişken çıkan fark, ilk yanıttan sonra yola çıkan
+hesaplar ve yalnız şu dördü birlikte doğruyken karşılaştırır: `W ≥ B'`, `[A, B']` içinde açık `seq` deliği yok, `Wr ≥ R` ve
+`[A, B']` içinde tutulan hiçbir mesajın `rev`'i `R`'den büyük değil (büyükse istemci özetin anlık görüntüsünden ileridedir). İlk
+üçünden biri sağlanmıyorsa ya da fark varsa önce olağan doldurmayı yapar (`afterSeq` ve `sinceRev` sayfaları, "İstemcinin
+imleçleri" kural 4) ve aynı aralığı **bir kez** yeniden ister; yalnız bu ikinci denetimde de süren farkı bildirir. Yalnız dördüncü koşul sağlanmıyorsa arada doldurma yapmadan
+aynı aralığı yeniden ister, bir koşuda konuşma başına en çok **iki kez** daha. Yetişmişken çıkan fark, ilk yanıttan sonra yola çıkan
 bir `/sync`'ten sonra yeniden karşılaştırılır (görünürlük sınırını istemci yalnız `/sync`'ten öğrenir; bu `/sync` özet
-bütçesine girmez). Fark ve sonuç istemci hata raporuyla bildirilir
+bütçesine girmez). Karara bağlanamayan fark (karşılaştırılabilir yanıt gelmedi, ikinci denetimin isteği başarısız oldu ya da
+bütçeye takıldı, ya da istemci artık yetişmiş değildi) **ne bildirilir ne denetlenmiş sayılır**: koşu `audit_completed`
+göndermez, istemci konuşmayı kararsız olarak saklar ve aralık `(H, W]` içinde kaldıkça sonraki bir koşuda karara bağlar. Görülmüş
+bir farkın aralığı `/sync` ile sıfırlanmadan `(H, W]` dışına çıktıysa (500'den büyük deliğin atlanması) fark, bir `/sync`'ten sonra,
+karara bağlanamayan bir uyuşmazlık olarak kendi iletisiyle bir kez bildirilir, sayıma girer ve kapanır. Fark ve sonuç istemci hata raporuyla bildirilir
 (`docs/m3-plan.md` T12; raporun biçimi işletim sözleşmesindedir). Akışlar özetin değerini `{{audit:…}}` yer tutucusuyla
 denetler ("M3 ekleri"); istemcinin "yalnız yetiştiğinde karşılaştır" kuralını yakınsama özellik testi kanıtlar.
 

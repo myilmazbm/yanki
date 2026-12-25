@@ -191,7 +191,7 @@ Gözetmen her UTC gününün satırını gün bittikten 90 dk sonra (Türkiye sa
 denetimleri 00:05–01:05 UTC'de başlar) okur: admin API'den (`GET /api/v1/admin/loss-audit?day=…`, pilotun yöneticisiyle,
 bütün sayfalar), ham yanıtları `<klasör>\evidence\raw\<gün>\`'e saklar. Okuma temizse satırı
 `<klasör>\evidence\days.jsonl`'e ve tabloyu `<klasör>\evidence\table.md`'ye yazar. **Başarısız bir ilk okuma hemen
-durmaz:** ulaşamayan bir denetim bildirimi 30 dakikaya kadar aralarla yeniden denendiğinden geç tamamlanabilir; gözetmen
+durmaz:** ulaşamayan bir denetim bildirimi bir saate kadar aralarla yeniden denendiğinden geç tamamlanabilir; gözetmen
 günü gün bittikten 6 saat sonra (Türkiye saatiyle 09:00) bir kez daha okur, iki ham yanıtı da saklar, ikinci okuma geçer ve
 satır "yeniden okundu" der, ilk okumanın nedenleriyle. Rapor okunamazsa sonraki dakikalarda yeniden dener; bir gün sonra
 hâlâ okunamıyorsa gün "rapor okunamadı" diye başarısız yazılır. Pilotun hiç çalışmadığı gün de satır alır ("pilot o gün

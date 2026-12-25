@@ -291,6 +291,7 @@ export function runStorageConformance(
         ],
         revApplied: [{ from: 5n, to: 5n }],
         lastReceivedAt: 1_725_540_000_456,
+        heldSince: 1_725_540_000_457,
         membersStale: true,
       });
       const stub: StoredConversation = {

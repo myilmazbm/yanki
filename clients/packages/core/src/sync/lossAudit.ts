@@ -45,9 +45,8 @@ export interface LossAuditOptions {
    * Aborts the run between conversations. An aborted run sends no completion report and keeps
    * none of its conversations as checked (the next run checks them again); the digest requests
    * it made still count against the day's budget. An `audit_mismatch` it already sent is not
-   * taken back: when the difference remains, the next completed run reports it once more (the
-   * server's error list may show it twice for one session-day), so that the completion report
-   * that counts mismatches still counts it. A run that the node stops announcing during it ends
+   * taken back: when the difference remains, the next completed run counts it, and sends it again
+   * only on another UTC day. A run that the node stops announcing during it ends
    * the same way.
    */
   signal?: { readonly aborted: boolean };
@@ -59,8 +58,8 @@ export interface LossAuditOptions {
  * `true` and every count is 0. A run during which a new `Welcome` stopped announcing it ends
  * between two conversations like an aborted one: `disabled` is `true`, nothing is reported, and
  * its counts are what it did before. Otherwise the conversations changed since the last completed run were compared
- * where the client had caught up (`W ≥ B'`, no open hole in `[A, B']`, `Wr ≥ R`), each mismatch
- * re-checked once after the usual fill. The counts are what the completion report carries
+ * where the client had caught up and was not ahead of the answer (`W ≥ B'`, no open hole in
+ * `[A, B']`, `Wr ≥ R`, no held `rev > R`), each mismatch re-checked once after the usual fill. The counts are what the completion report carries
  * (`kind: 'audit_completed'`); each lasting mismatch was reported as `audit_mismatch`.
  */
 export interface LossAuditResult {
@@ -79,9 +78,14 @@ export interface LossAuditResult {
    */
   budgetExhausted: boolean;
   /**
-   * `true` when the completion report reached the server. A run sends none while a difference it
-   * or an earlier run found is undecided (the `/sync` that decides it failed, and its digest could
-   * not be asked for again): run it again soon.
+   * Set when the server refused a digest request (`429`): run no audit again sooner than this many
+   * milliseconds after the run (what the answer named, an hour when it named nothing).
+   */
+  retryAfterMs?: number | undefined;
+  /**
+   * `true` when the completion report reached the server. A run sends none while a conversation is
+   * undecided, in it or since an earlier run: a difference whose second check or `/sync` could not
+   * be made, or a client ahead of every answer; nor when a mismatch report did not arrive. Run it again, with a growing pause.
    */
   reported: boolean;
   /**

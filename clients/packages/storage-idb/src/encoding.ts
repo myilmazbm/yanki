@@ -100,6 +100,7 @@ export interface ConversationRow {
   seqApplied: SpanRow[];
   revApplied: SpanRow[];
   lastReceivedAt?: number;
+  heldSince?: number;
   membersStale: boolean;
   // v2
   teamId?: string;
@@ -272,6 +273,7 @@ export function conversationToRow(c: StoredConversation): ConversationRow {
   if (c.dmPeerId !== undefined) row.dmPeerId = c.dmPeerId;
   if (c.lastMessageAt !== undefined) row.lastMessageAt = c.lastMessageAt;
   if (c.lastReceivedAt !== undefined) row.lastReceivedAt = c.lastReceivedAt;
+  if (c.heldSince !== undefined) row.heldSince = c.heldSince;
   if (c.teamId !== undefined) row.teamId = c.teamId;
   if (c.visibility !== undefined) row.visibility = c.visibility;
   if (c.general !== undefined) row.general = c.general;
@@ -319,6 +321,7 @@ export function rowToConversation(row: ConversationRow): StoredConversation {
   if (row.dmPeerId !== undefined) c.dmPeerId = row.dmPeerId;
   if (row.lastMessageAt !== undefined) c.lastMessageAt = row.lastMessageAt;
   if (row.lastReceivedAt !== undefined) c.lastReceivedAt = row.lastReceivedAt;
+  if (row.heldSince !== undefined) c.heldSince = row.heldSince;
   if (row.teamId !== undefined) c.teamId = row.teamId;
   if (row.visibility !== undefined) c.visibility = row.visibility;
   if (row.general !== undefined) c.general = row.general;

@@ -249,6 +249,43 @@ test('quiet until the connection is open; a failed run waits longer each time, n
   expect(await tab.storage.kv.get(LOSS_AUDIT_MARK_KEY)).toBeUndefined();
 });
 
+test('a failed run’s pause grows to an hour, starts over after a completed run, and waits out a 429', async () => {
+  const tab = rig(DAY_1);
+  tab.answer(() => Promise.resolve(result(false)));
+  tab.set({ listSynced: true });
+  await tab.clock.advance(12 * HOUR);
+  const pauses = () =>
+    tab.runs.slice(1).map((run, i) => (run.at - (tab.runs[i]?.at ?? 0)) / MINUTE);
+  expect(pauses().slice(0, 9)).toEqual([1, 2, 4, 8, 16, 32, 60, 60, 60]);
+
+  // It completes; a failed send makes it run again, and that run fails: one minute again.
+  tab.answer(() => Promise.resolve(result(true)));
+  await tab.clock.advance(HOUR);
+  tab.answer(() => Promise.resolve(result(false)));
+  tab.set({ conversations: [{ outbox: [{ state: 'failed' }] }] });
+  await tab.clock.advance(30 * SECOND);
+  const failed = tab.runs.length;
+  await tab.clock.advance(MINUTE);
+  expect(tab.runs).toHaveLength(failed + 1);
+
+  // The server refuses a digest request and names 20 minutes: longer than the pause of 2.
+  tab.answer(() => Promise.resolve({ ...result(false), retryAfterMs: 20 * MINUTE }));
+  await tab.clock.advance(2 * MINUTE);
+  expect(tab.runs).toHaveLength(failed + 2);
+  await tab.clock.advance(20 * MINUTE - SECOND);
+  expect(tab.runs).toHaveLength(failed + 2);
+  // It completes but was refused again: a failed send's re-run waits for the pause too.
+  tab.answer(() => Promise.resolve({ ...result(true), retryAfterMs: 20 * MINUTE }));
+  await tab.clock.advance(SECOND);
+  expect(tab.runs).toHaveLength(failed + 3);
+  tab.set({ conversations: [{ outbox: [] }] });
+  await tab.clock.advance(20 * MINUTE - SECOND);
+  expect(tab.runs).toHaveLength(failed + 3);
+  await tab.clock.advance(SECOND);
+  expect(tab.runs).toHaveLength(failed + 4);
+  tab.stop();
+});
+
 test('silent on a node without the audit; starts when a later Welcome of the page announces it', async () => {
   const tab = rig(DAY_1 + 10 * HOUR);
   tab.set({ listSynced: true, limits: { lossAuditEnabled: false } });
