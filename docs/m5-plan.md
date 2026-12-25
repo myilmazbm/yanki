@@ -2858,6 +2858,8 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   (bir sonraki koşunun günlüğü okunur). Kalanlar bir önceki girdideki gibidir.
 - **Anahtar izni düzeltildi (2026-12-25).** P82. `m5-fix-keygrant-creator-owner`; üçüncü gönderme `262da737`.
   Kalanlar bir önceki girdideki gibidir; laboratuvar yükseltmesinde test sertifikasının anahtar dosyasına bakılır.
+- **Anahtar izni adımları sayılıyor (2026-12-25).** Dördüncü göndermenin (`42ba1174`) günlüğünde iki adım da hatasız bitti
+  (47'şer denetim; test klasörü silindi): işi düşürmeme işareti kaldırıldı, adımlar artık işi düşürür.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
