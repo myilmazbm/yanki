@@ -1,8 +1,13 @@
-// The long form of D11 (m5-call-experiments): what a live 1:1 call does when the node stays away longer than the
-// media library retries its signal connection, while LiveKit stays up (docs/pilot.md section 7). An experiment, not
-// a check of the product: it records, second by second, what both pages, the server and the media server show, and
-// fails only when the situation was not the one it names (the media server or the pages' own watchers were not
-// there the whole time, or the node was not away). It is in no standard run and no CI job (rig/long.config.ts).
+// The long form of D11 (m5-call-experiments, m5-call-node-away): what a live 1:1 call does when the node stays away
+// for up to two minutes (the page tries for 125 s to get its signal connection back, room/reconnect.ts), and for
+// longer, while LiveKit stays up (docs/pilot.md section 7). It records, second by second, what both pages, the server
+// and the media server show, and then checks it:
+// - away for up to two minutes: sound and picture go on on both pages every second, neither page gives up,
+//   each resumes the session it had, nobody is told anything about the other or has to press anything;
+// - away for five minutes: both pages try for 125 s, give up, and return to the call by themselves.
+// In both, the server holds both seats whenever it answers. It fails also when the situation was not the one it names
+// (the media server not there the whole time, or the node not away). It is in no standard run and no CI job
+// (rig/long.config.ts).
 //
 // The record (`away.json` in the test's output folder; times are ms since the stop was asked for):
 // - each page's own watcher, on the page's timer: once a second the open peer connections with their states and
@@ -213,19 +218,6 @@ function outside(page: Page): {
   return seen;
 }
 
-/**
- * Stretches the media library's retry waits: its policy multiplies each wait with 0.5 plus `Math.random()`, so a
- * page whose `Math.random` answers 2.5 waits three times the base (about 132 s in ten retries, never less). A
- * stand-in, without a change to the product, for a page with a longer retry budget: it shows whether the media
- * server keeps a session whose signal is gone that long, and whether the library then resumes it. The app's own
- * jittered waits are stretched too, so the times after the node's return are not the product's.
- */
-async function stretchRetries(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    Math.random = () => 2.5;
-  });
-}
-
 /** The seconds in which `value` of the page's open peers did not rise, joined to spans (ms since `zero`). */
 function still(
   samples: PageRecord['samples'],
@@ -257,7 +249,10 @@ async function nodeAway(
   base: { runDir: string; instance: string; webDir: string },
   downMs: number,
   answers: NodeAway,
-  { stretched = false, devicesOff = false }: { stretched?: boolean; devicesOff?: boolean } = {},
+  {
+    devicesOff = false,
+    returnsInTime = true,
+  }: { devicesOff?: boolean; returnsInTime?: boolean } = {},
 ): Promise<void> {
   // D11's own people: this file never runs with the standard flows.
   const [ada, can] = await Promise.all(
@@ -297,7 +292,6 @@ async function nodeAway(
   const seen = { ada: outside(ada.page), can: outside(can.page) };
   await record(ada.page, can.userId);
   await record(can.page, ada.userId);
-  if (stretched) for (const someone of [ada, can]) await stretchRetries(someone.page);
 
   // The two servers' own view, once a second, each on its own: a node that is away holds up nothing.
   const server: { at: number; state: string; ada?: string; can?: string }[] = [];
@@ -364,7 +358,7 @@ async function nodeAway(
   writeFileSync(
     output,
     JSON.stringify(
-      { downMs, answers, stretched, devicesOff, restart, callId, pages, seen, server, room },
+      { downMs, answers, devicesOff, restart, callId, pages, seen, server, room },
       null,
       1,
     ),
@@ -432,6 +426,59 @@ async function nodeAway(
   ).toEqual([]);
   expect(restart.readyAt - restart.exitedAt).toBeGreaterThanOrEqual(downMs);
 
+  // ---- what the call did ----
+  const answered = server.filter((entry) => entry.state !== 'no answer');
+  expect(answered.at(-1)?.at, 'the server answers again').toBeGreaterThan(restart.readyAt);
+  for (const entry of answered)
+    expect(entry, 'the server holds both seats').toMatchObject({
+      state: 'CALL_STATE_ACTIVE',
+      ada: 'CALL_PARTICIPANT_STATE_JOINED',
+      can: 'CALL_PARTICIPANT_STATE_JOINED',
+    });
+  for (const name of ['ada', 'can'] as const) {
+    const page = pages[name];
+    const from = seen[name];
+    if (page === null) throw new Error(`${name}'s page was loaded anew`);
+    // What this page can receive: with the devices off, Ada's microphone and Can's camera send nothing.
+    const kinds = !devicesOff
+      ? (['frames', 'packets'] as const)
+      : name === 'ada'
+        ? (['packets'] as const)
+        : (['frames'] as const);
+    expect(from.loads, `${name}: the page was not loaded anew`).toEqual([]);
+    expect(
+      page.samples.filter(({ at }) => at > restart.stopAt && at < restart.readyAt).length,
+      `${name}: the page was read about every second while the node was away`,
+    ).toBeGreaterThan((restart.readyAt - restart.stopAt) / 2_000);
+    const signals = from.attempts.filter(
+      (attempt) => attempt.kind !== 'app' && attempt.firstFrameAt !== undefined,
+    );
+    if (returnsInTime) {
+      expect(from.gaveUp, `${name}: never gave up`).toEqual([]);
+      for (const kind of kinds)
+        expect(still(page.samples, kind, zero), `${name}: ${kind} arrived every second`).toEqual(
+          [],
+        );
+      expect(
+        signals.map((attempt) => attempt.kind),
+        `${name}: resumed the session it had, once`,
+      ).toEqual(['resume']);
+      expect(
+        page.shown.flatMap((shown) => shown.texts.filter((text) => text.startsWith('dropped:'))),
+        `${name}: not told that the other's connection dropped`,
+      ).toEqual([]);
+    } else {
+      expect(from.gaveUp.length, `${name}: gave up once`).toBe(1);
+      const gaveUpAfter = (from.gaveUp[0]?.at ?? 0) - zero;
+      expect(gaveUpAfter, `${name}: tried for 125 s`).toBeGreaterThanOrEqual(125_000);
+      expect(gaveUpAfter, `${name}: and not much longer`).toBeLessThanOrEqual(140_000);
+      expect(signals.at(-1)?.kind, `${name}: joined anew`).toBe('join');
+      const end = { ...page, samples: page.samples.slice(-10) };
+      for (const kind of kinds)
+        expect(still(end.samples, kind, zero), `${name}: ${kind} arrive again`).toEqual([]);
+    }
+  }
+
   // ---- the end, as far as the call is still there ----
   const last = (await serverCall(ada, callId)).call;
   const there = await Promise.all([windows.ada, windows.can].map((window) => window.isVisible()));
@@ -441,13 +488,11 @@ async function nodeAway(
   note(
     `at the end: ${last.state} ${last.outcome ?? ''}; window Ada ${String(there[0])}, Can ${String(there[1])}; band Ada "${joinable[0] ?? ''}", Can "${joinable[1] ?? ''}"`,
   );
-  if (there[0] === true) {
-    await windows.ada.getByRole('button', { name: t.callKit('leave'), exact: true }).click();
-    await expect
-      .poll(async () => (await serverCall(ada, callId)).call.state, { timeout: MEDIA_WAIT })
-      .toBe('CALL_STATE_ENDED');
-    note(`after Ada hung up: ${(await serverCall(ada, callId)).call.outcome ?? 'no outcome'}`);
-  }
+  expect(there, 'both pages still show the call').toEqual([true, true]);
+  await windows.ada.getByRole('button', { name: t.callKit('leave'), exact: true }).click();
+  await expect
+    .poll(async () => (await serverCall(ada, callId)).call.outcome, { timeout: MEDIA_WAIT })
+    .toBe('CALL_OUTCOME_COMPLETED');
 }
 
 for (const [seconds, answers] of [
@@ -465,17 +510,10 @@ for (const [seconds, answers] of [
     rig,
   }) => {
     test.setTimeout(900_000);
-    // The node's own start takes a few seconds on top of the pause.
-    await nodeAway(person, rig, (seconds - 4) * 1_000, answers);
+    // The node's own stop and start take about five seconds on top of the pause: the 120 s form is away for about
+    // 121 s, inside the 125 s for which a page keeps trying.
+    await nodeAway(person, rig, (seconds - 4) * 1_000, answers, { returnsInTime: seconds <= 120 });
   });
-
-test('D11 long: the node is away for about 120 s (closed) and the retries are stretched past it', async ({
-  person,
-  rig,
-}) => {
-  test.setTimeout(900_000);
-  await nodeAway(person, rig, 116_000, 'closed', { stretched: true });
-});
 
 test('D11 long: the node is away for about 60 s (closed), the caller muted and the other one without a camera', async ({
   person,

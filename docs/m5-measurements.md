@@ -1757,3 +1757,74 @@ ayrılmıştı (yukarıda); başka yük yoktu. Üç koşu 19:50:51–19:52:14Z, 
 (`PushRuleEngine.SettleMargin`, 1 sn) artı geçiş aralığı (`PushRuleWorker.PassInterval`, 250 ms) ve şifreleme ile isteğin
 kurulması. **Ne göstermez.** Gerçek aktarıcı ve DMZ'deki yolu, gerçek push hizmetine giden ağ ve onun kabulü, tarayıcıya
 teslim; yük altında kural (40 mesaj tek bir DM'de); ayrı makinelerde `api` ve `worker`; tam SQL Server.
+
+## 25. Düğüm uzun süre yokken süren arama ve sessiz kopuşta işaretin anı (2026-12-25, `m5-call-experiments`, `m5-call-node-away`)
+
+**Ne ve nasıl.** Yankı düğümü süren bir bire bir aramada durdurulur ve aynı veritabanıyla yeniden başlar; LiveKit hiç durmaz.
+Medya sinyali düğümün vekilinden geçer, ses ve görüntü geçmez. Ölçen akış `clients/apps/web/e2e/flows/calls-node-away.long.ts`:
+sayılar durdurma isteğinden sonraki saniyelerdir, medya saniyede bir okunur (daha kısa duraklama görünmez), "döndü" düğümün
+`readyz` 200'ünden sonradır. **Önce**: medya kitaplığının (livekit-client 2.26.3) kendi kuralı, on deneme. **Sonra**: sayfa, düğüm
+ona yanıt vermediği sürece sinyali kopuştan sonra 125 sn boyunca dener (`room/reconnect.ts`).
+
+**Koşullar.** Tek geliştirme makinesi, başka işlerle paylaşılıyor (sayılar tanı içindir); loopback; LiveKit 1.14.0; kurulu Edge
+başsız, sahte kamera ve mikrofon; bire bir arama, iki sayfa aynı tarayıcı sürecinde; düğüm konsolunda düzenli durduruldu. Kapı
+"kapalı": hiçbir şey dinlemez; "503": her istek hemen 503 alır. Gerçek yükseltme, gerçek ağ, grup araması, toplantı, masaüstü
+kabuğu ve ekran paylaşımı denenmedi. "Sonra" koşuları `main` alınmış dalda (`fbb81969`), tek bir çalıştırmada.
+
+| Kural | Düğüm yok (sn) | Kapı | Tutan deneme ya da vazgeçme (A / B) | Sinyal döndü (A / B) | Ses ve görüntü durdu |
+|---|---|---|---|---|---|
+| önce | 31,1 | kapalı | 9. / 9. | +2,2 / +1,5 | hiç |
+| önce | 31,2 | kapalı | 9. / 8. | +6,9 / 0,0 | hiç |
+| önce | 31,1 | 503 | 8. / 9. | +1,2 / +0,4 | hiç |
+| önce | 60,9 | kapalı | 37,2'de / 40,9'da vazgeçti | +14,6 / +21,1 (yeni oturum) | 37–83 |
+| önce | 60,7 | 503 | 42,0'de / 52,0'de vazgeçti | +19,1 / +22,6 (yeni oturum) | 42–84 |
+| önce | 60,8 | kapalı; A'nın mikrofonu, B'nin kamerası kapalı | 44,5'te / 44,1'de vazgeçti | +15,5 / +6,1 (yeni oturum) | 44–77 |
+| önce | 121,1 | kapalı | 50,7'de / 34,4'te vazgeçti | +12,9 / +13,7 (yeni oturum) | 34–136 |
+| önce | 121,1 | kapalı | 50,9'da / 50,0'de vazgeçti | +15,3 / +16,2 (yeni oturum) | 49–138 |
+| önce | 120,8 | 503 | 41,4'te / 52,4'te vazgeçti | +21,7 / +7,3 (yeni oturum) | 41–143 |
+| önce | 300,9 | kapalı | 39,6'da / 49,7'de vazgeçti | +4,1 / +2,3 (yeni oturum) | 39–306 |
+| **sonra** | 30,7 | kapalı | 9. / 9. | +3,9 / +3,9 | hiç |
+| **sonra** | 30,9 | 503 | 8. / 9. | +0,6 / +6,1 | hiç |
+| **sonra** | 60,9 | kapalı | 13. / 12. | +4,5 / +3,8 | hiç |
+| **sonra** | 60,8 | 503 | 14. / 12. | +0,7 / +0,5 | hiç |
+| **sonra** | 60,7 | kapalı; A'nın mikrofonu, B'nin kamerası kapalı | 14. / 15. | +2,7 / +4,9 | hiç (kapalı aygıtlar kapalı kaldı) |
+| **sonra** | 120,7 | kapalı | 20. / 23. | +7,3 / +9,8 | hiç |
+| **sonra** | 121,0 | 503 | 22. / 21. | +1,0 / +3,2 | hiç |
+| **sonra** | 300,8 | kapalı | 130,8'de / 125,9'da vazgeçti | +9,7 / +24,3 (yeni oturum) | 125–325 |
+
+Vazgeçmeyen her sayfa aynı medya oturumunu bir kez sürdürdü. Sunucu yanıt verdiği her an aramayı sürüyor, iki koltuğu oturuyor
+gösterdi; hiçbir sayfa yenilenmedi, kimse bir şeye basmadı. Vazgeçilen koşularda önce dönen sayfa, öteki dönene kadar "bağlantısı
+koptu" cümlesini gösterdi: önce 1–14 sn, sonraki 300 sn'lik koşuda 15 sn (kodun sınırı yaklaşık 36 sn: sayfa sunucuya en çok
+30 sn ± %20 arayla sorar). Değişikliğin ilk biçimi 120 sn'de bitiyordu; onunla alınan on koşu (29–121 sn dokuz, 299 sn bir)
+aynı sonucu verdi (299 sn'de vazgeçme 125,5 ve 127,4 sn, dönüş +30,1 ve +14,2). Bitiş 125'e çekildi, çünkü benzetimde 120,65 sn'lik
+yoklukta sayfaların yüzde dokuzu son denemesini yapmış oluyordu.
+
+**Kural.** Kitaplık kurala hatayı değil yalnız deneme sayısını ve geçen süreyi verir; kural bu yüzden sayfanın düğüme kendi
+bağlantısına bakar.
+
+| Deneme | Önündeki bekleme | Kopuştan beri (ortalama; başarısız deneme süre almazsa) |
+|---|---|---|
+| 1 | 0–0,5 sn | 0,25 sn |
+| 2–5 | 0,3 / 1,2 / 2,7 / 4,8 sn, ±%50 | 9,25 sn |
+| 6–10 | 7 sn ±%50 | 44 sn |
+| 11 ve sonrası, yalnız düğüm sayfaya yanıt vermiyorken | 7 sn ±%50 | 125 sn'ye kadar |
+
+Ürünün kural dosyasıyla 300.000 kopuşun benzetimi: 125 sn'ye kadar süren yoklukta hiçbir sayfanın denemesi bitmez, 126 sn'de
+%14,3'ününki biter; düğüm hiç dönmezse sayfa 125,0–135,5 sn'de vazgeçer (ortanca 128,5). Kitaplığın kendi on denemesi 22–66 sn sürer
+(ortalama 44); 36 sn'lik olağan bir yükseltme penceresinde sayfaların %4,3'ünün, bire bir aramaların %8,5'inin denemesi biterdi.
+
+**Medya sunucusu ölü, düğüm ayakta (değişmedi).** Düğüm sayfaya yanıt verdiği için on denemeden sonra biter ve sayfa aramanın yerini
+yeniden sorar. LiveKit 130 sn kapalı, birer koşu: önce 86,7 / 92,6 sn'de, sonra (kuralın 120 sn'lik ilk biçimiyle; bu dal ikisinde
+aynıdır) 78,1 / 84,8 sn'de vazgeçti. 44 sn'nin üstü, denemenin kendisidir: düğümün kapalı loopback kapısına bağlanması bu makinede
+~2 sn sürer ve deneme başına iki istek gider (`docs/spike-media.md` §6 f'nin ~86 sn'si).
+
+**Adıyla kabul edilen kalıntı.** Düğüm döndüğünde medya sunucusu hâlâ ölüyse ya da ikisi birlikte dönüyorsa, on denemesini geçmiş bir
+sayfa kendi bağlantısı açıldıktan sonra en çok iki deneme daha yapar (kuralın bitişinden sonra yenisini planlamaz), ancak sonra
+aramayı yeniden sorar. İkisi birlikte ~61–63 sn yok, üçer koşu, altışar sayfa: ikisi de hazır olduktan sonra görüntünün dönmesi önce
+9,3–14,6 sn, sonra (120 sn'lik ilk biçimle) 10,3–17,2 sn. Düğümün dönüp medya sunucusunun ölü kaldığı durum koşulmadı.
+
+**Sessiz kopuş (akış D10).** Bir kişinin ağı sessizce kesilir; süreler kesintiden sayılır. Kalan kişinin sayfasında işaretin "koptu"
+olması yirmi altı kesintide **10,1–13,2 sn**, cümlenin gelmesi **20,7–22,0 sn**. İşaretin anını medya sunucusu belirler (kaliteyi 5 sn'de bir
+gönderir); kesintiyi bu döngüye göre 0–4 sn kaydıran beş koşuda 10,2 / 10,2 / 13,0 / 13,2 / 12,3 sn. "Bağlantı zayıf" hiç gelmedi:
+değer "iyi"den doğrudan "koptu"ya geçti. Kopan kişi dönmezse kalan kişi aramanın bittiğini 77,1–84,3 sn'de gördü. Değişiklik bu anları
+oynatmaz; işaretin yanına yalnız sözlerini ("bağlantı koptu") yazar.

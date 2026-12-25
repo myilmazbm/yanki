@@ -15,6 +15,7 @@ import { CallAction, CallToggle } from '../../src/ui/call/CallControls.tsx';
 import { DeviceSelect } from '../../src/ui/call/DeviceSelect.tsx';
 import { IncomingCallBox, IncomingCallStack } from '../../src/ui/call/IncomingCall.tsx';
 import { TileGrid } from '../../src/ui/call/TileGrid.tsx';
+import { VideoTile } from '../../src/ui/call/VideoTile.tsx';
 import { Menu, MenuItem, UiProvider } from '../../src/ui/index.ts';
 
 beforeEach(() => {
@@ -331,4 +332,23 @@ test('every class in the call kit carries its prefix', () => {
         if (!name.startsWith('yc:')) problems.push(`${file}: ${name}`);
   }
   expect(problems).toEqual([]);
+});
+
+test('a lost connection is written on the tile and read once; no other state writes it', () => {
+  const { container, rerender } = render(
+    <VideoTile name="Ayşe Yılmaz" videoOn={false} muted quality="lost" />,
+  );
+  const drawn = (): string | undefined => container.querySelector('[data-lost-mark]')?.textContent;
+  /** What a screen reader gets of the tile: the text outside its hidden parts. */
+  const read = (): string => {
+    const copy = container.cloneNode(true) as HTMLElement;
+    for (const hidden of copy.querySelectorAll('[aria-hidden]')) hidden.remove();
+    return copy.textContent;
+  };
+  expect(drawn()).toBe('bağlantı koptu');
+  expect(read()).toBe('mikrofonu kapalı, bağlantı koptu');
+  for (const quality of ['good', 'poor'] as const) {
+    rerender(<VideoTile name="Ayşe Yılmaz" videoOn={false} muted quality={quality} />);
+    expect(drawn()).toBeUndefined();
+  }
 });

@@ -25,7 +25,11 @@
 //     the room made again after a media node restarted, P29; the node going down; or the person
 //     removed, or the call ended: the reason alone cannot tell them apart, §6 a and g); a state
 //     mismatch, a closed signal, a media failure; and the library giving up after its attempts
-//     (~86 s, §6 f: livekit-client 2.26.3 then emits `disconnected` without a reason). The entry
+//     (`reconnect.ts`; livekit-client 2.26.3 then emits `disconnected` without a reason): with a dead
+//     media node behind a living Yanki node after ten tries (~86 s, §6 f, 78 to 93 s in four later
+//     pages: each try pays two refused connects of ~2 s), with the Yanki node away 125 to ~136 s
+//     after the loss (a failed try costs nothing there; the library's own policy gave up after 34
+//     to 52 s). The entry
 //     asks where the call is and hands over the next pair whatever its address, or says the call
 //     ended, the person was removed or the seat is elsewhere.
 // - The join itself: the library never gives up on a wrong address (§2: 43–45 requests in 20 s),
