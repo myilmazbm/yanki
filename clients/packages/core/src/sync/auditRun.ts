@@ -197,7 +197,8 @@ export async function runLossAudit(
   /** Whether a skip took the start of the range out of the held history (no reset, not left). */
   const skipped = (id: string, from: bigint, since: number | undefined): boolean => {
     const c = engine.conversation(id);
-    return c !== undefined && c.heldSince === since && c.historyFrontier >= from;
+    if (c === undefined) return false;
+    return c.heldSince === since && c.historyFrontier >= from;
   };
 
   /** Leaves the conversation open, a difference with its range; whether that was news. */
@@ -208,7 +209,7 @@ export async function runLossAudit(
       const held = old?.since === t.since ? old : undefined;
       const from = held !== undefined && BigInt(held.from) < t.from ? held.from : t.from.toString();
       const to = t.seen && BigInt(held?.to ?? 0) < t.to ? t.to.toString() : held?.to;
-      if (held !== undefined && from === held.from && to === held.to) continue;
+      if (from === held?.from && to === held.to) continue;
       map.set(t.id, { from, to, since: t.since });
       news = true;
     }
