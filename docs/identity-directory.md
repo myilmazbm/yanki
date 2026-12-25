@@ -32,7 +32,7 @@ ve güvenlik noktaları: `docs/m1-plan.md` §2, §4.
 | `servers` | hayır | Açık sunucu listesi (DNS adı veya IP). Bağlanılan sunucu **yalnız** buradan veya `domain`'den gelir. |
 | `port` | hayır | Varsayılan: `ldaps` 636 (GC 3269), `negotiate` 389 (GC 3268). |
 | `transport` | hayır | `ldaps` (varsayılan) veya `negotiate` (389 üzerinde imzalı + şifreli Negotiate bind). **Korumasız değer yoktur.** |
-| `globalCatalog` | hayır | GC'den sync (çok etki alanlı forest). |
+| `globalCatalog` | hayır | GC'den sync (çok etki alanlı forest). GC'den `accountExpires` okunmaz: süresi dolan hesap etkin kalır; kaynağı kurmadan önce "Eşleme kuralları"ndaki global catalog maddesine bakın. |
 | `baseDn` | evet | Arama tabanı; sunucuya olduğu gibi gider, hiçbir yerde parçalardan birleştirilmez. |
 | `userFilter` | hayır | Yöneticinin ek filtresi; kullanıcı filtresine VE'lenir. Tek, dengeli parantezli bir filtre olmalı. |
 | `upnSuffixes` | hayır | LDAP girişini bu kaynağa yönlendiren UPN sonekleri (küçük harfe çevrilir). Boşsa kaynak LDAP girişinde kullanılmaz. |
@@ -95,8 +95,16 @@ ve güvenlik noktaları: `docs/m1-plan.md` §2, §4.
   öncesi dolmuş sayılır. Oturumlar tarihten sonraki ilk başarılı sync'te iptal edilir: kaynağın sync aralığı
   (varsayılan 15 dk) artı zamanlayıcının en çok bir dakikayı biraz aşan gecikmesi ve sync'in kendi süresi.
 - **Global catalog `accountExpires` taşımaz**: `globalCatalog: true` olan kaynakta bitiş tarihi görülmez, süresi dolan
-  hesap devre dışı bırakılana kadar etkin kalır; her sync bunu bir uyarıyla loglar (4110). Bitiş tarihi kullanılacaksa
-  her etki alanı kendi DC'sinden (`globalCatalog: false`) ayrı kaynak olarak okunur ya da hesap elle devre dışı bırakılır.
+  hesap devre dışı bırakılana kadar etkin kalır; her sync bunu bir uyarıyla loglar (4110). Bitiş tarihi
+  kullanılacaksa **yeni kurulumda, ilk sync'ten önce** her etki alanı kendi DC'sinden (`globalCatalog: false`) ayrı kaynak
+  olarak tanımlanır. Bir UPN soneki yalnız bir etkin kaynağa yazılabilir (iki kaynaktaysa o sonekle LDAP formu
+  girişi reddedilir); aynı soneki paylaşan etki alanlarından bu yüzden yalnız biri LDAP formunu kullanabilir.
+- **Sync edilmiş bir global catalog kaynağı sonradan bölünmez**: kullanıcı kaynağına bağlıdır ve yeni kaynağa taşınmaz.
+  SID'si, ev alanı aynıysa adı da, eski kaynağın satırında kalır (satır veya kaynak devre dışı olsa da); yeni kaynak
+  hesabı çakışma olarak raporlar ve oluşturmaz. Eski kaynak tek etki alanına daraltılırsa öbür etki alanlarının
+  kullanıcıları kaybolmuş sayılır ve toplu kaybolma koruması durdurmazsa `Disabled` olur, giremez. Birden çok etki
+  alanının kullanıcılarını taşıyan böyle bir kaynakta süresi dolan hesabın erişimini kesmenin tek yolu, hesabı dizinde
+  elle devre dışı bırakmaktır.
 - **Kilitlenmiş** hesap (`lockoutTime`) oturumlarını korur: kilit geçicidir ve yanlış parola yazan herkes başkasının
   hesabını kilitleyebilir.
 - **Parolasının süresi dolmuş** hesap oturumlarını korur: kişi zaten yeniden giriş yapamaz, bunu dizin uygular.
