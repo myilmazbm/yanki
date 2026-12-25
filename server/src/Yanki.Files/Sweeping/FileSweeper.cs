@@ -164,7 +164,7 @@ public sealed partial class FileSweeper(
         return reports;
     }
 
-    /// <summary>Runs one pass, counts and logs how it ended. Never throws but for cancellation.</summary>
+    /// <summary>Runs one pass, counts and logs how it ended. Never throws but for the stop.</summary>
     public async Task<FileSweepPassReport> RunPassAsync(FileSweepPass pass, CancellationToken cancellationToken)
     {
         var tally = new Tally();
@@ -198,9 +198,9 @@ public sealed partial class FileSweeper(
             outcome = FileSweepOutcome.SqlError;
             error = ex;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            // A pass must never stop the node: whatever it is, the run ends here and is logged once.
+            // A pass must never stop the node: whatever it is (a cancellation that is not the stop too), the run ends here and is logged once.
             outcome = FileSweepOutcome.Failed;
             error = ex;
         }

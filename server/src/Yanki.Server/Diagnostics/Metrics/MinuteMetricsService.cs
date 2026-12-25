@@ -66,12 +66,9 @@ public sealed partial class MinuteMetricsService(
                 OperationsMetrics.MetricRowsWritten(take, OperationsMetrics.RowResults.Ok);
             }
         }
-        catch (Exception ex) when (ex is DataUnavailableException or Microsoft.Data.SqlClient.SqlException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            if (_failureGate.TryEnter(out _))
-            {
-                LogWriteFailed(logger, _pending.Count, ex is DataUnavailableException u ? u.Failure.Kind : "sql_error");
-            }
+            Failed(ex);
 
             if (ex is Microsoft.Data.SqlClient.SqlException || _pending.Count > MaxPendingRows)
             {
@@ -85,7 +82,24 @@ public sealed partial class MinuteMetricsService(
         return written;
     }
 
+    private void Failed(Exception exception)
+    {
+        if (_failureGate.TryEnter(out _))
+        {
+            int waiting = _pending.Count;
+            string kind = exception switch
+            {
+                DataUnavailableException unavailable => unavailable.Failure.Kind,
+                Microsoft.Data.SqlClient.SqlException => "sql_error",
+                _ => exception.GetType().Name,
+            };
+            LogWriteFailed(logger, waiting, kind);
+        }
+    }
+
     /// <inheritdoc />
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A minute that fails is logged and the next one runs; the metrics must not cost the node.")]
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         collector.Start();
@@ -99,11 +113,19 @@ public sealed partial class MinuteMetricsService(
                 DateTime next = (current > _lastClosed ? current : _lastClosed.AddMinutes(1)).AddMinutes(1);
                 await Task.Delay(next - now, time, stoppingToken);
 
-                _ = CloseMinute(next.AddMinutes(-1));
-                if (next - _lastWrite >= _flushInterval)
+                try
                 {
-                    _lastWrite = next;
-                    await WritePendingAsync(stoppingToken);
+                    _ = CloseMinute(next.AddMinutes(-1));
+                    if (next - _lastWrite >= _flushInterval)
+                    {
+                        _lastWrite = next;
+                        await WritePendingAsync(stoppingToken);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+                {
+                    // The next turn waits for the next minute's end, whatever this one met.
+                    Failed(ex);
                 }
             }
         }

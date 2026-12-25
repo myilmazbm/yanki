@@ -56,7 +56,7 @@ internal sealed class DeliveryHostedService(
 
                     await delivery.RevalidateFocusAsync(stoppingToken);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     DeliveryLog.SweepFailure(logger, ex);
                 }

@@ -90,6 +90,8 @@ internal sealed class SearchNodeDirectory : IDisposable
         _lifetime.Dispose();
     }
 
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A refresh that ended with any exception uncaught would stay as the running one and the list would never be read again.")]
     private async Task RefreshAsync()
     {
         await Task.Yield();
@@ -102,7 +104,7 @@ internal sealed class SearchNodeDirectory : IDisposable
         {
             // Stopping.
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex)
         {
             SearchQueryLog.DirectoryRefreshFailed(_logger, ex);
         }

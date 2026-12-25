@@ -41,7 +41,9 @@ internal sealed class CatchUpRunner
     /// <summary>Queues a run (from the mesh's receive loop: never blocks).</summary>
     public void Request(ClusterLinkEvent linkEvent) => _requests.Writer.TryWrite(linkEvent);
 
-    /// <summary>Runs queued windows until <paramref name="cancellationToken"/> ends.</summary>
+    /// <summary>Runs queued windows until <paramref name="cancellationToken"/> ends; a run that fails, however, is logged and the next one runs.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "One failed run must not cost the node; its messages reach the clients through reconciliation (T3 iii).")]
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         try
@@ -50,9 +52,21 @@ internal sealed class CatchUpRunner
             {
                 if (linkEvent.CatchUp is { } window)
                 {
-                    // The run's upper bound is the moment it starts reading (IDeliveryReader.ReadRecentAsync, S9).
-                    _delivery.Bus.CatchUpRunStarted(linkEvent, _timeProvider.GetUtcNow().UtcDateTime);
-                    await RunOnceAsync(linkEvent.Kind, window, cancellationToken);
+                    try
+                    {
+                        // The run's upper bound is the moment it starts reading (IDeliveryReader.ReadRecentAsync, S9).
+                        _delivery.Bus.CatchUpRunStarted(linkEvent, _timeProvider.GetUtcNow().UtcDateTime);
+                        await RunOnceAsync(linkEvent.Kind, window, cancellationToken);
+                    }
+                    catch (Exception) when (cancellationToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        string trigger = DeliveryMetrics.Values.Trigger(linkEvent.Kind);
+                        DeliveryLog.CatchUpFailed(_logger, trigger, 1, ex);
+                    }
                 }
             }
         }
@@ -94,6 +108,8 @@ internal sealed class CatchUpRunner
         }
     }
 
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Any failed read but the stop is retried with the back-off, then logged and given up.")]
     private async Task<RecentPage?> ReadPageAsync(string trigger, DateTime fromUtc, Guid? afterId, CancellationToken cancellationToken)
     {
         for (int attempt = 0; ; attempt++)
@@ -102,8 +118,9 @@ internal sealed class CatchUpRunner
             {
                 return await _readers.Delivery.ReadRecentAsync(fromUtc, afterId, PageSize, cancellationToken);
             }
-            catch (DataUnavailableException ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
+                // Whatever the failure: the bus already counts this window as run, so no later run would read it again.
                 if (attempt < RetryBackoff.Length)
                 {
                     await Task.Delay(RetryBackoff[attempt], _timeProvider, cancellationToken);

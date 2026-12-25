@@ -275,8 +275,14 @@ internal sealed class FakeDeliveryReader : IDeliveryReader
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<long, ChatMessageRecord>> _messages = new();
     private readonly ConcurrentQueue<RecentPage> _recent = new();
     private int _forwardReads;
+    private int _recentReads;
 
     public int ForwardReads => Volatile.Read(ref _forwardReads);
+
+    public int RecentReads => Volatile.Read(ref _recentReads);
+
+    /// <summary>Each fails one catch-up read, in order.</summary>
+    public ConcurrentQueue<Exception> RecentFailures { get; } = new();
 
     public bool Fail { get; set; }
 
@@ -308,8 +314,13 @@ internal sealed class FakeDeliveryReader : IDeliveryReader
         return Task.FromResult<ForwardPage?>(new ForwardPage(conversationId, rows, lastSeq, MembersRev));
     }
 
-    public Task<RecentPage> ReadRecentAsync(DateTime fromUtc, Guid? afterId, int limit, CancellationToken cancellationToken) =>
-        Task.FromResult(_recent.TryDequeue(out RecentPage? page) ? page : new RecentPage([], null));
+    public Task<RecentPage> ReadRecentAsync(DateTime fromUtc, Guid? afterId, int limit, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _recentReads);
+        return RecentFailures.TryDequeue(out Exception? failure)
+            ? Task.FromException<RecentPage>(failure)
+            : Task.FromResult(_recent.TryDequeue(out RecentPage? page) ? page : new RecentPage([], null));
+    }
 
     public Task<IReadOnlyList<ReplayReadResult>> ReadReplayAsync(Guid userId, IReadOnlyList<ReplayRead> reads, CancellationToken cancellationToken) =>
         throw new NotSupportedException();

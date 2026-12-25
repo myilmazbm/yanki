@@ -120,7 +120,8 @@ internal sealed class MeshHostedService(
     private Task LeaveCoreAsync() => mesh.LeaveAsync(TimeSpan.FromMilliseconds(Math.Min(_options.ConnectTimeoutMs, 5_000)));
 
     /// <summary>
-    /// A loop that ends with a fault takes heartbeats, link timeouts or periodic catch-up with it: it is logged at
+    /// The last resort: a failed turn of a loop is logged inside it and the loop goes on, so nothing is expected here.
+    /// A loop that ends with a fault all the same takes heartbeats, link timeouts or periodic catch-up with it: it is logged at
     /// Critical, marked as the host's fault (<see cref="HostFault"/>, so the process ends with the failure exit code,
     /// T11) and stops the host, as a faulted background service does (S5).
     /// </summary>
@@ -161,6 +162,8 @@ internal sealed class MeshHostedService(
         }
     }
 
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A failed turn is logged and the next tick runs; only the stop ends the loop.")]
     private async Task MaintenanceLoopAsync(CancellationToken ct)
     {
         int tickMs = Math.Clamp(Math.Min(_options.HeartbeatIntervalMs, _options.UnreachableCatchUpIntervalMs) / 4, 25, 250);
@@ -174,7 +177,15 @@ internal sealed class MeshHostedService(
                     return;
                 }
 
-                mesh.Maintain();
+                try
+                {
+                    mesh.Maintain();
+                }
+                catch (Exception ex)
+                {
+                    // The backstop: one peer's failure is handled inside.
+                    mesh.MaintenanceFailed("(all)", ex);
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -195,7 +206,7 @@ internal sealed class MeshHostedService(
         {
             await registry.UpsertHeartbeatAsync(node.NodeId, _options.DialHost(node.HostName), _options.MeshPort, node.Version, node.Roles, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             MeshLog.HeartbeatFailed(logger, ex);
         }
@@ -205,7 +216,7 @@ internal sealed class MeshHostedService(
             IReadOnlyList<ClusterNodeInfo> alive = await registry.ListAliveAsync(_options.NodeAliveWindow, ct);
             mesh.UpdateMembership(alive);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Liveness unknown: nobody is declared gone on a failed read.
             MeshLog.MembershipFailed(logger, ex);

@@ -154,7 +154,11 @@ internal sealed class CallMembershipService(
                 {
                     await Task.Delay(TimeSpan.FromSeconds(attempt), time, stoppingToken);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception) when (stoppingToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
                 {
                     MeetingLog.LeaversFailed(logger, conversation, ex.GetType().Name, attempt);
                     break;

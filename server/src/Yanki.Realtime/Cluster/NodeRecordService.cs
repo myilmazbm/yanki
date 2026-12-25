@@ -122,8 +122,9 @@ internal sealed class NodeRecordService(
             string host = port == 0 ? node.HostName : _options.DialHost(node.HostName);
             await _registry!.UpsertHeartbeatAsync(node.NodeId, host, port, node.Version, node.Roles, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            // Nobody looks at the loop's task before the stop: only the stop may end it, not a cancellation of SQL's own.
             MeshLog.HeartbeatFailed(logger, ex);
         }
     }
