@@ -18,10 +18,13 @@ import { auditDigest, DEFAULT_LOSS_AUDIT_BUDGET } from './lossAudit.js';
  * digest of their newest held range (at most 1,000 seqs), only where the client has caught up
  * (`W ≥ B'`, no open hole in `[A, B']`, `Wr ≥ R`). Otherwise, and on a difference, the client
  * runs the usual fill and asks for the same range once more; only a difference that lasts through
- * that second check is reported (`audit_mismatch`). A difference while caught up first goes
- * through the engine's own reconciliation (`/sync`, at most once per run): the visibility
- * frontier the local digest leaves out is known only from it. That step is not in the protocol's
- * audit rule yet (open for the lead, docs/client-core.md). Completion is reported with the counts
+ * that second check is reported (`audit_mismatch`). The visibility frontier the local digest leaves
+ * out is known only from `/sync`, so a difference counts only when a `/sync` that left after its
+ * answers was applied and the difference is still there. A run makes at most two: one at the first
+ * difference while caught up, so that the usual fill can heal it, and one after the last
+ * conversation, for every difference that lasted. When that one fails the differences are
+ * undecided: neither reported nor marked as checked, and the run is not completed (`reported` is
+ * `false`), so the application runs it again soon. Completion is reported with the counts
  * (`audit_completed`). The day's request budget is kept in the key/value area.
  *
  * Only on a node that announced the audit (`Welcome.limits.lossAuditEnabled`, P17 (c): while the
@@ -89,7 +92,7 @@ async function readState(kv: KvStore, today: string): Promise<AuditState> {
   }
 }
 
-type Outcome = 'match' | 'mismatch' | 'unchecked' | 'budget';
+type Outcome = 'match' | 'unchecked' | 'budget' | { differs: AuditDigest };
 
 export async function runLossAudit(
   deps: AuditDeps,
@@ -115,7 +118,7 @@ export async function runLossAudit(
   let checked = 0;
   let mismatches = 0;
   let budgetExhausted = false;
-  /** A `/sync` for a difference while caught up was awaited in this run (at most one). */
+  /** A `/sync` for a first difference while caught up was awaited in this run (at most one). */
   let reconciled = false;
 
   const ask = async (id: string, from: bigint, to: bigint): Promise<AuditDigest | null> => {
@@ -165,7 +168,7 @@ export async function runLossAudit(
       // since its last /sync): the server leaves out what the client still holds, and only the
       // /sync row tells the client (applying it resets the conversation, "İstemcinin imleçleri"
       // rule 3). So the engine reconciles as it always does, then the usual fill follows. Once
-      // per run: that /sync covers every conversation, so a later difference goes to the fill.
+      // per run: a later difference goes to the fill, and what lasts is judged after the loop.
       reconciled = true;
       await engine.reconcile();
     }
@@ -175,8 +178,11 @@ export async function runLossAudit(
     if (second === null) return 'budget';
     const mine = await local(c.id, second);
     if (mine === null) return 'unchecked';
-    if (mine === second.digest) return 'match';
-    deps.logger.warn('loss audit found a difference', { count: second.count });
+    return mine === second.digest ? 'match' : { differs: second };
+  };
+
+  const report = async (digest: AuditDigest): Promise<void> => {
+    deps.logger.warn('loss audit found a difference', { count: digest.count });
     await deps.ops
       .reportClientError({
         kind: 'audit_mismatch',
@@ -184,13 +190,12 @@ export async function runLossAudit(
         occurredAt: timers.now(),
         ...origin(deps.client),
         context: {
-          fromSeq: second.fromSeq.toString(),
-          toSeq: second.toSeq.toString(),
-          serverCount: second.count,
+          fromSeq: digest.fromSeq.toString(),
+          toSeq: digest.toSeq.toString(),
+          serverCount: digest.count,
         },
       })
       .catch(() => undefined);
-    return 'mismatch';
   };
 
   const targets = engine
@@ -199,6 +204,10 @@ export async function runLossAudit(
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   /** The latest `Welcome` stopped announcing the audit during this run. */
   let withdrawn = false;
+  /** The `/sync` that decides the lasting differences failed. */
+  let undecided = false;
+  /** Differences that lasted through the second check, judged after the loop. */
+  const lasting: { id: string; mark: string; digest: AuditDigest }[] = [];
   for (const c of targets) {
     if (options.signal?.aborted === true) break;
     if (!deps.announced()) {
@@ -230,9 +239,31 @@ export async function runLossAudit(
       break;
     }
     if (outcome === 'unchecked') continue;
+    if (outcome !== 'match') {
+      lasting.push({ id: c.id, mark, digest: outcome.differs });
+      continue;
+    }
     checked += 1;
-    if (outcome === 'mismatch') mismatches += 1;
     state.checked[c.id] = mark;
+  }
+  if (lasting.length > 0 && !withdrawn && options.signal?.aborted !== true) {
+    if (await engine.reconcile()) {
+      for (const { id, mark, digest } of lasting) {
+        const mine = await local(id, digest);
+        // The frontier moved, or the user left: the answer is about another range.
+        if (mine === null) continue;
+        checked += 1;
+        state.checked[id] = mark;
+        if (mine === digest.digest) continue;
+        mismatches += 1;
+        await report(digest);
+      }
+    } else {
+      undecided = true;
+      deps.logger.warn('loss audit differences left undecided: /sync failed', {
+        count: lasting.length,
+      });
+    }
   }
   // A reconnect during the last conversation may have withdrawn it too.
   if (!withdrawn && !deps.announced()) withdrawn = true;
@@ -252,7 +283,7 @@ export async function runLossAudit(
   await kv.set(STATE_KEY, JSON.stringify(state)).catch(() => undefined);
   const failedOperations = deps.failedOperations();
   let reported = false;
-  if (!aborted) {
+  if (!aborted && !undecided) {
     try {
       await deps.ops.reportClientError({
         kind: 'audit_completed',

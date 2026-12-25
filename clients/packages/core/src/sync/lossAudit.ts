@@ -78,7 +78,10 @@ export interface LossAuditResult {
    * device's day budget, or the server's (`429`).
    */
   budgetExhausted: boolean;
-  /** `true` when the completion report reached the server. */
+  /**
+   * `true` when the completion report reached the server. A run whose last `/sync` failed with
+   * differences still open sends none (they are undecided): run it again soon.
+   */
   reported: boolean;
   /**
    * `true` when the node did not announce the loss audit, or stopped announcing it during the run:

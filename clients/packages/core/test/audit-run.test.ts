@@ -136,6 +136,81 @@ describe('loss audit run', () => {
   );
 });
 
+/**
+ * Two conversations whose digest never matches: the first is a real loss, the second was removed
+ * and added back without its history after the run's first `/sync` (only a later one tells).
+ */
+describe('a loss audit difference that lasts', () => {
+  const run = async (syncs: readonly boolean[]) => {
+    const storage = new MemoryStorage();
+    await storage.open();
+    const rows = [conversation(1), conversation(2)];
+    const reports: ClientErrorReport[] = [];
+    const left = [...syncs];
+    let asked = 0;
+    const engine = {
+      conversations: () => rows,
+      conversation: (id: string) => rows.find((c) => c.id === id),
+      listMessages: () => Promise.resolve([]),
+      fillNow: () => Promise.resolve(),
+      reconcile: () => {
+        asked += 1;
+        const ok = left.shift() ?? false;
+        if (ok && asked === 2)
+          rows[1] = { ...conversation(2), visibleFromSeq: 11n, historyFrontier: 10n };
+        return Promise.resolve(ok);
+      },
+    } as unknown as SyncEngine;
+    const api = {
+      auditDigest: (_id: string, fromSeq: bigint, toSeq: bigint) =>
+        Promise.resolve({ fromSeq, toSeq, lastRev: 0n, count: 3, digest: 'other' }),
+    } as unknown as ChatApi;
+    const result = await runLossAudit({
+      engine,
+      api,
+      ops: {
+        reportClientError: (report) => {
+          reports.push(report);
+          return Promise.resolve();
+        },
+      },
+      kv: storage.kv,
+      timers: { setTimeout: () => 0, clearTimeout: () => undefined, now: () => 1_780_000_000_000 },
+      logger: noopLogger,
+      failedOperations: () => 0,
+      announced: () => true,
+      client: { platform: 'web', appVersion: '1.2.3' },
+    });
+    const state = JSON.parse((await storage.kv.get('yanki.audit.v1')) ?? '{}') as {
+      checked: Record<string, string>;
+    };
+    return {
+      syncs: asked,
+      mismatches: result.mismatches,
+      checked: Object.keys(state.checked),
+      reports: reports.map((report) => report.kind),
+    };
+  };
+
+  it('is reported when a /sync after its answers does not explain it', async () => {
+    expect(await run([true, true])).toEqual({
+      syncs: 2,
+      mismatches: 1,
+      checked: [conversation(1).id],
+      reports: ['audit_mismatch', 'audit_completed'],
+    });
+  });
+
+  it('leaves the run without its completion report when that /sync failed', async () => {
+    expect(await run([true, false])).toEqual({
+      syncs: 2,
+      mismatches: 0,
+      checked: [],
+      reports: [],
+    });
+  });
+});
+
 /** A synced client on a fake node with one group that has a message; the audit run's result. */
 async function auditOn(lossAuditEnabled: boolean) {
   const h = createChatHarness({ lossAuditEnabled });

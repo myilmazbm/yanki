@@ -977,7 +977,7 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
 
     listMessages: (conversationId, query) => engine.listMessages(lower(conversationId), query),
     loadOlder: (conversationId, limit) => engine.loadOlder(lower(conversationId), limit),
-    reconcile: () => engine.reconcile(),
+    reconcile: () => engine.reconcile().then(() => undefined),
 
     async messageViews(conversationId, query) {
       const cid = lower(conversationId);

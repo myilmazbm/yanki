@@ -531,7 +531,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
    */
   private catchUpNotBefore = 0;
   private readonly periodicTimer: OneShotTimer;
-  private readonly syncWaiters: (() => void)[] = [];
+  private readonly syncWaiters: ((ok: boolean) => void)[] = [];
 
   // Teams (M3)
   private teamList: readonly Team[] = [];
@@ -699,7 +699,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     this.teamsTimer.clear();
     for (const state of this.fills.values()) state.timer.clear();
     this.fills.clear();
-    for (const waiter of this.syncWaiters.splice(0)) waiter();
+    for (const waiter of this.syncWaiters.splice(0)) waiter(false);
   }
 
   /**
@@ -1070,10 +1070,50 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
    * seq and createdAt from the Ack), the operations that waited for its id, and the removal of the
    * outbox entry, in one write.
    */
-  applySendAck(entry: OutboxEntry, ack: Ack): Promise<void> {
-    return this.enqueueOp(async (tx) => {
+  async applySendAck(entry: OutboxEntry, ack: Ack): Promise<void> {
+    if (await this.applyAck(entry, ack)) return;
+    const query: HistoryQuery = { beforeSeq: ack.seq + 1n, limit: 1 };
+    let page: MessagePage | undefined;
+    try {
+      page = await this.api.history(entry.conversationId, query);
+    } catch (error) {
+      // Not a member any more: nothing to read, the conversation goes with the next `/sync`. Any
+      // other failure leaves the entry in the outbox, which sends it again.
+      if (!isYankiApiError(error) || error.status !== 404) throw error;
+    }
+    await this.applyAck(entry, ack, { query, page });
+  }
+
+  /**
+   * One attempt at a send's Ack. `false`, with nothing written: the message must be read first
+   * (`read`). It lies at or below the history frontier and is not held, so `Wr` may already cover a
+   * change of it (an edit, a reaction, a deletion made after a send whose first Ack was lost), and
+   * the Ack, which carries no `rev`, would store the original state for good.
+   */
+  private async applyAck(
+    entry: OutboxEntry,
+    ack: Ack,
+    read?: { query: HistoryQuery; page: MessagePage | undefined },
+  ): Promise<boolean> {
+    let applied = true;
+    await this.enqueueOp(async (tx) => {
       const id = ack.id.toLowerCase();
-      await tx.load([id]);
+      await tx.load([id, ...(read?.page?.messages.map((m) => m.id) ?? [])]);
+      const current = tx.peek(entry.conversationId);
+      if (
+        read === undefined &&
+        current?.synced === true &&
+        ack.seq <= current.historyFrontier &&
+        ack.seq >= current.visibleFromSeq &&
+        tx.message(id) === undefined
+      ) {
+        applied = false;
+        return;
+      }
+      if (read?.page !== undefined) {
+        const c = tx.edit(entry.conversationId);
+        if (c !== undefined) this.applyHistoryInto(tx, c, read.query, read.page);
+      }
       const message: StoredMessage = {
         id,
         conversationId: entry.conversationId,
@@ -1105,6 +1145,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       this.applyMessage(tx, message, 'appended', this.timers.now(), 'ack');
       tx.deleteOutbox(entry.clientMsgId);
     });
+    return applied;
   }
 
   /**
@@ -1347,12 +1388,12 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
 
   /**
    * Reconcile now: `/sync`, then fill every hole. Resolves after the next `/sync` completed
-   * (successfully or not), one whose request left after this call; the fills it triggers may
-   * still be running. A disposed engine resolves at once.
+   * (`true`: applied; `false`: it failed), one whose request left after this call; the fills it
+   * triggers may still be running. A disposed engine resolves at once, with `false`.
    */
-  reconcile(): Promise<void> {
-    if (this.isDisposed()) return Promise.resolve();
-    return new Promise<void>((resolve) => {
+  reconcile(): Promise<boolean> {
+    if (this.isDisposed()) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
       this.syncWaiters.push(resolve);
       this.requestSync(0, 'full');
     });
@@ -2011,7 +2052,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     const known = held !== undefined;
     // A late MessageAppended for a history message (seq ≤ H) that is not held may carry a state
     // older than a change the rev watermark already covers (Wr starts at /sync's lastRev, rule
-    // 2): it is not stored; the history page brings the current state. An Ack is exact.
+    // 2): it is not stored; the history page brings the current state. For an Ack `applySendAck`
+    // has read that page.
     if (
       kind === 'appended' &&
       source !== 'ack' &&
@@ -2501,7 +2543,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       this.mergeScope(scope === 'full' ? scope : [...scope]);
     } finally {
       this.syncInFlight = false;
-      for (const waiter of waiters) waiter();
+      for (const waiter of waiters) waiter(ok);
     }
     if (this.isDisposed()) return;
     // Every `/sync` reads the teams too, with the same delay and coalescing ("İpuçları (M3)").
