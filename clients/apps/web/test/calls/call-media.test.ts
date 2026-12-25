@@ -468,12 +468,134 @@ describe('devices', () => {
     expect(camera).toMatchObject({ ended: false, deviceId: 'usb' });
   });
 
+  test.each([
+    ['microphone', 'setMicrophone', 0],
+    ['camera', 'setCamera', 1],
+  ] as const)(
+    'a %s that cannot be opened in a switch: the one in use keeps running and stays the one in use; the failure is said and told',
+    async (kind, set, index) => {
+      media = session('in-use');
+      await inCall();
+      const track = library.tracks[index];
+      const view = (): unknown[] => {
+        const { self } = media.getSnapshot();
+        return kind === 'microphone'
+          ? [self.micOn, self.micProblem, self.micDevice]
+          : [self.cameraOn, self.cameraProblem, self.cameraDevice];
+      };
+      await media.chooseDevice(kind, 'built-in');
+      expect(view()).toEqual([true, undefined, 'built-in']);
+      const failure = Object.assign(new Error('busy'), { name: 'NotReadableError' });
+      library.refused.set('headset', failure);
+      await media.chooseDevice(kind, 'headset');
+      expect(track).toMatchObject({ ended: false, isMuted: false, deviceId: 'built-in' });
+      expect(view()).toEqual([true, 'in-use', 'built-in']);
+      expect(openFailures).toEqual([[kind, 'NotReadableError']]);
+      // Off and on again: still the one that works.
+      await media[set](false);
+      expect(view()[2]).toBe('built-in');
+      await media[set](true);
+      expect(view()).toEqual([true, undefined, 'built-in']);
+      // Free now: chosen again, it is the one; what was tried first is let go.
+      library.refused.clear();
+      await media.chooseDevice(kind, 'headset');
+      expect(track).toMatchObject({ ended: false, isMuted: false, deviceId: 'headset' });
+      expect(view()).toEqual([true, undefined, 'headset']);
+      expect(library.tried.map((t) => t.stopped)).toEqual(library.tried.map(() => true));
+    },
+  );
+
+  test('turned off, or the call left, while another device is being tried: nothing is opened on the track', async () => {
+    await inCall();
+    const [, camera] = library.tracks;
+    const finish: (() => void)[] = [];
+    const open = library.createCamera.bind(library);
+    library.createCamera = (id) =>
+      new Promise((resolve) => {
+        finish.push(() => void open(id).then(resolve));
+      });
+    const first = media.chooseDevice('camera', 'usb');
+    await media.setCamera(false);
+    finish[0]?.();
+    await first;
+    expect(media.getSnapshot().self).toMatchObject({ cameraOn: false, cameraDevice: 'usb' });
+    expect(camera?.restarts).toEqual([]);
+    await media.setCamera(true);
+    expect(camera?.deviceId).toBe('usb');
+    // Turned off between the library's old capture and the new one: the new one is not left open.
+    library.createCamera = open;
+    if (camera !== undefined) camera.beforeOpen = () => media.setCamera(false);
+    await media.chooseDevice('camera', 'third');
+    expect(camera).toMatchObject({ deviceId: 'third', isMuted: true, ended: true });
+    if (camera !== undefined) camera.beforeOpen = undefined;
+    await media.setCamera(true);
+    expect(camera).toMatchObject({ deviceId: 'third', isMuted: false, ended: false });
+    library.createCamera = (id) =>
+      new Promise((resolve) => {
+        finish.push(() => void open(id).then(resolve));
+      });
+    const second = media.chooseDevice('camera', 'other');
+    media.port.disconnect();
+    finish[1]?.();
+    await second;
+    expect(camera).toMatchObject({ stopped: true, deviceId: 'third' });
+    expect(library.tried.map((t) => t.stopped)).toEqual([true, true, true]);
+  });
+
+  test.each([
+    ['microphone', 'setMicrophone', 0],
+    ['camera', 'setCamera', 1],
+  ] as const)(
+    'the chosen %s was unplugged: turned on, the default opens and nothing is said; back, it is the one again',
+    async (kind, set, index) => {
+      let there = true;
+      media = createCallMediaSession({
+        library,
+        signal: () => undefined,
+        classify: () => Promise.resolve('none'),
+        listed: () => Promise.resolve(there),
+        openFailed: (failed) => openFailures.push([failed, '']),
+        audio: { add: () => undefined, remove: () => undefined },
+      });
+      await inCall();
+      const track = library.tracks[index];
+      const view = (): unknown[] => {
+        const { self } = media.getSnapshot();
+        return kind === 'microphone'
+          ? [self.micOn, self.micProblem, self.micDevice]
+          : [self.cameraOn, self.cameraProblem, self.cameraDevice];
+      };
+      await media.chooseDevice(kind, 'usb');
+      there = false;
+      library.refused.set('usb', new Error('gone'));
+      track?.end();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(view()).toEqual([false, 'none', 'usb']);
+      await media[set](true);
+      expect(view()).toEqual([true, undefined, 'default']);
+      expect(openFailures).toEqual([]);
+      await media[set](false);
+      there = true;
+      library.refused.clear();
+      await media[set](true);
+      expect(view()).toEqual([true, undefined, 'usb']);
+      // Still listed and refused: no other device stands in for it.
+      await media[set](false);
+      library.refused.set('usb', new Error('busy'));
+      track?.end();
+      await vi.advanceTimersByTimeAsync(0);
+      await media[set](true);
+      expect(view()).toEqual([false, 'none', 'usb']);
+      expect(openFailures).toHaveLength(1);
+    },
+  );
+
   test('another device chosen while a switch is failing: the later one decides', async () => {
     media = session('in-use');
     await inCall();
     const [, camera] = library.tracks;
     if (camera === undefined) throw new Error('no camera');
-    camera.switchError = new Error('Could not start video source');
+    library.refused.set('busy', new Error('Could not start video source'));
     const first = media.chooseDevice('camera', 'busy');
     await media.chooseDevice('camera', 'usb');
     await first;
@@ -569,6 +691,8 @@ describe('devices', () => {
     };
     const again = media.setCamera(true);
     await media.chooseDevice('camera', 'third');
+    library.createCamera = open;
+    await vi.advanceTimersByTimeAsync(0);
     go?.();
     await again;
     expect(track).toMatchObject({ isMuted: false, deviceId: 'third' });
