@@ -146,7 +146,7 @@ internal sealed partial class DirectorySyncer(
                 accounts,
                 admins,
                 fullSync: true,
-                plan => DirectorySyncReport.ForPlan(plan, startedAt, Elapsed(started), admins.Count, skipped, _options.ReportErrorLimit),
+                plan => DirectorySyncReport.ForPlan(plan, startedAt, Elapsed(started), admins.Count, skipped, withoutExpiry, _options.ReportErrorLimit),
                 startedAt,
                 ct);
         }

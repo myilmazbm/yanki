@@ -247,6 +247,39 @@ public sealed class DirectoryLookupTests(YankiDatabaseFixture fixture) : IClassF
         Assert.Contains("Unavailable", Assert.Single(down.Details!).Value, StringComparison.Ordinal);
     }
 
+    [RequiresSqlServerFact]
+    public async Task Doctor_warns_about_a_source_that_does_not_see_the_end_dates_of_accounts()
+    {
+        await using var harness = new DirectoryHarness(fixture);
+        await harness.DisableAllSourcesAsync();
+        string suffix = DirectoryHarness.NewSuffix();
+        harness.Directory.Add($"guest@{suffix}");
+
+        // A domain controller whose accounts carry the attribute: as before. A disabled source is not reported.
+        Guid plain = await harness.CreateSourceAsync(DirectoryHarness.Config(suffix));
+        await harness.CreateSourceAsync(DirectoryHarness.Config(DirectoryHarness.NewSuffix(), extra: "\"globalCatalog\":true"), enabled: false);
+        await harness.Syncer.RunAsync(plain, Ct);
+        DoctorResult ok = await harness.AdCheck.RunAsync(Ct);
+        Assert.Equal(DoctorSeverity.Ok, ok.Severity);
+        Assert.Equal("1 source(s): 0 unreachable, 0 with sync problems.", ok.Message);
+        Assert.EndsWith("min ago", Assert.Single(ok.Details!).Value, StringComparison.Ordinal);
+
+        // The same source when the attribute stops coming (a read deny): the count of the last sync.
+        harness.Directory.GlobalCatalog = true;
+        await harness.Syncer.RunAsync(plain, Ct);
+        DoctorResult denied = await harness.AdCheck.RunAsync(Ct);
+        Assert.Equal(DoctorSeverity.Warning, denied.Severity);
+        Assert.Contains("read 1 account(s) without an end date", Assert.Single(denied.Details!).Value, StringComparison.Ordinal);
+
+        // A global catalog source: warned about before its first sync.
+        await harness.DisableAllSourcesAsync();
+        await harness.CreateSourceAsync(DirectoryHarness.Config(DirectoryHarness.NewSuffix(), extra: "\"globalCatalog\":true"));
+        DoctorResult catalog = await harness.AdCheck.RunAsync(Ct);
+        Assert.Equal(DoctorSeverity.Warning, catalog.Severity);
+        Assert.Equal("1 source(s): 0 unreachable, 0 with sync problems, 1 without account end dates.", catalog.Message);
+        Assert.Contains("not seen through the global catalog", Assert.Single(catalog.Details!).Value, StringComparison.Ordinal);
+    }
+
     /// <summary>Waits until a request of this database waits for an application lock.</summary>
     private async Task WaitForLockWaiterAsync()
     {
