@@ -3,6 +3,7 @@
 // selection (flow-selection.ts) take `*.flow.ts` only, and nothing but this file names `*.long.ts`. By hand, with
 // the media server (../README.md, "Gerçek medya"), from clients/apps/web:
 //   pnpm exec playwright test -c e2e/rig/long.config.ts [-g <title>]
+// The device trial (flows/device-pairs.long.ts) takes hours: it is skipped unless its own variables ask for it.
 import { join } from 'node:path';
 import standard from '../playwright.config.ts';
 import { workRoot } from './paths.ts';

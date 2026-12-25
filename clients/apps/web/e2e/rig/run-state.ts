@@ -235,15 +235,7 @@ function keepMediaTails(runDir: string): void {
   if (existsSync(liveKitTail)) return;
   try {
     mkdirSync(target, { recursive: true });
-    let keys: string[] = [];
-    try {
-      const pair = JSON.parse(
-        readFileSync(join(runDir, MEDIA_LIVEKIT_FOLDER, 'room-service.json'), 'utf8'),
-      ) as { apiKey?: string; secret?: string };
-      keys = [pair.apiKey ?? '', pair.secret ?? ''].filter((k) => k.length >= 8);
-    } catch {
-      // No key was made (the media part failed before): nothing of it can be in a log.
-    }
+    const keys = keysOf(runDir);
     const logs = join(runDir, `logs${MEDIA_NODE_FOLDER.slice('node'.length)}`);
     const nodeLog = existsSync(logs)
       ? readdirSync(logs)
@@ -276,6 +268,41 @@ function keepMediaTails(runDir: string): void {
       `[e2e] could not keep the media logs' tails: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+/** The run's LiveKit key name and secret, for the filter. */
+function keysOf(runDir: string): string[] {
+  try {
+    const pair = JSON.parse(
+      readFileSync(join(runDir, MEDIA_LIVEKIT_FOLDER, 'room-service.json'), 'utf8'),
+    ) as { apiKey?: string; secret?: string };
+    return [pair.apiKey ?? '', pair.secret ?? ''].filter((k) => k.length >= 8);
+  } catch {
+    // No key was made (the media part failed before): nothing of it can be in a log.
+    return [];
+  }
+}
+
+/** In the run folder once a flow of the run failed (flows/fixtures.ts). */
+const FAILED = 'failed';
+
+/** Marks the run as one with a failed flow: its teardown keeps the media server's log. */
+export function markFailed(runDir: string): void {
+  writeFileSync(join(runDir, FAILED), '');
+}
+
+/**
+ * After a failed run: LiveKit's whole log through the tails' filter, as `folder`/`<run>.txt` (a later run
+ * overwrites nothing). It names participants and rooms (made-up ones): kept on the machine, never uploaded.
+ * Returns the file, or undefined when no flow failed or no media server ran.
+ */
+export function keepFailedLiveKitLog(runDir: string, folder: string): string | undefined {
+  const from = join(runDir, MEDIA_LIVEKIT_FOLDER, 'livekit.log');
+  if (!existsSync(join(runDir, FAILED)) || !existsSync(from)) return undefined;
+  const to = join(folder, `${runDir.split(/[\\/]/).at(-1) ?? 'run'}.txt`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(to, filtered(readFileSync(from, 'utf8'), keysOf(runDir)).text);
+  return to;
 }
 
 /**

@@ -25,6 +25,8 @@ import { send, startDirectChat, timeline } from '../../web/e2e/flows/chat.ts';
 import { MEDIA_BROWSER_ARGS } from '../../web/e2e/flows/fixtures.ts';
 import { texts } from '../../web/e2e/flows/text.ts';
 import type { Texts } from '../../web/e2e/flows/text.ts';
+import { deviceLines, recordDevices } from '../../web/e2e/rig/device-record.ts';
+import type { DeviceEvent } from '../../web/e2e/rig/device-record.ts';
 import { SESSION_COOKIE } from '../../web/e2e/rig/rig-info.ts';
 import { liveKitLineTime } from '../../web/e2e/rig/livekit-log.ts';
 import { MEDIA_LIVEKIT_FOLDER } from '../../web/e2e/rig/run-state.ts';
@@ -350,6 +352,7 @@ async function inShell(
   name: string,
   data: string,
   ordinal: number,
+  devices: DeviceEvent[],
   extra: readonly string[] = [],
 ): Promise<ShellSide> {
   const port = await freePort();
@@ -372,6 +375,7 @@ async function inShell(
     await shell.waitFor('bridge.granted', () => true, 60_000);
     const { browser, context, page } = await attach(port, rig.nodeUrl);
     const g = await guard(context);
+    await recordDevices(context, 'shell', devices);
     await context.addInitScript(MEDIA_STATS);
     await signIn(context, rig, ordinal);
     const requests = watchCalls(page);
@@ -401,7 +405,12 @@ async function inShell(
 }
 
 /** The other person: the installed Edge, headless, fake devices, muted, camera and microphone allowed for the node. */
-async function inEdge(rig: CallRig, ordinal: number, profile: string): Promise<EdgeSide> {
+async function inEdge(
+  rig: CallRig,
+  ordinal: number,
+  profile: string,
+  devices: DeviceEvent[],
+): Promise<EdgeSide> {
   const context = await chromium.launchPersistentContext(profile, {
     channel: 'msedge',
     headless: true,
@@ -413,6 +422,7 @@ async function inEdge(rig: CallRig, ordinal: number, profile: string): Promise<E
   try {
     await context.grantPermissions(['camera', 'microphone'], { origin: rig.nodeUrl });
     const g = await guard(context);
+    await recordDevices(context, 'edge', devices);
     await context.addInitScript(MEDIA_STATS);
     await signIn(context, rig, ordinal);
     const page = context.pages()[0] ?? (await context.newPage());
@@ -1061,9 +1071,11 @@ async function withPair<T>(
     'call-front': 'k6',
     'call-crash': 'k7',
   }[name];
-  const edge = await inEdge(rig, pair[1], fresh(`${short ?? name}e`));
+  // Told only when the scenario fails (rig/device-record.ts); the shell's until its first detachment (tray).
+  const devices: DeviceEvent[] = [];
+  const edge = await inEdge(rig, pair[1], fresh(`${short ?? name}e`), devices);
   try {
-    const shell = await inShell(rig, name, fresh(short ?? name), pair[0], extra);
+    const shell = await inShell(rig, name, fresh(short ?? name), pair[0], devices, extra);
     try {
       await expectNoQuestion(shell.shell);
       const conversationId = await startDirectChat(edge.page, edge.t, shell.who.displayName);
@@ -1078,6 +1090,10 @@ async function withPair<T>(
       shell.observer?.close();
       await shell.shell.quit();
     }
+  } catch (error) {
+    for (const line of deviceLines(devices))
+      console.info(`[${name}] devices before the failure: ${line}`);
+    throw error;
   } finally {
     await edge.context.close().catch(() => undefined);
   }

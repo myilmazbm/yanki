@@ -61,6 +61,18 @@ mesaj gövdesi, kişisel veri taşımaz). Koşucu
 görüntüleri çalışma kökünün `results/flows` klasöründedir (checkout'ın dışında; CI'da yüklenecek klasör budur).
 İz kaydı (trace) oturum çerezini taşıdığı için yalnız `YANKIE2E_TRACE=1` ile tutulur ve yüklenmez.
 
+**Düşen bir akış aygıtları için ne bırakır** (`rig/device-record.ts`, `m5-rig-device-evidence`): her sayfanın her
+`getUserMedia` ve `getDisplayMedia` çağrısı saatiyle, istenenin yalnız adlarıyla (ses, görüntü, kısıt adları; değerleri,
+aygıt kimliği ve etiketi yok), verdiği parça türleriyle ya da tarayıcının hata adı ve metniyle; verilen bir parçanın
+kendiliğinden bitişi; sayfanın sunucuya gönderdiği `operation_failed` bildirimlerinin gövdesi. Bunlar `[e2e] devices before
+the failure` satırları olarak yazılır ve sınamaya `devices` adıyla eklenir; geçen akış hiçbir şey yazmaz. Düşen bir koşunun
+LiveKit logu, aşağıdaki kuyrukların süzgecinden geçirilip bütünüyle `results/livekit-logs/<koşu>.txt`'ye konur (sonraki koşu
+üzerine yazmaz; CI yüklemez). Mikrofon açılırken kameranın `NotReadableError: Could not start video source` ile hemen
+reddinin bilinen nedeni Windows oturumunun kilitlenmesidir: Chromium, oturum kilitlenirken açık olan tarayıcıda kilit
+kalkana dek yeni kamera başlatmaz; medya akışları koşarken oturum kilitlenmemelidir. İki sayfanın aygıtlarını aynı anda
+açan deneme `flows/device-pairs.long.ts`'dir: elle koşar, hiçbir standart koşuda ve CI'da yoktur; saatler sürdüğü için
+`YANKIE2E_PAIRS` ya da `YANKIE2E_CALLS` verilmedikçe uzun koşularda da atlanır.
+
 ## Gerçek medya (`m5-e2e-rig`)
 
 Arama akışları gerçek bir medya sunucusuna ve tarayıcının sahte aygıtlarına karşı koşar (`docs/m5-plan.md` K3, T18).
@@ -114,7 +126,7 @@ kesilmiş: kapanış, bekçi, sonraki koşunun süpürmesi) durdurulur: önce du
 satırında koşu klasörünün `livekit` ya da `node-media` yolunu taşıyan her `livekit-server.exe` ve `yanki.exe`. Medya
 düğümünün logu `results/node-logs-media`'ya kopyalanır; LiveKit'in logu (info düzeyinde katılımcı kimliklerini, oda
 adlarını ve oda hizmeti çağrılarında anahtarın adını yazar; sırrı ve belirteçleri yazmaz) koşu klasöründe kalır ve onunla
-silinir.
+silinir; yalnız düşen bir koşununki süzülerek saklanır (yukarıda).
 
 **Akış ne yazar:**
 

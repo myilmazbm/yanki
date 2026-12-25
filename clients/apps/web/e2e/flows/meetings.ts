@@ -23,6 +23,7 @@ import { join } from 'node:path';
 import { createHmac, randomUUID } from 'node:crypto';
 import type { Browser, BrowserContext, JSHandle, Locator, Page, Response } from '@playwright/test';
 import type { Locale } from '@yanki/i18n';
+import { recordDevices } from '../rig/device-record.ts';
 import { watchIceServers } from '../rig/ice-guard.ts';
 import { MEDIA_LIVEKIT_FOLDER } from '../rig/run-state.ts';
 import { readRigInfo, SESSION_COOKIE, sessionToken } from '../rig/rig-info.ts';
@@ -177,6 +178,7 @@ export const test = base.extend<MeetingFixtures>({
         });
       });
       await watchIceServers(context, pageGuard.iceServers);
+      await recordDevices(context, `guest ${String(ordinal)}`, pageGuard.devices);
       context.on('page', (tab) => {
         tab.on('pageerror', (error) => {
           if (!pageGuard.allowed.some((pattern) => pattern.test(error.message)))
