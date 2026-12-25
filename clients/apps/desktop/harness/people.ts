@@ -1,7 +1,7 @@
 // The people of the product flows (flows.ts, cut.ts): a seeded user in the shell, or in the installed Microsoft Edge
 // (the other end of a conversation, and the cut flow's web leg). Both are signed in the way the web end-to-end flows
 // sign in (the seeded session as a cookie; no sign-in form: rig.ts), and both pages carry the web flows' guard: a
-// content security policy violation or an uncaught page error fails the flow.
+// content security policy violation, an uncaught page error or an ICE server beyond loopback fails the flow.
 import { mkdirSync } from 'node:fs';
 import { chromium, request } from 'playwright-core';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
@@ -9,6 +9,7 @@ import { serverView } from '../../web/e2e/flows/fixtures.ts';
 import type { ServerView } from '../../web/e2e/flows/fixtures.ts';
 import { texts } from '../../web/e2e/flows/text.ts';
 import type { Texts } from '../../web/e2e/flows/text.ts';
+import { outsideIceServers, watchIceServers } from '../../web/e2e/rig/ice-guard.ts';
 import { SESSION_COOKIE, SESSION_HOURS } from './rig.ts';
 import type { Rig } from './rig.ts';
 import { attach, Failure } from './lib.ts';
@@ -89,6 +90,8 @@ export async function guard(context: BrowserContext): Promise<Guard> {
       ).__yankiE2eViolation(`${event.effectiveDirective} ${event.blockedURI}`);
     });
   });
+  const iceServers: string[] = [];
+  await watchIceServers(context, iceServers);
   const watch = (page: Page) => {
     page.on('pageerror', (error) => state.pageErrors.push(error.message));
   };
@@ -101,6 +104,9 @@ export async function guard(context: BrowserContext): Promise<Guard> {
         throw new Failure(`content security policy violations: ${state.violations.join('; ')}`);
       if (state.pageErrors.length > 0)
         throw new Failure(`uncaught page errors: ${state.pageErrors.join('; ')}`);
+      const outside = outsideIceServers(iceServers);
+      if (outside.length > 0)
+        throw new Failure(`ICE servers beyond loopback: ${outside.join(', ')}`);
     },
   };
 }

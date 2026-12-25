@@ -90,7 +90,10 @@ test('ring ends: declined, cancelled, not answered; the missed call is counted a
       Promise.reject(new DOMException('Headset 4711 is busy', 'NotReadableError'));
   });
   const reported = ada.page.waitForResponse(
-    (response) => new URL(response.url()).pathname === '/api/v1/client-errors',
+    // The page's loss audit posts its own report (`audit_completed`) to the same address.
+    (response) =>
+      new URL(response.url()).pathname === '/api/v1/client-errors' &&
+      (response.request().postDataJSON() as { kind: string }).kind === 'operation_failed',
     { timeout: MEDIA_WAIT },
   );
 

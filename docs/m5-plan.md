@@ -1202,7 +1202,9 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   güncelleme turu pilot kabuk derlemesi, Authenticode sertifikası ve yayın ister (K3); Edge serisinde bir kez 5402 (bir
   sinyal isteği sıfırlandı, 3,99 sn sonra yanıtlandı; katılım 522 ms'de tamamlandı; *düzeltme, 2026-12-21, kapanış
   denetimi:* 522 ms serinin en kötü katılımıdır, serinin 35 katılımı da başarılı; kesilen isteğin bir katılımın yolunda
-  olup olmadığı ayrılmadı): izlenir. Kişiye kalanlar kılavuzun 6.7'sindedir.
+  olup olmadığı ayrılmadı): izlenir. (*Düzeltme, 2026-12-25:* satır Edge serisinde değil kabuk serisindedir; 3,99 sn yanıt süresi
+  değil, kurulmuş bir sinyal bağlantısının ömrüdür: bağlantı medya sunucusu tarafında kapandı ve vekil bunu
+  `upgrade` diye sınıflar; olağan kapatmalarda da görülür. Kayıt bölüm 21, P78.) Kişiye kalanlar kılavuzun 6.7'sindedir.
 - **P74. Kapanış denetimi, birinci bölüm: kararlar ve kişi gerektirmeyen satırların hükümleri (2026-12-21).** Altı
   bağımsız okuyucu 1, 2, 3, 4, 5, 6, 7, 9, 10 (a), 11, 12 ve 14. satırları `ae3aa7f7`'de depodaki kanıta karşı okudu;
   her bulguyu ikinci bir okuyucu çürütmeyi denedi: 38 bulgu, hiçbiri çürütülemedi; "satır karşılanmadı ve adı konmadı"
@@ -1300,6 +1302,44 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   belirteç almadığına bakar: otuz koşunun otuzu geçti (onu başka bir akış koşusu makineyi yüklerken); kişiyi hiç
   çıkarmayan ve 35 sn sonra çıkaran, bilerek bozulmuş düğümlere karşı düşüyor. Benim ilk okumam (günlük satırlarının
   geç gelmesi) yanlıştı; gösterilen neden budur. Bağımsız okuma bulgusuz.
+- **P78. Sahibin denemesinden önceki gece: laboratuvar, tarama ve ondan çıkanlar (2026-12-25).** Sahibin sözü:
+  "şimdi deneyemeyeceğim. ama yarın denerim. nasıl deneyeceğimi bir dosyaya yaz yarın sorarım dosyayı. onun haricinde
+  ekibin devam edebileceği işler varsa yapın." Dosya yazıldı (depo dışında; laboratuvarın adlarını taşır).
+  (a) **Laboratuvar** (`m5-lab-owner-desk`): kurulum §7 ile ikinci kez yükseltildi (`fc5a4ebb`): durdurmadan hazır
+  olmaya 36,2 sn (ilki 35,9), süren aramada ses ve görüntü yine hiç durmadı; arayanın medya sinyali bu kez medya
+  istemcisinin onuncu ve son denemesinde döndü. Masaüstü oturumunun kayıp denetimi satırı `windows` diyor (P76'nın
+  bakışı yapıldı); Oturumlar listesi masaüstünü ayırt edemiyor. *Sahibin masası:* istemci makinesinde, ekranında bir
+  kişiyle masaüstü uygulamasının dokuz adımı için başlatma dosyası hazırlandı ve yönetici olmayan bir test
+  kullanıcımızla ekransız oturumda aramaya kadar doğrulandı; gerçek bildirimi Windows ekransız oturumda reddetti
+  (ilk gören sahip olacak); konsolun temel kipi gerekir. Karar: başlatma dosyası gerçek bildirim anahtarını taşır.
+  Denetimimiz sahibin o makinedeki açık oturumunda bir Windows kimlik penceresi sürecini başlattı; dokunulmadı, sahibe
+  yazıldı (İptal).
+  (b) **Tarama** (`m5-pre-pilot-triage`; altı okuyucu, bir ikinci okuyucu; 74 madde): pilottan önce kapatılabilecekler
+  ayrıldı. Kararlarım: kabuğun User-Agent'ına ad eklemek pilottan sonradır (kabuktaki her isteği ve medya kitaplığının
+  tarayıcı tanımasını değiştirir); 4 (c) adlı sapma olarak kalır (çaresi M7 için tarif edildi: süre dolduğunda
+  yargılayan geçiş); kamera için yeniden deneme yapılmaz (nedeni gizler).
+  (c) **`m5-call-return`** (iki oturum): "Arama bitti." notu başlığın altında durur, geri arama hemen yapılır; toplantı
+  sahibinin menüsü yeni rolü 1.370 ms yerine 30 ms'de gösterir; açılamayan ya da listede dururken biten mikrofon,
+  kamera ve ekran paylaşımı hatanın adıyla (ve yalnız aygıtın türüyle) var olan istemci hata bildirimine düşer
+  (sözleşme değişmedi; kişinin reddettiği izin, kapattığı seçici ve çektiği aygıt bildirilmez). Böylece 3. satırın adlı
+  istisnası (kamera 298'de 2 kez açılmadı) pilotta iz bırakır.
+  (d) **`m5-ops-signals`** (iki oturum): P58 (e)'nin dakika serileri M7'den bugüne alındı: Metrikler ekranında sekiz
+  arama ve medya serisi (katalog 47 → 55), olaysız dakikalar sıfır çizilir; `doctor` kurulu derlemeyi adıyla yazar
+  (`installedBuild`). Okuyucunun bulduğu: `placements{none}` medya düğümü hiç yokken hemen geri çevrilen aramaları
+  saymaz; kesintinin göstergesi sağlıklı düğüm sayısıdır (metinler buna göre). Kararlarım: geri çevrilen başlangıçların
+  sayılması M7'dedir; hiç medya düğümü yazılmamış kurulumda sayaç satır yazmaz.
+  (e) **`m5-call-experiments`** (yalnız akış ve düzenek; bir makine, sahte aygıtlar): Yankı düğümü medya istemcisinin
+  denemelerinden uzun süre yokken (denemeler 34–52 sn'de biter, ortalama 44,7) ses ve görüntü iki yanda da durur, oysa
+  medya sunucusu ayaktadır; sayfalar düğüm döndükten 2–23 sn sonra kendiliğinden geri gelir (yedi koşunun yedisi; yerler
+  korunur, P48 işlemez). 36 sn'lik pencere sayfaların %4,3'ünü, bire bir aramaların %8,5'ini bu duruma düşürür (formülden).
+  Sessiz kopuşta "koptu" işareti 10,1–13,2 sn'de, cümle 20,9–22,0 sn'de gelir; işaret küçük bir simgedir. **Kararım:**
+  oda kendi yeniden bağlanma kuralını alır (120 sn), işaretin sözü görünür olur (`m5-call-node-away`, koşuyor).
+  (f) **`m5-pilot-guide-refresh`**: kılavuz ve işletim metinleri bugünkü `main`'i söyler (dokuz eskimiş bölüm, yeni
+  seriler, aygıt bildirimleri, 5402'nin okunuşu). P58 (a)'nın biçimi `turn.tls_port: 0`'dır (yalnız geri döngüde
+  denendi); TURN tümden kapatılırsa medya sunucusu istemcilere internetteki genel STUN sunucularını verir (T8). Akış
+  düzeneği sunucuyu öyle başlatıyordu: `m5-rig-own-ice` (koşuyor) bunu gösterir, kapatır ve kalıcı bir denetim koyar.
+  Adlı kalanlar: kabul betiği sertifikasız biçimi sınayamaz; denemeler tükendiğinde sayfanın dedikleri. `main`
+  `6282c079`'da tam denetimden geçti ve gönderildi.
 
 ## 4. İş paketleri
 
@@ -2408,7 +2448,8 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   bakar)**, arama penceresi 18,39 / 20, toplantı görünümleri 12,34 / 14, çekirdek 35,72 / 36, arama girişi
   6,46 / 7, ilk yükleme 243,75 / 250. *Sonraki UX listesine:* "artık yardımcı sunucu değilsiniz" bildirimi
   yaklaşık 1,4 sn'de çıkıyor ("yardımcı sunucu oldunuz" 0,1 sn); bildirimin kendi zamanlaması gibi görünüyor,
-  işaretin değil.
+  işaretin değil. (*Düzeltme, 2026-12-25:* bildirim geç değildi (49 ms); geciken, toplantı sahibinin sayfasının kişi listesini
+  yeniden okumadan önce beklediği 1 sn'ydi ve akış süreyi menü açılmadan başlatıyordu. `m5-call-return` onardı, P78.)
 - **`m5-calls-media-gone` `main`'de (2026-12-20; `f2e1b3bb`): P48 ile P52 a ve b yapıldı.** Medyası giden kişi
   aramadan atılmaz: medya sunucusunun bildirdiği ayrılış ya da mutabakatın gördüğü yokluk koltuğu işaretler
   (`call_participants.media_gone_at`, ekleyen tek bir geçiş), aynı koltuğun yeni medya oturumu işareti kaldırır,
@@ -2536,7 +2577,8 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   ulaşmadı (yaklaşık 200 döngüde 1; 9–11 dk sonra göründü); adresle açılan konuşma, tam o anda gelen en yeni mesaj
   olmadan çizildi (90'da 6). Onarım paketleri: `m5-realtime-missed-message`, `m5-timeline-open-race`. Kamera
   araştırması nedeni bulamadı (P64 b); sürücü artık düşen döngünün aygıt olaylarını kaydediyor (`6eba026e`). Sonraki
-  UX listesine: karşı taraf kapattıktan sonra arama düğmesi 10 sn meşgul kalıyor.
+  UX listesine: karşı taraf kapattıktan sonra arama düğmesi 10 sn meşgul kalıyor. (*Düzeltme, 2026-12-25:* düğme meşgul
+  değildi; "Arama bitti." notu on saniye boyunca düğmenin üstünde duruyordu. `m5-call-return` onardı, P78.)
 - **İki onarım birleşti (2026-12-21; `d2195d56`, `5c59c24e`).** `m5-realtime-missed-message`: arama bitişini
   izleyen bildirimler, kart ve medya işleri, isteği gönderen sayfa gitse de tamamlanır; kart medya sunucusunu beklemez
   (okuyucunun bulduğu: boşaltma sırasında bu işler hiç koşmayacaktı; düzeltildi). `m5-timeline-open-race`: neden yarış
@@ -2583,6 +2625,10 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   denemesi, push ayağı (sahibin çıkış yanıtı), gerçek kişilerle pilot (öncesinde laboratuvar kurulumu yükseltilir),
   denetimin ikinci bölümü (8, 10 b, 13).
 - **E6 akışının kanıtı düzeltildi (2026-12-22).** P77. Kalanlar bir önceki girdideki gibidir.
+- **Sahibin denemesinden önceki gece (2026-12-25).** P78. Laboratuvar kurulumu `fc5a4ebb`'de; sahibin masası hazır.
+  Birleşenler: `m5-lab-owner-desk`, `m5-ops-signals`, `m5-call-return` (`6282c079`, gönderildi), `m5-call-experiments`,
+  `m5-pilot-guide-refresh`. Koşanlar: `m5-call-node-away`, `m5-rig-own-ice`. Kalan: sahibin denemesi ve oradaki kabuk
+  kaydının okunması, push ayağı, gerçek kişilerle pilot (öncesinde kurulum yeniden yükseltilir), denetimin ikinci bölümü.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama

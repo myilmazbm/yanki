@@ -98,7 +98,10 @@ kendi testlerinin yaptığı gibi; denetim ürününkiyle aynıdır, `WindowsPri
 yolun koştuğunu yazar; medya düğümünün kendisi `yanki.exe`'dir); LiveKit düz bir alt süreç olarak (hizmet değil);
 sonra medya düğümü yapılandırılmış üçüncü düğüm. LiveKit'in bütün dinleyicileri `127.0.0.1`'dedir (sinyal ve HTTP boş bir
 TCP kapısında, medya boş bir UDP kapısında, `rtc.tcp_port: 0` ile ICE/TCP kapalı, TURN kapalı, dış adres aranmaz:
-`docs/spike-media.md` §1); başladıktan hemen sonra sürecin soketleri okunur ve loopback dışında bir soket varsa durdurulur.
+`docs/spike-media.md` §1). Katılan sayfaya verilen tek ICE sunucusu da loopback'tedir (`rtc.stun_servers`: `127.0.0.2`,
+medya kapısının numarasıyla; orada kimse yanıt vermez): yazılmasa LiveKit, TURN kapalıyken, sayfalara internetteki genel
+STUN sunucularını verirdi. Her sayfanın eş bağlantılarının ICE sunucuları okunur ve loopback dışında biri akışı düşürür
+(`rig/ice-guard.ts`). LiveKit başladıktan hemen sonra sürecin soketleri okunur ve loopback dışında bir soket varsa durdurulur.
 Oda kuralları kurulumunkilerdir: `deploy/livekit/livekit.yaml`'ın `room` ve `token_revocation` blokları olduğu gibi alınır
 (odayı yalnız ürün kurar, oda süreleri, belirteç iptali; `m5-e2e-calls`).
 Düğüm bir kurulumdaki gibidir: `Yanki:Media:Nodes:0` (`media-1`, LiveKit'in adresi), anahtar halkası SQL'de ve DPAPI-NG ile

@@ -303,6 +303,11 @@ internal sealed partial class MediaServer : IAsyncDisposable
             "  node_ip: 127.0.0.1",
             "  use_external_ip: false",
             "  enable_loopback_candidate: true",
+
+            // What a joining client is told to ask; left out, with TURN off, public STUN servers. Not the media address
+            // itself: no call connects then (clients/apps/web/e2e/rig/media.ts).
+            "  stun_servers:",
+            string.Create(CultureInfo.InvariantCulture, $"    - 127.0.0.2:{UdpPort}"),
             "  ips:",
             "    includes:",
             "      - 127.0.0.1/32",

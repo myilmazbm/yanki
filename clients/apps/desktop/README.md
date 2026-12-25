@@ -781,7 +781,8 @@ dener): "İptal", sonra form.
 
 `docs/m5-plan.md` K6, K7, T14, T18, P26, P40; `m5-shell-scenarios`. Kabuk gerçek bir aramanın bir yanıdır: düğümde gerçek
 medya vardır (`harness/callrig.ts`: web akış düzeneğinin `rig/media.ts`'i, düz Node'dan; sabitlenen sürümde resmî
-`livekit-server.exe` koşunun düz alt süreci olarak, bütün dinleyicileri 127.0.0.1'de, ikilinin yolu `YANKIE2E_LIVEKIT`'ten ve
+`livekit-server.exe` koşunun düz alt süreci olarak, bütün dinleyicileri 127.0.0.1'de, sayfalara verdiği tek
+ICE sunucusu loopback'te (başkasını `people.ts`'in `guard`'ı düşürür), ikilinin yolu `YANKIE2E_LIVEKIT`'ten ve
 yanındaki özetle her başlangıçtan önce doğrulanır; anahtar ve giz koşu için üretilir ve yalnız koşunun klasöründe durur).
 Kabuk doğrudan medya düğümüne bakar (`PublicUrl`'i kendi loopback kökenidir; düğümün verdiği sinyal adresi o kökende olduğu
 için başka kökenli bir "ön" olmaz). Öteki kişi kurulu Edge'dedir (başsız, web akışlarının medya tarayıcısının anahtarları:
