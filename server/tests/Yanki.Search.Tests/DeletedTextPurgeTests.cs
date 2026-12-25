@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Lucene.Net.Index;
 using Lucene.Net.Store;
@@ -137,47 +137,101 @@ public sealed class DeletedTextPurgeTests
     {
         // The writer's merge scheduler stalls every thread that calls into it (the feed's refresh does) while more merges
         // are pending than it queues; a pass that handed it every segment at once held the feed for most of the pass.
+        // No duration is compared: each rewrite is held open until the feed has applied, refreshed and committed a batch
+        // beside it. A slow machine only takes longer; a pass that holds the feed can never let that batch end.
         await using TestIndex index = await TestIndex.OpenAsync();
-        Guid conversation = Guid.NewGuid();
-        const int Segments = 8;
-        const int PerSegment = 15_000;
-        var deletions = new List<SearchDocument>();
-        for (int segment = 0; segment < Segments; segment++)
-        {
-            var upserts = new SearchDocument[PerSegment];
-            for (int i = 0; i < PerSegment; i++)
-            {
-                int n = (segment * PerSegment) + i;
-                upserts[i] = TestIndex.Doc(conversation, n + 1, "ortak mesaj govdesi " + n, At.AddSeconds(n));
-                if (i % 100 == 0)
-                {
-                    deletions.Add(upserts[i]);
-                }
-            }
+        LiveIndexWriterConfig config = Writer((LuceneSearchIndexHandle)index.Handle).Config;
+        int queued = ((ConcurrentMergeScheduler)config.MergeScheduler).MaxMergeCount;
+        int segments = queued + 1;
 
+        // One more segment for the placeholders and one per batch of the feed. Below the merge factor no natural merge
+        // starts; one would take all these segments at once and leave the purge nothing to rewrite.
+        Assert.True((2 * segments) + 1 < ((LogMergePolicy)config.MergePolicy).MergeFactor, "a natural merge would take the purge's segments");
+
+        Guid conversation = Guid.NewGuid();
+        const int PerSegment = 50;
+        var deletions = new List<SearchDocument>();
+        for (int segment = 0; segment < segments; segment++)
+        {
+            int first = segment * PerSegment;
+            SearchDocument[] upserts = [.. Enumerable.Range(first, PerSegment).Select(n => TestIndex.Doc(conversation, n + 1, "ortak mesaj govdesi " + n, At.AddSeconds(n)))];
+            deletions.Add(upserts[0]);
             await index.ApplyAsync(upserts);
         }
 
         await index.ApplyAsync([], [.. deletions]);
         await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);
 
-        var purge = (IDeletedTextPurge)index.Handle;
-        var pass = Stopwatch.StartNew();
-        Task<bool> running = Task.Run(() => purge.PurgeDeletedTextAsync(CancellationToken.None));
-        double slowest = 0;
-        int applied = 0;
-        while (!running.IsCompleted)
+        using var rewrites = new HeldRewrites(config.MergedSegmentWarmer);
+        config.MergedSegmentWarmer = rewrites;
+        Task<bool> pass = Task.Run(() => ((IDeletedTextPurge)index.Handle).PurgeDeletedTextAsync(CancellationToken.None));
+        try
         {
-            var apply = Stopwatch.StartNew();
-            await index.ApplyAsync([TestIndex.Doc(conversation, (Segments * PerSegment) + applied + 1, "yeni mesaj", At.AddDays(1).AddSeconds(applied))]);
-            slowest = Math.Max(slowest, apply.Elapsed.TotalMilliseconds);
-            applied++;
+            for (int rewrite = 1; rewrite <= segments; rewrite++)
+            {
+                Assert.True(await rewrites.NextAsync(Hang), $"the pass did not reach rewrite {rewrite} of {segments}");
+                SearchDocument message = TestIndex.Doc(conversation, (segments * PerSegment) + rewrite, "yeni mesaj", At.AddDays(1).AddSeconds(rewrite));
+                Task feed = Task.Run(async () =>
+                {
+                    await index.ApplyAsync([message]);
+                    await index.Handle.CommitAsync(new SearchFeedPosition(message.MessageId, 1), CancellationToken.None);
+                });
+                Assert.True(await Task.WhenAny(feed, Task.Delay(Hang)) == feed, $"the feed could not apply a batch during rewrite {rewrite} of {segments}");
+                await feed;
+                rewrites.Release();
+            }
+        }
+        finally
+        {
+            rewrites.ReleaseAll();
+            await Task.WhenAny(pass, Task.Delay(Hang)); // Also after a failure: its merges still use the hook and the index.
         }
 
-        Assert.True(await running);
-        double total = pass.Elapsed.TotalMilliseconds;
-        Assert.True(applied > 1, $"no batch applied during a {total:F0} ms pass");
-        Assert.True(slowest < total / 3, $"a batch waited {slowest:F0} ms of a {total:F0} ms pass ({applied} applied)");
+        Assert.True(pass.IsCompleted, "the pass did not end");
+        Assert.True(await pass);
+        Assert.Equal(segments, rewrites.Count);
+    }
+
+    /// <summary>Only ends a run that hangs; far above anything a slow or briefly stalled machine needs for one small batch.</summary>
+    private static readonly TimeSpan Hang = TimeSpan.FromMinutes(1);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_writer")]
+    private static extern ref readonly IndexWriter Writer(LuceneSearchIndexHandle handle);
+
+    /// <summary>
+    /// Stands before the writer's merged-segment warmer, which runs on the merge's thread when the segment is written and
+    /// before it replaces the old one: a merge of one segment (only the purge makes those) waits here for its release.
+    /// </summary>
+    private sealed class HeldRewrites(IndexWriter.IndexReaderWarmer inner) : IndexWriter.IndexReaderWarmer, IDisposable
+    {
+        private readonly SemaphoreSlim _reached = new(0);
+        private readonly SemaphoreSlim _released = new(0);
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        public override void Warm(AtomicReader reader)
+        {
+            inner.Warm(reader);
+            if (((SegmentReader)reader).SegmentInfo.Info.Diagnostics["mergeFactor"] == "1")
+            {
+                Interlocked.Increment(ref _count);
+                _reached.Release();
+                _released.Wait();
+            }
+        }
+
+        public Task<bool> NextAsync(TimeSpan timeout) => _reached.WaitAsync(timeout);
+
+        public void Release() => _released.Release();
+
+        public void ReleaseAll() => _released.Release(1_000);
+
+        public void Dispose()
+        {
+            _reached.Dispose();
+            _released.Dispose();
+        }
     }
 
     private static SearchIndexQuery Query(SearchScope[] scopes) => new("ortak", scopes, [], null, null, 7, default);
