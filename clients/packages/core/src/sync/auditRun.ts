@@ -201,6 +201,9 @@ export async function runLossAudit(
     return c.heldSince === since && c.historyFrontier >= from;
   };
 
+  /** The target once `H` entered its range: what is held above `H` is still to be checked. */
+  const unjudged = (t: Target): Target => ({ ...t, mark: '', digest: undefined });
+
   /** Leaves the conversation open, a difference with its range; whether that was news. */
   const keepOpen = (t: Target): boolean => {
     let news = false;
@@ -424,7 +427,7 @@ export async function runLossAudit(
       };
       const outcome = await audit(t);
       const lost = outcome === 'gone' && t.seen && skipped(id, from, since);
-      if (outcome === 'differs' || lost) lasting.push(lost ? { ...t, digest: undefined } : t);
+      if (outcome === 'differs' || lost) lasting.push(lost ? unjudged(t) : t);
       if (lost || (outcome !== 'match' && outcome !== 'gone')) return;
       settle(t, outcome);
       if (newest) return;
@@ -469,7 +472,7 @@ export async function runLossAudit(
         }
       }
       if (outcome === 'gone' && skipped(t.id, t.from, t.since)) {
-        lasting.push({ ...t, digest: undefined });
+        lasting.push(unjudged(t));
         continue;
       }
       if (outcome !== 'match' && outcome !== 'gone' && outcome !== 'differs') continue;

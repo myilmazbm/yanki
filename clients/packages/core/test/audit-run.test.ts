@@ -430,6 +430,30 @@ describe('a loss audit difference that lasts', () => {
     });
   });
 
+  // What is held above the skip differs too, and its second check fails: the day is not clean yet.
+  it.each([
+    ['the fill of its own run', { filled: jumped }],
+    ['the /sync before the report', { synced: [undefined, jumped] }],
+  ])('holds the run back for what is held above a skip made by %s', async (_, change) => {
+    const storage = new MemoryStorage();
+    const digests = (n: number, from: bigint) =>
+      n === 5 ? unavailable : n <= 2 || from === 901n ? {} : { digest: auditDigest([]) };
+    // The newest seq is known from an earlier /sync: the conversation's mark does not change.
+    const first = { lastSeq: 1_000n };
+    expect(await run([true, true, true], { storage, digests, first, ...change })).toMatchObject({
+      ranges: ['1-10', '1-10', '1-10', '901-1000', '901-1000'],
+      sent: [unjudged],
+      reports: ['audit_mismatch'],
+      open: [conversation(1).id],
+    });
+    const later = { storage, digests: missing(950n), first: jumped };
+    expect(await run([true, true, true], later)).toMatchObject({
+      sent: [{ context: { fromSeq: '901', toSeq: '1000' } }],
+      reports: ['audit_mismatch', 'audit_completed'],
+      open: [],
+    });
+  });
+
   it.each([
     ['a /sync reset it, also when a skip followed', { first: { ...jumped, heldSince: 2 } }],
     ['the /sync before the report resets it', { first: jumped, synced: [{ heldSince: 2 }] }],
