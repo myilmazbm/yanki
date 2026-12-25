@@ -730,7 +730,7 @@ bu bir eksik değildir.
 Web uygulaması denetimi kendisi başlatır; kullanıcı bir şey yapmaz. Oturum sunucunun sohbet listesini aldıktan 1–3 sn sonra
 (açılış ekranını geciktirmez), oturum başına UTC gününde bir kez: aynı gün yeniden yüklenen sayfa ya da ikinci sekme yeniden
 denetlemez. Açık kalan sekme ertesi UTC gününün ilk saatinde (00:05–01:05 UTC, Türkiye saatiyle 03:05–04:05) yeniden denetler;
-bilgisayar uyuyorsa uyandığında. Bağlantı yokken beklemez, bağlantı dönünce denetler; bildirimi sunucuya ulaşmayan denetim
+bilgisayar uyuyorsa uyandığında. Bağlantı yokken beklemez, bağlantı dönünce denetler; bildirimi sunucuya ulaşmayan ya da farkı karara bağlayamayan denetim
 1, 2, 4 … 30 dakikalık aralarla yeniden denenir. UTC gece yarısından hemen önce açılan oturum denetimi gece yarısından önce
 bitirmeye çalışır. Denetim yalnız son denetimden beri değişen konuşmalara özet ister (elli konuşmalı biri için sıradan bir
 günde birkaç on istek, sunucunun kişi başına günlük 2.000 bütçesinin çok altında). O gün denetim bittikten sonra kalıcı hatalı
@@ -742,7 +742,9 @@ sekme 30 sn sonra yeniden denetler; satır o günün son denetiminin sayısını
 Bir gün şu durumların **herhangi birinde** başarısızdır:
 
 1. Ekran o gün için "kapalı" diyor.
-2. Bir satırın Sonucu **"Tamamlanmadı"**: o oturum o gün hiç denetim bitirmedi ya da bitirdiğini bildiremedi. Birkaç saniye
+2. Bir satırın Sonucu **"Tamamlanmadı"**: o oturum o gün hiç denetim bitirmedi ya da bitirdiğini bildiremedi. Üçüncü bir neden daha vardır: istemci
+   bir fark gördü ama karara bağlayamadı (farkı açıklayacak eşitleme ya da yeniden sorulan özet başarısız oldu); karara
+   bağlanana kadar denetim bitmiş sayılmaz. Bu bir kayıp olabilir: yalnız bildirim sorunu aramayın. Birkaç saniye
    yaşamış bir oturum da sayılır (sohbet listesi geldikten sonraki 1–3 sn dolmadan kapanan sekme denetlemez): çıkış kriteri
    ancak eksiksiz kapsamayla kapanır. Böyle bir satırda "Son denetim" boştur; "İlk görülme" oturumun o günkü ilk eşitlemesidir ve oturumun ne
    kadar yaşadığını söylemez. Bütün gün açık kalmış ama bağlantısı hiç dönmemiş bir sekme de, birkaç saniyelik bir sekme de
