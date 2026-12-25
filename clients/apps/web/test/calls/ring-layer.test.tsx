@@ -19,7 +19,10 @@ import { TestCallWindow } from './testWindow.tsx';
 import type { DesktopRingRequest } from '../../src/platform/desktopCall.ts';
 import type { AppServices } from '../../src/platform/services.tsx';
 import { Button, Dialog } from '../../src/ui/index.ts';
+import { waitPatiently } from '../patience.ts';
 import { CONVERSATION, FakeChat, providers } from '../timeline/chat.tsx';
+
+waitPatiently();
 
 const CALLER = '0193a2b4-0000-7000-8000-0000000000a1';
 const CALL = '0193a2b4-0000-7000-8000-0000000000e1';

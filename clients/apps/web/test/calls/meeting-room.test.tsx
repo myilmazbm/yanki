@@ -3,7 +3,7 @@
 // co-host, participant and viewer, and each refusal's sentence; a webinar's viewer with no
 // microphone, camera or share control, promoted and demoted; one shared screen at a time and its
 // end; the removed person's window.
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createFakeCallsClient } from '@yanki/core/testing/calls';
 import type { FakeCallsClient } from '@yanki/core/testing/calls';
@@ -20,8 +20,11 @@ import {
   openCallWindow,
   registerCallWindow,
 } from '../../src/features/calls/window.tsx';
+import { waitPatiently } from '../patience.ts';
 import { FakeChat, OTHER, providers, SELF } from '../timeline/chat.tsx';
 import { FakeLibrary, FakeLocalTrack, FakeRemotePublication, FakeTrack } from './fakeMedia.ts';
+
+waitPatiently();
 
 const shared = vi.hoisted(() => ({ library: { current: null as FakeLibrary | null } }));
 
@@ -91,12 +94,9 @@ async function openMeeting(call: Partial<CallView> = {}, canPublish = true): Pro
     );
     openCallWindow(view);
   });
-  await waitFor(
-    () => {
-      expect(calls.port).not.toBeNull();
-    },
-    { timeout: 10_000 },
-  );
+  await waitFor(() => {
+    expect(calls.port).not.toBeNull();
+  });
   act(() => {
     first?.connect({ url: 'wss://yanki.corp.example/media/n1', token: 'test-media-token' });
     library.room.localParticipant.permissions = { canPublish, canSubscribe: true };
@@ -144,6 +144,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   window.localStorage.clear();
   Reflect.deleteProperty(navigator, 'mediaDevices');
 });
@@ -236,82 +237,91 @@ describe('the host’s controls', () => {
     expect(await screen.findByText('Ayşe Yılmaz was removed from the meeting.')).toBeTruthy();
   });
 
-  test('after a control the people are read at once and the menu offers the way back; an arrival still waits for the room to settle', async () => {
-    const seated = (role: 'participant' | 'cohost') => {
+  describe('when the people are read', () => {
+    const reads = (): number => calls.requests.filter((r) => r.method === 'read').length;
+    /** Lets this much of the page's time pass, and what is due in it happen. */
+    const pass = (ms: number): Promise<void> =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    /** `tileMenu`, without a wait: the menu opens with the press. */
+    const pressed = (name: string): (string | null)[] => {
+      fireEvent.keyDown(screen.getByRole('button', { name: `${name}: actions` }), { key: 'Enter' });
+      return within(screen.getByRole('menu'))
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent);
+    };
+    /**
+     * The meeting once the window has read the call and the people list its first people; from here
+     * on time passes only by `pass`.
+     */
+    const openStill = async (): Promise<void> => {
+      await openMeeting();
+      await waitFor(() => {
+        expect(reads()).toBe(2);
+      });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    };
+
+    test('after a control the people are read at once and the menu offers the way back; an arrival still waits for the room to settle', async () => {
+      const seated = (role: 'participant' | 'cohost') => {
+        calls.setParticipants(CALL, [
+          { userId: SELF, state: 'joined', role: 'host' },
+          { userId: OTHER, state: 'joined', role },
+        ]);
+      };
+      seated('participant');
+      await openStill();
+      act(() => {
+        library.room.addRemote(OTHER);
+      });
+      await pass(PEOPLE_SETTLE_MS);
+      const before = reads();
+
+      expect(pressed('Ayşe Yılmaz')).toContain('Make co-host');
+      seated('cohost');
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Make co-host' }));
+      await pass(0);
+      expect(reads()).toBe(before + 1);
+      expect(pressed('Ayşe Yılmaz')).toContain('Remove as co-host');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      // One read for the control, not a second one after the settle time.
+      await pass(PEOPLE_SETTLE_MS * 2);
+      expect(reads()).toBe(before + 1);
+
+      act(() => {
+        library.room.addRemote(THIRD);
+      });
+      await pass(PEOPLE_SETTLE_MS - 1);
+      expect(reads()).toBe(before + 1);
+      await pass(1);
+      expect(reads()).toBe(before + 2);
+    });
+
+    test('a control soon after a departure is read at once, and the settled room is still read', async () => {
       calls.setParticipants(CALL, [
         { userId: SELF, state: 'joined', role: 'host' },
-        { userId: OTHER, state: 'joined', role },
+        { userId: OTHER, state: 'joined', role: 'participant' },
       ]);
-    };
-    const reads = (): number => calls.requests.filter((r) => r.method === 'read').length;
-    const wait = (ms: number): Promise<void> =>
-      act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, ms));
+      await openStill();
+      act(() => {
+        library.room.addRemote(OTHER);
+        library.room.addRemote(THIRD);
       });
-    seated('participant');
-    await openMeeting();
-    act(() => {
-      library.room.addRemote(OTHER);
-    });
-    await wait(PEOPLE_SETTLE_MS + 300);
-    const before = reads();
-
-    expect(await tileMenu('Ayşe Yılmaz')).toContain('Make co-host');
-    seated('cohost');
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Make co-host' }));
-    await waitFor(
-      () => {
-        expect(reads()).toBe(before + 1);
-      },
-      { timeout: PEOPLE_SETTLE_MS / 2 },
-    );
-    expect(await tileMenu('Ayşe Yılmaz')).toContain('Remove as co-host');
-    await userEvent.keyboard('{Escape}');
-    // One read for the control, not a second one after the settle time.
-    await wait(PEOPLE_SETTLE_MS + 300);
-    expect(reads()).toBe(before + 1);
-
-    act(() => {
-      library.room.addRemote(THIRD);
-    });
-    await wait(PEOPLE_SETTLE_MS / 2);
-    expect(reads()).toBe(before + 1);
-    await wait(PEOPLE_SETTLE_MS);
-    expect(reads()).toBe(before + 2);
-  });
-
-  test('a control soon after a departure is read at once, and the settled room is still read', async () => {
-    const reads = (): number => calls.requests.filter((r) => r.method === 'read').length;
-    const wait = (ms: number): Promise<void> =>
-      act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, ms));
+      await pass(PEOPLE_SETTLE_MS);
+      const before = reads();
+      pressed('Ayşe Yılmaz');
+      act(() => {
+        library.room.remoteParticipants.delete(THIRD);
+        library.room.emit('participantDisconnected');
       });
-    calls.setParticipants(CALL, [
-      { userId: SELF, state: 'joined', role: 'host' },
-      { userId: OTHER, state: 'joined', role: 'participant' },
-    ]);
-    await openMeeting();
-    act(() => {
-      library.room.addRemote(OTHER);
-      library.room.addRemote(THIRD);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Make co-host' }));
+      await pass(0);
+      expect(reads()).toBe(before + 1);
+      // The server may not have recorded the departure when the control's read ran.
+      await pass(PEOPLE_SETTLE_MS);
+      expect(reads()).toBe(before + 2);
     });
-    await wait(PEOPLE_SETTLE_MS + 300);
-    const before = reads();
-    await tileMenu('Ayşe Yılmaz');
-    act(() => {
-      library.room.remoteParticipants.delete(THIRD);
-      library.room.emit('participantDisconnected');
-    });
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Make co-host' }));
-    await waitFor(
-      () => {
-        expect(reads()).toBe(before + 1);
-      },
-      { timeout: PEOPLE_SETTLE_MS / 2 },
-    );
-    // The server may not have recorded the departure when the control's read ran.
-    await wait(PEOPLE_SETTLE_MS + 300);
-    expect(reads()).toBe(before + 2);
   });
 
   test('a mute the media node did not carry out (503) is said, not taken for a fault', async () => {
