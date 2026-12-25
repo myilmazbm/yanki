@@ -295,7 +295,9 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
   gelir. Aynı nedenle böyle bir mesajın gönderim `Ack`'i de (ilk `Ack`'i kaybolmuş, konuşma o arada `/sync`'ten
   ilk kez görülmüş ya da sıfırlanmış) olduğu gibi saklanmaz: `Ack` `rev` taşımaz, arada düzenlenmiş, silinmiş ya da tepki almış
   mesajın ilk hâli kalıcı olurdu. Motor önce o tek mesajı geçmişten okur (`beforeSeq = seq + 1`, `limit 1`), sonra ikisini tek
-  yazımda uygular; okuma başarısızsa kayıt outbox'ta kalır ve yeniden gönderilir. Görünürlük sınırının altındaki olay (çıkarılıp yeniden eklenmeden önceki geç bir çerçeve)
+  yazımda uygular. Okuma başarısızsa eldeki `Ack` ile en çok üç kez okur (1 ve 2 sn arayla; `429`'da `retryAfterMs`'ten önce
+  değil); üçü de başarısızsa kayıt outbox'a döner ve mesaj yeniden gönderilir. Bu sürede o konuşmanın sonraki gönderimleri
+  bekler (outbox konuşma başına tek kayıt gönderir). Görünürlük sınırının altındaki olay (çıkarılıp yeniden eklenmeden önceki geç bir çerçeve)
   yok sayılır.
 - **Delik doldurma.** 1 sn içinde canlı yoldan ya da oynatmadan kapanmayan delik HTTP ile doldurulur
   (`afterSeq` / `sinceRev` sayfaları; aynı anda en çok 4 konuşma); 500'den büyük seq deliğinde son
@@ -732,7 +734,7 @@ bütçesi için 7 kB önerilir.
 
 **Pilot öncesi düzeltmeler (2026-12-25):** sohbet istemcisi girişinin bütçesi 37 kB'tır; `m5-fix-sync-roles` (üyesi olunmayan
 konuşmanın gönderimleri, `/sync`'i bekleyen `MarkRead`, delik doldurma) 36,05 kB'tan 36,31 kB'a çıkardı. `m5-fix-convergence-rare` (yanlış `audit_mismatch`, `Ack`'ten önce okunan
-tarihçe mesajı) 36,61 kB'a çıkardı.
+tarihçe mesajı) 36,82 kB'a çıkardı.
 
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
 WebSocket istemcisi) için 34 kB gzip'tir (web uygulamasında bağlayıcı kapı ilk yüklemenin 250 kB'sidir; motor ayrı, tembel bir parçadır). Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
@@ -755,7 +757,12 @@ aralık ve sayılar). Süren fark, yanıtından sonra yola çıkan bir `/sync` u
 o söyler. Bu yüzden bir koşu en çok iki `/sync` yapar: ilk farkta (doldurma farkı kapatabilsin diye) ve son konuşmadan sonra,
 süren farkların hepsi için bir kez. İkincisi başarısız olursa farklar karara bağlanmaz: bildirilmez, konuşmaları denetlenmiş
 sayılmaz ve koşu tamamlanmış sayılmaz (`audit_completed` gitmez, `reported: false`); web böyle bir koşuyu 1 dk sonra yineler ve
-yalnız kalan konuşmalara bakar. Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim sayısıyla bildirilir (`failedOperations`;
+yalnız kalan konuşmalara bakar. Karara bağlanmamış farkların konuşmaları saklanır (`yanki.audit.v1`, `open`): her biri yeniden
+sınanana, `/sync` ile sıfırlanana ya da kullanıcı konuşmadan ayrılana kadar hiçbir koşu `audit_completed` göndermez. Bulunan
+uyuşmazlık da onu sayan `audit_completed` sunucuya ulaşana kadar orada kalır (`audit_mismatch` bu yüzden iki kez gidebilir).
+**Bilinen açık durum:** elde tutulan bir satır özetin anlık görüntüsünden yeni olabilir (`rev > R`: yanıt yoldayken uygulanan bir
+düzenleme, tepki ya da silme). İki yanıt da böyle geride kalırsa fark kayıp olmadan bildirilir; protokolün karşılaştırma koşulları
+bunu dışlamaz. Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim sayısıyla bildirilir (`failedOperations`;
 kalıcı hataya düşen düzenleme, silme ve tepki kuyruktan çıktığından yalnız gönderimler kalır, P20 (be)). Günlük istek
 bütçesi (`LossAuditBudget`, varsayılan 1.000) ve son denetimin izi `kv`'dedir (`yanki.audit.v1`). Sunucu bir özet isteğine
 `429` dönerse (ya da etkin düzey 3'ün altına inmişse) koşu orada durur ve o ana kadar denetleneni bildirir. **Duyuru:**
