@@ -34,7 +34,7 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
 | A6 | **Kısıtlı ağdan katılım** (yalnız TCP 443'e çıkabilen istemci) TURN/TLS ister: kurumun yetkilisinden, `.local` ile bitmeyen bir adla sertifika ve medya düğümünün TURN adresinde boş bir 443 (`docs/m5-plan.md` T7, K10). Böyle bir istemci Yankı'nın kendisine de 8443'ten ulaşamaz: tek sunucuda ya ikinci bir adres (Yankı 443'te) ya da ağ ekibinden Yankı'nın 8443'üne yol gerekir (§1, madde 9). | Bunlar yoksa pilot yalnız Yankı'ya 8443'ün ve medya düğümüne UDP'nin (ya da TCP 7881'in) açık olduğu ağlarda yapılır. | Pilottan önce sahibin kararı (§1, madde 9; adımlar §3.8). |
 | A7 | **Bir sunucunun kaç arama ve toplantı taşıdığı bilinmiyor.** Spike A yalnız laboratuvarda koştu (`docs/livekit-windows-spike.md` §4: "Söyleyemediği: bir sunucunun kaç toplantı taşıdığı ve nerede doyduğu"); gerçek donanımdaki ölçüm M7'den önce yapılır (K1). M5'in ölçüm paketleri koştu (2026-12-20 ve 21; `docs/m5-measurements.md` §4–§7): **tek bir geliştirme makinesinde, sahte kamera ve mikrofonla** tarayıcıdan tarayıcıya bire bir kurulumun p95'i 507 ms ve art arda yüz arama hatasız; 25 kişilik toplantı; o toplantıda masaüstü uygulamasının belleği (özel çalışma kümesi) en çok 234,8 MB (sınır 600). Bunlar tek aramanın ve tek toplantının sayılarıdır; bir sunucunun kaç tanesini birlikte taşıdığını söylemezler. | Pilot küçük kalır (§1, madde 8). | Pilotu durdurmaz. |
 | A8 | **Henüz kimsenin görmediği davranışlar**: masaüstünde gerçek zil bildirimi, düğmeleri ve "Rahatsız etmeyin" altındaki hâli (CI koşucusunda bildirim hiç gösterilemedi, `docs/m5-plan.md` T14 c); masaüstünden ekran paylaşımı, WebView2'nin seçicisiyle (P54: otomatik sınaması yok); kullanılmış bir tarayıcı profilinde, arka sekmede ve uyuyan sekmede zilin sesi (T13); yönetici olmayan kullanıcının istemci Windows'una kurulumu ve güncellemesi ve kişinin oturumuna bağlı masaüstü davranışları (M4'ün iki adlı sapması). | Pilot bunları ilk kez gösterir; gösterilemeyen her biri adıyla sahibe gider (M5 13. satır). | §6.7'deki liste. |
-| A9 | **Sessizce kopan kişiyi karşısı yaklaşık 20 sn sonra öğrenir.** Sayfasını kapatan kişiyi karşısı hemen görür (27–34 ms). Ağı sessizce kopan kişide medya sunucusu bağlantının gittiğine 20–22 sn'de karar verir; ürün bunu kalan kişiye 0,1 sn içinde söyler ("bağlantısı koptu") ve kalan kişinin kendi medyası kesilmez (`m5-calls-peer-cut`, beş koşu; akış D10 en çok 2 sn'yi ve tek medya oturumunu sınar). Bu kılavuzun ilk yazımındaki "20–30 sn geç söylenir, kalan kişinin medyası da düşer" ölçümü ürünün değil, akış düzeneğinin kesme biçiminin sonucuydu (`docs/m5-plan.md` P61). | Bire bir aramada kalan kişi yaklaşık 20 sn donmuş bir görüntüye bakar, sonra cümleyi görür; kopan kişi 45 sn içinde dönmezse arama biter. | Kusur değil, bilinen davranış. Cümlenin belirgin biçimde daha geç gelmesi ya da kalan kişinin sesinin kesilmesi kusurdur: §6.6'daki gibi kaydedin. |
+| A9 | **Sessizce kopan kişiyi karşısı 10–13 sn sonra karodaki yazıdan, yaklaşık 20 sn sonra cümleden öğrenir.** Sayfasını kapatan kişiyi karşısı hemen görür (27–34 ms). Ağı sessizce kopan kişide medya sunucusu bağlantının gittiğine 20–22 sn'de karar verir; ürün bunu kalan kişiye 0,1 sn içinde söyler ("bağlantısı koptu") ve kalan kişinin kendi medyası kesilmez (`m5-calls-peer-cut`, beş koşu; akış D10 en çok 2 sn'yi ve tek medya oturumunu sınar). Bu kılavuzun ilk yazımındaki "20–30 sn geç söylenir, kalan kişinin medyası da düşer" ölçümü ürünün değil, akış düzeneğinin kesme biçiminin sonucuydu (`docs/m5-plan.md` P61). | Bire bir aramada kalan kişi donmuş bir görüntüye bakar. Kesintiden **10–13 sn sonra** ötekinin karosunun sol üst köşesinde üstü çizili kırmızı Wi-Fi simgesi **ve yanında "bağlantı koptu" yazısı** belirir; kesintiden **21–22 sn sonra** cümle gelir ("… bağlantısı koptu, geri dönmesi bekleniyor…"). Kopan kişi 45 sn içinde dönmezse arama biter (kalan kişi sonu kesintiden 77–84 sn sonra gördü). Süreler geliştirme makinesindendir (tek makine, loopback, sahte aygıtlar, bire bir arama; `docs/m5-measurements.md` §25). | Kusur değil, bilinen davranış. Cümlenin belirgin biçimde daha geç gelmesi ya da kalan kişinin sesinin kesilmesi kusurdur: §6.6'daki gibi kaydedin. |
 | A10 | **Masaüstünde çöken sayfa aramaya kendiliğinden dönmez** (P55): sayfa yaklaşık bir saniyede geri gelir, kişi 1:1 ve grup aramasına konuşmanın bandından, bağlantıyla girdiği toplantıya bağlantıyı yeniden açarak döner. "Yanıt vermeyen sayfa" yolu ölçülmedi (P56). | Kişi bir tıklama yapar (§5). | Pilot çöküş görürse sonraki iyileştirmenin girdisidir (P55); her çöküş kaydedilir (§6.7). |
 | A11 | **Arama sayıları ve sonuçları admin panelinin "Metrikler" ekranında yoktur.** Ekran medya düğümünün sağlığını ve aramaların arızalarını sekiz dakikalık seriyle gösterir (`media.*`, `calls.*`; `docs/operations.md` §12.1); kaç arama yapıldığını, nasıl bittiğini ve hangi arama olduğunu göstermez. Gecikme, titreme ve kayıp (arama kalitesi) de yoktur. | Sabah okuması önce Metrikler ekranından; sonuçlar SQL'den, tek tek aramalar düğüm logundan (§6.5). | Pilotu durdurmaz. |
 | A12 | **Medya düğümünün anahtarı görüşme sürerken değiştirilemez**; M5'in kuralı değişimi o düğümde arama yokken ve sakin bir saatte yapmaktır (`docs/operations.md` §18, "Anahtar değişimi"; sıra §4.2, "Anahtarlar ve değişimi"). | Değişimden sonra görüşmedeki istemcinin sinyali bir sonraki yeniden bağlanmada kurulamaz. | Pilot boyunca anahtar değiştirilmez. |
@@ -880,9 +880,9 @@ Günün notuna bir satır: dünün arama sayıları (türe ve sonuca göre), ba�
    izin sormaz: orada ilkenin mikrofon ya da kamera reddi `NotAllowedError` ile raporlanır; Windows'un gizlilik ayarının
    engeli `NotAllowedError` ya da `NotReadableError` olarak görünebilir, hangisi olduğu denenmedi).
    Paylaşımda kapatılan seçici raporlanmaz, ilkenin reddi de onunla aynı görünebilir: kişiye seçiciyi görüp görmediğini sorun.
-4. **Bilinen durumlarla karşılaştırın**: sessizce kopan kişiyi karşısının yaklaşık 20 sn sonra öğrenmesi (A9; belirgin
-   biçimde daha geç gelen cümle ya da kalan kişinin kesilen sesi bilinen durum değildir), çöken masaüstü sayfası
-   (A10), uyuyan ya da hiç tıklanmamış sekmede sessiz zil (§5), "Rahatsız etmeyin" altındaki bildirim (§5). Bunlardan biri
+4. **Bilinen durumlarla karşılaştırın**: sessizce kopan kişinin karosunda yazının 10–13 sn, cümlenin yaklaşık 20 sn
+   sonra gelmesi (A9; belirgin biçimde daha geç gelen cümle ya da kalan kişinin kesilen sesi bilinen durum değildir), çöken
+   masaüstü sayfası (A10), uyuyan ya da hiç tıklanmamış sekmede sessiz zil (§5), "Rahatsız etmeyin" altındaki bildirim (§5). Bunlardan biri
    değilse lidere götürün.
 
 ### 6.7 Pilotun göstermesi istenenler (sorumlunun işaretleme listesi)
@@ -983,13 +983,27 @@ bu olağan durumdur. Yine de bir arama sürüyorsa:
   "Yeniden bağlanıyor…" (yaklaşık 40 sn) ve üstte "Bağlanıyor…" (40–60 sn) gösterdi, başka ileti yok; medya sinyali her
   denemede 503 aldı ve `readyz` 200'den 0–2 sn sonra yeniden bağlandı, sonra yazılar kalktı. Sunucuda arama ve iki koltuk pencere
   boyunca ve sonra "sürüyor" ve "katıldı" kaldı, hiçbir koltuk "ayrıldı" sayılmadı (5119 yok); kapatınca arama olağan biçimde
-  "tamamlandı" bitti. Buna güvenilmez: iki koşudur ve pay incedir. Tarayıcıdaki medya istemcisi sinyali on denemeyle
-  geri çekilerek yeniden kurmaya çalışır; gecikmelerin toplamı ortalama 44 sn'dir ama her biri yarısı ile bir buçuk katı
-  arasında rastgeledir (toplam 22–66 sn). Dört sayfanın üçünde sekizinci deneme tuttu, birinde **onuncusu, yani sonuncusu**:
-  aynı hesapla, 36 sn'lik olağan bir pencerede bile bir sayfanın denemeleri yaklaşık yirmide bir olasılıkla erken biter.
-  Denemeler biterse (şanssız aralıklar, büyük bir göç, geç açılan bir servis) medya bağlantısı kopar ve sayfa aramanın
-  yerini sunucuya yeniden sorar: bu denenmedi. Dönmeyen
-  koltuk düğüm döndükten 45 sn sonra "ayrıldı" sayılır (P48).
+  "tamamlandı" bitti. Bu iki provada tarayıcıdaki medya istemcisi sinyali yalnız kendi on denemesiyle yeniden kurmaya
+  çalışıyordu (gecikmeleri rastgele, toplam 22–66 sn, ortalama 44): dört sayfanın üçünde sekizinci deneme tuttu, birinde
+  **onuncusu, yani sonuncusu**; aynı hesapla 36 sn'lik bir pencerede yaklaşık yirmi sayfadan birinin denemeleri erken biterdi.
+
+  **O provalardan sonra bu süre uzatıldı** (`m5-call-node-away`): sayfa, düğüm ona yanıt vermediği sürece sinyali kopuştan sonra
+  **125 sn boyunca** dener (ilk on deneme eskisi gibi, sonra 3,5–10,5 sn'de bir). İki dakikaya kadar süren bir pencerede ses ve
+  görüntü durmaz, sayfa aynı medya oturumunu sürdürür, kimse bir şeye basmaz. Geliştirme makinesinde denendi (tek makine,
+  loopback, sahte aygıtlar, bire bir arama; düğüm yaklaşık 30, 60 ve 121 sn yok, LiveKit ayakta; yedi koşu): medya hiçbir
+  saniyede durmadı, sinyal düğüm hazır olduktan en geç 9,8 sn sonra döndü, koltuklar korundu (`docs/m5-measurements.md` §25).
+  Bu kodla bir yükseltme laboratuvarda henüz denenmedi; grup araması, toplantı ve masaüstü uygulaması uzun pencerede hiç
+  denenmedi. Açık sekme eski kodu yeniden yüklenene kadar çalıştırdığı için bu süre yalnız bu sürümü yüklemiş sekmelerde geçerlidir.
+
+  **Pencere iki dakikayı aşarsa** (büyük bir göç, açılmayan bir servis) sayfalar kopuştan yaklaşık 125–136 sn sonra vazgeçer: iki
+  yanda da ses ve görüntü durur, pencere "Yeniden bağlanıyor…" demeyi sürdürür. Düğüm dönünce sayfalar kendiliğinden döner, sayfa
+  yenilenmez: aynı düzenekte 301 sn'lik yoklukta düğüm hazır olduktan 10 ve 24 sn sonra (kodun sınırı yaklaşık 36 sn).
+  Değişiklikten önce aynı düzenekte 1, 2 ve 5 dakikalık yedi koşuda denemeler 34–52 sn'de bitmiş, medya o anda durmuş, sayfalar düğüm
+  hazır olduktan 2–23 sn sonra dönmüştü. Önce dönen kişi, öteki dönene kadar "… bağlantısı koptu, geri dönmesi bekleniyor.
+  İsterseniz aramayı kapatabilirsiniz." cümlesini görebilir: **kullanıcılara söyleyin, bu cümle gelince beklesinler, kapatmasınlar**;
+  bire bir aramada birinin kapatması aramayı ikisi için de bitirir. Düğüm dönerken medya sunucusu hâlâ kapalıysa ya da ikisi birlikte
+  dönüyorsa, denemeleri onu geçmiş sayfa kendi bağlantısı açıldıktan sonra en çok iki deneme daha yapar (125 sn'den sonra yenisini
+  planlamaz), ancak sonra aramanın yerini yeniden sorar. Dönmeyen koltuk düğüm döndükten 45 sn sonra "ayrıldı" sayılır (P48).
 - *Medya düğümünün yeniden başlaması ya da LiveKit'in değiştirilmesi* o düğümdeki **süren aramaları keser**
   (`docs/operations.md` §4.2, "Dolu bir düğümü durdurmak": LiveKit katılımcıları bekler, 30 sn sonra hizmet öldürülür).
   Sürüm pilot boyunca 1.14.0'da kalır; sertifika yenilemesi ve her `Restart-Service LiveKit` bakım penceresindedir.
