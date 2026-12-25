@@ -2062,6 +2062,21 @@ mesh döngüsünün adı) ve aynı metin Uygulama günlüğünde (kaynak `Yanki`
 (aşağıda "Uygulama günlüğünün olay numaraları"). Kurtarma eylemleri bu durumda çalışır
 (hata bayrağı açıkken sıfır olmayan her kod yeter). Yeniden başlatma provası bu satırların gerçek metnini çıktısına yazar.
 
+**Bir döngünün tek bir turunun hatası düğümü durdurmaz (M5).** Düğümün sürekli çalışan döngüleri (süpürücüler, heartbeat'ler,
+kuyrukları yazan ve işleyen döngüler) yalnız düğümün durdurulmasıyla biter. Beklenmeyen bir hata, ya da durdurmadan gelmeyen bir
+iptal (bir çağrının kendi süre sınırı gibi), başarısız bir turdur: loglanır, döngü olağan aralığını bekler ve sürer. Çoğu döngü
+bunu zaten bilinen olayıyla söyler (1104, 1107, 1610, 1617, 3804, 3850, 4306, 5305 …); yalnız bunun için olanlar:
+
+| Olay | Düzey | Anlamı |
+|---|---|---|
+| 1018 | Error | Bir gerçek zamanlı bağlantının süpürülmesi (`Hello` ve kapanış süreleri) başarısız; ötekiler süpürülür, sonraki tur yine bakar. Dakikada en çok bir satır, bastırılanların sayısıyla |
+| 1583 | Warning | Süreç duraklamaları log için okunamadı (yalnız `Yanki:Realtime:InstrumentDumpPath` ayarlıyken) |
+| 1621 | Error | Mesh bakımının (bağlantı heartbeat'i, bağlantı zaman aşımı, düzenli yakalama) bir turu başarısız; sonraki tik yeniden dener. Dakikada en çok bir satır, bastırılanların sayısıyla. Yineleniyorsa düğümün mesh'i sağlıklı değildir: düğümü yeniden başlatın |
+| 3806 | Warning | İstemci hata raporları ya da kayıp denetimi satırları beklenmeyen bir hatayla yazılamadı (yalnız hata sınıfı yazılır); sonraki deneme için tutulur |
+| 4004 | Warning | Dosya payının bir denetimi beklenmeyen bir hatayla bitti; payın bilinen durumu değişmez, sonraki denetim zamanında çalışır. Dakikada en çok bir satır, bastırılanların sayısıyla |
+
+3851 bir döngünün adıyla yine de görülürse bu beklenmeyen bir durumdur; düğüm logundaki önceki satırla birlikte bildirin.
+
 **Arıza tatbikatı.** Çalışan sağlıklı bir düğümü bilerek düşürmenin tek yolu `Yanki:Operations:FaultDrillAfterSeconds`'tır
 (`docs/configuration.md`, M3 seçenekleri): düğüm açıldıktan o kadar saniye sonra bir arka plan hizmeti bilerek hata verir
 ve süreç gerçek arızadaki yoldan (aynı gözlemci, olay 3851, süreç kodu 4, SCM'ye 1067) biter; düğüm logunda önce 3852 (açılışta, Warning)
@@ -2576,7 +2591,7 @@ koduna aittir.
 
 | Aralık | Sahibi | Kullanılan | Ayrıntı |
 |---|---|---|---|
-| 4000–4009 | Dosya payının denetimi ve deposu | 4000 pay erişilemez, 4001 pay erişilebilir (sürecin ilk geçen denetiminde bir kez, sonra yalnız bir 4000'den ya da 4003'ten sonra; Uygulama günlüğüne de gider), 4002 denetim SQL'e yazılamadı (dosya çağrısının bulduğu kesintinin kaydı dahil), 4003 (Warning) bir dosya çağrısı sınırını aştı, pay erişilemez sayıldı (çağrıyı adlandırır; durum değişiminde bir kez) | §13.2 |
+| 4000–4009 | Dosya payının denetimi ve deposu | 4000 pay erişilemez, 4001 pay erişilebilir (sürecin ilk geçen denetiminde bir kez, sonra yalnız bir 4000'den ya da 4003'ten sonra; Uygulama günlüğüne de gider), 4002 denetim SQL'e yazılamadı (dosya çağrısının bulduğu kesintinin kaydı dahil), 4003 (Warning) bir dosya çağrısı sınırını aştı, pay erişilemez sayıldı (çağrıyı adlandırır; durum değişiminde bir kez), 4004 (Warning) bir denetim beklenmeyen bir hatayla bitti, durum değişmedi (§12.5) | §13.2 |
 | 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu ve pay ikinci bakışta yanıt veremedi (`503`; pay yanıt verirken içerik yoksa yükleme biter ve 4321 yazılır, §13.3), 4012 (Information) gövdesi 30 sn hiç ilerlemeyen bir parça isteği kesildi (hiçbir şey kaydedilmedi, istemci parçayı yeniden gönderir; saniyede en çok bir satır, bastırılanların sayısıyla; sayacı `yanki.files.upload.stalled_parts{kind}`, dakikalık serisi `files.upload_stalled_parts`) | `docs/protocol.md` "Yükleme (T8)", "Durgun parça" |
 | 4040–4069 | İndirme ve önizleme | 4040 pay okunamadı (`503`, ya da gövdesi başlamış yanıt kesildi; §13.3), 4041 paydaki nesne satırıyla uyuşmuyor | §10 |
 | 4070–4099 | Süpürücü | 4070 geçiş durdu, 4071 geçiş kaldırdı/onardı, 4072 satırsız son dosyalar, 4073 çözülemeyen nesneler | §13.6 |
