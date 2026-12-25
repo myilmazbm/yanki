@@ -165,7 +165,7 @@ export async function runLossAudit(
   let budgetExhausted = false;
   let retryAfterMs: number | undefined;
   /** No further request in this run: a budget is spent, or the node is below level 3. */
-  let ended = false;
+  let ended = false as boolean;
   /** A `/sync` for a first difference while caught up was awaited in this run (at most one). */
   let reconciled = false;
   const save = (value: AuditState): Promise<void> =>
