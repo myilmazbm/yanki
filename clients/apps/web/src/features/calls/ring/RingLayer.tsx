@@ -5,6 +5,7 @@
 // (`conductor.ts`).
 import type { CallProblem, CallsClient, CallsState, CallView } from '@yanki/core/calls';
 import { brand } from '@yanki/tokens';
+import type { ComponentType } from 'react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   useChatClient,
@@ -14,7 +15,6 @@ import {
   useDirectoryCache,
   useUserName,
 } from '../../../data/index.ts';
-import type { DirectoryLookup } from '../../../data/index.ts';
 import { DESKTOP_PRESENCE_EVENT, desktopPresence } from '../../../platform/desktop.ts';
 import { loadNotifyPolicy } from '../../../platform/notifyPolicy.ts';
 import type { NotifyPolicy } from '../../../platform/notifyPolicy.ts';
@@ -33,12 +33,11 @@ import type { CallsContext } from '../session.ts';
 import { CallWindowHost, openCallWindow } from '../window.tsx';
 import { RingConductor } from './conductor.ts';
 import type { RingNames, RingTexts, RingUiState, ShellRing } from './conductor.ts';
+import { NAME_WAIT_MS, nameWithin } from './names.ts';
 import { showNotice } from './notices.ts';
+import type { MeetingStartsProps } from './starts/MeetingStarts.tsx';
 import { createTitleMark } from './title.ts';
 import { RingTone } from './tone.ts';
-
-/** A ring's names are waited for this long at most before the shell and the notification. */
-const NAME_WAIT_MS = 1_000;
 
 /** The person sees the page: visible and focused (inside the desktop shell: its word). */
 function pageSeen(): boolean {
@@ -135,15 +134,47 @@ function openModal(): HTMLElement | null {
   );
 }
 
-export function RingLayer({
-  calls,
-  context,
-  environment,
-}: {
+interface RingLayerProps {
   readonly calls: CallsClient;
   readonly context: CallsContext;
   readonly environment: RingEnvironment;
-}) {
+}
+
+/**
+ * The rings and the call window, and beside them the notification of a meeting that starts, which
+ * rings nobody (`starts/`): a lazy chunk, loaded once calls run. It is tried again with each change
+ * of the calls until it is here (a start that found it missing is announced once it is: the entry
+ * still holds the call).
+ */
+export function RingLayer(props: RingLayerProps) {
+  const { calls } = props;
+  const [MeetingStarts, setMeetingStarts] = useState<ComponentType<MeetingStartsProps> | null>(
+    null,
+  );
+  useEffect(() => {
+    if (MeetingStarts !== null) return undefined;
+    const load = (): void => {
+      void import('./starts/MeetingStarts.tsx').then(
+        (module) => {
+          setMeetingStarts(() => module.MeetingStarts);
+        },
+        () => undefined,
+      );
+    };
+    load();
+    return calls.subscribe(load);
+  }, [calls, MeetingStarts]);
+  return (
+    <>
+      <Rings {...props} />
+      {MeetingStarts === null ? null : (
+        <MeetingStarts {...props} nameWithin={nameWithin} onCloseNotices={onCloseNotices} />
+      )}
+    </>
+  );
+}
+
+function Rings({ calls, context, environment }: RingLayerProps) {
   const t = useT(callsMessages);
   const kit = useT(callMessages);
   const client = useChatClient();
@@ -181,23 +212,6 @@ export function RingLayer({
               resolve();
             });
           });
-    const nameOf = (lookup: DirectoryLookup): string | undefined =>
-      lookup === null ? undefined : lookup?.displayName;
-    const callerName = (userId: string): Promise<string | undefined> => {
-      const cached = nameOf(directory.get(userId));
-      if (cached !== undefined || directory.get(userId) === null) return Promise.resolve(cached);
-      return new Promise((resolve) => {
-        let off = (): void => undefined;
-        const finish = (): void => {
-          off();
-          clearTimeout(timer);
-          resolve(nameOf(directory.get(userId)));
-        };
-        const timer = setTimeout(finish, NAME_WAIT_MS);
-        off = directory.subscribe(userId, finish);
-        directory.request([userId]);
-      });
-    };
     const viewOf = (conversationId: string) =>
       client.store.getState().conversations.find((view) => view.id === conversationId);
     const texts = (): RingTexts => {
@@ -268,7 +282,7 @@ export function RingLayer({
         // The person's choice is waited for within the same bound (a ring that comes right after
         // the start is not told generically for want of it).
         const [caller] = await Promise.all([
-          callerName(call.startedBy),
+          nameWithin(directory, call.startedBy),
           policyWithin(NAME_WAIT_MS),
         ]);
         const view = call.conversationId === undefined ? undefined : viewOf(call.conversationId);

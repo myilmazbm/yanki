@@ -1,5 +1,6 @@
 // The call notifications of the page (docs/m5-plan.md T13, P13): "X is calling" while the page
-// rings and the person does not see it, and the missed call. Through the application's existing
+// rings and the person does not see it, the missed call, and a meeting that started in a
+// conversation (`starts/`). Through the application's existing
 // notification path and permission (the person's choice and the browser's permission, owned by
 // `features/settings` and reached through `platform/notifyPolicy.ts`; inside the desktop shell its
 // native notification): no new question is asked.
@@ -35,10 +36,12 @@ export interface Notice {
    * one instead of standing beside it.
    */
   readonly tag: string;
-  /** No sound of its own (a silent ring, K8, and the missed call). */
+  /** No sound of its own (a silent ring, K8, and the missed call; a meeting's start has one). */
   readonly silent: boolean;
   /** A ring's notification (not a missed call's): never raised inside the desktop shell. */
   readonly ring: boolean;
+  /** Not a ring and not a missed call: an ordinary notification (a meeting started). */
+  readonly kind?: 'message';
   /** A click: the tab comes forward (nothing is answered). */
   readonly onClick: () => void;
   /**
@@ -97,7 +100,7 @@ export function showNotice(
  * closed with it.
  */
 function throughRegistration(registration: NoticeRegistration, notice: Notice): Shown {
-  const kind = notice.ring ? 'incoming_call' : 'missed_call';
+  const kind = notice.ring ? 'incoming_call' : (notice.kind ?? 'missed_call');
   const data: Partial<NotificationData> = {
     kind,
     callId: notice.tag,
