@@ -17,6 +17,7 @@ import { desktopNotify } from '../../platform/desktop.ts';
 import { registerNotifyPolicy } from '../../platform/notifyPolicy.ts';
 import { textMessages } from '../../text/messages.ts';
 import type { fileLine, plainText } from '../../text/plainText.ts';
+import { messageOptions } from '../../sw/shared.ts';
 import { useT } from '../../ui/index.ts';
 import type settingsCatalog from './i18n.tr.ts';
 import { settingsMessages } from './messages.ts';
@@ -168,6 +169,9 @@ function useMessageNotifications(
   // One notifier per running client (a new session is a new client with its own baseline). It
   // lives in effects only: it reads refs when it decides, never while rendering.
   const notifier = useRef<MessageNotifier | null>(null);
+  // The page's own notification of each conversation, closed once its message is read (below). One
+  // shown through the worker's registration or by the shell stays until it is clicked or replaced.
+  const unread = useRef(new Map<string, { seq: bigint; shown: Notification }>());
   const started = useRef<readonly ConversationView[] | null>(null);
   useEffect(() => {
     notifier.current = new MessageNotifier({
@@ -217,22 +221,18 @@ function useMessageNotifications(
         const registration = pagePush().activeRegistration();
         if (registration !== null) {
           void registration
-            .showNotification(title, {
-              body,
-              tag: view.id,
-              data: { kind: 'message', conversationId: view.id },
-            })
+            .showNotification(title, messageOptions(view.id, body))
             .catch(() => undefined);
           return;
         }
         let shown: Notification;
         try {
-          // `tag`: a newer message of the same conversation replaces the older notification.
-          shown = new Notification(title, { body, tag: view.id });
+          shown = new Notification(title, messageOptions(view.id, body));
         } catch {
           return;
         }
         track(shown);
+        unread.current.set(view.id, { seq: message.seq, shown });
         shown.onclick = () => {
           window.focus();
           shown.close();
@@ -255,5 +255,11 @@ function useMessageNotifications(
 
   useEffect(() => {
     notifier.current?.update(conversations);
+    for (const { id, lastReadSeq } of conversations) {
+      const open = unread.current.get(id);
+      if (open === undefined || lastReadSeq < open.seq) continue;
+      open.shown.close();
+      unread.current.delete(id);
+    }
   }, [client, conversations]);
 }

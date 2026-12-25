@@ -167,6 +167,14 @@ test('a malformed push still shows one notification, untagged', async () => {
   expect(parsePayload({ kind: 'missed_call', conversationId: CONVERSATION })).toBeNull();
 });
 
+test("a conversation's later message replaces the earlier notification aloud", async () => {
+  const { deps, shown } = setUp(full, { status: 401 });
+  await handlePush(message, deps);
+  await handlePush({ ...message, messageId: CALL }, deps);
+  const announced = { tag: CONVERSATION, renotify: true };
+  expect(shown).toMatchObject([{ options: announced }, { options: announced }]);
+});
+
 test("tags: the conversation's id for a message, the call's for a call; a ring closes", async () => {
   const { deps, shown } = setUp(full, { status: 401 });
   await handlePush(message, deps);

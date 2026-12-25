@@ -11,6 +11,23 @@ export const WORKER_SCOPE = '/';
 export const OPEN_MESSAGE = 'yanki.push.open';
 
 /**
+ * The options of a message's notification, the page's and the worker's alike: a later message of
+ * the conversation replaces the earlier notification (`tag`) and alerts again (`renotify`; without
+ * it a browser replaces in silence). TypeScript's DOM types do not list `renotify`.
+ */
+export function messageOptions(
+  conversationId: string,
+  body: string,
+): NotificationOptions & { readonly renotify: true } {
+  return {
+    body,
+    tag: conversationId,
+    renotify: true,
+    data: { kind: 'message', conversationId },
+  };
+}
+
+/**
  * Closes the incoming-call notifications a page showed through the worker's registration
  * (docs/m5-plan.md P38 c) that nothing else will close: such a notification outlives its tab, and
  * no push comes to close it for a person who was connected. Closed: one whose `ringEndsAt` (the
