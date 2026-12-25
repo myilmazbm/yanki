@@ -4,7 +4,7 @@ import { YankiApiError } from '../src/api/errors.js';
 import type { OpsApi } from '../src/api/ops.js';
 import type { ClientErrorReport } from '../src/api/types.js';
 import { MemoryStorage, noopLogger } from '../src/index.js';
-import type { StoredConversation } from '../src/index.js';
+import type { HttpFetch, StoredConversation } from '../src/index.js';
 import type { SyncEngine } from '../src/sync/engine.js';
 import { runLossAudit } from '../src/sync/auditRun.js';
 import { createChatHarness } from './chat-harness.js';
@@ -141,13 +141,18 @@ describe('loss audit run', () => {
  * and added back without its history after the run's first `/sync` (only a later one tells).
  */
 describe('a loss audit difference that lasts', () => {
+  const unavailable = new YankiApiError({ reason: 'http', status: 503, message: 'Unavailable' });
+  const refused = (retryAfterMs?: number) =>
+    new YankiApiError({ reason: 'http', status: 429, message: 'Too Many Requests', retryAfterMs });
   const run = async (
     syncs: readonly boolean[],
     options: {
       /** An earlier run's store. */
       storage?: MemoryStorage;
-      /** Whether the digest answers (otherwise 503). */
-      digests?: boolean;
+      /** Whether the digest answers (otherwise 503), or what its n-th answer is (from 1). */
+      digests?: boolean | ((n: number) => YankiApiError | { lastRev: bigint });
+      /** `W` of the first conversation. */
+      watermark?: bigint;
       /** Whether the completion report is taken. */
       delivered?: boolean;
       /** The announcement is withdrawn during this `/sync`. */
@@ -156,7 +161,12 @@ describe('a loss audit difference that lasts', () => {
   ) => {
     const storage = options.storage ?? new MemoryStorage();
     await storage.open();
-    const rows = [conversation(1), conversation(2)];
+    const watermark = options.watermark ?? 10n;
+    const rows = [
+      { ...conversation(1), lastSeq: watermark, seqWatermark: watermark },
+      conversation(2),
+    ];
+    const ranges: string[] = [];
     const reports: ClientErrorReport[] = [];
     const left = [...syncs];
     let asked = 0;
@@ -176,12 +186,18 @@ describe('a loss audit difference that lasts', () => {
       },
     } as unknown as SyncEngine;
     const api = {
-      auditDigest: (_id: string, fromSeq: bigint, toSeq: bigint) =>
-        options.digests === false
-          ? Promise.reject(
-              new YankiApiError({ reason: 'http', status: 503, message: 'Unavailable' }),
-            )
-          : Promise.resolve({ fromSeq, toSeq, lastRev: 0n, count: 3, digest: 'other' }),
+      auditDigest: (_id: string, fromSeq: bigint, toSeq: bigint) => {
+        ranges.push(`${fromSeq.toString()}-${toSeq.toString()}`);
+        const answer =
+          typeof options.digests === 'function'
+            ? options.digests(ranges.length)
+            : options.digests === false
+              ? unavailable
+              : { lastRev: 0n };
+        return answer instanceof Error
+          ? Promise.reject(answer)
+          : Promise.resolve({ fromSeq, toSeq, count: 3, digest: 'other', ...answer });
+      },
     } as unknown as ChatApi;
     const result = await runLossAudit({
       engine,
@@ -209,11 +225,17 @@ describe('a loss audit difference that lasts', () => {
       mismatches: result.mismatches,
       checked: Object.keys(state.checked),
       reports: reports.map((report) => report.kind),
+      ranges,
+      retryAfterMs: result.retryAfterMs,
     };
+  };
+  const outcome = async (...args: Parameters<typeof run>) => {
+    const { syncs, mismatches, checked, reports } = await run(...args);
+    return { syncs, mismatches, checked, reports };
   };
 
   it('is reported when a /sync after its answers does not explain it', async () => {
-    expect(await run([true, true])).toEqual({
+    expect(await outcome([true, true])).toEqual({
       syncs: 2,
       mismatches: 1,
       checked: [conversation(1).id],
@@ -222,7 +244,7 @@ describe('a loss audit difference that lasts', () => {
   });
 
   it('leaves the run without its completion report when that /sync failed', async () => {
-    expect(await run([true, false])).toEqual({
+    expect(await outcome([true, false])).toEqual({
       syncs: 2,
       mismatches: 0,
       checked: [],
@@ -248,6 +270,41 @@ describe('a loss audit difference that lasts', () => {
       mismatches: 0,
       reports: ['audit_completed'],
     });
+  });
+
+  // The first answer differs while caught up, the second check cannot be made: undecided, so no run
+  // says the day is clean until the difference was judged. Every other digest matches nothing here
+  // either way: the second conversation's request fails too, and alone would not hold a run back.
+  it.each([
+    ['failed', () => unavailable, undefined],
+    ['was refused with a pause', () => refused(43_200), 43_200],
+    ['was refused without one', () => refused(), 3_600_000],
+    ['found the client behind', () => ({ lastRev: 1n }), undefined],
+  ] as const)('is undecided when its second check %s', async (_, second, retryAfterMs) => {
+    const storage = new MemoryStorage();
+    const digests = (n: number) => (n === 1 ? { lastRev: 0n } : second());
+    expect(await run([true], { storage, digests })).toMatchObject({
+      mismatches: 0,
+      checked: [],
+      reports: [],
+      retryAfterMs,
+    });
+    expect(await run([], { storage, digests: false })).toMatchObject({ reports: [] });
+    expect(await run([true, true], { storage })).toMatchObject({
+      reports: ['audit_mismatch', 'audit_completed'],
+    });
+  });
+
+  it('is asked for again over its own range, however many messages came since', async () => {
+    const storage = new MemoryStorage();
+    await run([true, false], { storage });
+    const later = await run([true, true], { storage, watermark: 5_000n });
+    expect(later).toMatchObject({
+      ranges: ['1-1000', '1-1000', '1-10', '1-10'],
+      reports: ['audit_mismatch', 'audit_completed'],
+    });
+    // The newest messages were not in that range: the next run checks them.
+    expect((await run([true, true], { storage, watermark: 5_000n })).ranges[0]).toBe('4001-5000');
   });
 
   it('is not reported when the node stops announcing the audit during that /sync', async () => {
@@ -291,6 +348,96 @@ async function auditOn(lossAuditEnabled: boolean) {
     h.dispose();
   }
 }
+
+/**
+ * Runs of a synced client whose group holds two messages. In each run the first `overtaken` digest
+ * answers are overtaken by an edit (the client holds it before it reads the answer), and `differs`
+ * makes every answer a real difference.
+ */
+async function auditOvertaken(
+  runs: readonly { overtaken: number; differs?: boolean }[],
+): Promise<unknown[]> {
+  const h = createChatHarness();
+  try {
+    const bob = h.server.actor(h.server.addUser('bob'));
+    const group = h.server.createGroup(bob.userId, [h.userId]);
+    await h.start();
+    for (let i = 0; i < 60 && !h.client.store.getState().listSynced; i += 1) await h.advance(500);
+    const { id } = bob.send(group, 'hello');
+    bob.send(group, 'again');
+    for (let i = 0; i < 20 && h.client.engine.conversation(group)?.seqWatermark !== 2n; i += 1)
+      await h.advance(250);
+
+    const serve = h.server.fetch.bind(h.server);
+    let left = 0;
+    let differs = false;
+    let edits = 0;
+    (h.server as { fetch: HttpFetch }).fetch = async (url, init) => {
+      const response = await serve(url, init);
+      if (!new URL(url).pathname.endsWith('/audit')) return response;
+      const text = await response.text();
+      if (left > 0) {
+        left -= 1;
+        edits += 1;
+        bob.edit(group, id, `edit ${edits.toString()}`);
+        const rev = BigInt(edits);
+        for (let i = 0; i < 50 && h.client.engine.conversation(group)?.lastRev !== rev; i += 1)
+          await h.settle();
+        expect(h.client.engine.conversation(group)?.lastRev).toBe(rev);
+      }
+      const body = JSON.parse(text) as Record<string, unknown>;
+      return {
+        ...response,
+        status: 200,
+        headers: { get: () => null },
+        text: () =>
+          Promise.resolve(JSON.stringify(differs ? { ...body, digest: '0'.repeat(64) } : body)),
+      };
+    };
+    const seen: unknown[] = [];
+    for (const { overtaken, differs: other } of runs) {
+      left = overtaken;
+      differs = other ?? false;
+      const before = h.clientErrors.length;
+      const state = { done: false };
+      const run = h.client.runLossAudit().finally(() => {
+        state.done = true;
+      });
+      for (let i = 0; i < 60 && !state.done; i += 1) await h.advance(i < 10 ? 0 : 1_000);
+      const { requests } = await run;
+      seen.push({
+        requests,
+        reports: h.clientErrors.slice(before).map((report) => report.kind),
+      });
+    }
+    return seen;
+  } finally {
+    h.dispose();
+  }
+}
+
+// T12, the fourth condition: an edit applied while the answer was on its way makes the local rows
+// newer than the answer, which is no loss.
+describe('a loss audit whose answers are overtaken by a change', () => {
+  it('asks again at most twice, and what it can compare then decides', async () => {
+    expect(await auditOvertaken([{ overtaken: 2 }])).toEqual([
+      { requests: 3, reports: ['audit_completed'] },
+    ]);
+    expect(await auditOvertaken([{ overtaken: 2, differs: true }])).toEqual([
+      { requests: 4, reports: ['audit_mismatch', 'audit_completed'] },
+    ]);
+  });
+
+  it('is undecided when every answer was overtaken; a later run judges it', async () => {
+    expect(
+      await auditOvertaken([{ overtaken: 9 }, { overtaken: 9 }, { overtaken: 0, differs: true }]),
+    ).toEqual([
+      { requests: 3, reports: [] },
+      { requests: 3, reports: [] },
+      { requests: 2, reports: ['audit_mismatch', 'audit_completed'] },
+    ]);
+  });
+});
 
 // P17 (c), T12: on a node that did not announce the audit, a client of the core that calls the
 // audit sends nothing: no digest request, no completion report. Through the real client, so the

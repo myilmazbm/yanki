@@ -59,8 +59,8 @@ export interface LossAuditOptions {
  * `true` and every count is 0. A run during which a new `Welcome` stopped announcing it ends
  * between two conversations like an aborted one: `disabled` is `true`, nothing is reported, and
  * its counts are what it did before. Otherwise the conversations changed since the last completed run were compared
- * where the client had caught up (`W ≥ B'`, no open hole in `[A, B']`, `Wr ≥ R`), each mismatch
- * re-checked once after the usual fill. The counts are what the completion report carries
+ * where the client had caught up and was not ahead of the answer (`W ≥ B'`, no open hole in
+ * `[A, B']`, `Wr ≥ R`, no held `rev > R`), each mismatch re-checked once after the usual fill. The counts are what the completion report carries
  * (`kind: 'audit_completed'`); each lasting mismatch was reported as `audit_mismatch`.
  */
 export interface LossAuditResult {
@@ -79,9 +79,14 @@ export interface LossAuditResult {
    */
   budgetExhausted: boolean;
   /**
-   * `true` when the completion report reached the server. A run sends none while a difference it
-   * or an earlier run found is undecided (the `/sync` that decides it failed, and its digest could
-   * not be asked for again): run it again soon.
+   * Set when the server refused a digest request (`429`): run no audit again sooner than this many
+   * milliseconds after the run (what the answer named, an hour when it named nothing).
+   */
+  retryAfterMs?: number | undefined;
+  /**
+   * `true` when the completion report reached the server. A run sends none while a conversation is
+   * undecided, in it or since an earlier run: a difference whose second check or `/sync` could not
+   * be made, or a client ahead of every answer. Run it again, with a growing pause.
    */
   reported: boolean;
   /**
