@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Yanki.Core.Domain;
 using Yanki.Core.Files;
 using Yanki.Files;
@@ -9,18 +8,16 @@ namespace Yanki.IntegrationTests.Files;
 /// <summary>
 /// m4-share-silence at the store itself (a local folder made silent by <see cref="SilentShare"/>, no SQL): a call over its
 /// limit answers at once and marks the share, a write in flight too; what the share returns late is cleaned up (no
-/// handle stays open) and does not mark a share a check has found available since.
+/// handle stays open) and does not mark a share a check has found available since. The limits are on the test's clock
+/// (<see cref="ShareCallClock"/>): only a call the test holds exceeds its limit, a passing call may take any time, and a
+/// call that waited for a limit while the clock stands still would never end.
 /// </summary>
 public sealed class ShareBlobStoreSilenceTests : IDisposable
 {
     private static readonly TimeSpan Limit = TimeSpan.FromMilliseconds(300);
 
-    /// <summary>
-    /// The earliest a call may be answered for its limit. Not the limit itself: the runtime's timers count in the
-    /// system's ticks and this test in the high-resolution clock, so a limit of 300 ms was once read as 298.99 ms on
-    /// the CI runner. An answer that does not wait for the limit at all still fails.
-    /// </summary>
-    private static readonly TimeSpan NotBefore = Limit - TimeSpan.FromMilliseconds(50);
+    /// <summary>Ends a test that would hang; measures nothing.</summary>
+    private static readonly TimeSpan TestGuard = TimeSpan.FromMinutes(3);
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "yanki-tests", "silence-store-" + Guid.NewGuid().ToString("N"));
 
@@ -31,33 +28,28 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
     [Fact]
     public async Task A_call_over_its_limit_answers_at_once_marks_the_share_and_what_opens_late_is_closed()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(TestGuard);
         CancellationToken ct = cts.Token;
         FileShareStatus status = Available();
+        var clock = new ShareCallClock();
         using var silence = new SilentShare();
-        var store = new ShareBlobStore(_root, status, workers: 4, Limit, TimeProvider.System, logger: null) { Hook = silence };
+        var store = new ShareBlobStore(_root, status, workers: 4, Limit, clock, logger: null) { Hook = silence };
         string key = BlobKeys.Temporary(Guid.CreateVersion7());
         await store.CreateTemporaryAsync(key, ct);
         IBlobWriter writer = await store.OpenWriterAsync(key, ct);
 
         silence.Begin();
-        var clock = Stopwatch.StartNew();
-        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => store.OpenReadAsync(key, ct));
-        Assert.InRange(clock.Elapsed, NotBefore, Limit + TimeSpan.FromSeconds(2));
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => clock.ExceedLimitAsync(silence, Limit, () => store.OpenReadAsync(key, ct)));
         Assert.Equal(FileShareState.Unavailable, status.State);
         Assert.Equal(ShareProbeStep.Timeout, status.TakeCallOutage()?.FailedStep);
 
-        // A write in flight on a handle opened before the silence fails within the limit too; after it the writer is
+        // A write in flight on a handle opened before the silence fails at the limit too; after it the writer is
         // broken and does not touch the share again; the share is known down, so its close is not awaited.
-        clock.Restart();
-        await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => await writer.WriteAsync(0, new byte[4096], ct));
-        Assert.InRange(clock.Elapsed, NotBefore, Limit + TimeSpan.FromSeconds(2));
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => clock.ExceedLimitAsync(silence, Limit, async () => await writer.WriteAsync(0, new byte[4096], ct)));
         int entered = silence.Entered;
-        await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => await writer.FlushAsync(ct));
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => writer.FlushAsync(ct).AsTask().WaitAsync(ShareCallClock.Guard, ct));
         Assert.Equal(entered, silence.Entered);
-        clock.Restart();
-        await writer.DisposeAsync();
-        Assert.True(clock.Elapsed < Limit, $"the close was awaited for {clock.Elapsed.TotalMilliseconds:0} ms");
+        await writer.DisposeAsync().AsTask().WaitAsync(ShareCallClock.Guard, ct);
 
         // The close is posted to a worker, which may already have met the silence with it (one call, never awaited here).
         Assert.InRange(silence.Entered, entered, entered + 1);
@@ -75,31 +67,28 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         // m4-share-writes: the door forced open. A write (and a read) whose issuing call itself blocks, as a write that
         // extends its file does when Windows completes it synchronously, blocks a worker: the caller is answered within the
         // limit and the share is marked; the worker is counted (busy, held) until the call returns; the handle is broken.
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(TestGuard);
         CancellationToken ct = cts.Token;
         FileShareStatus status = Available();
+        var clock = new ShareCallClock();
         using var silence = new SilentShare();
-        var store = new ShareBlobStore(_root, status, workers: 2, Limit, TimeProvider.System, logger: null) { Hook = silence };
+        var store = new ShareBlobStore(_root, status, workers: 2, Limit, clock, logger: null) { Hook = silence };
         string key = BlobKeys.Temporary(Guid.CreateVersion7());
         await store.CreateTemporaryAsync(key, ct);
         IBlobWriter writer = await store.OpenWriterAsync(key, ct);
         await writer.WriteAsync(0, new byte[8192], ct);
         Stream reader = await store.OpenReadAsync(key, ct);
 
-        // Each call starts on a pool thread, as a request's does, and is given its limit plus 2 s: a store that issued on the
-        // caller's thread would leave that thread blocked until the silence ends (the test fails, it does not hang).
+        // Each call starts on a pool thread, as a request's does: a store that issued on the caller's thread would leave that
+        // thread blocked until the silence ends, whatever the clock says (the test fails, it does not hang).
         silence.Begin(blockIo: true);
-        var clock = Stopwatch.StartNew();
-        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => Task.Run(async () => await writer.WriteAsync(8192, new byte[4096], ct), ct)
-            .WaitAsync(Limit + TimeSpan.FromSeconds(2), ct));
-        Assert.InRange(clock.Elapsed, NotBefore, Limit + TimeSpan.FromSeconds(2));
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => clock.ExceedLimitAsync(
+            silence, Limit, () => Task.Run(async () => await writer.WriteAsync(8192, new byte[4096], ct), ct)));
         Assert.Equal(FileShareState.Unavailable, status.State);
         Assert.Equal(ShareProbeStep.Timeout, status.TakeCallOutage()?.FailedStep);
 
-        clock.Restart();
-        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => Task.Run(async () => _ = await reader.ReadAsync(new byte[4096], ct), ct)
-            .WaitAsync(Limit + TimeSpan.FromSeconds(2), ct));
-        Assert.InRange(clock.Elapsed, NotBefore, Limit + TimeSpan.FromSeconds(2));
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => clock.ExceedLimitAsync(
+            silence, Limit, () => Task.Run(async () => _ = await reader.ReadAsync(new byte[4096], ct), ct)));
 
         // Both issuing calls really blocked, each on a worker of the I/O lane that stays counted until it returns; none on
         // the pool, none on the requests' workers.
@@ -130,11 +119,12 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         // (as by flushes on a busy share) and a request call queued behind them, a write and a read on open handles go
         // through at once; with the I/O lane held too, they find no free worker: unavailable, nothing marked, the handle
         // still usable.
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(TestGuard);
         CancellationToken ct = cts.Token;
         FileShareStatus status = Available();
+        var clock = new ShareCallClock();
         var limit = TimeSpan.FromSeconds(10);
-        var store = new ShareBlobStore(_root, status, workers: 1, limit, TimeProvider.System, logger: null);
+        var store = new ShareBlobStore(_root, status, workers: 1, limit, clock, logger: null);
         string key = BlobKeys.Temporary(Guid.CreateVersion7());
         await store.CreateTemporaryAsync(key, ct);
         IBlobWriter writer = await store.OpenWriterAsync(key, ct);
@@ -146,19 +136,20 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         await WaitAsync(() => store.Workers.Busy == 1, ct);
         Task<BlobInfo?> queued = store.GetInfoAsync(key, ct);
 
-        var clock = Stopwatch.StartNew();
-        await writer.WriteAsync(4096, new byte[4096], ct);
-        Assert.Equal(4096, await reader.ReadAsync(new byte[4096], ct));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"the write and the read took {clock.Elapsed.TotalMilliseconds:0} ms");
+        // The request worker stays held and the clock stands still: a write or a read that waited behind it would never end.
+        await writer.WriteAsync(4096, new byte[4096], ct).AsTask().WaitAsync(ShareCallClock.Guard, ct);
+        Assert.Equal(4096, await reader.ReadAsync(new byte[4096], ct).AsTask().WaitAsync(ShareCallClock.Guard, ct));
         Assert.False(queued.IsCompleted);
 
-        // The I/O lane held too (a short limit, so the refusal comes soon): no free worker, nothing marked, not broken.
-        var refusing = new ShareBlobStore(_root, status, workers: 1, Limit, TimeProvider.System, logger: null);
+        // The I/O lane held too (a store with a clock of its own, so the queued call above keeps its limit): no free worker,
+        // nothing marked, not broken.
+        var refusingClock = new ShareCallClock();
+        var refusing = new ShareBlobStore(_root, status, workers: 1, Limit, refusingClock, logger: null);
         IBlobWriter other = await refusing.OpenWriterAsync(key, ct);
         using var ioHeld = new ManualResetEventSlim(false);
         refusing.IoLane.Post(() => ioHeld.Wait(ct));
         await WaitAsync(() => refusing.IoLane.Busy == 1, ct);
-        BlobStoreUnavailableException refused = await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => await other.WriteAsync(0, new byte[16], ct));
+        BlobStoreUnavailableException refused = await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => refusingClock.EndsAtLimitAsync(Limit, other.WriteAsync(0, new byte[16], ct).AsTask()));
         Assert.False(Assert.IsType<ShareCallTimeoutException>(refused.InnerException).Ran);
         Assert.Equal(FileShareState.Available, status.State);
         ioHeld.Set();
@@ -175,16 +166,17 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
     [Fact]
     public async Task A_failure_that_arrives_after_its_caller_left_does_not_mark_a_share_found_available_since()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(TestGuard);
         CancellationToken ct = cts.Token;
         FileShareStatus status = Available();
+        var clock = new ShareCallClock();
         using var silence = new SilentShare();
-        var store = new ShareBlobStore(_root, status, workers: 2, Limit, TimeProvider.System, logger: null) { Hook = silence };
+        var store = new ShareBlobStore(_root, status, workers: 2, Limit, clock, logger: null) { Hook = silence };
         string key = BlobKeys.Temporary(Guid.CreateVersion7());
         await store.CreateTemporaryAsync(key, ct);
 
         silence.Begin();
-        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => store.GetInfoAsync(key, ct));
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => clock.ExceedLimitAsync(silence, Limit, () => store.GetInfoAsync(key, ct)));
         Assert.Equal(FileShareState.Unavailable, status.State);
 
         // A check passes; then the blocked call fails late with a network error, which would mark the share if it counted.
@@ -198,11 +190,12 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
     [Fact]
     public async Task A_call_that_finds_no_free_worker_answers_unavailable_without_marking_the_share_or_touching_it()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(TestGuard);
         CancellationToken ct = cts.Token;
         FileShareStatus status = Available();
+        var clock = new ShareCallClock();
         using var silence = new SilentShare();
-        var store = new ShareBlobStore(_root, status, workers: 1, Limit, TimeProvider.System, logger: null) { Hook = silence };
+        var store = new ShareBlobStore(_root, status, workers: 1, Limit, clock, logger: null) { Hook = silence };
         string key = BlobKeys.Temporary(Guid.CreateVersion7());
         await store.CreateTemporaryAsync(key, ct);
 
@@ -212,9 +205,7 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         await WaitAsync(() => store.Workers.Busy == 1, ct);
         silence.Begin();
 
-        var clock = Stopwatch.StartNew();
-        BlobStoreUnavailableException refused = await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => store.GetInfoAsync(key, ct));
-        Assert.InRange(clock.Elapsed, NotBefore, Limit + TimeSpan.FromSeconds(2));
+        BlobStoreUnavailableException refused = await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => clock.EndsAtLimitAsync(Limit, store.GetInfoAsync(key, ct)));
         Assert.False(Assert.IsType<ShareCallTimeoutException>(refused.InnerException).Ran);
         Assert.Equal(FileShareState.Available, status.State);
         Assert.Null(status.TakeCallOutage());
@@ -231,11 +222,12 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
     [Fact]
     public async Task The_share_check_runs_on_its_own_lane_and_never_waits_behind_request_calls()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(TestGuard);
         CancellationToken ct = cts.Token;
         FileShareStatus status = Available();
+        var clock = new ShareCallClock();
         var limit = TimeSpan.FromSeconds(10);
-        var store = new ShareBlobStore(_root, status, workers: 2, limit, TimeProvider.System, logger: null);
+        var store = new ShareBlobStore(_root, status, workers: 2, limit, clock, logger: null);
 
         // Every request worker is held and a request call queues behind them (it may wait up to the limit); the share
         // itself answers.
@@ -245,9 +237,9 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         await WaitAsync(() => store.Workers.Busy == 2, ct);
         Task<BlobInfo?> queued = store.GetInfoAsync(BlobKeys.Temporary(Guid.CreateVersion7()), ct);
 
-        FileShareProbeResult check = await FileShareProbe.RunAsync(store, ct);
+        // The request workers stay held and the clock stands still: a check that waited behind them would never end.
+        FileShareProbeResult check = await FileShareProbe.RunAsync(store, ct).WaitAsync(ShareCallClock.Guard, ct);
         Assert.True(check.Available, check.Error);
-        Assert.True(check.Elapsed < TimeSpan.FromSeconds(2), $"the check took {check.Elapsed.TotalMilliseconds:0} ms");
         Assert.Equal(1, store.CheckLane.MaxThreads);
         Assert.False(queued.IsCompleted);
 
@@ -258,23 +250,23 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
     [Fact]
     public async Task A_check_whose_worker_is_still_held_by_an_earlier_check_does_not_run_and_reports_so()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(TestGuard);
         CancellationToken ct = cts.Token;
         FileShareStatus status = Available();
+        var clock = new ShareCallClock();
         using var silence = new SilentShare();
-        var store = new ShareBlobStore(_root, status, workers: 2, Limit, TimeProvider.System, logger: null) { Hook = silence };
+        var store = new ShareBlobStore(_root, status, workers: 2, Limit, clock, logger: null) { Hook = silence };
 
         // The share goes silent: the check's first call exceeds its limit and stays blocked on the lane's one worker.
         silence.Begin();
-        FileShareProbeResult first = await FileShareProbe.RunAsync(store, ct);
+        FileShareProbeResult first = await clock.ExceedLimitAsync(silence, Limit, () => FileShareProbe.RunAsync(store, ct));
         Assert.Equal((false, false, (ShareProbeStep?)ShareProbeStep.Timeout), (first.Available, first.NotRun, first.FailedStep));
         Assert.Equal(FileShareState.Unavailable, status.State);
         int entered = silence.Entered;
 
-        // The next check finds its worker still held: it does not wait, does not touch the share and finds nothing.
-        var clock = Stopwatch.StartNew();
-        FileShareProbeResult second = await FileShareProbe.RunAsync(store, ct);
-        Assert.True(clock.Elapsed < Limit, $"the check waited {clock.Elapsed.TotalMilliseconds:0} ms");
+        // The next check finds its worker still held: it does not wait (the clock stands still: it would never end), does not
+        // touch the share and finds nothing.
+        FileShareProbeResult second = await FileShareProbe.RunAsync(store, ct).WaitAsync(ShareCallClock.Guard, ct);
         Assert.Equal((false, true, (ShareProbeStep?)null), (second.Available, second.NotRun, second.FailedStep));
         Assert.Equal(entered, silence.Entered);
 
@@ -293,22 +285,19 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         // lane, never posted there: the close is held past its limit and counted, the check reports its time-out, and the
         // next check does not wait in the lane's queue behind it. (A posted close kept the lane busy uncounted: every
         // check then waited a full limit and reported "no free worker" as its finding.)
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(TestGuard);
         CancellationToken ct = cts.Token;
         var status = new FileShareStatus();
+        var clock = new ShareCallClock();
         status.Record(new FileShareProbeResult(false, ShareProbeStep.Root, null, TimeSpan.Zero, "gone"), DateTimeOffset.UtcNow);
         using var silence = new SilentShare();
-        var store = new ShareBlobStore(_root, status, workers: 2, Limit, TimeProvider.System, logger: null) { Hook = new SilentAtFirstClose(silence) };
+        var store = new ShareBlobStore(_root, status, workers: 2, Limit, clock, logger: null) { Hook = new SilentAtFirstClose(silence) };
 
-        var clock = Stopwatch.StartNew();
-        FileShareProbeResult first = await FileShareProbe.RunAsync(store, ct);
+        FileShareProbeResult first = await clock.ExceedLimitAsync(silence, Limit, () => FileShareProbe.RunAsync(store, ct));
         Assert.Equal((false, false, (ShareProbeStep?)ShareProbeStep.Timeout), (first.Available, first.NotRun, first.FailedStep));
-        Assert.InRange(clock.Elapsed, NotBefore, Limit + TimeSpan.FromSeconds(2));
         Assert.Equal((1, 0), (store.CheckLane.Held, store.CheckLane.Posted));
 
-        clock.Restart();
-        FileShareProbeResult second = await FileShareProbe.RunAsync(store, ct);
-        Assert.True(clock.Elapsed < Limit, $"the check waited {clock.Elapsed.TotalMilliseconds:0} ms");
+        FileShareProbeResult second = await FileShareProbe.RunAsync(store, ct).WaitAsync(ShareCallClock.Guard, ct);
         Assert.True(second.NotRun);
 
         silence.End(answer: true);
@@ -328,7 +317,7 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
     private static async Task WaitAsync(Func<bool> condition, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        deadline.CancelAfter(ShareCallClock.Guard);
         while (!condition())
         {
             await Task.Delay(20, deadline.Token);
