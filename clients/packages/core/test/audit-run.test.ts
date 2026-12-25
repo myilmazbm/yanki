@@ -537,6 +537,26 @@ describe('a loss audit difference that lasts', () => {
     });
   });
 
+  // The same conversation, then a difference in what is still held whose second check fails: only
+  // that range is in question.
+  it('is not claimed for the skipped part when what is still held differs', async () => {
+    const storage = new MemoryStorage();
+    await storage.open();
+    const open = { [conversation(1).id]: { from: '1', since: 1 } };
+    await storage.kv.set('yanki.audit.v1', JSON.stringify({ open }));
+    const digests = (n: number) => (n === 1 ? {} : unavailable);
+    expect(await run([true], { storage, digests, first: jumped })).toMatchObject({
+      open: [conversation(1).id],
+      reports: [],
+    });
+    expect(await run([true], { storage, digests: missing(), first: jumped })).toMatchObject({
+      ranges: ['901-1000', '1-10'],
+      mismatches: 0,
+      open: [],
+      reports: ['audit_completed'],
+    });
+  });
+
   it('is not reported when the node stops announcing the audit during that /sync', async () => {
     expect(await run([true, true], { withdrawnAt: 2 })).toMatchObject({
       syncs: 2,

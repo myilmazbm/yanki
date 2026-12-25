@@ -209,12 +209,19 @@ export async function runLossAudit(
   /** The target once `H` entered its range: what is held above `H` is still to be checked. */
   const unjudged = (t: Target): Target => ({ ...t, mark: '', digest: undefined });
 
-  /** Leaves the conversation open, a difference with its range; whether that was news. */
+  /**
+   * Leaves the conversation open, a difference with its range; whether that was news. An earlier
+   * entry without a difference whose start a skip took away adds nothing: only what is held is in
+   * question.
+   */
   const keepOpen = (t: Target): boolean => {
     let news = false;
     for (const map of [open, openIfAborted]) {
       const old = map.get(t.id);
-      const held = old?.since === t.since ? old : undefined;
+      const held =
+        old?.since === t.since && (old?.to || !skipped(t.id, BigInt(old?.from ?? 0), t.since))
+          ? old
+          : undefined;
       const from = held !== undefined && BigInt(held.from) < t.from ? held.from : t.from.toString();
       const to = t.seen && BigInt(held?.to ?? 0) < t.to ? t.to.toString() : held?.to;
       if (from === held?.from && to === held.to) continue;

@@ -781,7 +781,8 @@ kapanır; `H`'nin üstünde kalan aynı koşuda olağan yoldan sınanır ve o da
 o gün gönderilmiş bir rapor varsa yenisi ancak aralığın o raporda adı geçmeyen bir bölümü de tutulan tarihçeden çıktıysa gider. `/sync` başarısızsa kararsız kalır. Atlama ile sıfırlamayı satırın
 `heldSince` alanı ayırır: onu yalnız `/sync`, satırı başlattığında ya da sıfırladığında yazar (doldurma yolunda iş yoktur), denetim
 de aralıkla birlikte saklar; değer değişmişse ya da kullanıcı ayrılmışsa kayıt sessizce kapanır. Hiç fark görülmemiş (yalnız her
-yanıtı geride kalmış) bir konuşma atlanırsa da sessizce kapanır. Yanlış alarm mümkündür: ikinci
+yanıtı geride kalmış) bir konuşma atlanırsa da sessizce kapanır; `H`'nin üstünde kalanda sonradan görülen fark o eski başla değil,
+kendi aralığıyla saklanır. Yanlış alarm mümkündür: ikinci
 denetimin (olağan doldurmadan sonra) kapatacağı bir ilk fark, o denetim yapılamadan atlanmışsa da bildirilir.
 
 Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim sayısıyla bildirilir (`failedOperations`;
