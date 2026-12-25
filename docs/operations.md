@@ -127,7 +127,9 @@ diske konmaz.
    değilse, `-CertificateThumbprint` ve `-MeshCertificateThumbprint` ile verilen sertifikaların (push aktarıcısında
    `-RelayCertificateThumbprint`'inkinin) anahtar dosyasında servis hesabına yalnız okuma verir ve her birini dosyanın yoluyla
    yazar: `key      CORP\yanki$ : granted Read on …\Crypto\Keys\… (certificate …, -CertificateThumbprint)`; izin zaten varsa
-   `already has Read` yazar ve hiçbir şeyi değiştirmez. Veremezse klasörlere, programa ve servise dokunmadan durur;
+   `already has Read` yazar ve hiçbir şeyi değiştirmez. Dosyaya yalnız bu tek girdi eklenir; CNG anahtarının dosyasındaki
+   `CREATOR OWNER` girdisi (kimseye erişim vermeyen bir yer tutucu) olduğu gibi kalır ve başka hiçbir hesabın erişimi
+   değişmez. Veremezse klasörlere, programa ve servise dokunmadan durur;
    iletisi sertifikayı ve nedeni söyler. `-ConfigOnly` izin vermez (MSI yolunda izni `-AclOnly` verir, bölüm 4.1).
 
    **Elle** yalnız iki durumda verilir. (a) Sertifika sonradan yeni bir anahtarla değiştirildiyse: aşağıdaki blokla ya da
@@ -159,6 +161,8 @@ diske konmaz.
     }
     if (-not $keyPath) { throw 'Anahtar dosyası bulunamadı, izin verilmedi.' }
     $acl = Get-Acl -LiteralPath $keyPath
+    # CREATOR OWNER yer tutucusu (CNG): silinmezse Set-Acl onu dosyanın sahibine tam denetime çevirir.
+    $acl.PurgeAccessRules([Security.Principal.SecurityIdentifier]'S-1-3-0')
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($account, 'Read', 'Allow')))
     Set-Acl -LiteralPath $keyPath -AclObject $acl
     $keyPath
@@ -168,7 +172,9 @@ diske konmaz.
 
    **İznin anahtara gittiği nasıl görülür:** ilk satır bir klasörün değil bir **dosyanın** yoludur (`…\Crypto\Keys\` ya da
    `…\Crypto\RSA\MachineKeys\` altında uzun bir ad) ve altındaki tabloda `CORP\yanki$`, `Read, Synchronize`, `Allow` satırı
-   vardır. Aynı izin `certlm.msc`'de de görünür: Personal → Certificates, sertifikaya sağ tık → All Tasks → **Manage
+   vardır. CNG anahtarında blok, betikten farklı olarak, `CREATOR OWNER` girdisini siler: `Set-Acl` (`icacls` de) onu
+   saklayamaz, dosyanın sahibine kalıcı tam denetime çevirir. Girdi kimseye erişim vermediği için silinmesi hiçbir hesabın
+   erişimini değiştirmez. Aynı izin `certlm.msc`'de de görünür: Personal → Certificates, sertifikaya sağ tık → All Tasks → **Manage
    Private Keys…**. Blok "Anahtar dosyası bulunamadı" derse anahtarın dosyası bu iki klasörde yoktur (ör. anahtar
    bir donanım modülünde olabilir) ve hiçbir şey değişmemiştir: izni bu pencereden verin (Add → Object Types → **Service Accounts** işaretli →
    `yanki$` → yalnız Read) ya da anahtarı tutan ürünün kendi aracıyla.
