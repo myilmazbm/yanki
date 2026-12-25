@@ -82,11 +82,36 @@ function Get-Sddl {
 }
 
 function Set-StandInSddl {
-    param([string] $Path, [string] $Sddl)
+    param([string] $Path, [string] $Sddl, [uint32] $Information = 5)
     $descriptor = New-Object Security.AccessControl.RawSecurityDescriptor($Sddl)
     $bytes = New-Object byte[] $descriptor.BinaryLength
     $descriptor.GetBinaryForm($bytes, 0)
-    if (-not [YankiKeyGrantTest.Native]::SetFileSecurityW($Path, 5, $bytes)) { throw "SetFileSecurityW failed on $Path." }
+    if (-not [YankiKeyGrantTest.Native]::SetFileSecurityW($Path, $Information, $bytes)) { throw "SetFileSecurityW failed on $Path." }
+}
+
+# Removes the test's own folder. Some stand-ins give the account that runs this nothing but the owner's right to change the
+# list, and Remove-Item -Force first writes a file's attributes: refused, unless the token has SeRestorePrivilege enabled
+# (Git Bash does that for what it starts, a CI step does not). So each stand-in is first given a list and an owner that let
+# the account delete it: the list alone at first, because the owner may only be changed once the list allows it.
+# What cannot be removed is a failed check, never an error, and no file outside the folder is touched.
+function Remove-TestFolder {
+    param([string] $Path, [string[]] $StandIn)
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    foreach ($file in $StandIn) {
+        if (-not $file.StartsWith("$Path\", [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $file)) { continue }
+        $problem = Get-ErrorText {
+            Set-StandInSddl -Path $file -Sddl "D:P(A;;FA;;;$me)" -Information 4
+            Set-StandInSddl -Path $file -Sddl "O:$me" -Information 1
+            Remove-Item -LiteralPath $file -Force
+        }
+        if ($problem) {
+            $sddl = try { Get-Sddl $file } catch { 'not readable' }
+            Assert-True $false "the stand-in $file is removed ($problem; SDDL: $sddl)"
+        }
+    }
+    $problem = Get-ErrorText { if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Recurse -Force } }
+    if ($problem) { $problem = " ($problem)" }
+    Assert-True (-not (Test-Path -LiteralPath $Path)) "the test's folder $Path is removed$problem"
 }
 
 # The whole effect of a grant: one Read entry for the account, behind the file's own entries, before inherited ones.
@@ -126,12 +151,14 @@ if ($definitions.Count -ne $wanted.Count) { throw "Install-Yanki.ps1 no longer h
 
 $root = Join-Path ([IO.Path]::GetTempPath()) "yanki-keygrant-$([Guid]::NewGuid().ToString('N'))"
 $certificates = @()
+$standIns = @()
 try {
     $cngDir = Join-Path $root 'Crypto\Keys'
     $cspDir = Join-Path $root 'Crypto\RSA\MachineKeys'
     New-Item -ItemType Directory -Path $cngDir, $cspDir, (Join-Path $cspDir 'a-folder') -Force | Out-Null
     $cngFile = Join-Path $cngDir 'cng-key'
     $cspFile = Join-Path $cspDir 'csp-key'
+    $standIns += $cngFile, $cspFile
     Set-Content -LiteralPath $cngFile, $cspFile -Value 'stand-in'
 
     $cng = [pscustomobject]@{ Key = [pscustomobject]@{ UniqueName = 'cng-key' } }
@@ -167,12 +194,13 @@ try {
     foreach ($owner in $owners.Keys) {
         foreach ($list in 'D:(A;;FA;;;CO)(A;;FA;;;SY)', 'D:P(A;;FA;;;CO)(A;;FA;;;SY)', 'D:ARAI(D;;FW;;;BG)(A;;FA;;;CO)(A;;FA;;;SY)(A;ID;FR;;;BU)') {
             $file = Join-Path $cngDir ([Guid]::NewGuid().ToString('N'))
+            $standIns += $file
             Set-Content -LiteralPath $file -Value 'stand-in'
             Set-StandInSddl $file "O:$($owners[$owner])$list"
             $before = Get-Sddl $file
             Assert-True ($before -like "*$($list.Replace('ARAI', 'AI'))") "a stand-in owned by $owner has the list $list"
             Grant-YankiKeyRead -Path $file -Identity $account -Description 'stand-in'
-            Assert-OnlyReadAdded $before (Get-Sddl $file) 'the grant adds one Read entry; owner, flags, other entries and their order stay'
+            Assert-OnlyReadAdded -Before $before -After (Get-Sddl $file) -What 'the grant adds one Read entry; owner, flags, other entries and their order stay'
         }
     }
 
@@ -274,7 +302,7 @@ try {
             $granted = @($case.Files | Where-Object { (Get-AccessEntry $_) -contains "$accountSid|Allow|Read, Synchronize|False" })
             Assert-True ($granted.Count -eq 1 -and (Split-Path -Parent $granted[0]) -eq $case.Folder) "$($case.Name) key: Read granted on the file the key was made in ($($granted -join ', '))"
             foreach ($file in $granted) {
-                Assert-OnlyReadAdded $original[$file] (Get-Sddl $file) "$($case.Name) key: one Read entry added; owner, flags, other entries and their order stay"
+                Assert-OnlyReadAdded -Before $original[$file] -After (Get-Sddl $file) -What "$($case.Name) key: one Read entry added; owner, flags, other entries and their order stay"
             }
             Assert-True (Test-KeySignature $case.Thumbprint) "$($case.Name) key: signs after the grant"
         }
@@ -289,7 +317,7 @@ finally {
         $path = "Cert:\LocalMachine\My\$thumbprint"
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -DeleteKey }
     }
-    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+    Remove-TestFolder -Path $root -StandIn $standIns
 }
 
 Write-Host ''
