@@ -429,8 +429,11 @@ export async function runConvergence(
     let counter = 0;
     let level = 3;
     const audits: Awaited<ReturnType<typeof h.client.runLossAudit>>[] = [];
-    /** The node is back at level 3: what was read from the M2 node keeps its defaults. */
-    const recordUpgrade = (): void => {
+    /**
+     * Reading from the M2 node ends here (the node is back at level 3, or the client is removed from
+     * a conversation while it is below): what was read from it keeps its defaults.
+     */
+    const recordLevel2Reads = (): void => {
       for (const row of h.server.truth(h.userId).conversations) {
         const before = exempt.get(String(row.id));
         const seq = BigInt(String(row.lastSeq));
@@ -662,6 +665,9 @@ export async function runConvergence(
           if (removed.delete(c)) {
             h.server.addMembers(owner, c, [h.userId], step.includeHistory);
           } else {
+            // The upgrade may come while the client is out: it no longer lists this conversation,
+            // but a client whose hints were lost keeps what it read until it is back in.
+            if (level !== 3) recordLevel2Reads();
             h.server.removeMember(owner, c, h.userId);
             removed.add(c);
           }
@@ -677,7 +683,7 @@ export async function runConvergence(
         case 'level':
           // A rollback to an M2 node, or the upgrade back (T8, P1): M3 requests wait meanwhile.
           level = level === 3 ? 2 : 3;
-          if (level === 3) recordUpgrade();
+          if (level === 3) recordLevel2Reads();
           h.server.setFeatureLevel(level);
           break;
         case 'drop':
@@ -697,7 +703,7 @@ export async function runConvergence(
 
     if (level !== 3) {
       h.server.setFeatureLevel(3);
-      recordUpgrade();
+      recordLevel2Reads();
     }
     // Quiet for 30 s (well before the periodic reconciliation): every hole the client could
     // see is filled over HTTP by then (rule 4).
