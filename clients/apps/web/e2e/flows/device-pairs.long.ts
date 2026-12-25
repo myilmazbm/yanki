@@ -21,11 +21,14 @@ import { mediaSkipReason } from '../rig/media.ts';
 import { callWindow, MEDIA_WAIT, ringBox, startCall } from './calls-real.ts';
 import { openConversation, send, startDirectChat, textsOf } from './chat.ts';
 import { expect, MEDIA_BROWSER_ARGS, test } from './fixtures.ts';
-import { PEOPLE_MEDIA } from './people.ts';
 
 const PAIRS = Number(process.env.YANKIE2E_PAIRS ?? '2013');
 const LANES = Number(process.env.YANKIE2E_LANES ?? '1');
 const CALLS = Number(process.env.YANKIE2E_CALLS ?? '300');
+/** The people of the real calls: the seeded users of the other flows, which do not run here. */
+const FIRST_PERSON = 91;
+const PEOPLE_PAIRS = 26;
+const CALLS_PER_PAIR = 3;
 const OFFSETS = Array.from({ length: 61 }, (_, i) => i * 5);
 
 type What = 'list' | 'microphone' | 'camera' | 'stop';
@@ -65,11 +68,12 @@ const CONDITIONS: readonly Condition[] = [
     second: (offset) => [{ what: 'camera', at: offset }],
   },
   {
-    // C1's order: the caller's window, its camera 200 ms later, the other's window around that moment.
+    // C1's order: both windows open the microphone when the call is answered, the caller's camera is
+    // pressed 80 ms later; the other's window comes 100 ms before to 200 ms after the caller's.
     name: 'camera while the other window mounts, new browser',
     fresh: true,
-    first: () => [...mounting(0), { what: 'camera', at: 200 }],
-    second: (offset) => mounting(50 + offset),
+    first: () => [...mounting(100), { what: 'camera', at: 180 }],
+    second: (offset) => mounting(offset),
   },
   {
     // The first page's camera stops (at 450 ms) around the moment the second opens the same device.
@@ -143,7 +147,8 @@ function play(page: Page, start: number, steps: readonly Step[]): Promise<Outcom
                           echoCancellation: true,
                           noiseSuppression: true,
                           autoGainControl: true,
-                        },
+                          voiceIsolation: true,
+                        } as MediaTrackConstraints,
                         video: false,
                       },
                 ),
@@ -266,51 +271,59 @@ test('real calls: the camera pressed while the other window loads', async ({
   test.skip(mediaSkipReason() !== null, mediaSkipReason() ?? '');
   test.setTimeout(3 * 3_600_000);
   const record = testInfo.outputPath('pairs.jsonl');
-  const [ada, can] = await Promise.all(
-    PEOPLE_MEDIA.firstCall.map((ordinal) => person(ordinal, { node: 'media' })),
-  );
-  if (ada === undefined || can === undefined) throw new Error('two people');
-  const t = textsOf(ada);
-  const conversationId = await startDirectChat(ada.page, t, can.displayName);
-  await send(ada.page, t, 'Seni bir dakikalığına arıyorum.');
-  const adaWindow = callWindow(ada.page, t, can.displayName);
-  const camera = adaWindow.getByRole('button', { name: t.callKit('camera'), exact: true });
   let refused = 0;
-  for (let call = 0; call < CALLS; call += 1) {
-    const offset = OFFSETS[call % OFFSETS.length] ?? 0;
-    // Loaded anew: the call window's parts come from the node again, as in C1.
-    await can.page.goto('/');
-    await openConversation(can.page, t, conversationId);
-    await startCall(ada.page, t, conversationId);
-    await expect(camera).toHaveAttribute('aria-pressed', 'false', { timeout: MEDIA_WAIT });
-    const ring = ringBox(can.page, ada.displayName);
-    await ring
-      .getByRole('button', { name: t.callKit('answer'), exact: true })
-      .click({ timeout: MEDIA_WAIT });
-    const answered = Date.now();
-    await sleep(offset);
-    const before = pageGuard.devices.length;
-    await camera.click();
-    const pressed = Date.now() - answered;
-    const settled = () =>
-      pageGuard.devices
-        .slice(before)
-        .filter(({ page }) => page.startsWith(`person ${String(ada.ordinal)},`));
-    await expect
-      .poll(() => settled().some(({ what }) => / (opened|refused) /.test(what)), {
-        timeout: MEDIA_WAIT,
-      })
-      .toBe(true);
-    if (settled().some(({ what }) => what.includes(' refused '))) refused += 1;
-    else await expect(camera).toHaveAttribute('aria-pressed', 'true', { timeout: MEDIA_WAIT });
-    await expect(callWindow(can.page, t, ada.displayName)).toBeVisible({ timeout: MEDIA_WAIT });
-    appendFileSync(
-      record,
-      `${JSON.stringify({ call, offset, answered, pressed, events: deviceLines(pageGuard.devices.slice(before)) })}\n`,
-    );
-    await adaWindow.getByRole('button', { name: t.callKit('leave'), exact: true }).click();
-    await expect(adaWindow).toBeHidden({ timeout: MEDIA_WAIT });
-    await expect(callWindow(can.page, t, ada.displayName)).toBeHidden({ timeout: MEDIA_WAIT });
+  const refusal = ({ page, what }: DeviceEvent, whose: number) =>
+    page.startsWith(`person ${String(whose)},`) && what.includes(' refused ');
+  // Two people make a few calls and go: the node limits how often one person may start a call.
+  for (let call = 0; call < CALLS; call += CALLS_PER_PAIR) {
+    const caller = FIRST_PERSON + 2 * ((call / CALLS_PER_PAIR) % PEOPLE_PAIRS);
+    const [ada, can] = await Promise.all([
+      person(caller, { node: 'media' }),
+      person(caller + 1, { node: 'media' }),
+    ]);
+    const t = textsOf(ada);
+    const conversationId = await startDirectChat(ada.page, t, can.displayName);
+    await send(ada.page, t, 'Seni bir dakikalığına arıyorum.');
+    const adaWindow = callWindow(ada.page, t, can.displayName);
+    const camera = adaWindow.getByRole('button', { name: t.callKit('camera'), exact: true });
+    for (let n = call; n < Math.min(CALLS, call + CALLS_PER_PAIR); n += 1) {
+      const offset = OFFSETS[n % OFFSETS.length] ?? 0;
+      // Loaded anew: the call window's parts come from the node again, as in C1.
+      await can.page.goto('/');
+      await openConversation(can.page, t, conversationId);
+      await startCall(ada.page, t, conversationId);
+      await expect(camera).toHaveAttribute('aria-pressed', 'false', { timeout: MEDIA_WAIT });
+      const ring = ringBox(can.page, ada.displayName);
+      await ring
+        .getByRole('button', { name: t.callKit('answer'), exact: true })
+        .click({ timeout: MEDIA_WAIT });
+      const answered = Date.now();
+      await sleep(offset);
+      const before = pageGuard.devices.length;
+      await camera.click();
+      const pressed = Date.now() - answered;
+      const settled = () =>
+        pageGuard.devices
+          .slice(before)
+          .filter(({ page }) => page.startsWith(`person ${String(caller)},`));
+      await expect
+        .poll(() => settled().some(({ what }) => / (opened|refused) /.test(what)), {
+          timeout: MEDIA_WAIT,
+        })
+        .toBe(true);
+      if (settled().some((event) => refusal(event, caller))) refused += 1;
+      else await expect(camera).toHaveAttribute('aria-pressed', 'true', { timeout: MEDIA_WAIT });
+      await expect(callWindow(can.page, t, ada.displayName)).toBeVisible({ timeout: MEDIA_WAIT });
+      appendFileSync(
+        record,
+        `${JSON.stringify({ call: n, offset, answered, pressed, events: deviceLines(pageGuard.devices.slice(before)) })}\n`,
+      );
+      await adaWindow.getByRole('button', { name: t.callKit('leave'), exact: true }).click();
+      await expect(adaWindow).toBeHidden({ timeout: MEDIA_WAIT });
+      await expect(callWindow(can.page, t, ada.displayName)).toBeHidden({ timeout: MEDIA_WAIT });
+    }
+    await ada.context.close();
+    await can.context.close();
   }
   summary(
     testInfo,
