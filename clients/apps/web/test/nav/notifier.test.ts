@@ -119,6 +119,28 @@ test('a reply is announced by the push table: as a message in a direct chat and 
   );
 });
 
+test("a channel's root message: every message at level all; a call to everyone reaches no other level (the push table)", async () => {
+  const mentions = (userIds: string[], everyone: boolean) => ({ mentions: { userIds, everyone } });
+  const cases: [string, Partial<ConversationView>, Partial<StoredMessage>, boolean][] = [
+    ['all', {}, {}, true],
+    ['all, everyone', {}, mentions([], true), true],
+    ['mentions', { notifyLevel: 'mentions' }, {}, false],
+    ['mentions, everyone', { notifyLevel: 'mentions' }, mentions([], true), false],
+    ['mentions, me', { notifyLevel: 'mentions' }, mentions([SELF], false), true],
+    ['mentions, me and everyone', { notifyLevel: 'mentions' }, mentions([SELF], true), true],
+    ['none, everyone', { notifyLevel: 'none' }, mentions([], true), false],
+  ];
+  const stored = new Map(cases.map(([id, , patch]) => [id, [message(id, 2, patch)]]));
+  const { notifier, shown } = setUp(stored);
+  const start = cases.map(([id, patch]) => view(id, { type: 'channel', ...patch, lastSeq: 1n }));
+  notifier.update(start);
+  notifier.update(start.map((v) => ({ ...v, lastSeq: 2n })));
+  await flush();
+  expect(shown.map(([id]) => id)).toEqual(
+    cases.filter(([, , , announced]) => announced).map(([id]) => id),
+  );
+});
+
 test('a conversation known only from a live message waits for its row; without it in time, no kind is guessed', async () => {
   const stored = new Map<string, StoredMessage[]>([
     ['fresh', [message('fresh', 1, { senderId: OTHER, body: 'hello' })]],

@@ -46,15 +46,16 @@ const READ_BACK = 20;
  * conversation: the newest message that
  * - someone else sent (never one's own, from this or another device),
  * - is not deleted,
- * - is not a call card (M5: the ring and the missed-call notice already told the people rung),
+ * - is not a call card (M5: the ring, the missed-call notice and the notice of a
+ *   meeting's start already told its people),
  * - passes the conversation's settings: never when muted, never at level `none`, at level
- *   `mentions` only when it mentions the user or everyone (T6; the counters do not change),
- * - is not a channel's reply, unless it mentions the user, or everyone at level `all`: a reply
- *   reaches whom the push table names (docs/protocol.md "Push kuralı (T15 a)"), so in a direct
- *   chat or a group it is a message like any other (and still not one the unread count counts),
- *   A channel's root message does not follow that table: it passes by the settings above alone (at
- *   level `all` without a mention, at `mentions` also when it calls everyone; the table sends a
- *   push for neither),
+ *   `mentions` only when it mentions the user, or everyone in a direct chat or a group (T6; the
+ *   counters do not change); in a channel a call to everyone reaches level `all` only, in a root
+ *   message and in a reply alike, as the push table says (docs/protocol.md "Push kuralı (T15 a)"),
+ * - is not a channel's reply that mentions neither the user nor everyone (the same table; in a
+ *   direct chat or a group a reply is a message like any other, and still not one the unread count
+ *   counts). A channel's root message at level `all` is the one difference from the table: it is
+ *   announced without a mention, as the menu's words promise, and gets no push,
  * and only while the user is not reading that conversation. The first state it sees is the
  * starting point: what the device catches up on at sign-in is not announced. A conversation the
  * device knows only from a live message (no `/sync` row yet) is waited for, a few seconds at most,
@@ -174,12 +175,11 @@ export class MessageNotifier {
       if (message.kind === CALL_KIND) continue;
       const named = self !== null && message.mentions?.userIds.includes(self) === true;
       const everyone = message.mentions?.everyone === true;
-      if (onlyMentions && !named && !everyone) continue;
       // A kind not known (no row in time) is taken for a channel's: a reply is not announced to
       // someone it may not reach.
-      const channelReply =
-        message.parentId !== undefined && view.type !== 'dm' && view.type !== 'group';
-      if (channelReply && !named && (onlyMentions || !everyone)) continue;
+      const channel = view.type !== 'dm' && view.type !== 'group';
+      if (onlyMentions && !named && (channel || !everyone)) continue;
+      if (channel && message.parentId !== undefined && !named && !everyone) continue;
       // The title names the sender: a first message often comes from someone not looked up yet.
       const { nameReady } = this.deps;
       if (nameReady !== undefined) {
