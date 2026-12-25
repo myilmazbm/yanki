@@ -5,7 +5,8 @@
 //   ("answer" while it rings for the person, "move here" while another of their devices holds
 //   the seat, "return to call" when this device is in it);
 // - `conversation-banner`: the "live, join" band above the timeline, and the sentence of a refused
-//   start or join (a "ring not allowed" offers a meeting instead);
+//   start or join (a "ring not allowed" offers a meeting instead); it also draws the question a
+//   press of any of these buttons asks while this device is in another call (`./question/`);
 // - `call-back`: "call back" on a call card's row.
 // Nothing is drawn while the entry says calls are not available (below feature level 5, or the
 // node announced no media): the slots stay empty, as they are until this chunk loaded.
@@ -273,6 +274,7 @@ export function LiveBand({ conversationId }: CallSlotProps) {
 
   let band = null;
   let note = null;
+  let question = null;
   if (live !== null) {
     const { calls, state } = live;
     const busy = isBusy(calls, conversationId);
@@ -319,29 +321,40 @@ export function LiveBand({ conversationId }: CallSlotProps) {
       const dismiss = () => {
         dismissNote(calls, conversationId);
       };
-      note =
-        refused.kind === 'ring-not-allowed' ? (
-          <Banner
-            onDismiss={dismiss}
-            action={
-              <Button
-                size="sm"
-                aria-disabled={busy || undefined}
-                onClick={() => {
-                  if (!busy) void act(calls, conversationId, { kind: 'meeting' });
-                }}
-              >
-                {t('startMeeting')}
-              </Button>
-            }
-          >
-            {t('ringNotAllowed')}
-          </Banner>
-        ) : (
-          <Banner tone="warning" onDismiss={dismiss}>
-            {problemText(refused, t)}
-          </Banner>
+      if (refused.kind === 'leave')
+        question = (
+          <refused.Question
+            action={refused.action}
+            onStay={dismiss}
+            onLeave={() => {
+              void act(calls, conversationId, refused.action, true);
+            }}
+          />
         );
+      else
+        note =
+          refused.kind === 'ring-not-allowed' ? (
+            <Banner
+              onDismiss={dismiss}
+              action={
+                <Button
+                  size="sm"
+                  aria-disabled={busy || undefined}
+                  onClick={() => {
+                    if (!busy) void act(calls, conversationId, { kind: 'meeting' });
+                  }}
+                >
+                  {t('startMeeting')}
+                </Button>
+              }
+            >
+              {t('ringNotAllowed')}
+            </Banner>
+          ) : (
+            <Banner tone="warning" onDismiss={dismiss}>
+              {problemText(refused, t)}
+            </Banner>
+          );
     }
   }
   return (
@@ -353,6 +366,7 @@ export function LiveBand({ conversationId }: CallSlotProps) {
           {note}
         </div>
       )}
+      {question}
     </div>
   );
 }

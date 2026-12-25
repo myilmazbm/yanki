@@ -3,11 +3,15 @@
 // Each decodes the others' video; the three windows count the same length. The call goes on while
 // anyone is in it and ends when the last one leaves; its card and length are in the three
 // timelines, and the card read from history after a reload reads as the live one did.
+// Ada leaves the group call by calling Can in their direct conversation: she is asked first; "stay"
+// leaves her in the group call and sends nothing, "leave and start" moves her.
 import { randomUUID } from 'node:crypto';
+import { createTranslator } from '@yanki/i18n';
+import { questionMessages } from '../../src/features/calls/surfaces/question/messages.ts';
 import { durationText } from '../../src/text/callLine.ts';
 import { expect, test } from './fixtures.ts';
 import type { Person } from './fixtures.ts';
-import { openConversation, send, serverHistory, textsOf } from './chat.ts';
+import { openConversation, send, serverHistory, startDirectChat, textsOf } from './chat.ts';
 import { mediaSkipReason } from '../rig/media.ts';
 import {
   band,
@@ -102,11 +106,53 @@ test('a group call: rung, answered, joined later from the band, ended by the las
     )
     .toBeLessThanOrEqual(1);
 
-  // Ada and then Can leave: the call goes on while anyone is in it.
+  // Ada makes her window small and presses "call" in her direct conversation with Can: asked first. She stays: no start was
+  // sent and her seat in the group call is where it was.
+  const tq = createTranslator(questionMessages, ada.locale);
+  const minimised = ada.page.locator('[data-call-window="minimised"]');
+  await windowOf(ada)
+    .getByRole('button', { name: t.callRoom('minimise'), exact: true })
+    .click();
+  await expect(minimised).toBeVisible();
+  const directId = await startDirectChat(ada.page, t, can.displayName);
+  const startsSent: string[] = [];
+  ada.page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && path.endsWith('/calls')) startsSent.push(path);
+  });
+  // By the keyboard: the small window lies over the header's buttons (`IncomingCallStack`).
+  const callCan = ada.page.getByRole('button', { name: t.calls('startCall'), exact: true });
+  const question = ada.page.getByRole('dialog', { name: tq('title') });
+  await callCan.press('Enter');
+  await expect(question).toContainText(tq('startCall'));
+  await question.getByRole('button', { name: tq('stay'), exact: true }).click();
+  await expect(question).toBeHidden();
+  await expect(minimised).toBeVisible();
+  expect(startsSent).toEqual([]);
+  expect(seatOf((await serverCall(ada, callId)).call, ada.userId)).toBe(
+    'CALL_PARTICIPANT_STATE_JOINED',
+  );
+  // She calls all the same: she is out of the group call and in the new one, whose window has the
+  // focus; Can, in a call, sees the ring. She gives the call up and comes back to the group.
+  await callCan.press('Enter');
+  await question.getByRole('button', { name: tq('leaveStart'), exact: true }).click();
+  const directWindow = callWindow(ada.page, t, can.displayName);
+  await expect(directWindow).toBeVisible({ timeout: MEDIA_WAIT });
+  await expect(directWindow).toBeFocused();
+  await expect(minimised).toHaveCount(0);
+  expect(startsSent).toEqual([`/api/v1/conversations/${directId}/calls`]);
+  await expect(canRing).toBeVisible({ timeout: MEDIA_WAIT });
+  await directWindow.getByRole('button', { name: t.callKit('leave'), exact: true }).click();
+  await expect(directWindow).toBeHidden({ timeout: MEDIA_WAIT });
+  await expect(canRing).toBeHidden({ timeout: MEDIA_WAIT });
+  await openConversation(ada.page, t, groupId);
+
+  // Ada is out, then Can leaves: the call goes on while anyone is in it.
   for (const leaving of [ada, can]) {
-    await windowOf(leaving)
-      .getByRole('button', { name: t.callKit('leave'), exact: true })
-      .click();
+    if (leaving === can)
+      await windowOf(can)
+        .getByRole('button', { name: t.callKit('leave'), exact: true })
+        .click();
     await expect(windowOf(leaving)).toBeHidden({ timeout: MEDIA_WAIT });
     await expect
       .poll(async () => seatOf((await serverCall(ada, callId)).call, leaving.userId), {
