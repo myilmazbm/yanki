@@ -5,10 +5,14 @@
 // silent on a node that does not announce the audit.
 import { MemoryStorage, noopLogger } from '@yanki/core';
 import type { ChatClient, LossAuditResult, NetworkMonitor, TimerHost } from '@yanki/core';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { createClient, scheduleClientLossAudit } from '../../src/data/engine.ts';
 import { LOSS_AUDIT_MARK_KEY, scheduleLossAudit } from '../../src/data/lossAudit.ts';
 import type { AppServices } from '../../src/platform/services.tsx';
+
+// The virtual clock takes real turns of the event loop, up to four seconds of them in one test: its
+// total is no claim, and five seconds is too near on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
