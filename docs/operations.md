@@ -131,6 +131,10 @@ diske konmaz.
    `CREATOR OWNER` girdisi (kimseye erişim vermeyen bir yer tutucu) olduğu gibi kalır ve başka hiçbir hesabın erişimi
    değişmez. Veremezse klasörlere, programa ve servise dokunmadan durur;
    iletisi sertifikayı ve nedeni söyler. `-ConfigOnly` izin vermez (MSI yolunda izni `-AclOnly` verir, bölüm 4.1).
+   **Daha önce verilmiş izinler.** Bu sürümden önce (betikle ya da aşağıdaki blokla) izin verilmiş bir CNG anahtarının dosyasında,
+   dosyanın sahibi olan hesap için açık bir `FullControl` girdisi kalmış olabilir; betiği yeniden çalıştırmak onu göstermez ve
+   kaldırmaz. Dosyanın erişim listesine bakın: girdi bir yöneticinin kişisel hesabınaysa ve bilerek verilmediyse kaldırın;
+   SYSTEM ve Administrators girdilerine dokunmayın.
 
    **Elle** yalnız iki durumda verilir. (a) Sertifika sonradan yeni bir anahtarla değiştirildiyse: aşağıdaki blokla ya da
    `Install-Yanki.ps1 -AclOnly -ServiceAccount 'CORP\yanki$' -CertificateThumbprint <yeni-parmak-izi>` ile (klasör izinlerini de
