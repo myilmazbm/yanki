@@ -3423,6 +3423,11 @@ export interface components {
        * @description Server clock.
        */
       serverTime: string;
+      /**
+       * @description The line of history the node serves (opaque, at most 64 characters): another value than the last one means that the
+       *     store went back or was replaced, and the client drops the conversations it holds. Omitted while the node does not know it.
+       */
+      lineage?: null | string;
     };
     /** @description A team as the caller sees it (the protocol's team object). */
     TeamDto: {
