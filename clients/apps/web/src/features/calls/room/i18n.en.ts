@@ -35,6 +35,10 @@ export default {
   speakerWaiting:
     'Speakers are listed once the microphone is allowed. Until then the sound comes from the system’s default speaker.',
 
+  micWaitingShort: 'Not allowed yet: turn the microphone on',
+  cameraWaitingShort: 'Not allowed yet: turn the camera on',
+  speakerWaitingShort: 'Listed once the microphone is allowed',
+
   micDenied:
     'The browser does not allow the microphone. Allow it from the site icon (the lock) in the address bar, then try again.',
   cameraDenied:

@@ -37,6 +37,11 @@ export default defineCatalog({
   speakerWaiting:
     'Hoparlörler mikrofona izin verilince listelenir. Ses şimdilik sistemin varsayılan hoparlöründen gelir.',
 
+  // The same in one line of the menu.
+  micWaitingShort: 'Henüz izin verilmedi: mikrofonu açın',
+  cameraWaitingShort: 'Henüz izin verilmedi: kamerayı açın',
+  speakerWaitingShort: 'Mikrofona izin verilince listelenir',
+
   // A microphone or camera that could not be used, in words a person can act on.
   micDenied:
     'Tarayıcı mikrofona izin vermiyor. Adres çubuğundaki site simgesinden (kilit) mikrofona izin verin, sonra yeniden deneyin.',

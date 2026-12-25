@@ -874,16 +874,21 @@ function markedDevice(
   );
 }
 
-/** What an empty list of a kind says; `undefined`: none was found. */
-function useEmptyText({ self }: MediaSnapshot, lists: DeviceLists) {
+const WAITING_TEXT = {
+  microphone: ['micWaiting', 'micWaitingShort'],
+  camera: ['cameraWaiting', 'cameraWaitingShort'],
+  speaker: ['speakerWaiting', 'speakerWaitingShort'],
+} as const;
+
+/** What an empty list of a kind says (`short`: in the menu); `undefined`: none was found. */
+function useEmptyText({ self }: MediaSnapshot, lists: DeviceLists, short: boolean) {
   const t = useT(roomMessages);
-  return (kind: DeviceKind): string | undefined => {
-    if (lists.access[kind] === 'granted') return undefined;
-    if (kind === 'speaker') return t('speakerWaiting');
-    // Opening it was tried, and the browser answered that there is none.
-    if ((kind === 'microphone' ? self.micProblem : self.cameraProblem) === 'none') return undefined;
-    return t(kind === 'microphone' ? 'micWaiting' : 'cameraWaiting');
-  };
+  // A kind whose opening was tried, and the browser answered that there is none.
+  const none = { microphone: self.micProblem, camera: self.cameraProblem, speaker: undefined };
+  return (kind: DeviceKind): string | undefined =>
+    lists.access[kind] === 'granted' || none[kind] === 'none'
+      ? undefined
+      : t(WAITING_TEXT[kind][short ? 1 : 0]);
 }
 
 /** A device that failed, in a sentence, with a retry. */
@@ -952,7 +957,7 @@ function DeviceMenu({
   /** A webinar's viewer chooses only the speaker (m5-web-meeting). */
   readonly viewer: boolean;
 }) {
-  const empty = useEmptyText(snapshot, lists);
+  const empty = useEmptyText(snapshot, lists, true);
   if (viewer && !speakerChoice()) return null;
   return (
     <Menu align="end" trigger={<CallAction kind="more" />}>
@@ -1135,7 +1140,7 @@ function PreJoin({
   const { self } = snapshot;
   const level = useLevel(media, self.micOn);
   const join = useRef<HTMLButtonElement>(null);
-  const empty = useEmptyText(snapshot, lists);
+  const empty = useEmptyText(snapshot, lists, false);
   // Refused before this call: said as a refusal in it is (in the shell the policy refuses, K6).
   const problemOf = (kind: 'microphone' | 'camera'): DeviceProblem | undefined =>
     (kind === 'microphone' ? self.micProblem : self.cameraProblem) ??

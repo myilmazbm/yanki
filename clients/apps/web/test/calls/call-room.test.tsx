@@ -666,9 +666,8 @@ describe('the call window', () => {
       await openCall({ via: 'answer' });
       await userEvent.click(await screen.findByRole('button', { name: 'More actions' }));
       const menu = await screen.findByRole('menu');
-      expect(menu.textContent).toContain('The microphone has not been allowed yet.');
-      expect(menu.textContent).toContain('The camera has not been allowed yet.');
-      expect(menu.textContent).toContain('listed once the microphone is allowed');
+      expect(menu.textContent).toContain('Not allowed yet: turn the camera on');
+      expect(menu.textContent).toContain('Listed once the microphone is allowed');
       expect(menu.textContent).not.toMatch(/found/);
     } finally {
       Reflect.deleteProperty(HTMLMediaElement.prototype, 'setSinkId');

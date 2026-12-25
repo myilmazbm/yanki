@@ -97,23 +97,17 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
     this.emit('muted');
     return Promise.resolve(this);
   }
-  unmute(): Promise<this> {
+  // eslint-disable-next-line @typescript-eslint/require-await -- as the library: a rejection
+  async unmute(): Promise<this> {
     // As the library: "Track already unmuted" changes nothing, also for an ended track.
-    if (!this.isMuted) return Promise.resolve(this);
-    if (this.unmuteError !== undefined) {
-      const error: unknown = this.unmuteError;
-      this.unmuteError = undefined;
-      return Promise.reject(error instanceof Error ? error : new Error('unmute'));
-    }
-    if (this.ended || this.pending)
-      try {
-        this.open();
-      } catch (error) {
-        return Promise.reject(error as Error);
-      }
+    if (!this.isMuted) return this;
+    const error: unknown = this.unmuteError;
+    this.unmuteError = undefined;
+    if (error !== undefined) throw error instanceof Error ? error : new Error('unmute');
+    if (this.ended || this.pending) this.open();
     this.isMuted = false;
     this.emit('unmuted');
-    return Promise.resolve(this);
+    return this;
   }
   /**
    * As the library: a muted track captures the device only when it is turned on; a switch that

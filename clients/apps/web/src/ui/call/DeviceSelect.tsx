@@ -201,7 +201,10 @@ export interface DeviceMenuGroupProps {
   readonly devices: readonly DeviceOption[];
   readonly value: string | undefined;
   readonly onValueChange: (id: string) => void;
-  /** As `DeviceSelect`'s: the permission was refused; what an empty list means otherwise. */
+  /**
+   * As `DeviceSelect`'s: the permission was refused; what an empty list means otherwise (one short
+   * line, as every item of a menu).
+   */
   readonly blocked?: boolean;
   readonly empty?: string | undefined;
 }
@@ -231,9 +234,7 @@ export function DeviceMenuGroup({
       </div>
       {devices.length === 0 ? (
         <MenuItem disabled onSelect={() => undefined}>
-          <span className="yc:max-w-72">
-            {blocked ? t(blockedTexts[kind]) : (empty ?? t(none[kind]))}
-          </span>
+          {blocked ? t(blockedTexts[kind]) : (empty ?? t(none[kind]))}
         </MenuItem>
       ) : (
         <MenuRadioGroup value={value ?? ''} onValueChange={onValueChange}>
