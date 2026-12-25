@@ -90,7 +90,7 @@ class FlakyStorage extends MemoryStorage {
 /** A server that holds seqs 1..lastSeq of one conversation. */
 function setup(serverLastSeq: bigint, storage = new FlakyStorage()) {
   const clock = createFakeClock();
-  const server = { lastSeq: serverLastSeq, visibleFromSeq: 1n };
+  const server = { lastSeq: serverLastSeq, visibleFromSeq: 1n, historyReads: 0 };
   const api = {
     sync: (): Promise<SyncResult> =>
       Promise.resolve({
@@ -98,6 +98,7 @@ function setup(serverLastSeq: bigint, storage = new FlakyStorage()) {
         serverTime: 0,
       }),
     history: (_id: string, query: { afterSeq?: bigint; limit?: number } = {}) => {
+      server.historyReads += 1;
       const from = (query.afterSeq ?? 0n) + 1n;
       const low = from > server.visibleFromSeq ? from : server.visibleFromSeq;
       const messages: StoredMessage[] = [];
@@ -196,6 +197,42 @@ describe('sync engine (review fixes)', () => {
     await t.settle(31_000);
     expect(t.engine.conversation(CONV)?.seqWatermark).toBe(30n);
     expect(await t.seqs()).toEqual(Array.from({ length: 20 }, (_, i) => BigInt(i + 11)));
+    t.engine.dispose();
+  });
+
+  it('reads once for a hole the server does not close, and again when something new comes', async () => {
+    const t = setup(10n);
+    await t.engine.open(USER);
+    await t.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    // 11 is missing here and at the server the fill reads: the pass moves nothing. Its own page
+    // must not count as news (it re-armed the fill at 0 ms, without end).
+    t.engine.handleFrame(appended(12n));
+    await t.settle(5_000);
+    expect(t.server.historyReads).toBe(1);
+    t.server.lastSeq = 13n;
+    t.engine.handleFrame(appended(13n));
+    await t.settle(5_000);
+    expect(t.server.historyReads).toBe(2);
+    expect(t.engine.conversation(CONV)?.seqWatermark).toBe(13n);
+    t.engine.dispose();
+  });
+
+  it('closes a hole below a raised visibility frontier from an empty page', async () => {
+    // Removed and added back without the history, both hints lost, nothing written since: the page
+    // after 10 is empty and starts at 13.
+    const t = setup(12n);
+    await t.engine.open(USER);
+    await t.engine.applySync({ conversations: [row(10n)], serverTime: 0 }, new Map());
+    t.engine.handleFrame(appended(12n));
+    t.server.visibleFromSeq = 13n;
+    await t.settle(5_000);
+    const c = t.engine.conversation(CONV);
+    expect([c?.lastSeq, c?.historyFrontier, c?.seqWatermark, c?.seqApplied]).toEqual([
+      12n,
+      12n,
+      12n,
+      [],
+    ]);
     t.engine.dispose();
   });
 

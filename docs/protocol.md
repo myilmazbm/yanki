@@ -227,7 +227,8 @@ Kurallar (istemci):
    aynı tarihçe, başka değer "depo geri gitti ya da değişti" demektir. İstemci son değeri sohbet durumuyla birlikte saklar.
    Gelen değer saklanandan farklıysa istek çıkarken bildiği **her** konuşmanın yerel durumunu (mesajlar, su işaretleri, okuma
    imleci) sayaçlara bakmadan atar, satırları bu yanıttan ilk kez görülmüş gibi kurar, sonra yeni değeri saklar; atılan okuma
-   imleçlerini `MarkRead` ile göndermez. Oturum, işlem kuyruğundaki gönderilmemiş mesajlar ve taslaklar kalır. İstek yoldayken
+   imleçlerini `MarkRead` ile göndermez. Oturum, işlem kuyruğundaki gönderilmemiş mesajlar ve taslaklar kalır (artık
+   listelenmeyen konuşmanınkiler dışında: "Outbox kuralları (T11)", istisna). İstek yoldayken
    gelen olaylar atılan durumla gitmiş olabileceği için ardından bir `/sync` daha ister. Saklanan değer yoksa (bu kuralı bilen ilk
    çalışma) yalnız saklar; yanıtta değer yoksa (eski sunucu ya da değeri henüz okuyamamış düğüm) hiçbir şey yapmaz ve sakladığını
    korur.
@@ -442,7 +443,8 @@ konuşmada da kabul edilir. Değer gerçekten arttıysa kullanıcının **her** 
 `ReadUpdated` arasında sıra garantisi yoktur. Okunmamış sayısı `lastSeq − lastReadSeq`'tir.
 İstemci aynı konuşma için en çok saniyede bir `MarkRead` gönderir. `/sync` isteği yola çıktığında yerel okuma
 imleci satırın `lastReadSeq`'inin önündeyse istemci okumasını (yerel imleci) `MarkRead` ile yeniden gönderir.
-Bağlantı yokken istenmiş ya da yanıtsız kalmış bir okuma `Welcome`'da değil, yeni bağlantının ilk `/sync`'inden sonra gider:
+Her `MarkRead` bağlantının ilk başarılı `/sync`'ini (`Welcome`'dan sonra yola çıkanı) bekler: bağlantı yokken istenmiş ya da
+yanıtsız kalmış bir okuma da, `Welcome` ile o `/sync` arasında istenen de ondan sonra gider (ekranda okuma hemen görünür).
 `/sync` başka bir `lineage` getirirse o `seq` artık kullanıcının görmediği bir mesajındır ve gönderilmez (kural 6).
 Başka üyelere okundu bilgisi (görüldü) M2'de yoktur.
 
@@ -458,9 +460,10 @@ jitter'lı); kendisi çıkarıldıysa konuşmayı listesinden kaldırır (sunucu
 durumlarda yalnız üye listesini eskimiş sayar.
 
 **M3 değişikliği**: kanalda bir üyenin rolü değişince (kanal yöneticisi rolü, "HTTP API (M3)") de `membersRev` 1 artar ve
-`addedUserIds`/`removedUserIds` boş bir `MembershipChanged` her üyeye gider. Böyle bir çerçeveyi alan istemci üye listesini
-eskimiş sayar ve ayrıca `/sync` çağırır (aynı birleştirme ve `[0, 2 sn]` jitter'la), çünkü kendi `role`'ü değişmiş olabilir
-(rol değişikliği seyrektir).
+`addedUserIds`/`removedUserIds` boş bir `MembershipChanged` her üyeye gider. Çerçeve kimin rolünün değiştiğini söylemez; tek
+başına kimseden `/sync` istemez, alan istemci yalnız üye listesini eskimiş sayar. Rolü değişen üye, ve yalnız o, kendi
+bağlantılarında ayrıca `ConversationUpdated` alır ("İpuçları (M3)"; iki çerçevenin sırası belirsizdir) ve yeni `role`'ünü onun
+istediği `/sync`'te okur.
 
 ## Odak ve typing (`Focus`, `Typing`)
 
@@ -747,6 +750,11 @@ M2'de uç listesi istemcinin yapılandırmasından gelir; sunucu uç listesi duy
 - Outbox kaydı ancak ack'in sonucu (mesaj `id`, `seq`) yerel depoya aynı atomik yazımda uygulandıktan sonra silinir.
 - Kalıcı hatada kayıt silinmez; kullanıcıya "gönderilemedi" olarak gösterilir (sıradaki gönderim devam eder). Ayrıntılı politika
   `docs/client-core.md`'dedir.
+- **İstisna: artık listelenmeyen konuşma.** Art arda iki `/sync` yanıtının (ikincisinin isteği birincisi uygulandıktan sonra
+  çıkmıştır) listelemediği konuşmanın kayıtları, bekleyen de "gönderilemedi" olan da, onlara bağlı işlemlerle birlikte kuyruktan
+  düşer: kullanıcı üye değildir, sunucu onları kalıcı olarak reddeder. Tek yanıt ya da `MembershipChanged` yetmez (kişi o arada
+  geri eklenmiş olabilir); böyle kaydı olan istemci ikinci `/sync`'i kendisi ister. Geri yüklemeden sonra da geçerlidir: geri
+  yüklenen sunucuda olmayan konuşma onları alamaz.
 - M3'te outbox sıralı işlem kuyruğuna genişler: "İşlem kuyruğu (T14)".
 
 ## Mesh (M2)
@@ -1313,6 +1321,7 @@ başlangıç, yeniden bağlanma, bağlıyken periyodik) `GET /api/v1/teams`'i de
 | `ConversationUpdated` | konuşmanın adı, konusu ya da arşiv durumu değişti | konuşmanın her üyesi | `/sync` (`[0, 2 sn]` jitter, birleştirilmiş) |
 | `ConversationUpdated` | bir üyenin kendi `muted`/`notifyLevel` ayarı değişti | o üyenin her bağlantısı | `/sync` (aynı) |
 | `ConversationUpdated` | alıcı bir kanalın ya da grubun sahipliğini devraldı ("Sahiplik devri") | yalnız devralanın her bağlantısı | `/sync` (aynı) |
+| `ConversationUpdated` | alıcının kanaldaki rolü değişti (kanal yöneticisi yapıldı ya da rolü geri alındı) | yalnız o üyenin her bağlantısı | `/sync` (aynı) |
 | `TeamUpdated` | takımın kendisi değişti (adı ya da açıklaması) | takımın her üyesi (değişiklikten sonraki Genel üyeleri) | `GET /api/v1/teams` (`[0, 10 sn]` düzgün rastgele gecikme, birleştirilmiş) |
 | `TeamUpdated` | alıcının kendi takım üyeliği ya da rolü değişti: takımı oluşturdu, takıma eklendi, takımdan çıkarıldı ya da ayrıldı, rolü değişti | yalnız o kullanıcının her bağlantısı | aynı |
 | `MembershipChanged` (M2) | M2'deki gibi; M3'te kanal oluşturma, kanala katılma, ayrılma, ekleme, çıkarma, kanal yöneticisi rolünün değişmesi ve takım üyeliğinin Genel'e ve kanallara yansıması da | M2 kuralı | M2 kuralı ("Üyelik ipuçları", M3 değişikliği) |
@@ -1413,7 +1422,7 @@ ulaşan istek, sonunda bir şey değiştirmese de kovadan düşer.
 | `POST /api/v1/channels/{id}/leave` | → `200 {}` | üye değil → `404`; Genel → `403`; yönetim kovası → `429`; ayrılma (`MembershipChanged`, sahiplik devri) |
 | `POST /api/v1/channels/{id}/members` | `{"userIds": […]}` → `200 {"membersRev", "added": […]}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim → `400`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; etkin rol yetmiyor → `403`; yinelenenler çıkarıldıktan sonra 250'den çok kimlik → `422`; yönetim kovası → `429`; bilinmeyen, etkin olmayan ya da takım üyesi olmayan kullanıcı → `404`; ekleme (`visibleFromSeq = 1`, `lastReadSeq` = o anki `lastSeq`, `MembershipChanged`) |
 | `DELETE /api/v1/channels/{id}/members/{userId}` | → `200 {"membersRev"}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; hedef kendisi → `…/leave` gibi (yanıt yine `{"membersRev"}`); Genel → `403`; etkin rol yetmiyor → `403`; hedef kanalın sahibi (saklanan rol `owner`) → `403` (takım sahibi için de: sahip ayrılarak, takımdan çıkarılarak ya da admin panelinden gider, her durumda "Sahiplik devri" işler); yönetim kovası → `429`; hedef üye değil → `200`; çıkarma (`MembershipChanged`) |
-| `PUT /api/v1/channels/{id}/members/{userId}/role` | `{"role": "admin" \| "member"}` → `200 {"membersRev"}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim (`role` bu ikisinden biri değil; `"owner"` da biçim hatasıdır: sahiplik elle devredilmez) → `400`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; çağıranın etkin rolü `owner` değil → `403`; hedef kanalın üyesi değil → `404`; hedef kanalın sahibi (saklanan rol `owner`) ya da çağıranın kendisi → `403`; yönetim kovası → `429`; yazma: rol aynıysa değişiklik ve olay yok (`membersRev` değişmez); değiştiyse `membersRev` artar ve `MembershipChanged{conversationId, membersRev}` (eklenen ve çıkarılan listeleri boş) kanalın her üyesine gider. Genel kanalda da geçerlidir |
+| `PUT /api/v1/channels/{id}/members/{userId}/role` | `{"role": "admin" \| "member"}` → `200 {"membersRev"}` | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim (`role` bu ikisinden biri değil; `"owner"` da biçim hatasıdır: sahiplik elle devredilmez) → `400`; çağıran kanalın üyesi değil (üye olmayan takım sahibi) → `403`; çağıranın etkin rolü `owner` değil → `403`; hedef kanalın üyesi değil → `404`; hedef kanalın sahibi (saklanan rol `owner`) ya da çağıranın kendisi → `403`; yönetim kovası → `429`; yazma: rol aynıysa değişiklik ve olay yok (`membersRev` değişmez); değiştiyse `membersRev` artar ve `MembershipChanged{conversationId, membersRev}` (eklenen ve çıkarılan listeleri boş) kanalın her üyesine, `ConversationUpdated` yalnız hedefe gider. Genel kanalda da geçerlidir |
 | `PATCH /api/v1/channels/{id}` | `{"title"?, "topic"?, "archived"?}` → `200 {"channel": Kanal}`; boş `topic` konuyu siler | kanal yok ya da çağıran kanal üyesi değil ve takım sahibi değil → `404`; biçim (`visibility` dahil) → `400`; etkin rol yetmiyor → `403`; Genel'in `title`'ı ya da `archived`'ı → `403`; uzunluk → `422`; yönetim kovası → `429`; yazma; değiştiyse kanalın üyelerine `ConversationUpdated` |
 | `PUT /api/v1/conversations/{id}/settings` | `{"muted"?, "notifyLevel"?}` → `200 {"conversation": <sync satırı>}` | üye değil → `404`; biçim → `400`; yönetim kovası → `429`; yazma; değiştiyse `ConversationUpdated` yalnız çağıranın bağlantılarına. Her konuşma türünde |
 
@@ -1502,7 +1511,7 @@ ekleme, tepki kaldırma. Kuyruk kalıcıdır: çevrimdışı yapılan işlem kay
    `INTERNAL`, zaman aşımı, bağlantı kopması geçicidir ve aynı işlem yeniden gönderilir (düzenleme, tepki ve silme idempotenttir;
    gönderim aynı `clientMsgId` ile). Tanınmayan bir `ErrorCode` kalıcıdır ("Duyuru ve sürüm uyumu (T8)"). Kalıcı hatada işlem bir
    daha gönderilmez ve kullanıcıya bildirilir: düzenleme, silme ve tepki işlemi kuyruktan çıkar ve bekleyen katmanı kalkar;
-   gönderimin kaydı M2'deki gibi silinmez, "gönderilemedi" olarak kalır ("Outbox kuralları") ve ona bağlı işlemler kural 4'le
+   gönderimin kaydı M2'deki gibi silinmez, "gönderilemedi" olarak kalır ("Outbox kuralları", istisnasıyla) ve ona bağlı işlemler kural 4'le
    düşer.
 6. **M3 işlemleri** `featureLevel < 3` olan bağlantıda gönderilmez ve bekler ("Duyuru ve sürüm uyumu"). M3 işlemi olan bir
    gönderim (yanıt, mention) bu yüzden beklerken, kural 1 gereği aynı konuşmadaki sonraki gönderimler de bekler.
@@ -1512,7 +1521,8 @@ ekleme, tepki kaldırma. Kuyruk kalıcıdır: çevrimdışı yapılan işlem kay
 8. Aynı mesaja birden çok **iletilmemiş** düzenleme varsa istemci yalnız sonuncusunu gönderebilir; aynı emojiye iletilmemiş ekleme
    ve kaldırma çifti birbirini götürebilir. Bu birleştirmeler sonucu değiştirmez ve isteğe bağlıdır.
 9. Kuyruk kaydı, ack'in sonucu yerel depoya aynı atomik yazımda uygulandıktan sonra silinir (M2 kuralı; düzenleme ve tepkide sonuç,
-   katmanın ack `rev`'idir).
+   katmanın ack `rev`'idir). Art arda iki `/sync`'in listelemediği konuşmanın gönderimleri ack beklemeden düşer ("Outbox
+   kuralları", istisna).
 
 **Depolama sürümü v2** (T14; `docs/client-core.md`'nin depolama sözleşmesi). M3 istemcisi M2'nin yerel deposunu ilk açışta v2'ye
 yükseltir. M2 istemcisinin sakladığı mesajlar M3 alanlarını taşımaz ama su işaretleri onları eksiksiz sayar; yükseltme bu yüzden

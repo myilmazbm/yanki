@@ -28,7 +28,8 @@ namespace Yanki.Core.Teams;
 /// <see cref="CancellationToken.None"/>, and the node's member cache is told every new <c>members_rev</c> at once:
 /// <c>TeamUpdated</c> for the team itself (routed through General's members) and to the users whose own team membership
 /// or role changed; <c>MembershipChanged</c> per channel whose member set changed (creation included); a channel's own
-/// change (title, topic, archive) as <c>ConversationUpdated</c> to its members only; settings to the member only. A change
+/// change (title, topic, archive) as <c>ConversationUpdated</c> to its members only; settings, and a
+/// channel role that changed, to the member concerned only. A change
 /// to the channel list is never sent to the team. The per-team coalescing window is the delivery side's.</para>
 /// </remarks>
 public sealed class TeamCommands
@@ -620,8 +621,9 @@ public sealed class TeamCommands
     /// <c>PUT /api/v1/channels/{id}/members/{userId}/role</c>: no such channel, or neither a member nor the team owner →
     /// NotFound; format (<c>admin</c> or <c>member</c> only) → BadRequest; a non-member team owner → Forbidden; effective
     /// role not owner → Forbidden; target not a member → NotFound; the target is the stored owner or the caller →
-    /// Forbidden; management bucket → RateLimited; write (when it changed: <c>members_rev</c> + 1 and an empty
-    /// <c>MembershipChanged</c> to every member).
+    /// Forbidden; management bucket → RateLimited; write (when it changed: <c>members_rev</c> + 1, an empty
+    /// <c>MembershipChanged</c> to every member and, as that frame names nobody, <c>ConversationUpdated</c> to the target
+    /// alone: only the person whose role changed reads <c>/sync</c>).
     /// </summary>
     public async Task<TeamOutcome<ChannelMemberChangeResult>> SetChannelRoleAsync(Guid channelId, Guid actorId, Guid targetUserId, ConversationRole? newRole, bool tooLarge, CancellationToken cancellationToken)
     {
@@ -667,6 +669,7 @@ public sealed class TeamCommands
         {
             case TeamOutcomeStatus.Changed:
                 await AnnounceAsync(new ChannelMembershipChange(channelId, result.MembersRev, [], []));
+                await _events.PublishAsync(new ConversationUpdatedEvent(channelId, ConversationUpdateScope.OneMember, 0, targetUserId), CancellationToken.None);
                 return TeamOutcome<ChannelMemberChangeResult>.Ok(result);
 
             case TeamOutcomeStatus.NoChange:

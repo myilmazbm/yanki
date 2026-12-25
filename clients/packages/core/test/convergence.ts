@@ -9,7 +9,7 @@ import type {
 } from '@yanki/test-utils';
 import { allowedMyReaction } from '@yanki/test-utils';
 import { UNKNOWN_MESSAGE_KIND } from '../src/index.js';
-import type { StoredMessage } from '../src/index.js';
+import type { StoredMessage, WriteBatch } from '../src/index.js';
 import { myReaction } from '../src/sync/rules.js';
 import { derivedThread, derivedThreads } from '../src/store/views.js';
 import type { ChatHarness, ChatHarnessOptions, ClientView } from './chat-harness.js';
@@ -364,8 +364,29 @@ export async function runConvergence(
 ): Promise<void> {
   const { onFault, chaos, ...harness } = options;
   const observed: { h?: ChatHarness } = {};
+  /** clientMsgId → its conversation and the last `/sync` answer served before it was written. */
+  const sends = new Map<string, { c: string; after: ReadonlySet<string> | undefined }>();
+  /**
+   * Sends that did leave the queue with their conversation, and rightly so ("Outbox kuralları
+   * (T11)", the exception): the process removed the entry without storing its message, and the last
+   * two `/sync` answers it got, both served after the send was written, do not list the conversation.
+   * Only these may be missing on the server, with the edits that waited for their id. An entry that
+   * goes in any other way is a loss.
+   */
+  const dropped = new Set<string>();
+  const onWrite = (batch: WriteBatch): void => {
+    const [first, second] = observed.h?.syncAnswers.slice(-2) ?? [];
+    if (first === undefined || second === undefined) return;
+    for (const id of batch.deleteOutbox ?? []) {
+      const send = sends.get(id);
+      if (send === undefined || send.after === first || send.after === second) continue;
+      if (first.has(send.c) || second.has(send.c)) continue;
+      if (batch.putMessages?.some((m) => m.clientMsgId === id) !== true) dropped.add(id);
+    }
+  };
   const h = createChatHarness({
     ...harness,
+    onWrite,
     ...(onFault === undefined
       ? {}
       : {
@@ -451,7 +472,9 @@ export async function runConvergence(
       body: string,
       extras?: Parameters<typeof h.client.send>[3],
     ): Promise<string> => {
+      const after = h.syncAnswers.at(-1);
       const clientMsgId = await h.client.send(c, body, '', extras);
+      sends.set(clientMsgId, { c, after });
       sent.set(c, [...(sent.get(c) ?? []), clientMsgId]);
       return clientMsgId;
     };
@@ -742,11 +765,12 @@ export async function runConvergence(
     const refused = new Set(failed.map((entry) => entry.clientMsgId));
     // Exactly once and in send order, per conversation, as the owner (always a member) sees it.
     for (const [c, ids] of sent) {
-      const expected = ids.filter((id) => !refused.has(id));
       const owner = owners[conversations.indexOf(c)] ?? bob;
       const onServer = (h.server.truth(owner).messages.get(c) ?? []).filter(
         (m) => m.senderId === h.userId && !deviceIds.has(m.id),
       );
+      const stored = new Set(onServer.map((m) => m.clientMsgId));
+      const expected = ids.filter((id) => !refused.has(id) && (stored.has(id) || !dropped.has(id)));
       expect(onServer.map((m) => m.clientMsgId)).toEqual(expected);
       // An edit of a send lands, whether it rewrote the entry or followed it.
       for (const m of onServer) {
@@ -754,6 +778,7 @@ export async function runConvergence(
         if (
           body !== undefined &&
           m.deletedAt === undefined &&
+          !dropped.has(m.clientMsgId) &&
           !failedOps.has(`${m.id}|edit`) &&
           !failedOps.has(`${m.clientMsgId}|edit`)
         )

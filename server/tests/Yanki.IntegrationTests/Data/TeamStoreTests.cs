@@ -203,21 +203,35 @@ public sealed class TeamStoreTests(YankiDatabaseFixture fixture) : IClassFixture
         ConversationUpdatedEvent updated = Assert.IsType<ConversationUpdatedEvent>(Assert.Single(_events.Take()));
         Assert.Equal((pc, ConversationUpdateScope.Members), (updated.ConversationId, updated.Scope));
 
-        // P13 (b): the owner makes carol admin (members_rev rises, an empty MembershipChanged); "owner" is a format error;
+        // P13 (b): the owner makes carol admin (members_rev rises, an empty MembershipChanged to all, then the hint that asks
+        // for a /sync to carol alone; the same when the role is taken back and given again); "owner" is a format error;
         // the admin cannot change roles nor remove the owner; the owner removes the admin.
         Assert.Equal(ConversationOutcomeStatus.BadRequest, (await commands.SetChannelRoleAsync(pc, bob, carol, ConversationRole.Owner, false, Ct)).Status);
         Assert.Equal(3L, (await commands.SetChannelRoleAsync(pc, bob, carol, ConversationRole.Admin, false, Ct)).Value!.MembersRev);
-        Assert.Equal((pc, 3L), Membership(Assert.Single(_events.Take())));
+        AssertRoleHints(3L);
         Assert.Equal(3L, (await commands.SetChannelRoleAsync(pc, bob, carol, ConversationRole.Admin, false, Ct)).Value!.MembersRev);
         Assert.Empty(_events.Take());
+        Assert.Equal(4L, (await commands.SetChannelRoleAsync(pc, bob, carol, ConversationRole.Member, false, Ct)).Value!.MembersRev);
+        AssertRoleHints(4L);
+        Assert.Equal(5L, (await commands.SetChannelRoleAsync(pc, bob, carol, ConversationRole.Admin, false, Ct)).Value!.MembersRev);
         Assert.Equal(ConversationOutcomeStatus.Forbidden, (await commands.SetChannelRoleAsync(pc, carol, bob, ConversationRole.Member, false, Ct)).Status);
         Assert.Equal(ConversationOutcomeStatus.Forbidden, (await commands.RemoveChannelMemberAsync(pc, carol, bob, Ct)).Status);
-        Assert.Equal(4L, (await commands.RemoveChannelMemberAsync(pc, bob, carol, Ct)).Value!.MembersRev);
+        Assert.Equal(6L, (await commands.RemoveChannelMemberAsync(pc, bob, carol, Ct)).Value!.MembersRev);
         Assert.Equal(ConversationOutcomeStatus.Ok, (await commands.RemoveChannelMemberAsync(pc, bob, dave, Ct)).Status);
 
         // P15 (a) holds for the team owner too, even as a channel member.
         await commands.AddChannelMembersAsync(pc, bob, [alice], false, Ct);
         Assert.Equal(ConversationOutcomeStatus.Forbidden, (await commands.RemoveChannelMemberAsync(pc, alice, bob, Ct)).Status);
+
+        void AssertRoleHints(long membersRev)
+        {
+            List<ChatEvent> events = _events.Take();
+            Assert.Equal(2, events.Count);
+            MembershipChangedEvent all = Assert.IsType<MembershipChangedEvent>(events[0]);
+            Assert.Equal((pc, membersRev, 0, 0), (all.ConversationId, all.MembersRev, all.AddedUserIds.Count, all.RemovedUserIds.Count));
+            ConversationUpdatedEvent own = Assert.IsType<ConversationUpdatedEvent>(events[1]);
+            Assert.Equal((pc, ConversationUpdateScope.OneMember, (Guid?)carol), (own.ConversationId, own.Scope, own.UserId));
+        }
     }
 
     /// <summary>

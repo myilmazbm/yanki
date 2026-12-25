@@ -321,10 +321,18 @@ Uyguladığı kurallar (`docs/protocol.md` "İstemcinin imleçleri", "Olayları 
   anındaki su işaretinin ya da bilinen en yüksek değerin (`lastSeq`/`lastRev`) altındaysa (sunucu
   geri gitmiş; kural 5'ten sıkı) ya da görünürlük sınırı yükselmişse yerel durum atılıp yeniden
   kurulur.
+- **Üyelik ipucu (`MembershipChanged`).** Kullanıcının kendisi eklendiyse ya da çıkarıldıysa veya konuşma bilinmiyorsa `/sync`
+  istenir; öteki durumlarda yalnız üye listesi eskimiş sayılır. Listeleri boş çerçeve (bir kanal rolü değişti) de böyledir:
+  her üyeye gider ve kimseyi adlandırmaz. Rolü değişen kişiye sunucu ayrıca `ConversationUpdated` gönderir; yeni rolünü onun
+  istediği `/sync` getirir, öteki üyeler bir şey istemez.
+- **Delik doldurma.** Hiçbir su işaretini ilerletmeyen bir geçiş zamanlayıcıyla yinelenmez. Geçiş sürerken yalnız çerçeveler,
+  `/sync` ve istemcinin kendi işlemlerinin yanıtları yeni bir geçiş ister; istemcinin kendi okuduğu bir sayfanın yazımı
+  istemez (yoksa kapanmayan bir delikte istekler aralıksız yinelenir). `afterSeq` sayfasının `V`'yi bildiren `rangeFrom`'u
+  aralık boşken de uygulanır: geçmişsiz yeniden eklenen ve ipuçlarını kaçıran üyenin deliği böyle kapanır.
 - **Geri yüklenmiş sunucu (`lineage`, kural 6).** `/sync`'in `lineage` değeri `kv`'de (`yanki.sync.lineage`) saklanandan
   farklıysa aynı sıfırlama isteğin çıktığı anda bilinen her konuşmaya, sayaçlara bakılmadan uygulanır. Satırlar tek yazmada
-  değişir, yeni değer ondan **sonra** yazılır: arada bir çökme yalnız sıfırlamayı yineler. Outbox ve işlemler kalır (yalnız
-  `acked` katmanlar düşer); kaybolmuş bir mesajı adlandıran işlem sunucudan `NOT_FOUND` alır ve `operationFailed` olur. Motor
+  değişir, yeni değer ondan **sonra** yazılır: arada bir çökme yalnız sıfırlamayı yineler. Listelenen konuşmaların outbox'ı ve
+  işlemleri kalır (yalnız `acked` katmanlar düşer); kaybolmuş bir mesajı adlandıran işlem sunucudan `NOT_FOUND` alır ve `operationFailed` olur. Motor
   `restored` olayını o yazmanın `changed`'inden **önce** yayınlar: istemci bekleyen `MarkRead`'lerini, açık konuşma penceresi
   (`@yanki/hooks`) görülen en yüksek `seq`'i bırakır; ardından `[0, 2 sn]` içinde bir `/sync` daha gider
   (istek yoldayken gelen olaylar için). Açık pencere, konuşma o an açılmış gibi
@@ -429,6 +437,18 @@ M2'den kalan kurallar:
   silinir. Kalıcı hata (`CONFLICT`, `LIMIT_EXCEEDED`, `INVALID_FRAME`, `NOT_FOUND`, `FORBIDDEN`)
   kaydı `failed` yapar ve saklar; sıradaki gönderim devam eder. `retrySend`/`discardSend` kullanıcı
   içindir. Çökmeden sonra kuyruk depodan sürer.
+- **Kullanıcının artık üyesi olmadığı konuşmanın** (ayrıldı, çıkarıldı) gönderimleri konuşmayla birlikte kuyruktan düşer:
+  `failed` olanlar da bekleyenler de, onlara `clientMsgId` ile bağlı işlemlerle aynı yazımda (sunucu onları kalıcı olarak
+  reddeder, hiçbir ekran da artık göstermez). Kararı `MembershipChanged` değil art arda iki `/sync` yanıtı verir
+  (`docs/protocol.md` "Outbox kuralları (T11)", istisna): konuşması yanıtta listelenmeyen ve yerelde de bulunmayan kayıt aday
+  olur (yalnız bellekte; çökmeden sonra yeniden başlar) ve motor her yeni aday için bir kez, `[0, 2 sn]` içinde bir `/sync`
+  daha ister. O yanıt da listelemezse kayıt düşer; listelerse adaylık biter; o sırada bir ipucu daha yeni bir `/sync`
+  istemişse karar onundur. Böylece yeniden eklenen kişinin gönderimleri, ipucu birinci yanıttan sonra gelse de kalır. Kalan tek
+  aralık: kişi ikinci isteğin sunucuda okunmasından sonra eklenmiş ve ipucu o yanıt uygulandıktan sonra gelmişse gönderimleri
+  düşmüştür (iki okumada da üye değildi). Eski bir sürümün bıraktığı kayıtlar da ilk iki `/sync`'te temizlenir.
+  Sıfırlanan ama listelenen konuşma (kural 5 ve 6, yükselen görünürlük sınırı) kuyruğuna dokunmaz; geri yüklemeden sonra artık
+  var olmayan bir konuşmanınkiler düşer. Düşen kayıt `failedOperations`'ta sayılmaz ve kişiye bildirilmez:
+  `audit_completed`'in alanlarında ona yer yoktur, sayısı yalnız istemcinin log satırındadır.
 
 ## Store ve API modülü
 
@@ -707,6 +727,9 @@ düzeltmelerinden sonra giriş 35,53 kB'tır (+0,02 kB: dosya mesajının `Ack`'
 düzeltmelerle 5,90 kB'tan 6,56 kB'a çıktı (0,16 kB'ı açıklamanın bahsetme ve thread kökünün seçimde denetlenmesi); kendi
 bütçesi için 7 kB önerilir.
 
+**Pilot öncesi düzeltmeler (2026-12-25):** sohbet istemcisi girişinin bütçesi 37 kB'tır; `m5-fix-sync-roles` (üyesi olunmayan
+konuşmanın gönderimleri, `/sync`'i bekleyen `MarkRead`, delik doldurma) 36,05 kB'tan 36,31 kB'a çıkardı.
+
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
 WebSocket istemcisi) için 34 kB gzip'tir (web uygulamasında bağlayıcı kapı ilk yüklemenin 250 kB'sidir; motor ayrı, tembel bir parçadır). Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
 ölçüldüğü için M0'daki 15 kB bütçesini korur; ağaç sallamayı da denetler (yalnız `createWsClient`
@@ -744,9 +767,10 @@ silinmekte olan veritabanına yazılmaz (reddedilir, yeniden denenmez).
 
 **`MarkRead`.** Konuşma başına saniyede en çok bir; bağlantı kopması, zaman aşımı ya da geçici hata (`RATE_LIMITED`,
 `UNAVAILABLE`, `INTERNAL`) sonrası aynı değer yeniden gönderilir (sunucu en büyüğü tutar); `RATE_LIMITED` sonrası en erken
-`retryAfterMs` geçince. Bağlantı yokken bekleyen değer `Welcome`'da değil, yeni bağlantının ilk `/sync`'inden sonra gider
-(`synced`; başka bir `lineage` gelirse hiç gitmez, kural 6). `Welcome` ile o `/sync` arasında yeni istenen bir
-okuma ise hemen gider: soy o arada değişmişse kural 6 onu tutamaz (açık konu). Süreç içinde istenmiş bir değer ya da yerel imlecin zaten ulaştığı bir değer gönderilmez.
+`retryAfterMs` geçince. Hiçbir `MarkRead` bağlantının ilk başarılı `/sync`'inden önce gitmez (`SyncEngine.syncedSinceOpen`;
+`Welcome`'dan önce yola çıkmış bir `/sync` sayılmaz): bağlantı yokken bekleyen değer de, `Welcome` ile o `/sync` arasında
+istenen de `synced`'de gider; başka bir `lineage` gelirse hiç gitmez (kural 6). Yerel imleç beklemez, okuma ekranda hemen
+görünür. Süreç içinde istenmiş bir değer ya da yerel imlecin zaten ulaştığı bir değer gönderilmez.
 **Onarım (karar, 2026-12-01):** yerel imleç `Ack`'ten önce ilerlediğinden, arada bir çökme ya da kopma sunucuya hiç
 ulaşmamış bir okuma bırakabilir; bunu uygulama değil motor onarır. Bir `/sync` satırının `lastReadSeq`'i, istek yola
 çıktığında yerel imlecin zaten ulaştığı değerden küçükse (konuşma o satırla sıfırlanmadıysa) motor bunu yazma commit

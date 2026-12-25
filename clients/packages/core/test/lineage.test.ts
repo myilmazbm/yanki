@@ -175,4 +175,39 @@ describe('a store restored from a backup that grew back past what the client hel
       h.dispose();
     },
   );
+
+  it.each([
+    { store: 'was restored', lineage: 'after-restore', read: '0' },
+    { store: 'is the same', lineage: 'reference', read: '3' },
+  ])(
+    'holds a read made between Welcome and the first /sync back until that /sync: the store $store',
+    async ({ lineage, read }) => {
+      const h = createChatHarness();
+      const peer = h.server.addUser('peer');
+      const unread = h.server.createGroup(peer, [h.userId]);
+      await h.start();
+      for (let i = 0; i < 3; i += 1) h.server.actor(peer).send(unread, `m${i.toString()}`);
+      await h.advance(5_000);
+
+      const lastRead = (): unknown =>
+        h.server.truth(h.userId).conversations.find((c) => c.id === unread)?.lastReadSeq;
+      let synced = false;
+      h.server.reference.lineage = lineage;
+      h.server.dropClients();
+      await h.settle();
+      h.client.engine.on('synced', () => {
+        synced = true;
+      });
+      for (let i = 0; i < 200 && h.client.ws.state !== 'open'; i += 1) await h.advance(50);
+      expect([h.client.ws.state, synced]).toEqual(['open', false]);
+      h.client.markRead(unread, 3n);
+      await h.settle();
+      // Shown at once, sent later.
+      expect(h.client.engine.conversation(unread)?.lastReadSeq).toBe(3n);
+      expect([lastRead(), synced]).toEqual(['0', false]);
+      await h.advance(20_000);
+      expect([lastRead(), synced]).toEqual([read, true]);
+      h.dispose();
+    },
+  );
 });

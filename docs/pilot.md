@@ -748,6 +748,7 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
 4. Sonuç **"Kalıcı hatalı işlem"** (o sütun > 0): istemcinin o günkü son denetiminde, gönderilemeyip kalıcı hataya düşmüş
    ve kullanıcının henüz çözmediği (yeniden denemediği ya da silmediği) gönderimler vardı. Sayı değiştikçe istemci yeniden
    denetlediğinden (§6.1) bu, oturumun o günkü son durumudur; gün içinde düşüp aynı gün çözülen bir gönderim sayılmaz.
+   Kullanıcının ayrıldığı ya da çıkarıldığı bir konuşmadaki gönderimler de sayılmaz: konuşmayla birlikte kuyruktan düşerler.
    (Sunucunun kendi "tamam" bayrağı bunu saymaz; ekranın Sonuç sütunu sayar.)
 
 4. maddedeki sayaç yalnız gönderimleri sayar. Kalıcı hataya düşen bir düzenleme, silme ya da tepki kuyruktan çıkar, mesaj

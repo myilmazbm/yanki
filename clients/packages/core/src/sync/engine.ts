@@ -511,6 +511,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private readonly replayGateTimer: OneShotTimer;
   private connected = false;
   private opens = 0;
+  /** {@link opens} when the latest `/sync` applied had left. */
+  private syncedOpens = 0;
 
   // Reconciliation
   private readonly syncTimer: OneShotTimer;
@@ -519,6 +521,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private syncPendingDeadline: number | null = null;
   private syncScope: Set<string> | 'full' = new Set();
   private syncFailures = 0;
+  /** Outbox entries whose conversation the last `/sync` applied did not list (`clientMsgId`s). */
+  private unlistedSends: ReadonlySet<string> = new Set();
   /**
    * After a `429` of `/sync` or of a fill, neither starts before this time (`timers.now()`; the
    * later pages of a fill that already runs are not held back): the
@@ -786,6 +790,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       }
     }
     return count;
+  }
+
+  /** A `/sync` that left on the open connection has been applied: the line of history is known. */
+  get syncedSinceOpen(): boolean {
+    return this.connected && this.syncedOpens === this.opens;
   }
 
   isOwnSeq(conversationId: string, seq: bigint): boolean {
@@ -1186,11 +1195,19 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
    */
   failSend(entry: OutboxEntry, code: string): Promise<void> {
     return this.enqueueOp((tx) => {
+      // Dropped meanwhile (discarded, or gone with its conversation): it does not come back.
+      if (!this.outboxIndex.has(entry.clientMsgId)) return;
+      this.dropSend(tx, entry.clientMsgId);
       tx.putOutbox({ ...entry, state: 'failed', error: code });
-      for (const op of this.operationMirror.values()) {
-        if (op.clientMsgId === entry.clientMsgId) tx.deleteOperation(op);
-      }
     });
+  }
+
+  /** Remove an outbox entry and the operations that wait for its id (rule 4). */
+  private dropSend(tx: Transaction, clientMsgId: string): void {
+    tx.deleteOutbox(clientMsgId);
+    for (const op of this.operationMirror.values()) {
+      if (op.clientMsgId === clientMsgId) tx.deleteOperation(op);
+    }
   }
 
   /** Move the local read cursor forward (never back, never past `lastSeq`). */
@@ -1381,6 +1398,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     const pages = await Promise.all(queries.map((q) => this.api.history(conversationId, q)));
     let result: AroundResult = { hasOlder: false, hasNewer: false };
     await this.enqueueOp(async (tx) => {
+      tx.page = true;
       result = await this.applyAround(tx, conversationId, seq, queries, pages);
     });
     return result;
@@ -1389,6 +1407,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   /** Read a thread page and store what it carries; no watermark moves ("Thread (T1)"). */
   applyThreadPage(conversationId: string, page: ThreadPage): Promise<void> {
     return this.enqueueOp(async (tx) => {
+      tx.page = true;
       const messages = page.root === undefined ? page.replies : [page.root, ...page.replies];
       await tx.load(messages.map((m) => m.id));
       const c = tx.edit(conversationId) ?? tx.createStub(conversationId);
@@ -1411,8 +1430,18 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   // Applying HTTP results (public so a fixture runner can feed scripted responses)
   // ---------------------------------------------------------------------------------------
 
-  /** Apply a `/sync` response. `snapshot` is the watermark state when the request left. */
-  applySync(result: SyncResult, snapshot: SyncSnapshot = this.snapshot()): Promise<void> {
+  /**
+   * Apply a `/sync` response. `snapshot` is the watermark state when the request left. `judge`: the
+   * rows are the whole answer of the engine's own `/sync`, so it also judges the outbox: the entries
+   * of a conversation that two such answers in a row do not list leave with it (docs/protocol.md
+   * "Outbox kuralları (T11)").
+   */
+  applySync(
+    result: SyncResult,
+    snapshot: SyncSnapshot = this.snapshot(),
+    judge = false,
+  ): Promise<void> {
+    let unlisted: Set<string> | undefined;
     const behind = new Map<string, bigint>();
     const { lineage } = result;
     let known: string | undefined;
@@ -1439,7 +1468,29 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       for (const id of snapshot.keys()) {
         if (!listed.has(id) && tx.peek(id) !== undefined) tx.deleteConversation(id);
       }
+      if (!judge) return;
+      // The server refuses these for good, and no view shows them any more. One answer never
+      // decides: the user may have been added back since it was read. The first one asks for one
+      // more `/sync` (once per entry), and the drop is that one's; when a newer `/sync` is asked for
+      // already, by a hint that came meanwhile, it waits for that one.
+      unlisted = new Set();
+      let dropped = 0;
+      for (const [id, conversationId] of this.outboxIndex) {
+        if (listed.has(conversationId) || tx.peek(conversationId) !== undefined) continue;
+        if (!this.unlistedSends.has(id)) tx.needSync = true;
+        else if (this.syncPendingDeadline === null) {
+          this.dropSend(tx, id);
+          dropped += 1;
+          continue;
+        }
+        unlisted.add(id);
+      }
+      if (dropped > 0)
+        this.logger.info('sends to conversations the user is no longer in dropped', {
+          count: dropped,
+        });
     }).then(async () => {
+      if (unlisted !== undefined) this.unlistedSends = unlisted;
       // After the rows: a crash in between only starts over once more.
       if (lineage !== undefined && known !== lineage)
         await this.storage.kv.set(LINEAGE_KEY, lineage);
@@ -1456,6 +1507,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   /** Apply a history page read with `query`. */
   applyHistoryPage(conversationId: string, query: HistoryQuery, page: MessagePage): Promise<void> {
     return this.enqueueOp(async (tx) => {
+      tx.page = true;
       await tx.load(page.messages.map((m) => m.id));
       const c = tx.edit(conversationId) ?? tx.createStub(conversationId);
       this.applyHistoryInto(tx, c, query, page);
@@ -1465,6 +1517,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   /** Apply a change page read with `sinceRev`. */
   applyChangesPage(conversationId: string, sinceRev: bigint, page: ChangesPage): Promise<void> {
     return this.enqueueOp(async (tx) => {
+      tx.page = true;
       await tx.load(page.changes.map((m) => m.id));
       const c = tx.edit(conversationId) ?? tx.createStub(conversationId);
       for (const message of page.changes) {
@@ -1493,15 +1546,18 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     }
     this.applyEnvelope(tx, c.id, page.messages, page.myReactions);
     const { rangeFrom: from, rangeTo: to } = page;
+    // The range starts above `afterSeq + 1` only because of the visibility frontier (rule 2): what
+    // lies below it is history, not a hole. An empty range says so too (added back without the
+    // history, nothing written since); without it the hole would stay until the next `/sync`.
+    if (
+      query.afterSeq !== undefined &&
+      from > query.afterSeq + 1n &&
+      query.afterSeq <= c.seqWatermark
+    )
+      raiseFrontier(c, from - 1n);
     if (from > to) return;
     c.lastSeq = maxBig(c.lastSeq, to);
-    if (query.afterSeq !== undefined) {
-      // The range starts above `afterSeq + 1` only because of the visibility frontier
-      // (rule 2): what lies below it is history, not a hole.
-      if (from > query.afterSeq + 1n && query.afterSeq <= c.seqWatermark) {
-        raiseFrontier(c, from - 1n);
-      }
-    } else {
+    if (query.afterSeq === undefined) {
       // `beforeSeq` or the latest page. Contiguous with the frontier: the frontier moves
       // down. The latest page above the watermark is the skip of a large gap (rule 4): its
       // lower end becomes the frontier and the gap becomes history.
@@ -1786,7 +1842,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     if (tx.activityPut.length > 0) this.emitSafe('activity');
     if (tx.needSync) this.requestSync(this.random() * this.tuning.membershipSyncJitterMs);
     if (tx.needTeams) this.requestTeams(this.random() * this.tuning.teamsJitterMs);
-    for (const id of tx.drafts.keys()) this.checkHoles(id, tx.fillNow.has(id));
+    for (const id of tx.drafts.keys()) this.checkHoles(id, tx.fillNow.has(id), tx.page);
   }
 
   // ---------------------------------------------------------------------------------------
@@ -2425,11 +2481,13 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     const scope = this.syncScope;
     this.syncScope = new Set();
     const snapshot = this.snapshot();
+    const { opens } = this;
     let ok = false;
     try {
       const result = await this.api.sync();
-      await this.applySync(result, snapshot);
+      await this.applySync(result, snapshot, true);
       ok = true;
+      this.syncedOpens = opens;
       this.syncFailures = 0;
       this.emitSafe('synced');
       const targets = scope === 'full' ? [...this.mirror.keys()] : [...scope];
@@ -2557,7 +2615,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     return c.synced && (c.lastSeq > c.seqWatermark || c.lastRev > c.revWatermark);
   }
 
-  private checkHoles(id: string, immediate: boolean): void {
+  private checkHoles(id: string, immediate: boolean, page = false): void {
     if (this.isDisposed()) return;
     const c = this.mirror.get(id);
     if (c === undefined || !this.hasHole(c)) {
@@ -2571,7 +2629,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       this.fills.set(id, state);
     }
     if (state.running) {
-      state.again = true;
+      if (!page) state.again = true;
       return;
     }
     if (state.timer.armed && !immediate) return;

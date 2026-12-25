@@ -3,6 +3,7 @@ import type { ApiOptions } from './client.js';
 import { YankiApiError } from './errors.js';
 import type { ChatProblemCode } from './errors.js';
 import { BodyError, isRecord } from './parse.js';
+import { wellFormed } from '../text/wellFormed.js';
 
 /**
  * The one request path of every HTTP module of the core (chat, teams, directory, search, ops,
@@ -38,14 +39,17 @@ const PROBLEM_CODES: ReadonlySet<string> = new Set<ChatProblemCode>([
 /** A query string value; arrays repeat the parameter, `undefined` leaves it out. */
 export type QueryValue = string | number | bigint | readonly string[] | undefined;
 
-/** `path?a=1&b=x` with every name and value URI-encoded; no `?` when nothing is set. */
+/**
+ * `path?a=1&b=x` with every name and value URI-encoded; no `?` when nothing is set. A value is made
+ * well formed first: `encodeURIComponent` throws on half a surrogate pair, which a typed query can hold.
+ */
 export function withQuery(path: string, params: Readonly<Record<string, QueryValue>>): string {
   const parts: string[] = [];
   for (const [name, value] of Object.entries(params)) {
     if (value === undefined) continue;
     const values = typeof value === 'object' ? value : [String(value)];
     for (const item of values) {
-      parts.push(`${encodeURIComponent(name)}=${encodeURIComponent(item)}`);
+      parts.push(`${encodeURIComponent(name)}=${encodeURIComponent(wellFormed(item))}`);
     }
   }
   return parts.length === 0 ? path : `${path}?${parts.join('&')}`;

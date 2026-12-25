@@ -18,6 +18,7 @@ import type {
   SyncTuning,
   TimerHost,
   WebSocketFactory,
+  WriteBatch,
 } from '../src/index.js';
 import { seededRandom } from './helpers.js';
 
@@ -54,6 +55,10 @@ export interface ChatHarness {
   }[];
   /** Every `operationFailed` of every client process, in order. */
   readonly operationFailures: OperationFailure[];
+  /** How many `/sync` requests the server has answered with rows, over every client process. */
+  readonly syncsServed: number;
+  /** Per `/sync` answer of the current client process, in order: the conversations it listed. */
+  readonly syncAnswers: readonly ReadonlySet<string>[];
 }
 
 export interface ChatHarnessOptions {
@@ -70,6 +75,8 @@ export interface ChatHarnessOptions {
   openStorage?: () => Storage;
   /** The fake server's `onFault`: every fault decision, synchronously. */
   onFault?: (event: FakeChatEvent) => void;
+  /** Every batch a live client process commits, at the moment it hands it to the store. */
+  onWrite?: (batch: WriteBatch) => void;
   /**
    * The node's `Yanki:Operations:LossAuditEnabled`, announced in `Welcome` (T12). Default `true`:
    * the harness is a pilot node, where clients audit.
@@ -86,6 +93,8 @@ function killable(
   server: FakeChatServer,
   inflight: { count: number },
   clientErrors: ChatHarness['clientErrors'],
+  onSyncServed: (body: Promise<string>) => void,
+  onWrite: (batch: WriteBatch) => void,
 ): {
   timers: TimerHost;
   storage: Storage;
@@ -126,7 +135,11 @@ function killable(
       open: () => guard(() => storage.open()),
       close: () => guard(() => storage.close()),
       clear: () => guard(() => storage.clear()),
-      write: (batch) => guard(() => storage.write(batch)),
+      write: (batch) =>
+        guard(() => {
+          onWrite(batch);
+          return storage.write(batch);
+        }),
       getConversation: (id) => guard(() => storage.getConversation(id)),
       listConversations: () => guard(() => storage.listConversations()),
       getMessages: (ids) => guard(() => storage.getMessages(ids)),
@@ -148,7 +161,11 @@ function killable(
           text: () => Promise.resolve(''),
         });
       }
-      return server.fetch(url, init).then((r) => (dead ? never() : r));
+      return server.fetch(url, init).then((r) => {
+        // Read aside: the client gets the answer in the same turn as without this.
+        if (r.status === 200 && new URL(url).pathname === '/api/v1/sync') onSyncServed(r.text());
+        return dead ? never() : r;
+      });
     },
     webSocketFactory: (url) => server.webSocketFactory(url),
     kill: () => {
@@ -174,12 +191,30 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
   const userId = server.addUser('client');
   const clientErrors: ChatHarness['clientErrors'] = [];
   const operationFailures: OperationFailure[] = [];
+  let syncsServed = 0;
+  let syncAnswers: ReadonlySet<string>[] = [];
   let kill: () => void = () => undefined;
   let client: ChatClient;
 
   const make = (): ChatClient => {
     storage = openStorage();
-    const seams = killable(clock, storage, server, inflight, clientErrors);
+    const answers: ReadonlySet<string>[] = [];
+    syncAnswers = answers;
+    const seams = killable(
+      clock,
+      storage,
+      server,
+      inflight,
+      clientErrors,
+      (body) => {
+        syncsServed += 1;
+        void body.then((text) => {
+          const { conversations } = JSON.parse(text) as { conversations: { id: string }[] };
+          answers.push(new Set(conversations.map((row) => row.id)));
+        });
+      },
+      (batch) => options.onWrite?.(batch),
+    );
     kill = seams.kill;
     const made = createChatClient({
       endpoints: ['ws://n1.corp.example/ws', 'ws://n2.corp.example/ws'],
@@ -239,6 +274,12 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
     clock,
     clientErrors,
     operationFailures,
+    get syncsServed() {
+      return syncsServed;
+    },
+    get syncAnswers() {
+      return syncAnswers;
+    },
     get storage() {
       return storage;
     },
