@@ -442,6 +442,67 @@ describe('devices', () => {
     expect(library.tracks).toHaveLength(2);
   });
 
+  test('a switch that fails leaves the kind off, not silently on; "try again" opens the chosen device', async () => {
+    media = session('in-use');
+    await inCall();
+    const [mic, camera] = library.tracks;
+    if (mic === undefined || camera === undefined) throw new Error('no tracks');
+    mic.switchError = new Error('Could not start audio source');
+    await media.chooseDevice('microphone', 'headset');
+    expect(media.getSnapshot().self).toMatchObject({ micOn: false, micProblem: 'in-use' });
+    await media.setMicrophone(true);
+    expect(media.getSnapshot().self.micOn).toBe(true);
+    expect(media.getSnapshot().self.micProblem).toBeUndefined();
+    expect(mic).toMatchObject({ ended: false, deviceId: 'headset' });
+
+    // The same for a device chosen while the kind was being turned on.
+    await media.setCamera(false);
+    camera.switchError = new Error('Could not start video source');
+    const on = media.setCamera(true);
+    await media.chooseDevice('camera', 'usb');
+    await on;
+    expect(camera.switchError).toBeUndefined();
+    expect(media.getSnapshot().self).toMatchObject({ cameraOn: false, cameraProblem: 'in-use' });
+    await media.setCamera(true);
+    expect(media.getSnapshot().self.cameraOn).toBe(true);
+    expect(camera).toMatchObject({ ended: false, deviceId: 'usb' });
+  });
+
+  test('another device chosen while a switch is failing: the later one decides', async () => {
+    media = session('in-use');
+    await inCall();
+    const [, camera] = library.tracks;
+    if (camera === undefined) throw new Error('no camera');
+    camera.switchError = new Error('Could not start video source');
+    const first = media.chooseDevice('camera', 'busy');
+    await media.chooseDevice('camera', 'usb');
+    await first;
+    expect(media.getSnapshot().self.cameraOn).toBe(true);
+    expect(media.getSnapshot().self.cameraProblem).toBeUndefined();
+    expect(camera).toMatchObject({ ended: false, deviceId: 'usb' });
+  });
+
+  test("another device chosen for a kind that is off ends the old device's sentence and captures nothing", async () => {
+    media = session('none', false);
+    library.failNext.camera = new Error('Requested device not found');
+    await inCall();
+    const [mic] = library.tracks;
+    // Unplugged (the track stays, off), and a camera that never opened (no track).
+    mic?.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(media.getSnapshot().self).toMatchObject({ micProblem: 'none', cameraProblem: 'none' });
+    let told = 0;
+    media.subscribe(() => (told += 1));
+    await media.chooseDevice('microphone', 'built-in');
+    expect(media.getSnapshot().self.micProblem).toBeUndefined();
+    await media.chooseDevice('camera', 'usb');
+    expect(media.getSnapshot().self.cameraProblem).toBeUndefined();
+    expect(told).toBe(2);
+    expect(media.getSnapshot().self).toMatchObject({ micOn: false, cameraOn: false });
+    expect(mic?.restarts).toEqual([]);
+    expect(library.tracks).toHaveLength(1);
+  });
+
   test.each([
     ['microphone', 'setMicrophone'],
     ['camera', 'setCamera'],

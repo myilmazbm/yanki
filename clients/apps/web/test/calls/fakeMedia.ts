@@ -47,6 +47,8 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
   private pending: string | undefined;
   /** The next `unmute` fails with this. */
   unmuteError: unknown;
+  /** The next `setDeviceId` of a track that is on fails with this. */
+  switchError: Error | undefined;
   private readonly listeners = new Map<string, Set<() => void>>();
   constructor(kind: 'audio' | 'video', deviceId: string | undefined) {
     super(kind);
@@ -78,10 +80,19 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
     this.emit('unmuted');
     return Promise.resolve(this);
   }
-  /** As the library: a muted track captures the device only when it is turned on. */
+  /**
+   * As the library: a muted track captures the device only when it is turned on; a switch that
+   * fails has stopped the old capture, keeps the new device for later and leaves the track unmuted.
+   */
   setDeviceId({ exact }: { readonly exact: string }): Promise<boolean> {
     if (this.isMuted) this.pending = exact;
-    else {
+    else if (this.switchError !== undefined) {
+      const error = this.switchError;
+      this.switchError = undefined;
+      this.ended = true;
+      this.pending = exact;
+      return Promise.reject(error);
+    } else {
       this.deviceId = exact;
       this.restarts.push(exact);
       this.ended = false;
