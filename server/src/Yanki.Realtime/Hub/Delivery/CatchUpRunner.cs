@@ -41,7 +41,9 @@ internal sealed class CatchUpRunner
     /// <summary>Queues a run (from the mesh's receive loop: never blocks).</summary>
     public void Request(ClusterLinkEvent linkEvent) => _requests.Writer.TryWrite(linkEvent);
 
-    /// <summary>Runs queued windows until <paramref name="cancellationToken"/> ends.</summary>
+    /// <summary>Runs queued windows until <paramref name="cancellationToken"/> ends; a run that fails, however, is logged and the next one runs.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "One failed run must not cost the node; its messages reach the clients through reconciliation (T3 iii).")]
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         try
@@ -50,9 +52,21 @@ internal sealed class CatchUpRunner
             {
                 if (linkEvent.CatchUp is { } window)
                 {
-                    // The run's upper bound is the moment it starts reading (IDeliveryReader.ReadRecentAsync, S9).
-                    _delivery.Bus.CatchUpRunStarted(linkEvent, _timeProvider.GetUtcNow().UtcDateTime);
-                    await RunOnceAsync(linkEvent.Kind, window, cancellationToken);
+                    try
+                    {
+                        // The run's upper bound is the moment it starts reading (IDeliveryReader.ReadRecentAsync, S9).
+                        _delivery.Bus.CatchUpRunStarted(linkEvent, _timeProvider.GetUtcNow().UtcDateTime);
+                        await RunOnceAsync(linkEvent.Kind, window, cancellationToken);
+                    }
+                    catch (Exception) when (cancellationToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        string trigger = DeliveryMetrics.Values.Trigger(linkEvent.Kind);
+                        DeliveryLog.CatchUpFailed(_logger, trigger, 1, ex);
+                    }
                 }
             }
         }

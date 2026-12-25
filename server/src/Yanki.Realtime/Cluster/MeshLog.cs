@@ -94,4 +94,8 @@ internal static partial class MeshLog
     [LoggerMessage(EventId = 1620, Level = LogLevel.Critical,
         Message = "The mesh {Loop} loop failed; the host stops.")]
     public static partial void LoopFaulted(ILogger logger, string loop, Exception exception);
+
+    [LoggerMessage(EventId = 1621, Level = LogLevel.Error,
+        Message = "A turn of the mesh maintenance (link heartbeats, link timeouts, periodic catch-up) failed; the next tick runs it again ({Suppressed} more since the last line).")]
+    public static partial void MaintenanceFailed(ILogger logger, long suppressed, Exception exception);
 }

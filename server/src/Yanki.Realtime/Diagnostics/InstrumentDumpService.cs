@@ -81,6 +81,8 @@ internal sealed partial class InstrumentDumpService(IOptions<RealtimeOptions> op
         _stopping.Dispose();
     }
 
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A failed look at the pauses is logged and the next one runs; the loop's task is awaited by the stop.")]
     private async Task LogPausesAsync(RuntimeMonitor runtime, CancellationToken cancellationToken)
     {
         using var timer = new PeriodicTimer(PausePoll, timeProvider);
@@ -88,10 +90,17 @@ internal sealed partial class InstrumentDumpService(IOptions<RealtimeOptions> op
         {
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
-                LogPauses(runtime.TakePauses());
+                try
+                {
+                    LogPauses(runtime.TakePauses());
+                }
+                catch (Exception ex)
+                {
+                    LogPausesFailed(logger, ex);
+                }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Stopping.
         }
@@ -111,6 +120,9 @@ internal sealed partial class InstrumentDumpService(IOptions<RealtimeOptions> op
 
     [LoggerMessage(EventId = 1581, Level = LogLevel.Warning, Message = "The instrument dump could not be written.")]
     private static partial void LogWriteFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 1583, Level = LogLevel.Warning, Message = "The process pauses could not be read for the log; the next look runs in a second.")]
+    private static partial void LogPausesFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(EventId = 1582, Level = LogLevel.Warning,
         Message = "Process pause of {DurationMs} ms at {StartUtc:O} ({Kind}): dedicated thread {DedicatedLateMs} ms late, thread-pool timer {ThreadPoolLateMs} ms late, GC pause {GcPauseMs} ms (generation {Generation}, reason {Reason}, blocking {Blocking}).")]

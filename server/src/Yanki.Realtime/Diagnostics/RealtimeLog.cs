@@ -76,4 +76,8 @@ internal static partial class RealtimeLog
     [LoggerMessage(EventId = 1017, Level = LogLevel.Warning,
         Message = "No session authenticator is registered and development tokens are off; every realtime Hello will be rejected with UNAUTHENTICATED.")]
     public static partial void NoSessionAuthenticator(ILogger logger);
+
+    [LoggerMessage(EventId = 1018, Level = LogLevel.Error,
+        Message = "The sweep of a realtime connection (Hello and close time limits) failed; the next sweep looks at it again ({Suppressed} more since the last line).")]
+    public static partial void SweepFailed(ILogger logger, long suppressed, Exception exception);
 }

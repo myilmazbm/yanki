@@ -21,6 +21,8 @@ public sealed class MediaNodeProber(MediaNodeRegistry nodes, LiveKitRoomService 
     public static readonly TimeSpan ProbeTimeout = TimeSpan.FromMilliseconds(1500);
 
     /// <summary>Probes every node once (the loop's body; tests call it to settle health without waiting).</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Whatever a probe meets counts against its node; it must not end the loop.")]
     public Task ProbeAllAsync(CancellationToken cancellationToken) =>
         Task.WhenAll(nodes.Names.Select(async node =>
         {
@@ -33,7 +35,7 @@ public sealed class MediaNodeProber(MediaNodeRegistry nodes, LiveKitRoomService 
             {
                 return;
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception)
             {
                 // Whatever else a probe meets counts against the node; it never ends the loop (a fault would stop the host).
                 failure = MediaNodeFailure.Unreachable;

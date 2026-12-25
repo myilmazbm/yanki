@@ -105,6 +105,9 @@ public sealed class MediaWebhookDispatcher : BackgroundService
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         Task.WhenAll(_queues.Select(queue => DrainAsync(queue.Reader, stoppingToken)));
 
+    /// <summary>One queue's loop: ends only with the stop. Its end would be unseen (the other queues' loops go on) while its rooms' events wait forever.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Whatever one event meets is logged and the event is dropped; the reconciliation repairs what it leaves.")]
     private async Task DrainAsync(ChannelReader<MediaWebhookEvent> reader, CancellationToken stoppingToken)
     {
         await foreach (MediaWebhookEvent received in reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
@@ -113,11 +116,11 @@ public sealed class MediaWebhookDispatcher : BackgroundService
             {
                 await DispatchAsync(received, stoppingToken).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (Exception) when (stoppingToken.IsCancellationRequested)
             {
                 return;
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception ex)
             {
                 if (_logger.IsEnabled(LogLevel.Warning) && _gate.TryEnter(out long suppressed))
                 {
