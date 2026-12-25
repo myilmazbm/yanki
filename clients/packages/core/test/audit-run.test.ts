@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { ChatApi } from '../src/api/client.js';
 import { YankiApiError } from '../src/api/errors.js';
 import type { OpsApi } from '../src/api/ops.js';
-import type { ClientErrorReport } from '../src/api/types.js';
+import type { AuditDigest, ClientErrorReport } from '../src/api/types.js';
 import { MemoryStorage, noopLogger } from '../src/index.js';
 import type { HttpFetch, StoredConversation } from '../src/index.js';
 import type { SyncEngine } from '../src/sync/engine.js';
 import { runLossAudit } from '../src/sync/auditRun.js';
+import { auditDigest } from '../src/sync/lossAudit.js';
 import { createChatHarness } from './chat-harness.js';
 
 function conversation(n: number): StoredConversation {
@@ -150,7 +151,8 @@ describe('a loss audit difference that lasts', () => {
       /** An earlier run's store. */
       storage?: MemoryStorage;
       /** Whether the digest answers (otherwise 503), or what its n-th answer is (from 1). */
-      digests?: boolean | ((n: number) => YankiApiError | { lastRev: bigint });
+      digests?:
+        boolean | ((n: number, from: bigint, to: bigint) => YankiApiError | Partial<AuditDigest>);
       /** `W` of the first conversation. */
       watermark?: bigint;
       /** Whether the completion report is taken. */
@@ -190,13 +192,13 @@ describe('a loss audit difference that lasts', () => {
         ranges.push(`${fromSeq.toString()}-${toSeq.toString()}`);
         const answer =
           typeof options.digests === 'function'
-            ? options.digests(ranges.length)
+            ? options.digests(ranges.length, fromSeq, toSeq)
             : options.digests === false
               ? unavailable
               : { lastRev: 0n };
         return answer instanceof Error
           ? Promise.reject(answer)
-          : Promise.resolve({ fromSeq, toSeq, count: 3, digest: 'other', ...answer });
+          : Promise.resolve({ fromSeq, toSeq, count: 3, lastRev: 0n, digest: 'other', ...answer });
       },
     } as unknown as ChatApi;
     const result = await runLossAudit({
@@ -229,6 +231,11 @@ describe('a loss audit difference that lasts', () => {
       retryAfterMs: result.retryAfterMs,
     };
   };
+  /** Digests that match (the fake client holds no row) but for the ranges with one of `seqs`. */
+  const missing =
+    (...seqs: bigint[]) =>
+    (_: number, from: bigint, to: bigint): Partial<AuditDigest> =>
+      seqs.some((seq) => seq >= from && seq <= to) ? {} : { digest: auditDigest([]) };
   const outcome = async (...args: Parameters<typeof run>) => {
     const { syncs, mismatches, checked, reports } = await run(...args);
     return { syncs, mismatches, checked, reports };
@@ -254,16 +261,18 @@ describe('a loss audit difference that lasts', () => {
 
   // `/sync` failed in the first run, or its completion report (the only one that counts the
   // mismatch) was not delivered: a later run that cannot ask again must not say the day is clean.
+  // A mismatch the first run sent is counted again but not sent again.
   it.each([
-    ['undecided', [true, false], true],
-    ['a mismatch whose count was not delivered', [true, true], false],
-  ] as const)('holds back every completion report while it is %s', async (_, syncs, delivered) => {
+    ['undecided', [true, false], true, ['audit_mismatch', 'audit_completed']],
+    ['a mismatch whose count was not delivered', [true, true], false, ['audit_completed']],
+  ] as const)('holds back every completion report while it is %s', async (...args) => {
+    const [, syncs, delivered, last] = args;
     const storage = new MemoryStorage();
     await run(syncs, { storage, delivered });
     expect(await run([], { storage, digests: false })).toMatchObject({ checked: [], reports: [] });
     expect(await run([true, true], { storage })).toMatchObject({
       mismatches: 1,
-      reports: ['audit_mismatch', 'audit_completed'],
+      reports: last,
     });
     // Judged and counted: nothing is left that would hold back the next one.
     expect(await run([], { storage, digests: false })).toMatchObject({
@@ -295,16 +304,58 @@ describe('a loss audit difference that lasts', () => {
     });
   });
 
-  it('is asked for again over its own range, however many messages came since', async () => {
+  const ranges = ['1-1000', '1001-2000', '2001-3000', '3001-4000', '4001-5000'];
+
+  it('is asked for again over its own range, then over all that came since', async () => {
     const storage = new MemoryStorage();
     await run([true, false], { storage });
-    const later = await run([true, true], { storage, watermark: 5_000n });
-    expect(later).toMatchObject({
-      ranges: ['1-1000', '1-1000', '1-10', '1-10'],
+    const later = { storage, watermark: 5_000n };
+    // It healed; a message lost since is found by the same run.
+    expect(await run([true, true], { ...later, digests: missing(4_500n) })).toMatchObject({
+      ranges: [...ranges, '4001-5000', '1-10'],
+      mismatches: 1,
       reports: ['audit_mismatch', 'audit_completed'],
     });
-    // The newest messages were not in that range: the next run checks them.
-    expect((await run([true, true], { storage, watermark: 5_000n })).ranges[0]).toBe('4001-5000');
+    expect((await run([], { ...later, digests: missing() })).ranges).toEqual([]);
+  });
+
+  it('that is a mismatch does not hide a later one', async () => {
+    const storage = new MemoryStorage();
+    await run([true, false], { storage });
+    const digests = missing(500n, 4_500n);
+    expect(await run([true, true, true], { storage, watermark: 5_000n, digests })).toMatchObject({
+      mismatches: 1,
+      reports: ['audit_mismatch', 'audit_mismatch', 'audit_completed'],
+    });
+  });
+
+  it('holds back the completion report until what came since was compared', async () => {
+    const storage = new MemoryStorage();
+    await run([true, false], { storage });
+    const later = { storage, watermark: 5_000n };
+    const match = missing();
+    const digests = (n: number, from: bigint, to: bigint) =>
+      n === 2 ? refused() : match(n, from, to);
+    expect(await run([true], { ...later, digests })).toMatchObject({
+      ranges: ranges.slice(0, 2),
+      reports: [],
+    });
+    expect(await run([true], { ...later, digests: match })).toMatchObject({
+      ranges: [...ranges.slice(1), '1-10'],
+      reports: ['audit_completed'],
+    });
+  });
+
+  // One mismatch and one conversation that stays undecided: every retry finds the first again.
+  it('is sent once while another conversation holds the completion report back', async () => {
+    const storage = new MemoryStorage();
+    const seen: string[][] = [];
+    // The second conversation's requests (the third and fourth) find the client behind.
+    const digests = (n: number) => ({ lastRev: n > 2 ? 1n : 0n });
+    await run([true, false], { storage });
+    for (let i = 0; i < 3; i += 1)
+      seen.push((await run([true, true], { storage, digests })).reports);
+    expect(seen).toEqual([['audit_mismatch'], [], []]);
   });
 
   it('is not reported when the node stops announcing the audit during that /sync', async () => {

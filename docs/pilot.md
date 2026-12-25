@@ -747,7 +747,9 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
 2. Bir satırın Sonucu **"Tamamlanmadı"**: o oturum o gün hiç denetim bitirmedi ya da bitirdiğini bildiremedi. Üçüncü bir neden daha vardır: istemci
    bir fark gördü ama karara bağlayamadı (farkı açıklayacak eşitleme ya da yeniden sorulan özet başarısız oldu), ya da çok işlek
    bir konuşmada her özet yanıtı yoldayken bir düzenleme, tepki ya da silme geldi ve hiçbir yanıt karşılaştırılamadı; karara
-   bağlanana kadar denetim bitmiş sayılmaz. Bu bir kayıp olabilir: yalnız bildirim sorunu aramayın. Birkaç saniye
+   bağlanana kadar denetim bitmiş sayılmaz. Bu bir kayıp olabilir: yalnız bildirim sorunu aramayın. Aynı oturum o gün İstemci
+   hataları ekranına `audit_mismatch` de yazmışsa bulunmuş bir uyuşmazlık vardır, satır yalnız başka bir konuşma karara
+   bağlanmadığı için "Tamamlanmadı"dır: 3. maddedeki gibi davranın. Aynı fark ertesi gün yeniden yazılabilir. Birkaç saniye
    yaşamış bir oturum da sayılır (sohbet listesi geldikten sonraki 1–3 sn dolmadan kapanan sekme denetlemez): çıkış kriteri
    ancak eksiksiz kapsamayla kapanır. Böyle bir satırda "Son denetim" boştur; "İlk görülme" oturumun o günkü ilk eşitlemesidir ve oturumun ne
    kadar yaşadığını söylemez. Bütün gün açık kalmış ama bağlantısı hiç dönmemiş bir sekme de, birkaç saniyelik bir sekme de

@@ -4,7 +4,7 @@ import type { OpsApi } from '../api/ops.js';
 import type { AuditDigest, ClientErrorReport } from '../api/types.js';
 import type { Logger } from '../logger.js';
 import { devicePlatform } from '../platform/devicePlatform.js';
-import type { KvStore } from '../storage/Storage.js';
+import type { KvStore, StoredConversation } from '../storage/Storage.js';
 import type { TimerHost } from '../time.js';
 import type { ClientDescriptor } from '../ws/types.js';
 import type { SyncEngine } from './engine.js';
@@ -33,8 +33,14 @@ import { auditDigest, DEFAULT_LOSS_AUDIT_BUDGET } from './lossAudit.js';
  * and a conversation whose every answer the client was ahead of. It is neither reported nor marked
  * as checked, and the run is not completed (`reported` is `false`), so the application runs it
  * again. Undecided conversations are stored, and no later run is completed before each of them was
- * judged, was reset by a `/sync`, or the user left it. A mismatch stays stored the same way until a
- * completion report that counts it was delivered (its `audit_mismatch` may be sent twice).
+ * judged, was reset by a `/sync`, or the user left it. One is judged over the range in question and
+ * then over what follows it, range by range up to `W`, in the same run when it can. A mismatch
+ * stays stored the same way until a completion report that counts it was delivered; its
+ * `audit_mismatch` is sent once per range and UTC day meanwhile.
+ *
+ * Known open case (docs/client-core.md): only `(H, W]` is compared, so when `H` passed the range in
+ * question without a reset (the skip of a gap of more than 500 messages), that range is given up
+ * unjudged and the run may complete.
  * Completion is reported with the counts (`audit_completed`). The day's request budget is kept in
  * the key/value area.
  *
@@ -64,6 +70,8 @@ interface AuditState {
    * completed while one is left.
    */
   open: Record<string, string>;
+  /** `"<conversationId>:<first seq>"` of the open mismatches already sent on `day`. */
+  sent: string[];
 }
 
 export interface AuditDeps {
@@ -111,16 +119,17 @@ async function readState(kv: KvStore, today: string): Promise<AuditState> {
       requests: parsed?.day === today ? (parsed.requests ?? 0) : 0,
       checked,
       open,
+      sent: parsed?.day === today ? (parsed.sent ?? []) : [],
     };
   } catch {
-    return { day: today, requests: 0, checked: {}, open: {} };
+    return { day: today, requests: 0, checked: {}, open: {}, sent: [] };
   }
 }
 
 /** One conversation in a run: the range asked for, and the latest answer. */
 interface Target {
   id: string;
-  /** `"lastSeq:lastRev"`; empty when the range is not the newest: the next run checks that one. */
+  /** `"lastSeq:lastRev"`; empty when the range ends below `W`: what follows is still to be checked. */
   mark: string;
   from: bigint;
   to: bigint;
@@ -131,8 +140,8 @@ interface Target {
 
 /**
  * A comparison, or why there is none: `behind` (not caught up), `ahead` (a held message is newer
- * than the answer), `gone` (reset by a `/sync` or left: nothing of the range is held any more),
- * `failed` (no answer).
+ * than the answer), `gone` (nothing of the range is above `H` any more: reset by a `/sync`, left,
+ * or a large gap was skipped, the known open case above), `failed` (no answer).
  */
 type Outcome = 'match' | 'differs' | 'behind' | 'ahead' | 'gone' | 'failed';
 
@@ -257,16 +266,35 @@ export async function runLossAudit(
     return ask(t);
   };
 
-  /** Judged as no loss: it matched, or nothing of the range is held any more. */
-  const settle = (t: Target, outcome: 'match' | 'gone'): void => {
-    open.delete(t.id);
-    if (outcome === 'gone') return;
-    checked += 1;
-    state.checked[t.id] = t.mark;
+  /** Differences that lasted through the second check, judged after the loop. */
+  let lasting: Target[] = [];
+  /**
+   * The mismatches of this run: id and mark, empty while ranges after the mismatch are not judged.
+   * They stay open until the completion report that counts them reached the server: the row of the
+   * day has the number from nowhere else.
+   */
+  const found = new Map<string, string>();
+
+  /** The range was judged. One that ends below `W` leaves what follows it open. */
+  const settle = (t: Target, outcome: 'match' | 'gone' | 'differs'): void => {
+    if (outcome === 'differs' && !found.has(t.id)) {
+      checked += 1;
+      found.set(t.id, '');
+    }
+    if (found.has(t.id)) found.set(t.id, t.mark);
+    else if (t.mark === '') open.set(t.id, (t.to + 1n).toString());
+    else {
+      open.delete(t.id);
+      if (outcome === 'gone') return;
+      checked += 1;
+      state.checked[t.id] = t.mark;
+    }
   };
 
-  const report = async (digest: AuditDigest): Promise<void> => {
+  const report = async (t: Target, digest: AuditDigest): Promise<void> => {
     deps.logger.warn('loss audit found a difference', { count: digest.count });
+    const key = `${t.id}:${t.from.toString()}`;
+    if (state.sent.includes(key)) return;
     await deps.ops
       .reportClientError({
         kind: 'audit_mismatch',
@@ -279,7 +307,10 @@ export async function runLossAudit(
           serverCount: digest.count,
         },
       })
-      .catch(() => undefined);
+      .then(
+        () => state.sent.push(key),
+        () => undefined,
+      );
   };
 
   const targets = engine
@@ -293,42 +324,52 @@ export async function runLossAudit(
     if (!deps.announced()) withdrawn = true;
     return withdrawn || options.signal?.aborted === true;
   };
-  /** Differences that lasted through the second check, judged after the loop. */
-  let lasting: Target[] = [];
+
   /**
-   * The mismatches of this run, id and mark. They stay open until the completion report that counts
-   * them reached the server: the row of the day has the number from nowhere else.
+   * Audits a conversation: its newest range, or, when it is open or was judged up to `judged` in
+   * this run, range by range up to `W`, until one is left for later.
    */
-  const found = new Map<string, string>();
-  for (const c of targets) {
-    if (stopped()) break;
-    const mark = `${c.lastSeq.toString()}:${c.lastRev.toString()}`;
-    if (state.checked[c.id] === mark && !open.has(c.id)) continue;
-    if (c.seqWatermark <= c.historyFrontier) {
-      state.checked[c.id] = mark; // nothing held to compare
-      open.delete(c.id);
-      continue;
+  const walk = async (row: StoredConversation | undefined, judged?: bigint): Promise<void> => {
+    for (let c = row; c !== undefined && !ended && !stopped(); c = engine.conversation(c.id)) {
+      const mark = `${c.lastSeq.toString()}:${c.lastRev.toString()}`;
+      if (c.seqWatermark <= c.historyFrontier) {
+        // Nothing held to compare.
+        if (found.has(c.id)) found.set(c.id, mark);
+        else {
+          state.checked[c.id] = mark;
+          open.delete(c.id);
+        }
+        return;
+      }
+      // An undecided conversation is asked for the range in question first, not for the newest:
+      // 1,000 messages later that one would match without the row that may be missing.
+      let start = c.seqWatermark - MAX_RANGE;
+      const before = judged === undefined ? BigInt(open.get(c.id) ?? start) : judged + 1n;
+      if (judged !== undefined || before < start) start = before;
+      const from = [c.historyFrontier + 1n, c.visibleFromSeq, start].reduce((a, b) =>
+        a > b ? a : b,
+      );
+      const newest = c.seqWatermark - from <= MAX_RANGE;
+      const t: Target = {
+        id: c.id,
+        mark: newest ? mark : '',
+        from,
+        to: newest ? c.seqWatermark : from + MAX_RANGE,
+        again: AGAIN,
+      };
+      const outcome = await audit(t);
+      if (outcome === 'differs') lasting.push(t);
+      if (outcome !== 'match' && outcome !== 'gone') return;
+      settle(t, outcome);
+      if (newest) return;
+      judged = t.to;
     }
-    // An undecided conversation is asked for the range in question, not for the newest: 1,000
-    // messages later that one would match without the row that may be missing.
-    let start = c.seqWatermark - MAX_RANGE;
-    const before = BigInt(open.get(c.id) ?? start);
-    if (before < start) start = before;
-    const from = [c.historyFrontier + 1n, c.visibleFromSeq, start].reduce((a, b) =>
-      a > b ? a : b,
-    );
-    const newest = c.seqWatermark - from <= MAX_RANGE;
-    const t: Target = {
-      id: c.id,
-      mark: newest ? mark : '',
-      from,
-      to: newest ? c.seqWatermark : from + MAX_RANGE,
-      again: AGAIN,
-    };
-    const outcome = await audit(t);
-    if (outcome === 'differs') lasting.push(t);
-    else if (outcome === 'match' || outcome === 'gone') settle(t, outcome);
-    if (ended) break;
+  };
+
+  for (const c of targets) {
+    if (ended || stopped()) break;
+    const mark = `${c.lastSeq.toString()}:${c.lastRev.toString()}`;
+    if (state.checked[c.id] !== mark || open.has(c.id)) await walk(c);
   }
   while (lasting.length > 0 && !stopped()) {
     if (!(await engine.reconcile())) {
@@ -337,8 +378,9 @@ export async function runLossAudit(
       });
       break;
     }
-    const next: Target[] = [];
-    for (const t of lasting) {
+    const round = lasting;
+    lasting = []; // what this round finds is judged after a /sync of its own
+    for (const t of round) {
       if (t.digest === undefined) continue;
       let outcome = await compare(t, t.digest);
       // Stopped or withdrawn during the /sync or a report: nothing more is sent.
@@ -346,22 +388,23 @@ export async function runLossAudit(
       if (outcome === 'ahead' && t.again > 0) {
         t.again -= 1;
         outcome = await ask(t);
-        if (outcome === 'differs') next.push(t); // a new answer: judged after a /sync of its own
-      } else if (outcome === 'differs') {
-        checked += 1;
-        found.set(t.id, t.mark);
-        await report(t.digest);
+        if (outcome === 'differs') {
+          lasting.push(t);
+          continue;
+        }
       }
-      if (outcome === 'match' || outcome === 'gone') settle(t, outcome);
+      if (outcome !== 'match' && outcome !== 'gone' && outcome !== 'differs') continue;
+      settle(t, outcome);
+      if (outcome === 'differs') await report(t, t.digest);
+      if (t.mark === '') await walk(engine.conversation(t.id), t.to);
     }
-    lasting = next;
   }
   // A reconnect during the last conversation may have withdrawn it too.
   const aborted = stopped();
   if (aborted) {
-    // Its counts are partial: the next run checks these conversations again and reports them. An
-    // audit_mismatch already sent is sent again then if the difference remains: dropping its mark
-    // keeps the mismatch in the completion report's counts (LossAuditOptions.signal).
+    // Its counts are partial: the next run checks these conversations again and reports them.
+    // A mismatch it sent stays open too, so the completion report counts it
+    // (LossAuditOptions.signal).
     state.checked = checkedBefore;
     state.open = openIfAborted;
   } else {
@@ -375,11 +418,13 @@ export async function runLossAudit(
       if (!present.has(id)) Reflect.deleteProperty(state.checked, id);
     }
   }
+  // As long as the conversation is open: a new difference after that is a report of its own.
+  state.sent = state.sent.filter((key) => key.slice(0, key.indexOf(':')) in state.open);
   await save(state);
   const failedOperations = deps.failedOperations();
   const mismatches = found.size;
   let reported = false;
-  if (!aborted && Object.keys(state.open).every((id) => found.has(id))) {
+  if (!aborted && Object.keys(state.open).every((id) => found.get(id))) {
     try {
       await deps.ops.reportClientError({
         kind: 'audit_completed',
@@ -395,6 +440,7 @@ export async function runLossAudit(
     if (reported && mismatches > 0) {
       for (const [id, mark] of found) state.checked[id] = mark;
       state.open = {};
+      state.sent = [];
       await save(state);
     }
   }

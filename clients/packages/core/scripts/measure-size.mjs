@@ -13,7 +13,7 @@
 //     (about 0.5 kB) and the group rename, the join moment, the newer-store path and the pending-work hook
 //     (about 0.2 kB); the upload path itself is the separate entry below; to 37 kB for the fixes before
 //     the pilot, 2026-12-25: 36.05 kB measured before m5-fix-sync-roles, 36.22 kB after; to 37.5 kB
-//     for the loss audit's undecided conversations, the same day: 36.82 kB before, 37.03 kB after);
+//     for the loss audit's undecided conversations, the same day: 36.82 kB before, 37.25 kB after);
 //   * the upload entry (`@yanki/core/uploads`, `createFileSender`): 7 kB (M4, docs/m4-plan.md T12: a
 //     separate, lazily loaded entry with its own budget; 5.90 kB when it was written, 6.56 kB after its
 //     review's fixes, 0.16 kB of which is checking a caption's mentions and thread root at selection; a

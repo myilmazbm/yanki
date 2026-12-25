@@ -734,7 +734,7 @@ bütçesi için 7 kB önerilir.
 
 **Pilot öncesi düzeltmeler (2026-12-25):** sohbet istemcisi girişinin bütçesi 37,5 kB'tır (aynı gün 37 kB'tan); `m5-fix-sync-roles` (üyesi olunmayan
 konuşmanın gönderimleri, `/sync`'i bekleyen `MarkRead`, delik doldurma) 36,05 kB'tan 36,31 kB'a çıkardı. `m5-fix-convergence-rare` (yanlış `audit_mismatch`, `Ack`'ten önce okunan
-tarihçe mesajı) 36,82 kB'a, ikinci oturumu (denetimin dördüncü koşulu ve kararsız konuşmaları) 37,03 kB'a çıkardı.
+tarihçe mesajı) 36,82 kB'a, ikinci oturumu (denetimin dördüncü koşulu ve kararsız konuşmaları) 37,25 kB'a çıkardı.
 
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
 WebSocket istemcisi) için 34 kB gzip'tir (web uygulamasında bağlayıcı kapı ilk yüklemenin 250 kB'sidir; motor ayrı, tembel bir parçadır). Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
@@ -758,15 +758,24 @@ bir kez daha istenir; ancak ikinci denetimde de süren fark `audit_mismatch` ola
 aralık ve sayılar). Süren fark, yanıtından sonra yola çıkan bir `/sync` uygulanmadan kayıp sayılmaz: görünürlük sınırını yalnız
 o söyler. Bu yüzden bir koşu iki `/sync` yapar: ilk farkta (doldurma farkı kapatabilsin diye) ve son konuşmadan sonra,
 süren farkların hepsi için bir kez; ikincisinden sonra istemci yanıttan ileri düşmüşse yeniden istenen yanıtın farkı için birer
-tane daha (en çok iki). Bir konuşma bir koşuda en çok dört özet isteği harcar.
+tane daha (en çok iki). Bir aralık bir koşuda en çok dört özet isteği harcar.
 
 **Kararsız konuşma:** farkı görülmüş ama ikinci denetimi ya da `/sync`'i yapılamamış (istek başarısız, bütçe bitti, istemci artık
 yetişmiş değil) ya da istemcinin her yanıttan ileride olduğu konuşma. Bildirilmez, denetlenmiş sayılmaz ve koşu tamamlanmış
 sayılmaz (`audit_completed` gitmez, `reported: false`); web böyle bir koşuyu 1, 2, 4 … 60 dk'lık aralarla yineler ve yalnız kalan
 ya da değişen konuşmalara bakar. Kararsız konuşmalar farkın görüldüğü anda, sorulan aralığın başıyla saklanır (`yanki.audit.v1`,
 `open`): her biri aynı aralıkta yeniden sınanana (araya binlerce mesaj girse de), `/sync` ile sıfırlanana ya da kullanıcı
-konuşmadan ayrılana kadar hiçbir koşu `audit_completed` göndermez. Bulunan
-uyuşmazlık da onu sayan `audit_completed` sunucuya ulaşana kadar orada kalır (`audit_mismatch` bu yüzden iki kez gidebilir).
+konuşmadan ayrılana kadar hiçbir koşu `audit_completed` göndermez (tek istisnası aşağıdaki açık durumdur). O aralık karara
+bağlanınca aynı koşu ondan sonraki mesajları da `W`'ye kadar 1.000'lik aralıklarla sınar (1.000 mesaja bir istek; fark çıkan
+aralık kendi `/sync`'ini ister); koşu yarıda biterse konuşma sınanmamış ilk `seq`'le kararsız kalır ve sonraki koşu oradan
+sürdürür. Bulunan uyuşmazlık da onu sayan `audit_completed` sunucuya ulaşana kadar orada kalır: her koşu onu yeniden bulur ve
+sayar, ama `audit_mismatch`'i aynı aralık için UTC gününde bir kez gönderir (rapor ulaşmadıysa ya da sayfa koşu bitmeden
+kapandıysa yeniden).
+
+**Bilinen açık durum:** denetim yalnız `(H, W]`'yi karşılaştırır, `H` ise sıfırlama olmadan da yükselebilir: 500'den büyük
+delikte motor son sayfaya atlar. Kararsız konuşmanın aralığı böylece `H`'nin altında kalırsa o bölüm bir daha sorulmaz; `H`'nin
+üstü tutuyorsa koşu tamamlanır ve görülmüş fark bildirilmeden düşer. Ne yapılacağı karara bağlanmamıştır.
+
 Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim sayısıyla bildirilir (`failedOperations`;
 kalıcı hataya düşen düzenleme, silme ve tepki kuyruktan çıktığından yalnız gönderimler kalır, P20 (be)). Günlük istek
 bütçesi (`LossAuditBudget`, varsayılan 1.000) ve son denetimin izi `kv`'dedir (`yanki.audit.v1`). Sunucu bir özet isteğine

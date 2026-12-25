@@ -45,9 +45,8 @@ export interface LossAuditOptions {
    * Aborts the run between conversations. An aborted run sends no completion report and keeps
    * none of its conversations as checked (the next run checks them again); the digest requests
    * it made still count against the day's budget. An `audit_mismatch` it already sent is not
-   * taken back: when the difference remains, the next completed run reports it once more (the
-   * server's error list may show it twice for one session-day), so that the completion report
-   * that counts mismatches still counts it. A run that the node stops announcing during it ends
+   * taken back: when the difference remains, the next completed run counts it, and sends it again
+   * only on another UTC day. A run that the node stops announcing during it ends
    * the same way.
    */
   signal?: { readonly aborted: boolean };
