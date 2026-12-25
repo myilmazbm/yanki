@@ -15,18 +15,18 @@ import type { RowActionHandlers } from './MessageActions.tsx';
 import { keptEdit, showAbove } from './kept.tsx';
 import { timelineMessages } from './messages.ts';
 import { dayOf, isKnownKind, rowFacts } from './rows.ts';
-import { deleteDialogPart, editorPlacePart, failureNotePart, messageActionsPart } from './parts.ts';
+import { editorPlacePart, failureNotePart, messageActionsPart } from './parts.ts';
 import { MessageSlotsContext } from './slots.ts';
 import { useDayStart } from '../../platform/day.ts';
 
 /**
- * A message's actions and its delete dialog load when a row is first hovered or focused, or on
- * idle once the conversation is open (out of the first load; a row at rest carries neither); a
- * refused change's note when a row first has one (`parts.ts`). Each sits in a boundary of its own:
- * a part that cannot be loaded leaves a note in its place and the rest of the row as it is.
+ * A message's actions (with the dialogs they open above the rows) load when a row is first hovered
+ * or focused, or on idle once the conversation is open (out of the first load; a row at rest
+ * carries none); a refused change's note when a row first has one (`parts.ts`). Each sits in a
+ * boundary of its own: a part that cannot be loaded leaves a note in its place and the rest of the
+ * row as it is.
  */
 const MessageActions = messageActionsPart.Component;
-const DeleteDialog = deleteDialogPart.Component;
 const FailureNote = failureNotePart.Component;
 const EditorPlace = editorPlacePart.Component;
 /** The place of the action area's note: the same box the actions draw. */
@@ -77,9 +77,6 @@ export interface MessageRowProps {
   readonly failure: FailureNoteData | undefined;
 }
 
-type RowDialog =
-  { readonly kind: 'delete'; readonly moderator: boolean } | { readonly kind: 'reactions' };
-
 /**
  * One row of the timeline: optional day separator and unread divider, then the message with its
  * reactions, its thread summary (a root) and, while hovered or focused, its actions. Memoized: an
@@ -125,11 +122,13 @@ export const MessageRow = memo(function MessageRow({
   const [pinned, setPinned] = useState(false);
   // An edit in progress outlives the row (`kept.tsx`): a row drawn again takes it up.
   const [editing, setEditing] = useState(() => keptEdit(entry.key) !== undefined);
-  const [dialog, setDialog] = useState<RowDialog | null>(null);
+  // One of the row's dialogs is open (drawn above the rows, `openRowDialog`): the actions stay, so
+  // that the focus finds its way back to them.
+  const [asking, setAsking] = useState(false);
   const tabIndex = navigation === null || navigation.activeIndex === index ? 0 : -1;
   const mention =
     stored === undefined || stored.own || self === null ? null : mentions(stored.view, self);
-  const hot = hover || focused || pinned || dialog !== null;
+  const hot = hover || focused || pinned || asking;
 
   const onFocus = (event: FocusEvent<HTMLElement>): void => {
     itemProps?.onFocus(event);
@@ -143,12 +142,7 @@ export const MessageRow = memo(function MessageRow({
     onEdit: () => {
       setEditing(true);
     },
-    onDelete: (moderator) => {
-      setDialog({ kind: 'delete', moderator });
-    },
-    onShowReactions: () => {
-      setDialog({ kind: 'reactions' });
-    },
+    onDialogChange: setAsking,
     onOpenChange: setPinned,
   };
 
@@ -270,16 +264,6 @@ export const MessageRow = memo(function MessageRow({
           ) : null}
         </div>
       </article>
-      {stored === undefined ? null : (
-        <RowDialogs
-          dialog={dialog}
-          view={stored.view}
-          message={stored.message}
-          onClose={() => {
-            setDialog(null);
-          }}
-        />
-      )}
     </div>
   );
 });
@@ -335,8 +319,7 @@ function StoredContent({
       <Body body={view.displayBody} mentions={view.displayMentions} />
     );
   // Drawn also under a deleted message: removed while it was being edited, what was typed stays
-  // to be copied until the person cancels or saves. A save ends the edit too, though the server can
-  // only refuse it: the editor (the composer's) does not look at the message's state.
+  // to be copied until the person cancels (the editor saves nothing then).
   const shown = deleted ? null : body;
   const editor = editing ? (
     <PartBoundary className="mt-1" keep={shown}>
@@ -507,55 +490,6 @@ function Status({
         </span>
       ) : null}
     </p>
-  );
-}
-
-function RowDialogs({
-  dialog,
-  view,
-  message,
-  onClose,
-}: {
-  dialog: RowDialog | null;
-  view: MessageView;
-  message: StoredMessage;
-  onClose: () => void;
-}) {
-  const { ReactionDetail } = use(MessageSlotsContext);
-  // A dialog stays mounted once opened, so closing it returns the focus where it came from.
-  const [used, setUsed] = useState<{ readonly delete: boolean; readonly reactions: boolean }>({
-    delete: false,
-    reactions: false,
-  });
-  if (dialog !== null && !used[dialog.kind]) setUsed({ ...used, [dialog.kind]: true });
-  const onOpenChange = (open: boolean): void => {
-    if (!open) onClose();
-  };
-  // A row whose dialogs were never opened carries no boundary (the timeline is a hot path).
-  if (!used.delete && !used.reactions) return null;
-  return (
-    // A dialog whose code cannot be loaded closes (the note stands under the message): a retry
-    // then only loads the code, and the dialog opens at the next ask, never by itself.
-    <PartBoundary className="mt-1 px-2" onFailed={onClose}>
-      <Suspense fallback={null}>
-        {used.delete ? (
-          <DeleteDialog
-            open={dialog?.kind === 'delete'}
-            moderator={dialog?.kind === 'delete' && dialog.moderator}
-            message={message}
-            onOpenChange={onOpenChange}
-          />
-        ) : null}
-        {ReactionDetail === undefined || !used.reactions ? null : (
-          <ReactionDetail
-            conversationId={message.conversationId}
-            view={view}
-            open={dialog?.kind === 'reactions'}
-            onOpenChange={onOpenChange}
-          />
-        )}
-      </Suspense>
-    </PartBoundary>
   );
 }
 
