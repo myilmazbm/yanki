@@ -76,7 +76,7 @@ internal sealed class SessionActivityWriter(
                 {
                     await FlushOnceAsync(stoppingToken);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     SessionsLog.ActivityWriteFailed(logger, ex);
                 }

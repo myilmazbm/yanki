@@ -59,7 +59,7 @@ public sealed class RetentionSweeper(
                     await Task.Delay(BatchPause, time, cancellationToken);
                 }
             }
-            catch (Exception ex) when (ex is Core.Data.DataUnavailableException or Microsoft.Data.SqlClient.SqlException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 OperationsLog.SweepFailed(logger, name, ex);
             }

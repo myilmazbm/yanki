@@ -2,6 +2,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
+using Yanki.Core.Data;
 using Yanki.Core.Files;
 using Yanki.Core.Hosting;
 
@@ -38,6 +39,7 @@ public sealed partial class FileShareMonitor(
     private DateTimeOffset _lastRecorded = DateTimeOffset.MinValue;
     private bool _recordFailing;
     private bool? _recordedAvailable;
+    private readonly LogRateGate _turnGate = new(TimeSpan.FromMinutes(1), time);
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -56,7 +58,7 @@ public sealed partial class FileShareMonitor(
         FilesOptions settings = options.Value;
         var timeout = TimeSpan.FromSeconds(settings.ShareProbeTimeoutSeconds);
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(settings.ShareProbeIntervalSeconds), time);
-        await ProbeOnceAsync(timeout, stoppingToken).ConfigureAwait(false);
+        await ProbeSafelyAsync(timeout, stoppingToken).ConfigureAwait(false);
         Task<bool>? tick = null;
         while (true)
         {
@@ -77,7 +79,24 @@ public sealed partial class FileShareMonitor(
                 return;
             }
 
+            await ProbeSafelyAsync(timeout, stoppingToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>One turn of the loop: a check that fails in a way it does not expect says nothing about the share, and the next one runs.</summary>
+    private async Task ProbeSafelyAsync(TimeSpan timeout, CancellationToken stoppingToken)
+    {
+        try
+        {
             await ProbeOnceAsync(timeout, stoppingToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+        {
+            if (_turnGate.TryEnter(out long suppressed))
+            {
+                string error = ex.GetType().Name;
+                LogCheckFailed(logger, error, suppressed);
+            }
         }
     }
 
@@ -170,7 +189,7 @@ public sealed partial class FileShareMonitor(
             _recordedAvailable = result.Available;
             _recordFailing = false;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // The record is for yanki doctor only; the status above is what the node acts on.
             if (!_recordFailing)
@@ -190,6 +209,9 @@ public sealed partial class FileShareMonitor(
 
     [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst + 2, Level = LogLevel.Warning, Message = "The file share check could not be recorded in SQL ({Error}); yanki doctor will see an old row.")]
     private static partial void LogRecordFailed(ILogger logger, string error);
+
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst + 4, Level = LogLevel.Warning, Message = "A check of the file share failed unexpectedly ({Error}); the share's state stays and the next check runs at its time ({Suppressed} more since the last line).")]
+    private static partial void LogCheckFailed(ILogger logger, string error, long suppressed);
 }
 
 /// <summary>The Windows identity of this process, as <c>DOMAIN\name</c>.</summary>

@@ -50,4 +50,8 @@ internal static partial class OperationsLog
     [LoggerMessage(EventId = First + 5, Level = LogLevel.Information,
         Message = "The loss audit is on: each session-day's first successful /sync, digest request and completion report are recorded in loss_audits.")]
     public static partial void LossAuditOn(ILogger logger);
+
+    [LoggerMessage(EventId = First + 6, Level = LogLevel.Warning,
+        Message = "Writing {Rows} {What} failed unexpectedly ({Error}); kept for the next attempt.")]
+    public static partial void WriteKept(ILogger logger, int rows, string what, string error);
 }

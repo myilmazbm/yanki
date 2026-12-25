@@ -244,6 +244,13 @@ public sealed class LossAuditWriter(
                 recorder.Forget(chunk.Select(static entry => entry.Key));
                 continue;
             }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                string error = ex.GetType().Name;
+                OperationsLog.WriteKept(logger, changes.Count, "loss audit rows", error);
+                DropIfTooMany();
+                throw;
+            }
 
             foreach ((SessionDay key, Pending pending) in chunk)
             {
@@ -278,7 +285,7 @@ public sealed class LossAuditWriter(
                 {
                     await FlushOnceAsync(stoppingToken);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     await Task.Delay(RetryDelay, time, stoppingToken);
                 }
@@ -294,7 +301,7 @@ public sealed class LossAuditWriter(
         {
             await FlushOnceAsync(last.Token);
         }
-        catch (Exception ex) when (ex is OperationCanceledException or Core.Data.DataUnavailableException)
+        catch (Exception)
         {
             OperationsLog.Dropped(logger, _pending.Count, "loss audit rows", "the node stopped before they could be written");
             recorder.Forget(_pending.Keys);

@@ -191,7 +191,7 @@ public sealed class FileCheckWorker(
                 {
                     claimed = await jobs.ClaimAsync(WorkerId, [FileJobs.CheckJobType], 1, stoppingToken).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     _slots.Release();
                     FileScanLog.MaintenanceFailed(logger, ex.GetType().Name);
@@ -248,7 +248,6 @@ public sealed class FileCheckWorker(
             using var timer = new PeriodicTimer(timings.MaintenanceInterval, time);
             do
             {
-                ReportStuckCalls();
                 await MaintainSafelyAsync(stoppingToken).ConfigureAwait(false);
                 StartProofLook(stoppingToken);
             }
@@ -365,18 +364,19 @@ public sealed class FileCheckWorker(
     [SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
-        Justification = "A failed maintenance is retried at the next interval; it must not stop the checks.")]
+        Justification = "A failed maintenance is retried at the next interval; only the stop ends its loop, which nothing restarts.")]
     private async Task MaintainSafelyAsync(CancellationToken cancellationToken)
     {
         try
         {
+            ReportStuckCalls();
             (int released, int orphans) = await MaintainAsync(cancellationToken).ConfigureAwait(false);
             if (released > 0 || orphans > 0)
             {
                 FileScanLog.Maintained(logger, released, orphans);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             FileScanLog.MaintenanceFailed(logger, ex.GetType().Name);
         }

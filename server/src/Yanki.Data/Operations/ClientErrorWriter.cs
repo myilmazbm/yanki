@@ -90,6 +90,21 @@ public sealed class ClientErrorWriter(
             CountAndClear("dropped");
             throw;
         }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Not a failure of SQL Server's (a cancellation that is not the stop, say): kept and given up as a transient one is.
+            string error = ex.GetType().Name;
+            if (++_attempts < MaxAttempts)
+            {
+                OperationsLog.WriteKept(logger, _batch.Count, "client error reports", error);
+                throw;
+            }
+
+            string reason = "every attempt failed, the last with " + error;
+            OperationsLog.Dropped(logger, _batch.Count, "client error reports", reason);
+            CountAndClear("dropped");
+            throw;
+        }
 
         int written = _batch.Count;
         CountAndClear("stored");
@@ -109,7 +124,7 @@ public sealed class ClientErrorWriter(
                 {
                     await FlushOnceAsync(stoppingToken);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     await Task.Delay(RetryDelay, time, stoppingToken);
                 }
