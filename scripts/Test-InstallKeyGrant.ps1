@@ -11,7 +11,8 @@
     certificates in LocalMachine\My, one with a CNG key, one with a legacy CSP key, one without its private key, and runs
     the installer itself with -AclOnly, which goes through the same grant as a full installation:
       - the grant lands on the file that appeared when the key was made, in the folder of its kind;
-      - it adds Read for the service account and changes no other entry; a second run changes nothing;
+      - it adds Read for the service account and changes nothing else in the file's descriptor (owner, flags, entries and
+        their order, as the disk holds them); both keys still sign afterwards; a second run changes nothing;
       - a certificate without a private key stops a full installation before a folder or the service exists;
         with -SkipKeyGrant it is skipped with a warning and the other certificate is still granted.
     The certificates and their keys are removed at the end. The account is NT AUTHORITY\LocalService: a gMSA needs a
@@ -63,9 +64,53 @@ function Get-AccessEntry {
             ForEach-Object { "$($_.IdentityReference.Value)|$($_.AccessControlType)|$($_.FileSystemRights)|$($_.IsInherited)" } | Sort-Object)
 }
 
+# Owner and access list as the disk holds them. Get-Acl does not show that: it reports an unprotected list without
+# inherited entries as protected, and Set-Acl replaces an entry for CREATOR OWNER. So neither is used for these.
+Add-Type -Namespace YankiKeyGrantTest -Name Native -MemberDefinition @'
+[DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern bool GetFileSecurityW(string path, uint information, byte[] descriptor, uint length, out uint needed);
+[DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern bool SetFileSecurityW(string path, uint information, byte[] descriptor);
+'@
+
 function Get-Sddl {
     param([string] $Path)
-    return (Get-Acl -LiteralPath $Path).Sddl
+    $bytes = New-Object byte[] 65536
+    $needed = [uint32]0
+    if (-not [YankiKeyGrantTest.Native]::GetFileSecurityW($Path, 5, $bytes, $bytes.Length, [ref] $needed)) { throw "GetFileSecurityW failed on $Path." }
+    return (New-Object Security.AccessControl.RawSecurityDescriptor($bytes, 0)).GetSddlForm('Owner, Access')
+}
+
+function Set-StandInSddl {
+    param([string] $Path, [string] $Sddl)
+    $descriptor = New-Object Security.AccessControl.RawSecurityDescriptor($Sddl)
+    $bytes = New-Object byte[] $descriptor.BinaryLength
+    $descriptor.GetBinaryForm($bytes, 0)
+    if (-not [YankiKeyGrantTest.Native]::SetFileSecurityW($Path, 5, $bytes)) { throw "SetFileSecurityW failed on $Path." }
+}
+
+# The whole effect of a grant: one Read entry for the account, behind the file's own entries, before inherited ones.
+function Get-GrantedSddl {
+    param([string] $Before)
+    return ([regex] '(?=\(\w+;\w*ID\w*;)|$').Replace($Before, '(A;;FR;;;LS)', 1)
+}
+
+# What became of the entry for CREATOR OWNER; said in a failure's text.
+function Get-PlaceholderFate {
+    param([string] $Before, [string] $After)
+    if ($Before -notlike '*;CO)*') { return 'the file had no CREATOR OWNER entry' }
+    if ($After -like '*;CO)*') { return 'the CREATOR OWNER entry is still there' }
+    $owner = '(A;;FA;;;' + ($Before -replace '^O:(.+?)D:.*$', '$1') + ')'
+    if ($Before.Contains($owner)) { return 'the CREATOR OWNER entry is gone: dropped, or merged into the entry the owner already had' }
+    if ($After.Contains($owner)) { return 'the CREATOR OWNER entry became full control for the owner' }
+    return 'the CREATOR OWNER entry was dropped'
+}
+
+function Assert-OnlyReadAdded {
+    param([string] $Before, [string] $After, [string] $What)
+    $holds = $After -ceq (Get-GrantedSddl $Before)
+    if (-not $holds) { $What += " ($(Get-PlaceholderFate $Before $After); before: $Before; after: $After)" }
+    Assert-True $holds $What
 }
 
 # --- the functions, against stand-ins -------------------------------------------------
@@ -113,6 +158,24 @@ try {
     Grant-YankiKeyRead -Path $cngFile -Identity $account -Description 'stand-in'
     Assert-True ((Get-Sddl $cngFile) -eq $sddl) 'a second grant changes nothing'
 
+    # A CNG key's file has an entry for CREATOR OWNER. The owner has no entry of its own in these, so that full control
+    # for the owner would show; the second list has all that a rewrite could disturb: a Deny entry, flags, an inherited entry.
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $owners = @{ 'this account' = $identity.User.Value }
+    if ((New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $owners['Administrators'] = 'BA' }
+    else { Write-Host 'skip  files owned by Administrators: only an elevated session may make that group the owner' }
+    foreach ($owner in $owners.Keys) {
+        foreach ($list in 'D:(A;;FA;;;CO)(A;;FA;;;SY)', 'D:P(A;;FA;;;CO)(A;;FA;;;SY)', 'D:ARAI(D;;FW;;;BG)(A;;FA;;;CO)(A;;FA;;;SY)(A;ID;FR;;;BU)') {
+            $file = Join-Path $cngDir ([Guid]::NewGuid().ToString('N'))
+            Set-Content -LiteralPath $file -Value 'stand-in'
+            Set-StandInSddl $file "O:$($owners[$owner])$list"
+            $before = Get-Sddl $file
+            Assert-True ($before -like "*$($list.Replace('ARAI', 'AI'))") "a stand-in owned by $owner has the list $list"
+            Grant-YankiKeyRead -Path $file -Identity $account -Description 'stand-in'
+            Assert-OnlyReadAdded $before (Get-Sddl $file) 'the grant adds one Read entry; owner, flags, other entries and their order stay'
+        }
+    }
+
     $acl = Get-Acl -LiteralPath $cspFile
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($account, 'Read', 'Deny')))
     Set-Acl -LiteralPath $cspFile -AclObject $acl
@@ -145,6 +208,30 @@ try {
             return [pscustomobject]@{ Thumbprint = $made.Thumbprint; NewFiles = $files }
         }
 
+        # The key signs a few bytes for the account that runs this test; the public key says that the signature is right.
+        function Test-KeySignature {
+            param([string] $Thumbprint)
+            $extensions = [Security.Cryptography.X509Certificates.RSACertificateExtensions]
+            $sha256 = [Security.Cryptography.HashAlgorithmName]::SHA256
+            $pkcs1 = [Security.Cryptography.RSASignaturePadding]::Pkcs1
+            $data = [Text.Encoding]::ASCII.GetBytes('yanki')
+            $certificate = Get-Item -LiteralPath "Cert:\LocalMachine\My\$Thumbprint"
+            $private = $null
+            $public = $null
+            try {
+                $private = $extensions::GetRSAPrivateKey($certificate)
+                $public = $extensions::GetRSAPublicKey($certificate)
+                return $public.VerifyData($data, $private.SignData($data, $sha256, $pkcs1), $sha256, $pkcs1)
+            }
+            catch {
+                Write-Host "      $($_.Exception.GetBaseException().Message)"
+                return $false
+            }
+            finally {
+                foreach ($key in $private, $public) { if ($key) { $key.Dispose() } }
+            }
+        }
+
         $realCng = New-ThrowAwayCertificate -Provider 'Microsoft Software Key Storage Provider' -KeySpec 'None'
         $certificates += $realCng.Thumbprint
         $realCsp = New-ThrowAwayCertificate -Provider 'Microsoft Enhanced RSA and AES Cryptographic Provider' -KeySpec 'KeyExchange'
@@ -170,8 +257,10 @@ try {
             -not (Get-Service -Name Yanki -ErrorAction SilentlyContinue)) 'the stopped installation left no folder and no service'
         Assert-True ((@($files | ForEach-Object { Get-Sddl $_ }) -join ';') -eq ($untouched -join ';')) 'the stopped installation granted nothing'
 
-        $entries = @{}
-        foreach ($file in $files) { $entries[$file] = Get-AccessEntry $file }
+        Assert-True (Test-KeySignature $realCng.Thumbprint) 'CNG key: signs before the grant'
+        Assert-True (Test-KeySignature $realCsp.Thumbprint) 'legacy CSP key: signs before the grant'
+        $original = @{}
+        foreach ($file in $files) { $original[$file] = Get-Sddl $file }
         # -SkipKeyGrant skips only the key that cannot be granted: the CNG key gets its grant here.
         $warnings = @(& $installer @target -AclOnly -SkipKeyGrant -CertificateThumbprint $realCng.Thumbprint -MeshCertificateThumbprint $rsa.Thumbprint 3>&1 |
                 Where-Object { $_ -is [Management.Automation.WarningRecord] -and $_.Message -like '*-SkipKeyGrant*' })
@@ -179,15 +268,15 @@ try {
         Assert-True (@($realCng.NewFiles | Where-Object { (Get-AccessEntry $_) -contains "$accountSid|Allow|Read, Synchronize|False" }).Count -eq 1) '-SkipKeyGrant still grants the other key'
 
         & $installer @target -AclOnly -CertificateThumbprint $realCng.Thumbprint -MeshCertificateThumbprint $realCsp.Thumbprint
-        foreach ($case in @{ Name = 'CNG'; Files = $realCng.NewFiles; Folder = $machineCng }, @{ Name = 'legacy CSP'; Files = $realCsp.NewFiles; Folder = $machineCsp }) {
+        foreach ($case in @{ Name = 'CNG'; Thumbprint = $realCng.Thumbprint; Files = $realCng.NewFiles; Folder = $machineCng },
+            @{ Name = 'legacy CSP'; Thumbprint = $realCsp.Thumbprint; Files = $realCsp.NewFiles; Folder = $machineCsp }) {
             # Another program of the runner may make a key at the same moment: the granted one is looked for among the new files.
             $granted = @($case.Files | Where-Object { (Get-AccessEntry $_) -contains "$accountSid|Allow|Read, Synchronize|False" })
             Assert-True ($granted.Count -eq 1 -and (Split-Path -Parent $granted[0]) -eq $case.Folder) "$($case.Name) key: Read granted on the file the key was made in ($($granted -join ', '))"
             foreach ($file in $granted) {
-                $added = @(Get-AccessEntry $file | Where-Object { $entries[$file] -notcontains $_ })
-                $lost = @($entries[$file] | Where-Object { (Get-AccessEntry $file) -notcontains $_ })
-                Assert-True ($added.Count -eq 1 -and $lost.Count -eq 0) "$($case.Name) key: one entry added, none lost (added: $($added -join '; '); lost: $($lost -join '; '); before: $($entries[$file] -join '; '))"
+                Assert-OnlyReadAdded $original[$file] (Get-Sddl $file) "$($case.Name) key: one Read entry added; owner, flags, other entries and their order stay"
             }
+            Assert-True (Test-KeySignature $case.Thumbprint) "$($case.Name) key: signs after the grant"
         }
 
         $after = @($files | ForEach-Object { Get-Sddl $_ })
