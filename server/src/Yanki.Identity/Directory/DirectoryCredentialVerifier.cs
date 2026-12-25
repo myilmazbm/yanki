@@ -79,7 +79,7 @@ internal sealed partial class DirectoryCredentialVerifier(
         try
         {
             await using ILdapConnection connection = await connections.ConnectAsUserAsync(config, userPrincipalName, password, linked.Token);
-            account = await DirectoryAccountReader.FindUserAsync(connection, config, DirectoryAccountReader.ByUpn(userPrincipalName), linked.Token);
+            account = await DirectoryAccountReader.FindUserAsync(connection, config, DirectoryAccountReader.ByUpn(userPrincipalName), timeProvider, linked.Token);
             isAdmin = account is { Disabled: false } &&
                       await DirectoryAccountReader.IsAdminAsync(connection, config, account.ObjectGuid, linked.Token);
         }

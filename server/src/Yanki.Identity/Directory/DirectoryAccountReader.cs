@@ -24,21 +24,31 @@ internal static class DirectoryAccountReader
             match);
     }
 
-    /// <summary>Every user of the source, page by page. Entries without an objectGUID are counted as skipped.</summary>
-    public static async Task<(List<DirectoryAccount> Accounts, int Skipped)> ReadAllUsersAsync(
+    /// <summary>
+    /// Every user of the source, page by page: no pass skips an unchanged object, so an expiry date that passed since
+    /// the last one is always seen. Entries without an objectGUID are counted as skipped, and accounts that came
+    /// without accountExpires as <c>WithoutExpiry</c>.
+    /// </summary>
+    public static async Task<(List<DirectoryAccount> Accounts, int Skipped, int WithoutExpiry)> ReadAllUsersAsync(
         ILdapConnection connection,
         ActiveDirectorySourceConfig config,
         int pageSize,
+        TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         var accounts = new List<DirectoryAccount>();
         int skipped = 0;
+        int withoutExpiry = 0;
         var search = new LdapSearch(config.BaseDn, UserFilter(config), DirectoryAccount.Attributes, pageSize);
         await foreach (LdapEntry entry in SearchAllAsync(connection, search, cancellationToken))
         {
-            if (DirectoryAccount.FromEntry(entry) is { } account)
+            if (DirectoryAccount.FromEntry(entry, timeProvider.GetUtcNow()) is { } account)
             {
                 accounts.Add(account);
+                if (!entry.Attributes.ContainsKey(DirectoryAttributes.AccountExpires))
+                {
+                    withoutExpiry++;
+                }
             }
             else
             {
@@ -46,7 +56,7 @@ internal static class DirectoryAccountReader
             }
         }
 
-        return (accounts, skipped);
+        return (accounts, skipped, withoutExpiry);
     }
 
     /// <summary>objectGUIDs of the users that are members of <see cref="ActiveDirectorySourceConfig.AdminGroupDn"/>, nested groups included.</summary>
@@ -84,11 +94,13 @@ internal static class DirectoryAccountReader
         ILdapConnection connection,
         ActiveDirectorySourceConfig config,
         LdapFilter match,
+        TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         var search = new LdapSearch(config.BaseDn, UserFilter(config, match), DirectoryAccount.Attributes, 2);
         LdapPage page = await connection.SearchPageAsync(search, null, cancellationToken);
-        var accounts = page.Entries.Select(DirectoryAccount.FromEntry).Where(static a => a is not null).ToList();
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        var accounts = page.Entries.Select(entry => DirectoryAccount.FromEntry(entry, now)).Where(static a => a is not null).ToList();
         return accounts.Count == 1 ? accounts[0] : null;
     }
 

@@ -112,6 +112,65 @@ public sealed class DirectorySyncTests(YankiDatabaseFixture fixture) : IClassFix
     }
 
     [RequiresSqlServerFact]
+    public async Task An_account_whose_expiry_date_passes_between_two_syncs_becomes_disabled_and_its_sessions_are_revoked()
+    {
+        await using var harness = new DirectoryHarness(fixture);
+        string suffix = DirectoryHarness.NewSuffix();
+        Guid source = await harness.CreateSourceAsync(DirectoryHarness.Config(suffix));
+        DateTimeOffset start = fixture.Clock.GetUtcNow();
+        FakeUser guest = harness.Directory.Add($"guest@{suffix}");
+        guest.AccountExpires = start.AddMinutes(10).ToFileTime();
+        FakeUser later = harness.Directory.Add($"later@{suffix}");
+        later.AccountExpires = start.AddDays(7).ToFileTime();
+        FakeUser cleared = harness.Directory.Add($"cleared@{suffix}");
+        cleared.AccountExpires = 0;
+        FakeUser never = harness.Directory.Add($"never@{suffix}");
+        await harness.Syncer.RunAsync(source, Ct);
+        Dictionary<string, DbUser> users = await harness.UsersAsync(source);
+        Assert.Equal(4, users.Count);
+        Assert.All(users.Values, u => Assert.Equal(UserState.Active, u.State));
+        foreach (DbUser user in users.Values)
+        {
+            await harness.AddSessionAsync(user.Id);
+        }
+
+        // Nothing changes in the directory: only the time passes.
+        fixture.Clock.Advance(TimeSpan.FromMinutes(15));
+        await harness.Syncer.RunAsync(source, Ct);
+
+        users = await harness.UsersAsync(source);
+        DbUser expired = users[DirectoryAccount.FormatExternalId(guest.ObjectGuid)];
+        Assert.Equal(UserState.Disabled, expired.State);
+        Assert.All(
+            new[] { later, cleared, never },
+            u => Assert.Equal(UserState.Active, users[DirectoryAccount.FormatExternalId(u.ObjectGuid)].State));
+        Assert.Equal((expired.Id, SessionRevocationReason.UserDisabled), Assert.Single(harness.Revoker.UserRevocations));
+
+        // The end date is moved: active again.
+        guest.AccountExpires = fixture.Clock.GetUtcNow().AddDays(1).ToFileTime();
+        await harness.Syncer.RunAsync(source, Ct);
+        Assert.Equal(UserState.Active, (await harness.UsersAsync(source))[DirectoryAccount.FormatExternalId(guest.ObjectGuid)].State);
+    }
+
+    [Fact]
+    public async Task A_read_without_expiry_dates_disables_nobody_and_counts_the_accounts()
+    {
+        var directory = new FakeDirectory { GlobalCatalog = true };
+        directory.Add("guest@corp.example").AccountExpires = 1;
+        directory.Add("off@corp.example", disabled: true);
+        ActiveDirectorySourceConfig config = ActiveDirectorySourceConfig.Parse(DirectoryHarness.Config());
+        await using ILdapConnection connection = await directory.ConnectAsync(
+            LdapConnectionPlan.For(config, TimeSpan.FromSeconds(30)), LdapCredential.ServiceIdentity, Ct);
+
+        (List<DirectoryAccount> accounts, int skipped, int withoutExpiry) =
+            await DirectoryAccountReader.ReadAllUsersAsync(connection, config, 1, TimeProvider.System, Ct);
+
+        Assert.Equal([false, true], accounts.Select(a => a.Disabled));
+        Assert.Equal(0, skipped);
+        Assert.Equal(2, withoutExpiry);
+    }
+
+    [RequiresSqlServerFact]
     public async Task Org_admin_follows_nested_membership_of_the_configured_group()
     {
         await using var harness = new DirectoryHarness(fixture);
