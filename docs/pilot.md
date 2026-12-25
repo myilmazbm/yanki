@@ -1063,7 +1063,8 @@ Bu beklenen bir sonuçtur; geri yükleme günü raporda not edilir.
    Yankı'yı pilotta kullandığı her tarayıcıda ve masaüstü uygulamasında bir kez açar ve birkaç dakika açık bırakır (gece
    açık kalan sekme 03:05–04:05 arasında kendisi denetler). Sonra **Yönetim** → **Kayıp denetimi**'nde "Gün (UTC)" alanında
    **o günü** (dünü değil) seçin: hafta içinde satırı olan ve kapatılmamış her oturumun bir satırı olmalı, Sonucu "Tamam"
-   olmalı. Bu satırlar son pilot gününün sonucudur. Satırı olmayan kişiden açmasını isteyin; başka bir gün açarsa o günün
+   olmalı. **Sonucu "Tamam" olmayan satır varsa** önce §6.2'yi izleyin ve §6.4'tekileri toplayın; kanıt toplanana kadar o kişi
+   oturumunu kapatmaz (kapatmak istemcideki kopyayı siler). Bu satırlar son pilot gününün sonucudur. Satırı olmayan kişiden açmasını isteyin; başka bir gün açarsa o günün
    satırına bakın. Hiç gelmeyen oturumun son mesajları kanıtsızdır, kayda böyle yazılır.
 2. Kanıtı saklayın: haftanın ve 1. adımda okunan günün `loss_audits` ve `client_errors` satırları (§6.4'teki sorgular, her gün için), metrikler
    gerekiyorsa `metrics_1m`. Saklama süresi 30 gündür; sonra kendiliğinden silinirler. Aramalar için §6.5'in günlük notları
