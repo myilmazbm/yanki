@@ -3,7 +3,13 @@
 // to a ring, and the call window. What the boxes show comes from the calls entry; who makes the
 // sound and what the shell, the notification and the title do is the conductor's
 // (`conductor.ts`).
-import type { CallProblem, CallsClient, CallsState, CallView } from '@yanki/core/calls';
+import type {
+  CallProblem,
+  CallsClient,
+  CallsState,
+  CallView,
+  CurrentCall,
+} from '@yanki/core/calls';
 import { brand } from '@yanki/tokens';
 import type { ComponentType } from 'react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -27,6 +33,7 @@ import {
   isIncomingCallShortcut,
 } from '../../../ui/call/IncomingCall.tsx';
 import { callMessages } from '../../../ui/call/messages.ts';
+import type { DroppedNoteProps } from '../dropped/DroppedNote.tsx';
 import { callsMessages } from '../messages.ts';
 import { onCloseNotices } from '../session.ts';
 import type { CallsContext } from '../session.ts';
@@ -171,6 +178,46 @@ export function RingLayer(props: RingLayerProps) {
         <MeetingStarts {...props} nameWithin={nameWithin} onCloseNotices={onCloseNotices} />
       )}
     </>
+  );
+}
+
+/**
+ * The call window, or, after a seat lost with the connection while the call goes on
+ * (`CurrentCall.out` "dropped"), the note with the way back in its place: a lazy chunk, loaded while
+ * a call runs and tried again with each change of the call. Until it is here the window's own note
+ * says the same sentence. The window leaves the page for it, so joining again starts with a new
+ * one: no device open.
+ */
+function CallPlace({
+  calls,
+  current,
+  report,
+}: {
+  readonly calls: CallsClient;
+  readonly current: CurrentCall;
+  readonly report: CallsContext['report'];
+}) {
+  const [Dropped, setDropped] = useState<ComponentType<DroppedNoteProps> | null>(null);
+  useEffect(() => {
+    if (Dropped !== null) return;
+    void import('../dropped/DroppedNote.tsx').then(
+      (module) => {
+        setDropped(() => module.DroppedNote);
+      },
+      () => undefined,
+    );
+  }, [current, Dropped]);
+  if (current.out !== 'dropped' || Dropped === null)
+    return <CallWindowHost calls={calls} current={current} report={report} />;
+  return (
+    <Dropped
+      key={current.call.id}
+      calls={calls}
+      current={current}
+      Note={IncomingCallNote}
+      words={callsMessages}
+      open={openCallWindow}
+    />
   );
 }
 
@@ -388,7 +435,9 @@ function Rings({ calls, context, environment }: RingLayerProps) {
           onDecline={() => void conductor?.decline(call.id)}
         />
       ))}
-      <CallWindowHost calls={calls} current={current} report={context.report} />
+      {current === null ? null : (
+        <CallPlace calls={calls} current={current} report={context.report} />
+      )}
     </IncomingCallStack>
   );
 }
