@@ -131,8 +131,10 @@ diske konmaz.
    iletisi sertifikayı ve nedeni söyler. `-ConfigOnly` izin vermez (MSI yolunda izni `-AclOnly` verir, bölüm 4.1).
 
    **Elle** yalnız iki durumda verilir. (a) Sertifika sonradan yeni bir anahtarla değiştirildiyse: aşağıdaki blokla ya da
-   `Install-Yanki.ps1 -AclOnly -CertificateThumbprint <yeni-parmak-izi>` ile (klasör izinlerini de yeniden uygular; program varsayılan
-   klasörde değilse `-InstallDir`'i de verin). (b) Betik anahtarın dosyasını bulamadıysa: iletinin adlandırdığı
+   `Install-Yanki.ps1 -AclOnly -ServiceAccount 'CORP\yanki$' -CertificateThumbprint <yeni-parmak-izi>` ile (klasör izinlerini de
+   yeniden uygular, bunun için hesabı ister; program varsayılan klasörde değilse `-InstallDir`'i de verin). Push aktarıcısında komut
+   rolü de ister, yoksa aktarıcının sertifikasına bakmaz: `Install-Yanki.ps1 -AclOnly -Roles push-relay
+   -ServiceAccount 'NT AUTHORITY\LocalService' -RelayCertificateThumbprint <yeni-parmak-izi>`. (b) Betik anahtarın dosyasını bulamadıysa: iletinin adlandırdığı
    sertifikada izni bloğun altında anlatılan yoldan verin, sonra kurulumu `-SkipKeyGrant` ekleyerek yeniden çalıştırın: betik
    yalnız izin veremediği anahtarı atlar (sertifikayı adlandıran bir uyarıyla), öteki sertifikalara izni yine verir. Blok, yükseltilmiş PowerShell'de, tamamı bir kerede
    yapıştırılarak:
@@ -4481,8 +4483,9 @@ sunmaz).
   ağda anonim görünür, aktarıcının Windows kimliğiyle kimliğini doğrulayacağı bir yer yoktur), veri klasörüne yazma ve
   aktarıcı sertifikasının özel anahtarına okuma izni verir. Başka bir hesap `-ServiceAccount` ile verilir.
 - **Yenileme.** Aktarıcı sertifikası değişince yeni parmak izi önce her iç düğümün `AllowedThumbprints` listesine
-  **eklenir** (iki parmak izi bir süre birlikte durabilir), sonra aktarıcıda sertifika değiştirilip hizmet yeniden
-  başlatılır, en sonda eski parmak izi listelerden çıkarılır. İç düğümün sertifikası için aynı sıra aktarıcının
+  **eklenir** (iki parmak izi bir süre birlikte durabilir), sonra aktarıcıda sertifika değiştirilir, yeni
+  anahtarında hizmet hesabına okuma izni verilir (`Install-Yanki.ps1 -AclOnly -Roles push-relay …`, komutun tamamı §3, 2. adım (a);
+  izin yoksa hizmet başlamaz) ve hizmet yeniden başlatılır, en sonda eski parmak izi listelerden çıkarılır. İç düğümün sertifikası için aynı sıra aktarıcının
   `AllowedClientThumbprints` listesiyle izlenir. `yanki doctor`'ın `push-relay` satırı 30 günden az kalan süreyi uyarır.
 
 ### 21.2 Kurulum
