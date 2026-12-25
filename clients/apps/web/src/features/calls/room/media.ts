@@ -187,8 +187,8 @@ function adaptRoom(room: Room): LibRoom {
   };
 }
 
-/** The library for one call window; `nodeAway` as in `reconnect.ts`. */
-const livekitLibrary = (nodeAway: () => boolean): MediaLibrary => ({
+/** The library whose rooms keep trying by `nodeAway`, as in `reconnect.ts`. */
+const libraryFor = (nodeAway: () => boolean): MediaLibrary => ({
   createRoom: (speaker) =>
     adaptRoom(
       new Room({
@@ -230,6 +230,14 @@ const livekitLibrary = (nodeAway: () => boolean): MediaLibrary => ({
   },
 });
 
+/**
+ * The library for a room outside a call window: its rooms try ten times and give up, whatever the
+ * node does. The product makes none (a call's room comes from `createCallMedia`); the flows take
+ * it from this chunk to try a token with the page's own library (`pageLibrary`,
+ * e2e/flows/meetings.ts) and find it by its functions: keep it the one such export.
+ */
+export const livekitLibrary: MediaLibrary = libraryFor(() => false);
+
 /** The call's media over the library (`callMedia.ts`). */
 export function createCallMedia({
   nodeAway,
@@ -238,5 +246,5 @@ export function createCallMedia({
   /** The page has no open connection to the Yanki node now (`reconnect.ts`). */
   readonly nodeAway: () => boolean;
 }): CallMediaSession {
-  return createCallMediaSession({ ...options, library: livekitLibrary(nodeAway) });
+  return createCallMediaSession({ ...options, library: libraryFor(nodeAway) });
 }

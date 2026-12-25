@@ -27,7 +27,7 @@ import {
   linkOf,
   liveKitParticipants,
   MEDIA_WAIT,
-  mediaChunkPath,
+  pageLibrary,
   test,
 } from './meetings.ts';
 import type { MediaPair } from './meetings.ts';
@@ -41,11 +41,11 @@ const TITLE = 'Yeniden başlayan sunucu';
 const OUT_AGAIN = 30_000;
 
 /**
- * Connects `pair` with the page's own media library (the module instance the app uses) and stays
+ * Connects `pair` with the page's own media library (`pageLibrary`) and stays
  * until the media server puts the connection out or `holdMs` passes; then disconnects. Returns
  * whether it connected and, if it was put out, after how many ms. The token is never returned.
  */
-function holdPairInPage(
+async function holdPairInPage(
   page: Page,
   pair: MediaPair,
   holdMs: number,
@@ -57,20 +57,7 @@ function holdPairInPage(
   outAfter?: number;
 }> {
   return page.evaluate(
-    async ({ chunk, url, token, hold }) => {
-      interface Room {
-        connect(url: string, token: string): Promise<void>;
-        disconnect(stop?: boolean): Promise<void>;
-        on(event: 'disconnected', listener: () => void): unknown;
-      }
-      const module = (await import(chunk)) as Record<string, unknown>;
-      const library = Object.values(module).find(
-        (value): value is { createRoom(speaker?: string): Room } =>
-          typeof value === 'object' &&
-          value !== null &&
-          typeof (value as { createRoom?: unknown }).createRoom === 'function',
-      );
-      if (library === undefined) throw new Error('the media chunk exports no library');
+    async ({ library, url, token, hold }) => {
       const room = library.createRoom();
       try {
         let out: () => void = () => undefined;
@@ -111,7 +98,7 @@ function holdPairInPage(
         await room.disconnect(true).catch(() => undefined);
       }
     },
-    { chunk: mediaChunkPath(), url: pair.url, token: pair.token, hold: holdMs },
+    { library: await pageLibrary(page), url: pair.url, token: pair.token, hold: holdMs },
   );
 }
 

@@ -3,8 +3,11 @@
 // it does not: 125 s since the loss).
 import type { RoomOptions } from 'livekit-client';
 import { expect, test, vi } from 'vitest';
-import { createCallMedia } from '../../src/features/calls/room/media.ts';
+import * as chunk from '../../src/features/calls/room/media.ts';
+import type { MediaLibrary } from '../../src/features/calls/room/library.ts';
 import { keepTrying, RETRY_FOR_MS } from '../../src/features/calls/room/reconnect.ts';
+
+const { createCallMedia } = chunk;
 
 const rooms = vi.hoisted(() => [] as (RoomOptions | undefined)[]);
 vi.mock(import('livekit-client'), async (original) => {
@@ -86,4 +89,20 @@ test("the call's room gets the policy, with the page's own view of the node", ()
   away = false;
   expect(policy?.nextRetryDelayInMs(eleventh)).toBeGreaterThan(0);
   expect(policy?.nextRetryDelayInMs(eleventh)).toBeNull();
+});
+
+test('the chunk exports one library, found by its functions, whose rooms try ten times and no more', () => {
+  // The flows look for it like this in the built chunk (`pageLibrary`, e2e/flows/meetings.ts).
+  const libraries = Object.values<unknown>(chunk).filter(
+    (value) =>
+      typeof value === 'object' &&
+      value !== null &&
+      typeof (value as Partial<MediaLibrary>).createRoom === 'function' &&
+      typeof (value as Partial<MediaLibrary>).createMicrophone === 'function',
+  );
+  expect(libraries).toEqual([chunk.livekitLibrary]);
+  chunk.livekitLibrary.createRoom(undefined);
+  const policy = rooms.at(-1)?.reconnectPolicy;
+  expect(policy?.nextRetryDelayInMs({ retryCount: 9, elapsedMs: 40_000 })).toBeGreaterThan(0);
+  expect(policy?.nextRetryDelayInMs({ retryCount: 10, elapsedMs: 50_000 })).toBeNull();
 });
