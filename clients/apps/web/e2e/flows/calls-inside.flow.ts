@@ -1,7 +1,8 @@
 // Flow D4 (flows.md, m5-e2e-calls): inside a call. What one side turns off and on is seen and heard
 // on the other (the page's own WebRTC statistics, not elements: sound energy received, frames
 // decoded); the device menu lists the fake devices and a microphone chosen there is heard, and one
-// chosen while the microphone is off stays unheard until it is turned on; the length is the
+// chosen while the microphone is off stays unheard until it is turned on; one that cannot be opened
+// leaves the one in use heard, and one that was unplugged gives way to the default; the length is the
 // server's (Can's device clock is seven minutes behind, his window counts the same length as Ada's
 // and as the server's answer time says); Can reloads the page and comes back into the call, and
 // Ada's picture returns on his side, his microphone as it was when the page went (once on, once
@@ -59,6 +60,34 @@ function sentMicrophone(page: Page): Promise<string | undefined> {
       .map((sender) => sender.track)
       .find((track) => track?.kind === 'audio')?.label;
   });
+}
+
+/**
+ * From now on the page's browser refuses the microphone labelled `label`: `busy` as one another
+ * program holds, `gone` as one that was unplugged (it is not listed either); `undefined`: as it was.
+ */
+function refuseMicrophone(page: Page, label: string, how: 'busy' | 'gone' | undefined) {
+  return page.evaluate(
+    async ([name, refusal]) => {
+      const media = navigator.mediaDevices;
+      Reflect.deleteProperty(media, 'getUserMedia');
+      Reflect.deleteProperty(media, 'enumerateDevices');
+      if (refusal === undefined) return;
+      const id = (await media.enumerateDevices()).find((d) => d.label === name)?.deviceId;
+      const open = media.getUserMedia.bind(media);
+      const list = media.enumerateDevices.bind(media);
+      media.getUserMedia = async (constraints) => {
+        if (JSON.stringify(constraints?.audio ?? null).includes(`{"exact":"${id ?? ''}"}`))
+          throw refusal === 'busy'
+            ? new DOMException('Could not start audio source', 'NotReadableError')
+            : new OverconstrainedError('deviceId');
+        return await open(constraints);
+      };
+      if (refusal === 'gone')
+        media.enumerateDevices = async () => (await list()).filter((d) => d.deviceId !== id);
+    },
+    [label, how] as const,
+  );
 }
 
 test('inside a call: toggles seen and heard, devices, the length, a reload, the codec', async ({
@@ -162,6 +191,49 @@ test('inside a call: toggles seen and heard, devices, the length, a reload, the 
   await expect(microphone).toHaveAttribute('aria-pressed', 'true', { timeout: MEDIA_WAIT });
   await expect.poll(() => sentMicrophone(ada.page), { timeout: MEDIA_WAIT }).toBe(back);
   await keepsRising(can.page, 'audioEnergy', HEARD, 'Can hears the one she chose while off');
+
+  // Another program holds the one she switches to: the one in use stays on and heard, and marked.
+  const more = adaWindow.getByRole('button', { name: t.callKit('more'), exact: true });
+  await refuseMicrophone(ada.page, chosen, 'busy');
+  await more.click();
+  await ada.page.getByRole('menu').getByRole('menuitemradio', { name: chosen }).click();
+  const problem = adaWindow.locator('[data-call-problem]');
+  await expect(problem).toBeVisible({ timeout: MEDIA_WAIT });
+  await expect(microphone).toHaveAttribute('aria-pressed', 'true');
+  expect(await sentMicrophone(ada.page)).toBe(back);
+  await keepsRising(can.page, 'audioEnergy', HEARD, 'Can hears Ada after a switch that failed');
+  await more.click();
+  await expect(
+    ada.page.getByRole('menu').getByRole('menuitemradio', { name: back, checked: true }),
+  ).toBeVisible();
+  await ada.page.keyboard.press('Escape');
+  // Free again: "Try again" opens it.
+  await refuseMicrophone(ada.page, chosen, undefined);
+  await problem.getByRole('button').click();
+  await expect(problem).toHaveCount(0, { timeout: MEDIA_WAIT });
+  await expect.poll(() => sentMicrophone(ada.page), { timeout: MEDIA_WAIT }).toBe(chosen);
+  await keepsRising(can.page, 'audioEnergy', HEARD, 'Can hears the one she tried again');
+
+  // Unplugged while hers is on: off and said; turned on, the default is heard and nothing is said.
+  await refuseMicrophone(ada.page, chosen, 'gone');
+  await ada.page.evaluate(() => {
+    const kept = window as unknown as { __yankiE2ePeers?: RTCPeerConnection[] };
+    for (const peer of kept.__yankiE2ePeers ?? [])
+      for (const sender of peer.getSenders())
+        if (sender.track?.kind === 'audio') {
+          // As the browser: the track ends and says so (a stop alone raises no event).
+          sender.track.stop();
+          sender.track.dispatchEvent(new Event('ended'));
+        }
+  });
+  await expect(microphone).toHaveAttribute('aria-pressed', 'false', { timeout: MEDIA_WAIT });
+  await expect(problem).toBeVisible();
+  await microphone.click();
+  await expect(microphone).toHaveAttribute('aria-pressed', 'true', { timeout: MEDIA_WAIT });
+  await expect(problem).toHaveCount(0);
+  expect(await sentMicrophone(ada.page)).not.toBe(chosen);
+  await keepsRising(can.page, 'audioEnergy', HEARD, 'Can hears the default');
+  await refuseMicrophone(ada.page, chosen, undefined);
 
   // The length is the server's: both windows, Can's clock seven minutes behind, and the server's
   // answer time agree within a second.

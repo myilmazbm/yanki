@@ -31,6 +31,12 @@ export default defineCatalog({
   endConfirm: 'Herkes için bitir',
   endCancel: 'Vazgeç',
 
+  // The browser shows no devices before it is allowed to.
+  micWaiting: 'Mikrofona henüz izin verilmedi. Mikrofonu açın; izin sorulursa “İzin ver” deyin.',
+  cameraWaiting: 'Kameraya henüz izin verilmedi. Kamerayı açın; izin sorulursa “İzin ver” deyin.',
+  speakerWaiting:
+    'Hoparlörler mikrofona izin verilince listelenir. Ses şimdilik sistemin varsayılan hoparlöründen gelir.',
+
   // A microphone or camera that could not be used, in words a person can act on.
   micDenied:
     'Tarayıcı mikrofona izin vermiyor. Adres çubuğundaki site simgesinden (kilit) mikrofona izin verin, sonra yeniden deneyin.',

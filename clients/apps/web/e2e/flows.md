@@ -140,6 +140,8 @@ D4 ve D9 ürün kusuru buldu ve düzeltildi (yenileme aramayı bitiriyordu; aram
 önce kapandığını buldu (ayrıntı: `m5-e2e-calls`'ın raporu ve commit'leri, ölçüler `docs/m5-measurements.md`).
 
 D4'te mikrofon kapalıyken menüden seçilen mikrofon da denenir: açılmaz ve duyulmaz, mikrofon açılınca gönderilen odur.
+Açılamayan bir mikrofona geçiş de denenir (sayfanın `getUserMedia`'sı o aygıtı reddeder): kullanılan mikrofon açık, duyulur ve
+menüde işaretli kalır, hata yazılır, "Yeniden dene" seçileni açar; çıkarılan mikrofonun yerine, açılınca, varsayılan duyulur.
 D4'ün iki adımı karara bağlandı ve kuruldu (`docs/m5-plan.md` P52, P48, `m5-calls-media-gone`): yenilenen sekme koltuğunu
 kendiliğinden geri alır (gerçek bir yenileme, sayfa gittikten sonraki 60 sn içinde), mikrofonu sayfa giderkenki hâliyle ve hiçbir
 zaman ondan açık değil; sayfa giderken medya sunucusuna gittiğini söyler, kapanan sekmede koltuk 45 sn bekler ve bire bir arama

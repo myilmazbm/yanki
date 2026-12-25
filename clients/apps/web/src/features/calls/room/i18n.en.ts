@@ -28,6 +28,13 @@ export default {
   endConfirm: 'End for everyone',
   endCancel: 'Cancel',
 
+  micWaiting:
+    'The microphone has not been allowed yet. Turn it on, and choose “Allow” if you are asked.',
+  cameraWaiting:
+    'The camera has not been allowed yet. Turn it on, and choose “Allow” if you are asked.',
+  speakerWaiting:
+    'Speakers are listed once the microphone is allowed. Until then the sound comes from the system’s default speaker.',
+
   micDenied:
     'The browser does not allow the microphone. Allow it from the site icon (the lock) in the address bar, then try again.',
   cameraDenied:
