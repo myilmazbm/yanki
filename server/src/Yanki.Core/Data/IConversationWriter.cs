@@ -15,8 +15,9 @@ namespace Yanki.Core.Data;
 /// list length) are the caller's (m2-chat), so the <c>Find*</c> methods exist to answer "already exists"
 /// before a bucket is spent. "Unknown user" always means no such user or a user whose state is not
 /// <c>Active</c>.</para>
-/// <para>Visibility (K7): a member added to an existing conversation gets <c>visible_from_seq = 1</c> when
-/// <c>includeHistory</c>, else <c>last_seq + 1</c>, and <c>last_read_seq = last_seq</c> in both cases;
+/// <para>Visibility (K7): a member added to an existing conversation gets the adder's own
+/// <c>visible_from_seq</c> when <c>includeHistory</c> (1 for an adder who sees everything: nobody passes on more
+/// than they can read), else <c>last_seq + 1</c>, and <c>last_read_seq = last_seq</c> in both cases;
 /// initial members and channel members get 1. The caller resolves <c>includeHistory</c> from
 /// <c>ChatOptions.AddedMemberHistory</c>.</para>
 /// <para>Returned <see cref="SyncConversationRecord"/>s are the caller's own row, as <c>/sync</c> would return it.</para>

@@ -178,14 +178,15 @@ public sealed class ChatOptions
 
 /// <summary>
 /// The visibility rule for members added to an existing group (K7). The added
-/// member's <c>visibleFromSeq</c> is 1 when history is included, otherwise <c>lastSeq + 1</c>.
+/// member's <c>visibleFromSeq</c> is the adder's own when history is included (1 for an adder who sees everything),
+/// otherwise <c>lastSeq + 1</c>.
 /// </summary>
 public enum AddedMemberHistory
 {
     /// <summary>The adder decides per request (<c>includeHistory</c>, default false). K7 (c).</summary>
     AdderChooses = 0,
 
-    /// <summary>Added members always see the full history; <c>includeHistory</c> is ignored. K7 (a).</summary>
+    /// <summary>Added members always see the history their adder sees; <c>includeHistory</c> is ignored. K7 (a).</summary>
     Always = 1,
 
     /// <summary>Added members never see earlier messages; <c>includeHistory</c> is ignored. K7 (b).</summary>
