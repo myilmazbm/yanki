@@ -11,7 +11,11 @@
 
     What it does, in order:
 
-      1. verifies elevation, the role list and the payload;
+      1. verifies elevation and the role list; when the service does not run as LocalSystem, finds the
+         private key files of the certificates it is given (-CertificateThumbprint,
+         -MeshCertificateThumbprint, a relay's -RelayCertificateThumbprint) and grants the service
+         account Read on each. A grant that cannot be made stops the script here, before a folder,
+         a file or the service is touched (-SkipKeyGrant when that grant was made by hand);
       2. creates InstallDir, DataDir and DataDir\logs, and DataDir\index (the search index
          of the rendered configuration) with a protected ACL: the service account, SYSTEM
          and Administrators only, no inheritance, because the index holds message text
@@ -93,7 +97,8 @@
 
 .PARAMETER CertificateThumbprint
     Thumbprint of the TLS certificate in LocalMachine\My that Kestrel binds. Required
-    when -Urls contains an https URL.
+    when -Urls contains an https URL. The service account is granted read access to its private key
+    (LocalSystem needs no grant; -ConfigOnly grants nothing).
 
 .PARAMETER SourceDir
     Publish output to install from. Default <repo>\artifacts\publish, i.e. the result of
@@ -127,7 +132,8 @@
 .PARAMETER MeshCertificateThumbprint
     Thumbprint of this node's mesh certificate in LocalMachine\My. It must allow both TLS
     client and server authentication (for example the auto-enrolled Computer template);
-    the HTTPS certificate of -CertificateThumbprint usually does not.
+    the HTTPS certificate of -CertificateThumbprint usually does not. The service account is
+    granted read access to its private key, as for -CertificateThumbprint.
 
 .PARAMETER MeshPeerThumbprints
     Thumbprints of the peer certificates this node accepts (pinning; works without a CA).
@@ -167,6 +173,12 @@
     Push relay only: the push services' host suffixes the relay forwards to (Yanki:Push:AllowedHosts).
     Default notify.windows.com (Edge, Microsoft's push service) and fcm.googleapis.com (Chrome).
 
+.PARAMETER SkipKeyGrant
+    Skip a private key the script cannot grant, with a warning that names its certificate, instead of
+    stopping. For a key that has no file of its own on this machine (a hardware module, a TPM): make
+    that grant by hand first (docs/operations.md section 3, step 2), then run with this switch. The
+    keys of the other given certificates are granted as usual.
+
 .PARAMETER SkipFirewall
     Do not touch the firewall.
 
@@ -191,8 +203,9 @@
     (and says so when the last probe got no answer) and ends with exit code 2.
 
 .PARAMETER AclOnly
-    Only (re-)apply the folder ACLs (the index directory's protected ACL included) and
-    create the event log source. Used after an MSI install.
+    Only (re-)apply the folder ACLs (the index directory's protected ACL included), grant the
+    service account read on the private keys of the certificates given with it, and create the
+    event log source. Used after an MSI install.
 
 .PARAMETER ConfigOnly
     Only (re-)render DataDir\appsettings.json, keeping a timestamped backup of an
@@ -229,8 +242,8 @@
     two api nodes only, yanki.exe allowed out on TCP 443 only.
 
 .EXAMPLE
-    .\Install-Yanki.ps1 -AclOnly -ServiceAccount 'CORP\yanki$'
-    Apply the ACLs and the event log source after an MSI install.
+    .\Install-Yanki.ps1 -AclOnly -ServiceAccount 'CORP\yanki$' -CertificateThumbprint 9A1B2C...
+    Apply the ACLs, the private key grant and the event log source after an MSI install.
 
 .NOTES
     Requires an elevated session. PowerShell 5.1 compatible.
@@ -279,6 +292,7 @@ param(
     [string] $RelayListenAddress = '',
     [string[]] $RelayRemoteAddress = @(),
     [string[]] $PushAllowedHosts = @('notify.windows.com', 'fcm.googleapis.com'),
+    [switch] $SkipKeyGrant,
     [switch] $SkipFirewall,
     [switch] $SkipMigrate,
     [switch] $SkipDoctor,
@@ -674,37 +688,103 @@ function Protect-YankiIndexDirectory {
     Write-Host "acl      $Path : protected (service account, SYSTEM, Administrators)"
 }
 
-# M5 (push relay): grants the service account read access to the private key of a LocalMachine\My
-# certificate (a CNG key under ProgramData\Microsoft\Crypto\Keys, or a CSP key under ...\RSA\MachineKeys).
+# The private key of a LocalMachine\My certificate is a file; its ACL says who may use the key. The four
+# functions below find that file and grant the service account Read on it (scripts\Test-InstallKeyGrant.ps1
+# runs them against stand-ins, and against real keys on the CI runner).
+
+# The key's file name, from whichever of the two properties the key object has: a legacy CSP object names its
+# container's file, a CNG object its unique name.
+function Get-YankiKeyName {
+    param([Parameter(Mandatory)][object] $Key)
+    foreach ($source in @(@('CspKeyContainerInfo', 'UniqueKeyContainerName'), @('Key', 'UniqueName'))) {
+        $holder = $Key.PSObject.Properties[$source[0]]
+        if (-not $holder -or $null -eq $holder.Value) { continue }
+        $name = $holder.Value.PSObject.Properties[$source[1]]
+        if ($name -and $name.Value) { return [string]$name.Value }
+    }
+    return $null
+}
+
+# The key's file, or $null. The type of the key object does not say which folder holds it (Windows usually
+# opens a legacy CSP key through CNG as well), so both machine key folders are asked. Only a file counts: a name
+# that is empty or is a path would otherwise end at a folder or outside the two.
+function Find-YankiKeyFile {
+    param(
+        [AllowNull()][AllowEmptyString()][string] $Name,
+        [string] $CryptoDir = (Join-Path $env:ProgramData 'Microsoft\Crypto')
+    )
+    if (-not $Name -or $Name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0) { return $null }
+    foreach ($folder in 'Keys', 'RSA\MachineKeys') {
+        $path = Join-Path (Join-Path $CryptoDir $folder) $Name
+        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    }
+    return $null
+}
+
+# The key file of a certificate, or an error that says why there is none. Reads only.
+function Get-YankiCertificateKeyFile {
+    param([Parameter(Mandatory)][AllowEmptyString()][string] $Thumbprint)
+    if ($Thumbprint.Length -ne 40) { throw 'the thumbprint is not 40 hex digits.' }
+    $cert = Get-Item -LiteralPath "Cert:\LocalMachine\My\$Thumbprint" -ErrorAction SilentlyContinue
+    if (-not $cert) { throw 'it is not in LocalMachine\My on this machine.' }
+    if (-not $cert.HasPrivateKey) { throw 'it has no private key on this machine.' }
+    $key = $null
+    try {
+        $key = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+        if (-not $key) { $key = [Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($cert) }
+        $name = if ($key) { Get-YankiKeyName -Key $key } else { $null }
+    }
+    catch {
+        throw "its private key cannot be opened by the account that runs this script ($($_.Exception.GetBaseException().Message.Trim()))."
+    }
+    finally {
+        if ($key -is [IDisposable]) { $key.Dispose() }
+    }
+    $path = Find-YankiKeyFile -Name $name
+    if (-not $path) {
+        throw 'its private key has no file in the two machine key folders of Windows (the key may be in a hardware module or a TPM).'
+    }
+    return $path
+}
+
+# Grants $Identity Read on one existing file, and nothing else to anybody. Only the DACL is read and written, never
+# the owner. An account that can already read is left as it is, so a second run changes nothing. The result is read
+# back: a grant that a Deny entry overrides is an error, not a success.
 function Grant-YankiKeyRead {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
-        [Parameter(Mandatory)][string] $Thumbprint,
-        [Parameter(Mandatory)][string] $Identity
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][string] $Identity,
+        [Parameter(Mandatory)][string] $Description
     )
-    $cert = Get-Item -LiteralPath "Cert:\LocalMachine\My\$Thumbprint" -ErrorAction SilentlyContinue
-    if (-not $cert) {
-        if ($WhatIfPreference) { Write-Host "whatif   certificate $Thumbprint not in LocalMachine\My on this machine"; return }
-        throw "Certificate $Thumbprint is not in LocalMachine\My."
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "$Path is not a file." }
+    $sid = (New-Object Security.Principal.NTAccount($Identity)).Translate([Security.Principal.SecurityIdentifier])
+    $file = New-Object IO.FileInfo($Path)
+    $read = [int][Security.AccessControl.FileSystemRights]::Read
+    # On .NET (PowerShell 7) the two ACL methods are extension methods, not instance methods.
+    $core = $PSVersionTable.PSEdition -eq 'Core'
+
+    foreach ($attempt in 'before', 'after') {
+        $acl = if ($core) { [IO.FileSystemAclExtensions]::GetAccessControl($file, 'Access') } else { $file.GetAccessControl('Access') }
+        $allowed = 0
+        $denied = 0
+        foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+            if ($rule.IdentityReference.Value -ne $sid.Value) { continue }
+            if ($rule.AccessControlType -eq 'Deny') { $denied = $denied -bor [int]$rule.FileSystemRights }
+            else { $allowed = $allowed -bor [int]$rule.FileSystemRights }
+        }
+        if ($denied -band $read) { throw "$Path has a Deny entry for $Identity, which overrides any grant; remove it first." }
+        if (($allowed -band $read) -eq $read) {
+            $verb = if ($attempt -eq 'before') { 'already has Read' } else { 'granted Read' }
+            Write-Host "key      $Identity : $verb on $Path ($Description)"
+            return
+        }
+        if ($attempt -eq 'after') { throw "the grant to $Identity did not take effect on $Path." }
+
+        if (-not $PSCmdlet.ShouldProcess($Path, "Grant Read to $Identity (private key, $Description)")) { return }
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'Read', 'Allow')))
+        if ($core) { [IO.FileSystemAclExtensions]::SetAccessControl($file, $acl) } else { $file.SetAccessControl($acl) }
     }
-    if (-not $cert.HasPrivateKey) { throw "Certificate $Thumbprint has no private key." }
-    $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
-    if (-not $key) { $key = [System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($cert) }
-    $keyPath = $null
-    if ($key -is [System.Security.Cryptography.RSACng] -or $key -is [System.Security.Cryptography.ECDsaCng]) {
-        $keyPath = Join-Path $env:ProgramData "Microsoft\Crypto\Keys\$($key.Key.UniqueName)"
-    }
-    elseif ($key -is [System.Security.Cryptography.RSACryptoServiceProvider]) {
-        $keyPath = Join-Path $env:ProgramData "Microsoft\Crypto\RSA\MachineKeys\$($key.CspKeyContainerInfo.UniqueKeyContainerName)"
-    }
-    if (-not $keyPath -or -not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
-        throw "Cannot find the private key file of certificate $Thumbprint; grant $Identity read access to it by hand (docs/operations.md section 3)."
-    }
-    if (-not $PSCmdlet.ShouldProcess($keyPath, "Grant Read to $Identity (private key of $Thumbprint)")) { return }
-    $acl = Get-Acl -LiteralPath $keyPath
-    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($Identity, 'Read', 'Allow')))
-    Set-Acl -LiteralPath $keyPath -AclObject $acl
-    Write-Host "acl      private key of $Thumbprint : Read for $Identity"
 }
 
 function ConvertTo-JsonScalar {
@@ -893,7 +973,8 @@ if ($relayOnly) {
 }
 elseif ($PSBoundParameters.ContainsKey('RelayCertificateThumbprint') -or $RelayClientThumbprints.Count -gt 0) {
     Write-Warning ('The -Relay* parameters render a push relay only with -Roles push-relay; on a combined node set Yanki:Push:Relay ' +
-        'in appsettings.json by hand (docs/operations.md section 21).')
+        'in appsettings.json by hand (docs/operations.md section 21). Without that role the private key of ' +
+        '-RelayCertificateThumbprint is not granted to the service account either.')
 }
 
 if ($ServiceAccount -ne 'LocalSystem' -and $ServiceAccount -notmatch '\\') {
@@ -981,6 +1062,70 @@ if ($renderConfig) {
 }
 Write-Host ''
 
+# --- private keys of the certificates ---------------------------------------------------
+
+# An existing service keeps its account unless -ServiceAccount is passed: the keys and the index
+# belong to the account the service really runs as.
+$nodeAccount = $ServiceAccount
+if ($installedService -and -not $PSBoundParameters.ContainsKey('ServiceAccount')) { $nodeAccount = $installedService.StartName }
+if ($nodeAccount -eq 'NT AUTHORITY\SYSTEM' -or $nodeAccount -eq '.\LocalSystem') { $nodeAccount = 'LocalSystem' }
+
+# Without this right the service does not start (yanki.exe makes a trial signature and ends with 3), so
+# it comes before everything else: every key file is found first, then the grants are made, and a grant
+# that cannot be made stops the script while nothing is installed and a running node still runs.
+$keyCertificates = @()
+foreach ($name in $(if ($relayOnly) { 'RelayCertificateThumbprint' } else { 'CertificateThumbprint', 'MeshCertificateThumbprint' })) {
+    if (-not $PSBoundParameters[$name]) { continue }
+    $keyCertificates += @{ Parameter = "-$name"; Thumbprint = ($PSBoundParameters[$name] -replace '[^0-9A-Fa-f]', '').ToUpperInvariant(); Path = $null }
+}
+
+if ($keyCertificates.Count -eq 0) {
+    Write-Verbose 'No private key to grant: no certificate given.'
+}
+elseif ($nodeAccount -eq 'LocalSystem') {
+    Write-Host ("key      nothing granted: the account is LocalSystem, which needs no grant. If the service is to run as another account, " +
+        "name it: -ServiceAccount '<account>'.")
+}
+elseif ($ConfigOnly) {
+    # The whole command: without the role a relay's certificate is not looked at, and without the account a
+    # machine that has no service yet would be treated as LocalSystem.
+    $grantCommand = @('.\Install-Yanki.ps1 -AclOnly')
+    if ($relayOnly) { $grantCommand += '-Roles push-relay' }
+    if ($nodeAccount -match '\\') { $grantCommand += "-ServiceAccount '$nodeAccount'" }
+    if ($PSBoundParameters.ContainsKey('InstallDir')) { $grantCommand += "-InstallDir '$InstallDir'" }
+    if ($PSBoundParameters.ContainsKey('DataDir')) { $grantCommand += "-DataDir '$DataDir'" }
+    foreach ($entry in $keyCertificates) { $grantCommand += "$($entry.Parameter) $($entry.Thumbprint)" }
+    Write-Host ("key      not granted (-ConfigOnly): the service does not start unless $nodeAccount can read the private keys. " +
+        "Unless done already, run: $($grantCommand -join ' ')")
+}
+else {
+    foreach ($step in 'find', 'grant') {
+        foreach ($entry in $keyCertificates) {
+            $description = "certificate $($entry.Thumbprint), $($entry.Parameter)"
+            try {
+                if ($step -eq 'find') { $entry.Path = Get-YankiCertificateKeyFile -Thumbprint $entry.Thumbprint }
+                elseif ($entry.Path) { Grant-YankiKeyRead -Path $entry.Path -Identity $nodeAccount -Description $description }
+            }
+            catch {
+                $entry.Path = $null
+                $failure = "Cannot grant $nodeAccount read access to the private key of $description`: $($_.Exception.GetBaseException().Message)"
+                if ($WhatIfPreference) {
+                    # A dry run may be unelevated, or on a machine that does not hold the certificate yet.
+                    Write-Warning "$failure A real installation $(if ($SkipKeyGrant) { 'skips this key (-SkipKeyGrant)' } else { 'stops here' })."
+                    continue
+                }
+                if ($SkipKeyGrant) {
+                    Write-Warning "$failure Skipped (-SkipKeyGrant): the service does not start unless this right was granted by hand (docs/operations.md section 3, step 2)."
+                    continue
+                }
+                throw ("$failure The script stopped before it touched a folder, the program or the service, which does not start without this right. " +
+                    'Fix the cause and run again; or grant the right on this key by hand (docs/operations.md section 3, step 2) and run again with -SkipKeyGrant, ' +
+                    'which skips only the keys that cannot be granted.')
+            }
+        }
+    }
+}
+
 # --- 1. folders -----------------------------------------------------------------------
 
 if ($ConfigOnly) {
@@ -1007,22 +1152,8 @@ if (-not $ConfigOnly) {
         Write-Host 'acl      skipped: LocalSystem already has full access.'
     }
 
-    # An existing service keeps its account unless -ServiceAccount is passed: the index belongs
-    # to the account the service really runs as.
-    $indexAccount = $ServiceAccount
-    if ($installedService -and -not $PSBoundParameters.ContainsKey('ServiceAccount')) {
-        $indexAccount = $installedService.StartName
-        if ($indexAccount -eq 'NT AUTHORITY\SYSTEM' -or $indexAccount -eq '.\LocalSystem') { $indexAccount = 'LocalSystem' }
-    }
-    if ($relayOnly) {
-        # The relay keeps no index; it reads its certificate's private key as the service account.
-        if ($indexAccount -ne 'LocalSystem' -and $RelayCertificateThumbprint.Length -eq 40) {
-            Grant-YankiKeyRead -Thumbprint $RelayCertificateThumbprint -Identity $indexAccount
-        }
-    }
-    else {
-        Protect-YankiIndexDirectory -Path $IndexDir -Account $indexAccount
-    }
+    # A relay keeps no index.
+    if (-not $relayOnly) { Protect-YankiIndexDirectory -Path $IndexDir -Account $nodeAccount }
 
     # The host does not create its event log source (a gMSA cannot), so the installer does.
     if ($PSCmdlet.ShouldProcess("Application log", "Create event log source $ServiceName if missing")) {

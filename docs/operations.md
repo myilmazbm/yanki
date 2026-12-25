@@ -123,8 +123,22 @@ diske konmaz.
 
 1. Sertifikayı `LocalMachine\My` deposuna, özel anahtarıyla birlikte içe aktarın
    (konu adı `yanki.corp`, SAN'larda kullanılan tüm adlar).
-2. gMSA'ya özel anahtar okuma izni verin; kurulum betiği bu izni düğümün sertifikalarına vermez (yalnız push
-   aktarıcısınınkine verir, bölüm 21). Yükseltilmiş PowerShell'de, bloğun tamamını bir kerede yapıştırarak:
+2. gMSA'nın özel anahtarı okuma izni olmalıdır. **Kurulumda bu izni `Install-Yanki.ps1` verir**: servis LocalSystem
+   değilse, `-CertificateThumbprint` ve `-MeshCertificateThumbprint` ile verilen sertifikaların (push aktarıcısında
+   `-RelayCertificateThumbprint`'inkinin) anahtar dosyasında servis hesabına yalnız okuma verir ve her birini dosyanın yoluyla
+   yazar: `key      CORP\yanki$ : granted Read on …\Crypto\Keys\… (certificate …, -CertificateThumbprint)`; izin zaten varsa
+   `already has Read` yazar ve hiçbir şeyi değiştirmez. Veremezse klasörlere, programa ve servise dokunmadan durur;
+   iletisi sertifikayı ve nedeni söyler. `-ConfigOnly` izin vermez (MSI yolunda izni `-AclOnly` verir, bölüm 4.1).
+
+   **Elle** yalnız iki durumda verilir. (a) Sertifika sonradan yeni bir anahtarla değiştirildiyse: aşağıdaki blokla ya da
+   `Install-Yanki.ps1 -AclOnly -ServiceAccount 'CORP\yanki$' -CertificateThumbprint <yeni-parmak-izi>` ile (klasör izinlerini de
+   yeniden uygular, bunun için hesabı ister; program varsayılan klasörde değilse `-InstallDir`'i de verin). Push aktarıcısında komut
+   rolü de ister, yoksa aktarıcının sertifikasına bakmaz: `Install-Yanki.ps1 -AclOnly -Roles push-relay
+   -ServiceAccount 'NT AUTHORITY\LocalService' -RelayCertificateThumbprint <yeni-parmak-izi>`.
+   (b) Betik anahtarın dosyasını bulamadıysa: iletinin adlandırdığı sertifikada izni bloğun altında anlatılan yoldan verin,
+   sonra kurulumu `-SkipKeyGrant` ekleyerek yeniden çalıştırın: betik yalnız izin veremediği anahtarı atlar (sertifikayı
+   adlandıran bir uyarıyla), öteki sertifikalara izni yine verir. Blok, yükseltilmiş PowerShell'de, tamamı bir kerede
+   yapıştırılarak:
 
 ```powershell
 & {
@@ -160,12 +174,13 @@ diske konmaz.
    `yanki$` → yalnız Read) ya da anahtarı tutan ürünün kendi aracıyla.
 
    **İzin yoksa** servis başlamaz: `yanki serve` açılışta anahtarla bir deneme imzası atar, atamazsa 3 koduyla çıkar.
-   `Install-Yanki.ps1` her şeyi kurduktan sonra "Service Yanki did not start" ile biter; asıl neden Uygulama günlüğünde
+   (`-SkipKeyGrant` ile atlanan anahtarda ya da sertifika değişince görülür; betik o zaman her şeyi kurduktan sonra "Service
+   Yanki did not start" ile biter.) Asıl neden Uygulama günlüğünde
    (kaynak `Yanki`) ve `<veri klasörü>\logs\yanki-startup.log`'dadır: "The private key of … is not accessible to
    CORP\yanki$. Grant the service account read access to the key (Manage Private Keys) …". İzni verin, sonra
    `Start-Service Yanki`. `Test-YankiPrerequisites.ps1` ve `doctor` bu eksiği göstermez: yalnız sertifikanın bir özel anahtarı
-   olduğuna, sizin hesabınızla bakarlar. Mesh sertifikası (`-MeshCertificateThumbprint`) için adım onun parmak
-   iziyle yinelenir; yeni bir anahtarla yenilenen sertifika için de.
+   olduğuna, sizin hesabınızla bakarlar. Yeni bir anahtarla yenilenen mesh sertifikası için adım onun parmak
+   iziyle yinelenir (`-AclOnly` ile: `-MeshCertificateThumbprint`).
 
 3. Parmak izini `Install-Yanki.ps1 -CertificateThumbprint` ile verin; betik onu
    `Yanki:Server:Certificate:Thumbprint` alanına yazar (kaynak `Store`). `-Urls` içinde
@@ -257,7 +272,8 @@ Her iki yolda servis bir kez başlar; yeniden başlatma gerekmez.
 
 `-WhatIf` çıktısı beklediğinizle örtüşüyorsa aynı komutu `-WhatIf` olmadan çalıştırın.
 
-**Betik yolu** — `Install-Yanki.ps1` sırayla: klasörleri açar, ACL'leri uygular
+**Betik yolu** — `Install-Yanki.ps1` sırayla: servis hesabına verilen sertifikaların özel anahtarında okuma izni verir
+(LocalSystem'de gerekmez; veremezse hiçbir şey kurmadan durur, bölüm 3, 2. adım), klasörleri açar, ACL'leri uygular
 (`InstallDir` üzerinde okuma+çalıştırma, `DataDir`/`logs` üzerinde değiştirme; arama indeksinin `DataDir\index`
 klasörü korumalı bir ACL alır: yalnız servis hesabı, SYSTEM ve Administrators, kalıtım yok, §4.5),
 Windows Olay Günlüğü kaynağı `Yanki`'yi (Application) oluşturur, yayın çıktısını kopyalar (`msalruntime.dll` hariç,
@@ -309,7 +325,8 @@ duvarına dokunmaz ve servisi başlatmaz. Veritabanı ve servis hesabı yukarıd
 # 3010 = yeniden başlatma gerekli).
 $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i','Yanki.Server-<sürüm>.msi','SERVICE_ACCOUNT=CORP\yanki$','DATADIR=D:\YankiData','/qn','/norestart','/l*v','install.log'
 if ($p.ExitCode -ne 0) { throw "msiexec exited with $($p.ExitCode); see install.log" }
-.\deploy\windows\Install-Yanki.ps1 -AclOnly -ServiceAccount 'CORP\yanki$' -DataDir 'D:\YankiData'
+# -AclOnly sertifikanın özel anahtarında okuma iznini de verir; mesh düğümünde -MeshCertificateThumbprint '…' de eklenir
+.\deploy\windows\Install-Yanki.ps1 -AclOnly -ServiceAccount 'CORP\yanki$' -DataDir 'D:\YankiData' -CertificateThumbprint '…'
 .\deploy\windows\Install-Yanki.ps1 -ConfigOnly -DataDir 'D:\YankiData' -SqlConnectionString '…' -CertificateThumbprint '…'
 & 'C:\Program Files\Yanki\yanki.exe' migrate --data-dir 'D:\YankiData'
 .\deploy\windows\Set-YankiFirewall.ps1
@@ -3444,7 +3461,8 @@ Başka bir aramadaki kişiye gelen ikinci arama zil çalmaz (K8).
 
 **Pencere görülüyor mu.** Uygulama bir mesajı ancak kişi pencereyi görüp kullanabiliyorsa okundu sayar: pencere açık,
 küçültülmemiş ve öndeki pencere, oturum kilitli değil ve bağlı (uzak masaüstü oturumu koptuysa değil). Pencere tepside,
-küçültülmüş ya da başka bir pencerenin arkasındayken gelen mesaj okunmamış kalır, tepsi sayacı artar ve bildirim çıkar;
+küçültülmüş ya da başka bir pencerenin arkasındayken gelen mesaj okunmamış kalır, tepsi sayacı artar ve, kişi Ayarlar →
+"Bildirimler" → "Masaüstü bildirimlerini göster"i açtıysa (varsayılan kapalıdır, `docs/pilot.md` §5), bildirim çıkar;
 pencere yeniden öne gelince açık sohbet okunur. Tepside ve küçültülmüşken sayfa arka plandaki bir tarayıcı sekmesi gibi
 tutulur (zamanlayıcıları seyrekleşir); gerçek zamanlı bağlantı açık kalır, mesaj hemen gelir. Uygulama logunda her değişiklik
 `presence` satırıdır (öndeki pencere, kilit, bağlantı, görünürlük; kişi ya da pencere başlığı yazılmaz).
@@ -4466,8 +4484,9 @@ sunmaz).
   ağda anonim görünür, aktarıcının Windows kimliğiyle kimliğini doğrulayacağı bir yer yoktur), veri klasörüne yazma ve
   aktarıcı sertifikasının özel anahtarına okuma izni verir. Başka bir hesap `-ServiceAccount` ile verilir.
 - **Yenileme.** Aktarıcı sertifikası değişince yeni parmak izi önce her iç düğümün `AllowedThumbprints` listesine
-  **eklenir** (iki parmak izi bir süre birlikte durabilir), sonra aktarıcıda sertifika değiştirilip hizmet yeniden
-  başlatılır, en sonda eski parmak izi listelerden çıkarılır. İç düğümün sertifikası için aynı sıra aktarıcının
+  **eklenir** (iki parmak izi bir süre birlikte durabilir), sonra aktarıcıda sertifika değiştirilir, yeni
+  anahtarında hizmet hesabına okuma izni verilir (`Install-Yanki.ps1 -AclOnly -Roles push-relay …`, komutun tamamı §3, 2. adım (a);
+  izin yoksa hizmet başlamaz) ve hizmet yeniden başlatılır, en sonda eski parmak izi listelerden çıkarılır. İç düğümün sertifikası için aynı sıra aktarıcının
   `AllowedClientThumbprints` listesiyle izlenir. `yanki doctor`'ın `push-relay` satırı 30 günden az kalan süreyi uyarır.
 
 ### 21.2 Kurulum
