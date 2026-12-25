@@ -6,11 +6,16 @@
  * the message for the admin panel:
  *
  *   https://yanki.corp.example/chat/<conversationId>?seq=<seq>&message=<messageId>
+ *
+ * A reply's link also carries `thread=<rootId>`: the main timeline does not show replies, so the
+ * route opens the reply's thread and the panel marks it there. A reader of links ignores it.
  */
 export interface MessageLink {
   readonly conversationId: string;
   readonly messageId: string;
   readonly seq: bigint;
+  /** A reply's root. */
+  readonly parentId?: string | undefined;
 }
 
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -20,6 +25,7 @@ export function formatMessageLink(origin: string, link: MessageLink): string {
   const url = new URL(`/chat/${encodeURIComponent(link.conversationId)}`, origin);
   url.searchParams.set('seq', link.seq.toString());
   url.searchParams.set('message', link.messageId);
+  if (link.parentId !== undefined) url.searchParams.set('thread', link.parentId);
   return url.toString();
 }
 
