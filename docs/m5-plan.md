@@ -1333,13 +1333,43 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   medya sunucusu ayaktadır; sayfalar düğüm döndükten 2–23 sn sonra kendiliğinden geri gelir (yedi koşunun yedisi; yerler
   korunur, P48 işlemez). 36 sn'lik pencere sayfaların %4,3'ünü, bire bir aramaların %8,5'ini bu duruma düşürür (formülden).
   Sessiz kopuşta "koptu" işareti 10,1–13,2 sn'de, cümle 20,9–22,0 sn'de gelir; işaret küçük bir simgedir. **Kararım:**
-  oda kendi yeniden bağlanma kuralını alır (120 sn), işaretin sözü görünür olur (`m5-call-node-away`, koşuyor).
+  oda kendi yeniden bağlanma kuralını alır (120 sn), işaretin sözü görünür olur (*düzeltme, 2026-12-25:* kural 125 sn'dir, P79) (`m5-call-node-away`, koşuyor).
   (f) **`m5-pilot-guide-refresh`**: kılavuz ve işletim metinleri bugünkü `main`'i söyler (dokuz eskimiş bölüm, yeni
   seriler, aygıt bildirimleri, 5402'nin okunuşu). P58 (a)'nın biçimi `turn.tls_port: 0`'dır (yalnız geri döngüde
   denendi); TURN tümden kapatılırsa medya sunucusu istemcilere internetteki genel STUN sunucularını verir (T8). Akış
   düzeneği sunucuyu öyle başlatıyordu: `m5-rig-own-ice` (koşuyor) bunu gösterir, kapatır ve kalıcı bir denetim koyar.
   Adlı kalanlar: kabul betiği sertifikasız biçimi sınayamaz; denemeler tükendiğinde sayfanın dedikleri. `main`
   `6282c079`'da tam denetimden geçti ve gönderildi.
+- **P79. Aynı gecenin devamı: yeniden bağlanma kuralı, düzeneklerin ICE sunucuları, paylaşım testleri (2026-12-25).**
+  (a) **`m5-call-node-away`** (iki oturum; ikincisi bulgusuz): oda kendi yeniden bağlanma kuralını alır
+  (`room/reconnect.ts`): medya istemcisinin ilk on beklemesi olduğu gibi kalır; sonra, **sayfanın kendi gerçek zamanlı
+  bağlantısı düğüme kapalı olduğu sürece**, kayıptan 125 sn geçene dek yaklaşık 7 sn'de bir (±%50) dener. Ayırt edici
+  işaret o bağlantıdır, çünkü medya istemcisi kuralına hatayı vermez. *Kararım:* son 120 değil 125 sn'dir; 121 sn'lik
+  yokluk her sayfa için tutmalıdır (120'de on sayfadan biri vazgeçiyordu ve akış bu yüzden kısaltılmıştı). Ölçülen
+  (bir makine, geri döngü, sahte aygıtlar, bire bir): düğüm 30,7–121,0 sn yokken yedi koşuda iki sayfada da medyasız
+  saniye yok, hiçbir sayfa vazgeçmedi, oturum düğüm hazır olduktan 0,5–9,8 sn sonra sürdü; 300,8 sn'de sayfalar 125,9 ve
+  130,8 sn'de vazgeçti ve düğümden 9,7 ve 24,3 sn sonra kendiliğinden döndü. Yaşayan düğümün ardındaki ölü medya
+  sunucusu yine on denemede biter (önce 86,7 / 92,6 sn, sonra 78,1 / 84,8 sn; birer koşu). "Koptu" işaretinin sözü
+  artık görünür (10–13 sn; cümle 21–22 sn; ne zaman çıktığı değişmedi). *Adıyla kabul edilen kalan:* düğüm döndüğünde
+  medya sunucusu hâlâ ölüyse (ya da ikisi birlikte dönerse) sayfa kendi bağlantısı açıldıktan sonra en çok iki deneme
+  daha yapar, kuralın sonunu geçmez, sonra aramayı yeniden sorar (ikisi birlikte: önce 9,3–14,6 sn, sonra 10,3–17,2 sn).
+  Denenmedi: bu kodla gerçek bir yükseltme, grup, toplantı, kabuk. Medya kitaplığı parçası 149,69 / 150 kB (0,31 kB
+  kaldı). Sonraki listeye: kural da tükendiğinde sayfanın dedikleri ve sorusunun gecikmesi; kılavuzun katılımcı
+  metnine "bekleyin, kapatmayın" satırı eklenmedi (§7 yöneticiye söyler).
+  (b) **`m5-rig-own-ice`**: P78 (f)'deki bulgu bir sayfada gösterildi: eski düzenek ayarıyla her eş bağlantısına
+  internetteki üç genel STUN sunucusu yazılıyordu; ölçülen aramada dışarıdan yansıyan aday çıkmadı (sayfaya sorması
+  söylendiği gösterildi, yanıt geldiği gösterilmedi). Kapatıldı: düzeneğin medya sunucusu kendi STUN adresi olarak
+  yalnız geri döngüyü verir (medya adresinin kendisi olamaz: o zaman hiçbir arama bağlanmaz); geri döngü dışında ICE
+  sunucusu verilen sayfa akışını ve kabuk senaryosunu düşürür (`rig/ice-guard.ts`); medya sunucusunu başlatan iki .NET
+  yeri de aynı satırı aldı. Sahibe yazıldı. Aynı birleştirmede: `m5-call-return`'ün eklediği akış adımındaki yarış
+  (ilk istemci bildirimini aygıt bildirimi sanıyordu) düzeltildi.
+  (c) **`m5-share-test-limit`** (iki oturum): `70498af0`'ın CI'ı ilk denemede M4'ün iki dosya paylaşımı testinde düştü
+  (yeniden koşu yeşil). Neden yeniden üretilerek gösterildi: geçmesi gereken denetimin on bir kadar çağrısının her biri
+  gerçek saatle 300 ms'yi geçmemek zorundaydı. Depo testleri (17) test saatine bağlandı, gerçek düğümlü üç test
+  kurulum çağrılarını 503'te yineler; yedi bilerek bozma yakalandı. Kalan tek gerçek zaman ölçümü `doctor`'ın 500 ms
+  "yavaş" satırıdır (sonraki liste: yoklama `TimeProvider` alsın). (d) Sahibin masası ve laboratuvar bu gecenin ürün
+  değişikliklerini taşımaz: kurulum `fc5a4ebb`'de kalır; pilot hazırlığındaki yükseltme hepsini getirir ve 125 sn
+  kuralının ilk gerçek yükseltmesi olur.
 
 ## 4. İş paketleri
 
@@ -2629,6 +2659,8 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   Birleşenler: `m5-lab-owner-desk`, `m5-ops-signals`, `m5-call-return` (`6282c079`, gönderildi), `m5-call-experiments`,
   `m5-pilot-guide-refresh`. Koşanlar: `m5-call-node-away`, `m5-rig-own-ice`. Kalan: sahibin denemesi ve oradaki kabuk
   kaydının okunması, push ayağı, gerçek kişilerle pilot (öncesinde kurulum yeniden yükseltilir), denetimin ikinci bölümü.
+- **Gecenin devamı birleşti (2026-12-25).** P79. `m5-rig-own-ice`, `m5-share-test-limit`, `m5-call-node-away`. Kalanlar
+  bir önceki girdideki gibidir; ayrıca P66'nın denenmemiş kalanı (kamerası açık katılanda ilk saniye) için bir deneme.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
