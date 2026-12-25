@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { timestampFromMs } from '@bufbuild/protobuf/wkt';
-import { ServerFrameSchema, WelcomeSchema } from '@yanki/protocol/v1';
+import { AckSchema, ServerFrameSchema, WelcomeSchema } from '@yanki/protocol/v1';
 import type { ServerFrame } from '@yanki/protocol/v1';
 import { createFakeClock, flush } from '@yanki/test-utils';
 import { describe, expect, it } from 'vitest';
@@ -488,6 +488,77 @@ describe('sync engine (review fixes)', () => {
     await t.settle();
     expect(await kinds()).toEqual(['4:threadReply', '9:threadReply']);
     t.engine.dispose();
+  });
+
+  it('reads an acknowledged own message below the history frontier before it stores it', async () => {
+    // The first Ack was lost, the message was changed, and the conversation was then first seen in
+    // a /sync whose lastRev covers the change: no hole will ever bring it.
+    const clientMsgId = '0190f5b4-0000-7000-8000-00000000abce';
+    const now: StoredMessage = {
+      ...message(5n),
+      senderId: USER,
+      clientMsgId,
+      rev: 3n,
+      body: '',
+      deletedAt: 1_725_540_000_100,
+    };
+    // The first read is refused with a wait; the later refusals say nothing about one.
+    const refusals = [
+      new YankiApiError({ reason: 'http', status: 429, message: 'Slow down', retryAfterMs: 5_000 }),
+    ];
+    const clock = createFakeClock();
+    const queries: unknown[] = [];
+    const storage = new MemoryStorage();
+    const engine = new SyncEngine({
+      storage,
+      api: {
+        history: (_id: string, query: unknown) => {
+          queries.push(query);
+          const refusal = refusals.shift();
+          if (refusal !== undefined) return Promise.reject(refusal);
+          return Promise.resolve({ messages: [now], rangeFrom: 5n, rangeTo: 5n, hasMore: true });
+        },
+      } as unknown as ChatApi,
+      timers: clock,
+      random: () => 0,
+    });
+    await engine.open(USER);
+    await engine.handleOpen(create(WelcomeSchema, { userId: USER }));
+    const entry = {
+      clientMsgId,
+      conversationId: CONV,
+      body: 'mine',
+      metadata: '',
+      order: 1,
+      createdAt: 0,
+      state: 'pending' as const,
+      transmitted: true,
+    };
+    await engine.writeOutbox({ put: [entry] });
+    const synced = { ...row(5n), lastRev: 3n };
+    await engine.applySync({ conversations: [synced], serverTime: 0 }, new Map());
+    const ack = create(AckSchema, { id: now.id, seq: 5n });
+
+    // A refused read stores nothing and is made again with the same Ack, not before the server's
+    // retryAfterMs: the message is not sent again for it.
+    const applied = engine.applySendAck(entry, ack);
+    await clock.advanceAsync(4_900);
+    expect(queries).toHaveLength(1);
+    expect(await storage.listOutbox()).toHaveLength(1);
+    expect(await storage.getMessages([now.id])).toEqual([undefined]);
+    await clock.advanceAsync(200);
+    await applied;
+    expect(await storage.listOutbox()).toEqual([]);
+    expect(await storage.getMessages([now.id])).toEqual([now]);
+
+    // Held now (and every Ack above the frontier): no read.
+    await engine.applySendAck(entry, ack);
+    await engine.applySendAck(entry, create(AckSchema, { id: messageId(6n), seq: 6n }));
+    expect(queries).toEqual([
+      { beforeSeq: 6n, limit: 1 },
+      { beforeSeq: 6n, limit: 1 },
+    ]);
+    engine.dispose();
   });
 });
 

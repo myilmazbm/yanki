@@ -36,7 +36,7 @@
  *   (another tab is the active one, the tab is out of date, no session): the data layer starts
  *   this with the engine and stops it with the engine (`DataLayer`'s wiring).
  * - **A failed run** (the completion report did not reach the server: offline, a 429 of the
- *   intake's bucket, a 503) is tried again after 1, 2, 4 … up to 30 min (±25 %), and before the
+ *   intake's bucket, a 503; or a difference is still undecided, so none was sent) is tried again after 1, 2, 4 … up to 30 min (±25 %), and before the
  *   UTC day ends while that day has no completed run. Never two runs at once.
  *
  * The core obeys the announcement too (`runLossAudit` on a node that did not announce it sends
@@ -257,7 +257,7 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
       return;
     }
     failures += 1;
-    if (result !== undefined) logger.warn('loss audit report did not reach the server');
+    if (result !== undefined) logger.warn('loss audit run not completed; retrying');
     dueAt = retry(now);
     arm();
   };

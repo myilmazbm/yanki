@@ -143,4 +143,31 @@ describe('client convergence (pinned runs)', () => {
       },
     );
   });
+
+  it('a loss audit difference is not reported when the /sync that would explain it failed', async () => {
+    // Removed and added back without the history; the /sync the audit asked for answered 503.
+    await runConvergence(10, [
+      { kind: 'wait', ms: 851 },
+      { kind: 'client-send', conversation: 2 },
+      { kind: 'client-send', conversation: 0 },
+      { kind: 'client-edit', conversation: 0, pick: 23 },
+      { kind: 'membership', conversation: 2, includeHistory: false },
+      { kind: 'membership', conversation: 0, includeHistory: false },
+      { kind: 'audit' },
+    ] as Command[]);
+  });
+
+  it('a message read from a node below level 3 keeps its defaults through a removal during the upgrade', async () => {
+    // Both membership hints were lost: the client kept what it had read from the M2 node.
+    await runConvergence(12, [
+      { kind: 'level' },
+      { kind: 'other-future-kind', conversation: 1, actor: 0 },
+      { kind: 'client-send', conversation: 1 },
+      { kind: 'wait', ms: 2959 },
+      { kind: 'other-send', conversation: 1, actor: 1 },
+      { kind: 'membership', conversation: 3, includeHistory: false },
+      { kind: 'level' },
+      { kind: 'membership', conversation: 1, includeHistory: true },
+    ] as Command[]);
+  });
 });
