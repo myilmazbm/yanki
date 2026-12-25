@@ -36,8 +36,12 @@
  *   (another tab is the active one, the tab is out of date, no session): the data layer starts
  *   this with the engine and stops it with the engine (`DataLayer`'s wiring).
  * - **A failed run** (the completion report did not reach the server: offline, a 429 of the
- *   intake's bucket, a 503; or a difference is still undecided, so none was sent) is tried again after 1, 2, 4 … up to 30 min (±25 %), and before the
- *   UTC day ends while that day has no completed run. Never two runs at once.
+ *   intake's bucket, a 503; or a conversation is still undecided, so none was sent) is tried again
+ *   after 1, 2, 4 … up to 60 min (±25 %), and before the UTC day ends while that day has no
+ *   completed run. The pause starts again from one minute after a completed run or a new page.
+ *   Never two runs at once.
+ * - **After a refused digest request** (`429`, the server's budget) no run starts before the pause
+ *   the server named, or an hour when it named none, whatever else would start one on this page.
  *
  * The core obeys the announcement too (`runLossAudit` on a node that did not announce it sends
  * nothing and says `disabled`; a new `Welcome` without it during a run ends the run between two
@@ -85,7 +89,7 @@ export const LOSS_AUDIT_TIMES = {
   daySpread: 60 * MINUTE,
   /** Retry after a failed run: doubles from `retryFirst` up to `retryMax`, ±25 %. */
   retryFirst: MINUTE,
-  retryMax: 30 * MINUTE,
+  retryMax: 60 * MINUTE,
   /** A run meant for the current UTC day starts at least this long before its end. */
   beforeMidnight: 30 * SECOND,
   /** The longest single timer: the wait follows the wall clock (a computer that slept). */
@@ -157,6 +161,8 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
   let doneFailed: number | undefined;
   /** Wall-clock time of the next run; `null` until the list is synced. */
   let dueAt: number | null = null;
+  /** No run before this: the server refused a digest request (`429`). */
+  let notBefore = 0;
   let timer: unknown = null;
 
   const ready = (): boolean => {
@@ -214,7 +220,10 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
     if (timer !== null) timers.clearTimeout(timer);
     timer = null;
     if (stopped || dueAt === null) return;
-    const wait = Math.max(0, Math.min(dueAt - timers.now(), LOSS_AUDIT_TIMES.step));
+    const wait = Math.max(
+      0,
+      Math.min(Math.max(dueAt, notBefore) - timers.now(), LOSS_AUDIT_TIMES.step),
+    );
     timer = timers.setTimeout(() => {
       timer = null;
       tick();
@@ -231,6 +240,7 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
     }
     running = false;
     if (stopped) return;
+    if (result?.retryAfterMs !== undefined) notBefore = timers.now() + result.retryAfterMs;
     if (result?.disabled === true) {
       // The node stopped announcing the audit between the check and the run: not a failure; the
       // next change of the store that makes it ready schedules the run again.
@@ -265,7 +275,7 @@ export function scheduleLossAudit(options: LossAuditScheduleOptions): () => void
   function tick(): void {
     if (stopped || running || dueAt === null) return;
     const now = timers.now();
-    if (now < dueAt) {
+    if (now < Math.max(dueAt, notBefore)) {
       arm();
       return;
     }
