@@ -260,6 +260,7 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
             using HttpClient bobHttp = await node.HttpAsync(bob, ct);
             await using Reader aliceWs = await node.ConnectAsync(alice, ct);
             string nodeId = node.App.Services.GetRequiredService<INodeInfo>().NodeId;
+            IFileShareStatus status = node.App.Services.GetRequiredService<IFileShareStatus>();
 
             // G1: the running service's own record, with the process's identity, as doctor reads it.
             var records = new FileShareCheckStore(fixture.Resolve<Yanki.Data.SqlConnectionSource>());
@@ -269,16 +270,18 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
             Assert.NotNull(record.LatencyMs);
 
             // Before the outage: a file sent and clean (its download will meet the outage), and one completed and clean
-            // but not sent yet (the outage's file message binds it), and an upload opened but not finished.
-            Guid sent = await UploadAsync(aliceHttp, conversation, UploadClient.Content(5_000, seed: 11), "a.txt", "text/plain", ct);
+            // but not sent yet (the outage's file message binds it), and an upload opened but not finished. A check that a
+            // slow machine holds over the 1 s limit makes the node answer 503 until the next one: these calls outlive it.
+            Guid sent = await UploadAsync(aliceHttp, conversation, UploadClient.Content(5_000, seed: 11), "a.txt", "text/plain", ct, status);
             await SendAsync(aliceWs, conversation, "a", [sent], ct);
-            Guid completed = await UploadAsync(aliceHttp, conversation, UploadClient.Content(6_000, seed: 12), "b.txt", "text/plain", ct);
+            Guid completed = await UploadAsync(aliceHttp, conversation, UploadClient.Content(6_000, seed: 12), "b.txt", "text/plain", ct, status);
             await WaitAsync(async () => await CountAsync("SELECT COUNT(*) FROM attachments WHERE id IN (@a, @b) AND scan_status = 1", ct, Id("@a", sent), Id("@b", completed)) == 2, ct);
-            Guid open = await UploadClient.OpenFileAsync(aliceHttp, conversation, 1_000, "c.txt", "text/plain");
+            Guid open = await OpenUploadAsync(aliceHttp, conversation, 1_000, "c.txt", "text/plain", status, ct);
 
-            // The share hangs: at the probe's time-out the node says unavailable, and records the time-out.
+            // The share hangs: at the probe's time-out the node says unavailable, and records the time-out. It was available
+            // until then, so what follows is the hang's doing and not an earlier slow check's.
+            await WaitAsync(() => Task.FromResult(status.State == FileShareState.Available), ct);
             share.Hang();
-            IFileShareStatus status = node.App.Services.GetRequiredService<IFileShareStatus>();
             await WaitAsync(() => Task.FromResult(status.State == FileShareState.Unavailable), ct);
             await WaitAsync(async () => (await records.ReadAsync(nodeId, ct)) is { Check.Available: false }, ct);
             Assert.Equal(Core.Domain.ShareProbeStep.Timeout, (await records.ReadAsync(nodeId, ct))!.Value.Check.FailedStep);
@@ -469,20 +472,63 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
             $"ack to clean on the reader (job claim, read, hash, scan, verdict, publication): {ms(clean - acked)} ms; total {ms(clean)} ms"));
     }
 
-    private static async Task<Guid> UploadAsync(HttpClient http, Guid conversation, byte[] content, string name, string mediaType, CancellationToken ct)
+    /// <summary>
+    /// Uploads a file and returns its id. With <paramref name="share"/> its calls are tried again on 503
+    /// (<see cref="OnHealthyShareAsync"/>); without it each call has one attempt.
+    /// </summary>
+    private static async Task<Guid> UploadAsync(
+        HttpClient http, Guid conversation, byte[] content, string name, string mediaType, CancellationToken ct, IFileShareStatus? share = null)
     {
-        Guid id = await UploadClient.OpenFileAsync(http, conversation, content.Length, name, mediaType);
+        Guid id = await OpenUploadAsync(http, conversation, content.Length, name, mediaType, share, ct);
         int parts = (content.Length + FileContract.PartBytes - 1) / FileContract.PartBytes;
         for (int part = 1; part <= parts; part++)
         {
-            UploadClient.Answer put = await UploadClient.PutPartAsync(http, id, part, UploadClient.Part(content, part), cancellationToken: ct);
+            int number = part;
+            UploadClient.Answer put = await OnHealthyShareAsync(
+                share, () => UploadClient.PutPartAsync(http, id, number, UploadClient.Part(content, number), cancellationToken: ct), ct);
             Assert.True(put.Status == 204, $"part {part}: {put.Status} {put.Body}");
         }
 
-        UploadClient.Answer complete = await UploadClient.CompleteAsync(http, id);
+        UploadClient.Answer complete = await OnHealthyShareAsync(share, () => UploadClient.CompleteAsync(http, id), ct);
         Assert.True(complete.Status == 200, $"complete: {complete.Status} {complete.Body}");
         return id;
     }
+
+    private static async Task<Guid> OpenUploadAsync(
+        HttpClient http, Guid conversation, long size, string name, string mediaType, IFileShareStatus? share, CancellationToken ct)
+    {
+        UploadClient.Answer answer = await OnHealthyShareAsync(
+            share,
+            () => UploadClient.OpenAsync(http, new { conversationId = conversation, name, mediaType, size = size.ToString(CultureInfo.InvariantCulture) }),
+            ct);
+        Assert.True(answer.Status == 201, $"open: {answer.Status} {answer.Body}");
+        return answer.Upload.GetProperty("id").GetGuid();
+    }
+
+    /// <summary>
+    /// A file request on a share that is meant to work, on a node whose short share limit runs on the real clock: a 503 is
+    /// tried again once the node says the share is available, at most <see cref="HealthyShareAttempts"/> times in all, each
+    /// retry written to stderr (as <see cref="ShareSilenceTests"/> does). The last answer is returned whatever it is, so a
+    /// node that keeps answering 503 fails its assertion. Without <paramref name="share"/> there is one attempt.
+    /// </summary>
+    private static async Task<UploadClient.Answer> OnHealthyShareAsync(IFileShareStatus? share, Func<Task<UploadClient.Answer>> send, CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            UploadClient.Answer answer = await send();
+            if (share is null || answer.Status != 503 || attempt == HealthyShareAttempts)
+            {
+                return answer;
+            }
+
+            await Console.Error.WriteLineAsync(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{DateTime.UtcNow:O} WARNING: FilePathTests, before the hang: a file request answered 503 (attempt {attempt} of at most {HealthyShareAttempts}), tried again"));
+            await WaitAsync(() => Task.FromResult(share.State == FileShareState.Available), ct);
+        }
+    }
+
+    private const int HealthyShareAttempts = 3;
 
     private static async Task<Guid> UploadThumbnailAsync(HttpClient http, Guid file, byte[] content, CancellationToken ct)
     {

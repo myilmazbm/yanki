@@ -43,7 +43,9 @@ public sealed class DoctorShareEventTests(YankiDatabaseFixture fixture) : IClass
         var events = new EventIds();
         var status = new FileShareStatus();
         using var silence = new SilentShare();
-        var store = new ShareBlobStore(_root, status, workers: 2, TimeSpan.FromMilliseconds(300), TimeProvider.System, events) { Hook = silence };
+        var clock = new ShareCallClock();
+        var limit = TimeSpan.FromMilliseconds(300);
+        var store = new ShareBlobStore(_root, status, workers: 2, limit, clock, events) { Hook = silence };
         var doctor = new FileShareDoctorCheck(
             store,
             Options.Create(new FilesOptions { ShareUnc = _root }),
@@ -53,7 +55,7 @@ public sealed class DoctorShareEventTests(YankiDatabaseFixture fixture) : IClass
         silence.Begin();
         try
         {
-            DoctorResult result = await doctor.RunAsync(CancellationToken.None);
+            DoctorResult result = await clock.ExceedLimitAsync(silence, limit, () => doctor.RunAsync(CancellationToken.None));
 
             // Said where it belongs: doctor's own row.
             Assert.Equal(DoctorSeverity.Error, result.Severity);
@@ -65,7 +67,7 @@ public sealed class DoctorShareEventTests(YankiDatabaseFixture fixture) : IClass
             Assert.Equal(FileShareState.Unknown, status.State);
 
             // The same store, a request's call (not doctor's flow): the node's 4003, once.
-            await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => store.GetInfoAsync(BlobKeys.Probe(), CancellationToken.None));
+            await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => clock.ExceedLimitAsync(silence, limit, () => store.GetInfoAsync(BlobKeys.Probe(), CancellationToken.None)));
             Assert.Equal([YankiLogEventIds.FilesStoreFirst + 3], events.Ids);
             Assert.Equal(FileShareState.Unavailable, status.State);
         }
