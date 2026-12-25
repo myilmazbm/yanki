@@ -1,6 +1,7 @@
 // The same announcement twice in a row must reach the live region twice (it is emptied first);
 // neither region keeps an old message for good (P20 (gc)): it is not read again later, and it is
 // not found as page text once the moment has passed.
+import { screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { announce, CLEAR_DELAY_MS, mountAnnouncer } from '../../src/ui/announcer.ts';
 
@@ -51,4 +52,12 @@ test('both regions empty themselves, and an older timer never empties a newer me
   expect(assertive?.textContent).toBe('Bağlantı koptu.');
   vi.advanceTimersByTime(1);
   expect(assertive?.textContent).toBe('');
+});
+
+test('a text query of the web tests passes over the regions (test/setup.ts)', () => {
+  vi.useFakeTimers();
+  announce('Kaydedildi.');
+  vi.advanceTimersByTime(50);
+  expect(document.querySelector('[data-announcer="polite"]')?.textContent).toBe('Kaydedildi.');
+  expect(screen.queryByText('Kaydedildi.')).toBeNull();
 });
