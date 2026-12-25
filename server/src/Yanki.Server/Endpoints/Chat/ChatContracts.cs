@@ -118,9 +118,14 @@ public sealed record SyncConversationDto(
 /// <summary>Response of <c>GET /api/v1/sync</c>: every current membership of the caller, unpaged.</summary>
 /// <param name="Conversations">Order undefined; a conversation not listed is not the caller's.</param>
 /// <param name="ServerTime">Server clock.</param>
+/// <param name="Lineage">
+/// The line of history the node serves (opaque, at most 64 characters): another value than the last one means that the
+/// store went back or was replaced, and the client drops the conversations it holds. Omitted while the node does not know it.
+/// </param>
 public sealed record SyncResponse(
     IReadOnlyList<SyncConversationDto> Conversations,
-    [property: JsonConverter(typeof(ChatTimestampConverter))] DateTimeOffset ServerTime);
+    [property: JsonConverter(typeof(ChatTimestampConverter))] DateTimeOffset ServerTime,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Lineage = null);
 
 /// <summary>Response of <c>GET /api/v1/conversations/{id}/messages</c>: a page with its authoritative range.</summary>
 /// <param name="Messages">Seq ascending.</param>

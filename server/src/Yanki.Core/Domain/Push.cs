@@ -43,7 +43,7 @@ public sealed class WebPushSubscription
 /// </summary>
 public sealed class ClusterSecret
 {
-    /// <summary>The slot: <c>media-node:&lt;node name&gt;</c> or <c>web-push</c>. Primary key.</summary>
+    /// <summary>The slot: <c>media-node:&lt;node name&gt;</c>, <c>web-push</c>, or <c>chat-lineage</c> (no secret: the lineage of <c>/sync</c>, <see cref="Yanki.Core.Data.IHistoryLineageStore"/>). Primary key.</summary>
     public string Name { get; set; } = string.Empty;
 
     /// <summary>

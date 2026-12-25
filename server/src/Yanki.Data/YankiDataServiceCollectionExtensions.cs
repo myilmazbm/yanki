@@ -6,6 +6,7 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Data;
 using Yanki.Core.Diagnostics;
+using Yanki.Core.Hosting;
 using Yanki.Core.Ids;
 using Yanki.Core.Media;
 using Yanki.Core.Push;
@@ -13,6 +14,7 @@ using Yanki.Data.Chat;
 using Yanki.Data.Cluster;
 using Yanki.Data.Diagnostics;
 using Yanki.Data.Jobs;
+using Yanki.Data.Lineage;
 using Yanki.Data.Operations;
 using Yanki.Data.Push;
 using Yanki.Data.Search;
@@ -116,6 +118,11 @@ public static class YankiDataServiceCollectionExtensions
         // No-op unless Yanki:Database:MigrateOnStartup is true; must be registered before the web
         // host appends Kestrel so the schema is current before the node starts listening.
         services.AddHostedService<MigrateOnStartupHostedService>();
+
+        // The lineage of /sync, after the migration that may create its table. Read by the api nodes only.
+        services.TryAddSingleton<IHistoryLineageStore, SqlHistoryLineageStore>();
+        services.AddHostedServiceForRole<HistoryLineage>(NodeRole.Api);
+        services.TryAddSingleton<IHistoryLineage>(static provider => provider.GetRequiredService<HistoryLineage>());
 
         return services;
     }

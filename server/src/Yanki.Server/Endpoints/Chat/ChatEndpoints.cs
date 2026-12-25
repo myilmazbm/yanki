@@ -332,6 +332,10 @@ public static class ChatEndpoints
                 return refused;
             }
 
+            // Before the rows: a value from before a restore with rows from after it is corrected by the next /sync;
+            // the other way round the client would keep rows of the old line under the new value.
+            string? lineage = services.Lineage is { } held ? await held.GetAsync(cancellationToken) : null;
+
             IReadOnlyList<SyncConversationRecord> rows;
             using (slot)
             {
@@ -353,7 +357,7 @@ public static class ChatEndpoints
                 ChatEndpointServices.RecordSyncAfterResponse(context, services.LossAudit, new LossAuditSighting(principal.SessionId, principal.UserId, now.UtcDateTime));
             }
 
-            return TypedResults.Ok(new SyncResponse(conversations, now));
+            return TypedResults.Ok(new SyncResponse(conversations, now, lineage));
         }
         catch (DataUnavailableException ex)
         {

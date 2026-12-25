@@ -28,7 +28,8 @@ public sealed class ChatEndpointServices(
     ILogger<ChatEndpointServices> logger,
     ILossAuditRecorder lossAudit,
     ChatBudgets budgets,
-    CatchUpAdmission? catchUp = null)
+    CatchUpAdmission? catchUp = null,
+    IHistoryLineage? lineage = null)
 {
     /// <summary>
     /// M3 (m3-wave): the node's catch-up admission, shared with the resume reads (docs/realtime.md "Yakalama kabulü");
@@ -66,6 +67,9 @@ public sealed class ChatEndpointServices(
             ? (ChatProblems.RateLimited(context, RealtimeOptions.CatchUpQueueFullRetryAfter), null)
             : (null, slot);
     }
+
+    /// <summary>The <c>lineage</c> of <c>/sync</c>; null on a host without the data layer (the answer then carries none).</summary>
+    public IHistoryLineage? Lineage { get; } = lineage;
 
     /// <summary>M3: the per-user HTTP buckets of the chat routes (reaction detail, loss audit).</summary>
     public ChatBudgets Budgets { get; } = budgets ?? throw new ArgumentNullException(nameof(budgets));
