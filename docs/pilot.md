@@ -129,7 +129,7 @@ Ayrıntılar `docs/operations.md`'dedir; tek düğümlü pilotun seçimleri aşa
 | SQL Server (2025 önerilir) ve veritabanı izinleri | §1, §4.1 "SQL izinleri" | Veritabanını kurulumdan önce DBA boş olarak kurar, gMSA'ya kullanıcı ve `db_datareader` + `db_datawriter`, kurulumu yapan hesaba `db_owner` verir (§3.2; komutlar `docs/operations.md` §4.1); şemayı `yanki migrate` kurar. SQL Server'ın sertifikası düğümün güvendiği bir CA'dan olmalıdır: değilse `Encrypt=true` bağlantısı "The certificate chain was issued by an authority that is not trusted" ile kurulamaz (`TrustServerCertificate=true` yalnız laboratuvar içindir). |
 | gMSA ve "Log on as a service" | §2 | `CORP\yanki$`. LocalSystem yalnız laboratuvar içindir. |
 | SPN | §2, §11.1 | `HTTP/yanki.corp.example` yalnız gMSA'da. Port SPN'e girmez. |
-| Sertifika | §3 | Konu ya da SAN `yanki.corp.example`; `LocalMachine\My`'de, özel anahtarını gMSA okuyabilir. |
+| Sertifika | §3 | Konu ya da SAN `yanki.corp.example`; `LocalMachine\My`'de, özel anahtarıyla. Anahtarı okuma iznini gMSA'ya kurulum betiği verir (§3.2). |
 | Kimlik kaynağı (AD) ve yönetici grubu | §11.3, §11.4 | Bir AD kaynağı; yönetici grubunun üyeleri kurum yöneticisi (`org_admin`) olur. ADFS kullanılacaksa ayrıca OIDC kaynağı: `docs/identity-oidc.md` "Yapılandırma" (OIDC de AD kaynağını ister). |
 | Anahtar halkası | §11.5 | Tek düğüm: `LOCAL=machine` yeterlidir. Bedeli: veritabanı başka bir makineye taşınırsa korunan sırlar (ör. OIDC istemci sırrı) yeniden girilir. Pilot başka bir sunucuya taşınabilecekse `SID=<gMSA'nın ya da düğüm grubunun SID'i>`. |
 | Tarayıcıda Kerberos | `clients/apps/web/e2e/lab-signin.md` | Edge ve Chrome bileti yalnız Yerel İntranet bölgesindeki ya da izin listesindeki bir ada gönderir: grup ilkesiyle `AuthServerAllowlist` (iki tarayıcıda da aynı adlı ilke) içine ya da İntranet bölgesine `yanki.corp.example`. Yoksa sessiz giriş başarısız olur ve giriş sayfası öteki yolları (form, varsa ADFS düğmesi) gösterir. |
@@ -206,6 +206,11 @@ yaptıkları `docs/operations.md` §4.1 "Betik yolu"ndadır. Pilot için önemli
   denetimi düğümün yazdığı gibi basar (ör. `sql: … (SQL error 4060)`: gMSA'nın veritabanında kullanıcısı yok) ve **2** ile
   biter; `doctor`'ın `sql` satırı yine OK olabilir, çünkü `doctor` sizin kimliğinizle bağlanır (`checkedAs`). O zaman DBA
   kullanıcıyı ekler; düğüm yeniden başlatılmadan birkaç saniye içinde hazır olur (`/readyz` 200; laboratuvarda yetkiden 6,8 sn sonra, `docs/m4-measurements.md` §11.2).
+
+- **Betik önce gMSA'ya sertifikanın özel anahtarında okuma izni verir** ve bunu bir satırla yazar (`key      CORP\yanki$ :
+  granted Read on …`; elle bir adım gerekmez). "Cannot grant … read access to the private key of certificate …" ile durursa
+  henüz hiçbir şey kurulmamıştır: iletideki nedeni giderip komutu yineleyin; anahtarın dosyası yoksa (ör. donanım
+  modülü) `docs/operations.md` §3, 2. adım.
 
 - `-PublicUrl` kullanıcıların tarayıcıda açacağı adrestir, **portuyla birlikte** (yük dengeleyici yoksa 8443). Oturum çerezi
   yalnız bu kökenden kabul edilir; yanlışsa sayfa açılır ama kimse giriş yapamaz (§4.4).
