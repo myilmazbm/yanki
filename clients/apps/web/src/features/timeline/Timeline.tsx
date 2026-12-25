@@ -20,6 +20,7 @@ import {
   useConversationFocus,
   useConversationStatus,
   useDirectoryCache,
+  useDrafts,
   useFeatureLevel,
   useOperationFailures,
   usePageReadable,
@@ -35,7 +36,7 @@ import { boxOf, KeptList, keptSize, pageLook, restoredState } from './keptList.t
 import type { Restore, RowInputs } from './keptList.ts';
 import { anchoredTop, firstStretch, rangesOf, stillToMeasure } from './measuredOpen.ts';
 import type { Anchor } from './measuredOpen.ts';
-import { KeptParts, typedRow } from './kept.tsx';
+import { bringBackEdits, forgetEdits, KeptParts, typedRow } from './kept.tsx';
 import { focusRowWhenDrawn, onJumpAgain } from './target.ts';
 import { timelineMessages } from './messages.ts';
 
@@ -136,7 +137,12 @@ export function ConversationTimeline({
         : { id: conversationId },
     );
   }
-  if (status.kind === 'unknown')
+  const drafts = useDrafts();
+  const unknown = status.kind === 'unknown';
+  useEffect(() => {
+    if (unknown) forgetEdits(conversationId, drafts);
+  }, [unknown, conversationId, drafts]);
+  if (unknown)
     return (
       <div className="flex h-full items-center justify-center p-6 text-fg-muted">
         <p>{t('conversationUnknown')}</p>
@@ -183,6 +189,11 @@ const OpenTimeline = memo(function OpenTimeline({
   focusTarget: boolean;
 }) {
   const readable = usePageReadable();
+  const drafts = useDrafts();
+  // Before the rows: each looks once, when it mounts, for an edit of its message.
+  useState(() => {
+    bringBackEdits(conversationId, drafts);
+  });
   // Where the window opens; later targets move it (below).
   const [start] = useState<TimelineStart>(() =>
     targetSeq !== undefined

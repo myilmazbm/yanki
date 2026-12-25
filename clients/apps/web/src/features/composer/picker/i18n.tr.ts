@@ -15,5 +15,6 @@ export default defineCatalog({
   editSave: 'Kaydet',
   editCancel: 'Vazgeç',
   editEmpty: 'Mesaj boş olamaz. Silmek için mesajın menüsünü kullanın.',
+  editRemoved: 'Bu mesaj silindi; düzenleme kaydedilemez. Metni buradan kopyalayabilirsiniz.',
   editCancelled: 'Düzenleme bırakıldı.',
 });

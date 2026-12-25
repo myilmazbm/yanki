@@ -142,4 +142,37 @@ test('edit, delete, moderator removal, administrator removal by link', async ({
   await expect
     .poll(async () => (await serverHistory(ada.api, channelId)).map((m) => m.body))
     .toContain('Yarın depoya uğrayalım');
+
+  // A half-written edit comes back with its conversation: after another section, after a reload
+  // (m5-fix-leftovers-web). It takes no focus then, and Escape ends it for good.
+  await timeline(ada.page, t).hover();
+  await send(ada.page, t, 'Cuma teslim');
+  await rowMenu(ada.page, t, 'Cuma teslim', t.actions('edit'));
+  await editor.pressSequentially(' var');
+  await ada.page.getByRole('link', { name: t.shell('navActivity'), exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await ada.page.goBack();
+  await expect(editor).toHaveValue('Cuma teslim var');
+  await expect(editor).not.toBeFocused();
+  await ada.page.reload();
+  await expect(editor).toHaveValue('Cuma teslim var');
+  await expect(editor).toBeInViewport();
+  await editor.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await ada.page.reload();
+  await expect(messageRows(ada.page, t, 'Cuma teslim')).toBeVisible();
+  await expect(editor).toHaveCount(0);
+
+  // The delete question stays while new messages take its row away, and acts on that message.
+  await rowMenu(ada.page, t, 'Cuma teslim', t.actions('delete'));
+  await expect(deleting).toBeVisible();
+  for (let index = 41; index <= 80; index += 1) await send(can.page, t, `ara ${String(index)}`);
+  await expect.poll(() => ada.page.getByText('ara 80', { exact: true }).count()).toBeGreaterThan(0);
+  expect(await ada.page.getByText('Cuma teslim', { exact: true }).count()).toBe(0);
+  await expect(deleting).toBeVisible();
+  await deleting.getByRole('button', { name: t.actions('confirmDelete') }).click();
+  await expect(deleting).toBeHidden();
+  await expect
+    .poll(async () => (await serverHistory(ada.api, channelId)).map((m) => m.body))
+    .not.toContain('Cuma teslim');
 });

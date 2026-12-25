@@ -49,6 +49,10 @@ export interface EditorProps {
   readonly view: MessageView;
   /** Saved (queued) or cancelled: the row shows the message again. */
   readonly onDone: () => void;
+  /** The text to open with: a half-written edit that came back with its conversation. */
+  readonly draft?: string | undefined;
+  /** Told what the field holds as a draft; `''` while nothing is changed. */
+  readonly onDraft?: ((draft: string) => void) | undefined;
 }
 
 /**
