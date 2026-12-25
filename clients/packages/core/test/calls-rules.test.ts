@@ -639,15 +639,18 @@ describe('calls: the seat ended because its media was gone, the call goes on (P4
     expect(stub.requests.filter((r) => r.path.endsWith('/locate'))).toHaveLength(1);
   });
 
-  it('a hint with the row left: the media goes at once; the read tells a drop from a lost membership', async () => {
+  it('a hint with the row left: the read tells a drop from a lost membership, and the media goes with it', async () => {
     const left = { kind: 3, state: ACTIVE, version: 3n, ownState: 3 };
     const stub = await joined(true);
     stub.answer(READ, answered(stub, meeting(3, 'ACTIVE', 'LEFT', undefined, true)));
     stub.hint(left);
-    expect(stub.port.disconnects).toBe(1);
+    // Until the answer the window stays as it is ("reconnecting"), not back at its check.
+    expect(stub.port.disconnects).toBe(0);
+    expect(stub.calls.getState().current).toMatchObject({ locating: true, call: { here: true } });
     expect(out(stub)).toBeUndefined();
     await stub.settle();
     expect(out(stub)).toBe('dropped');
+    expect(stub.port.disconnects).toBe(1);
     // The call's end reaches the note; the person's own join from another device would too.
     stub.hint({ kind: 3, state: ENDED, version: 4n });
     expect(out(stub)).toBe('ended');

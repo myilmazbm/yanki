@@ -606,13 +606,10 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       else if (h.own !== P_JOINED && h.own !== 0) {
         if (h.kind === DIRECT || h.own !== P_LEFT) out('ended');
         else if (answered) out('dropped');
-        else if (!gone(current) && !doubt) {
-          // A hint: the media was away too long (P48), or the person left the conversation (P19).
-          // The media goes now; the read tells which.
-          release();
-          dropped = true;
-          verify();
-        }
+        // A hint: the media was away too long (P48), or the person left the conversation (P19).
+        // The read tells which, and the media is let go with its answer: let go before, the
+        // window would be back at its check. The server drops the person from the room itself.
+        else if (!gone(current) && !doubt) verify();
       }
     }
     if (h.state === S_ENDED) forget(h);

@@ -144,12 +144,29 @@ test('E8: a person added while the meeting runs sees it at once; taken out, they
     .click();
   await joinPastCheck(cem.page, t);
 
-  // Taken out of the group while in its meeting: he is told that, not that the meeting ended.
+  // Taken out of the group while in its meeting: he is told that, not that the meeting ended, and
+  // the window does not fall back to the check before joining while the page asks why.
+  await cem.page.evaluate(() => {
+    new MutationObserver(() => {
+      if (document.querySelector('[data-call-window="check"]') !== null)
+        document.documentElement.dataset.e8Check = 'seen';
+    }).observe(document.body, { subtree: true, childList: true, attributes: true });
+  });
   expect(await ada.api.status('DELETE', `/api/v1/conversations/${id}/members/${cem.userId}`)).toBe(
     200,
   );
   await expect(callNote(cem.page, t, t.calls('outNotMember'))).toBeVisible({ timeout: 10_000 });
   await expect(cem.page.locator('[data-call-window]')).toHaveCount(0);
+  await expect(cem.page.locator('html')).not.toHaveAttribute('data-e8-check');
   await expect(band(cem.page).getByRole('button')).toHaveCount(0);
+
+  // Put back while nothing else happened in the meeting: the band is there again.
+  renewed = 0; // his own media connection counted while he was in the meeting
+  await ada.api.post(`/api/v1/conversations/${id}/members`, { userIds: [cem.userId] });
+  await openFromList(cem.page, t, GROUP);
+  await expect(
+    band(cem.page).getByRole('button', { name: t.calls('joinCall'), exact: true }),
+  ).toBeVisible({ timeout: 10_000 });
+  expect(renewed, 'the page was neither reloaded nor reconnected').toBe(0);
   await expect(ada.page.locator('[data-call-window="call"]')).toBeVisible();
 });

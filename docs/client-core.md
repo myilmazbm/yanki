@@ -1013,8 +1013,9 @@ okuma kuralı M4'ünkidir. Web uygulaması girişin parçasını yalnız aramala
   tutuyorsa söylenir. Medyası uzun süre gittiği için koltuğu bırakılan kişi (P48: satırı `LEFT`, grup araması ya da toplantı
   sürüyor) `dropped` alır: yeniden katılmak kendi eylemidir (`join`). Aramanın konuşmasının artık üyesi olmayan kişi (P19;
   okuma `404`) `not-member` alır. Üç durum bunu tek başına söylemez ve önce arama okunur (`GET /api/v1/calls/{id}`; geçici
-  hatada `locate`'in geri çekilmesiyle yinelenir): kişinin satırını `LEFT` gösteren ipucu (medya hemen bırakılır), listede
-  olmayan arama (bağlantılı toplantı koltukla birlikte listeden çıkar, ama sürer) ve `locate`'in `409 seat_moved`'ı (koltuğu
+  hatada `locate`'in geri çekilmesiyle yinelenir): kişinin satırını `LEFT` gösteren ipucu (medya, okumanın yanıtıyla
+  bırakılır: pencere o ana dek "yeniden bağlanıyor" der), listede olmayan arama (bağlantılı toplantı koltukla
+  birlikte listeden çıkar, ama sürer) ve `locate`'in `409 seat_moved`'ı (koltuğu
   bu istek tutmuyor demektir, başka bir cihaz tutuyor demek değildir). Okuma sürerken `locating` doludur; koltuk duruyorsa
   hiçbir şey söylenmez. `dropped` kapatılmadan arama biterse ya da kişi başka cihazından katılırsa neden ona döner. Bire bir
   aramada bu okuma yoktur: koltuğu biten bire bir arama biter.
