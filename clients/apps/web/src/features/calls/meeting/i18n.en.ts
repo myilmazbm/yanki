@@ -19,7 +19,6 @@ export default {
   connectingMark: 'connecting',
   you: '{name} (you)',
 
-  shareStart: 'Share screen',
   shareStop: 'Stop sharing',
   sharingMonitor: 'You are sharing your entire screen.',
   sharingWindow: 'You are sharing a window.',

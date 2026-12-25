@@ -21,7 +21,6 @@ export default defineCatalog({
   you: '{name} (siz)',
 
   // Screen sharing.
-  shareStart: 'Ekranı paylaş',
   shareStop: 'Paylaşımı durdur',
   sharingMonitor: 'Ekranınızın tamamını paylaşıyorsunuz.',
   sharingWindow: 'Bir pencereyi paylaşıyorsunuz.',
