@@ -335,7 +335,7 @@ function setMentionBase(
 }
 
 /** A fresh row from `/sync`: nothing held, so `H = W = lastSeq` and `Wr = lastRev` (rule 2). */
-function rowFromSync(row: SyncConversation): StoredConversation {
+function rowFromSync(row: SyncConversation, now: number): StoredConversation {
   const c: StoredConversation = {
     id: row.id,
     synced: true,
@@ -352,6 +352,7 @@ function rowFromSync(row: SyncConversation): StoredConversation {
     seqApplied: [],
     revApplied: [],
     membersStale: false,
+    heldSince: now,
   };
   copyServerFields(c, row);
   return c;
@@ -2422,7 +2423,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   ): void {
     const current = tx.peek(row.id);
     if (current === undefined) {
-      tx.put(rowFromSync(row));
+      tx.put(rowFromSync(row, this.timers.now()));
       return;
     }
     // Rule 5 names the watermarks; the highest known values are checked too (stricter, never
@@ -2446,7 +2447,9 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
         reason: regressed ? 'server-regressed' : 'visibility-raised',
       });
       tx.deleteConversation(row.id);
-      const fresh = tx.put(rowFromSync(row));
+      // Another moment than before, also when the clock stands or went back.
+      const now = Math.max(this.timers.now(), (current.heldSince ?? 0) + 1);
+      const fresh = tx.put(rowFromSync(row, now));
       if (current.lastReceivedAt !== undefined) fresh.lastReceivedAt = current.lastReceivedAt;
       return;
     }
@@ -2456,6 +2459,7 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     const c = tx.edit(row.id);
     if (c === undefined) return;
     c.synced = true;
+    c.heldSince ??= this.timers.now();
     copyServerFields(c, row);
     c.lastSeq = maxBig(c.lastSeq, row.lastSeq);
     c.lastRev = maxBig(c.lastRev, row.lastRev);

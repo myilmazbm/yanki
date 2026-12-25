@@ -27,6 +27,7 @@ function conversation(n: number): StoredConversation {
     seqApplied: [],
     revApplied: [],
     membersStale: false,
+    heldSince: 1,
   };
 }
 
@@ -155,6 +156,12 @@ describe('a loss audit difference that lasts', () => {
         boolean | ((n: number, from: bigint, to: bigint) => YankiApiError | Partial<AuditDigest>);
       /** `W` of the first conversation. */
       watermark?: bigint;
+      /** What else the first conversation became since an earlier run; `null`: the user left it. */
+      first?: Partial<StoredConversation> | null;
+      /** What the usual fill makes of the first conversation. */
+      filled?: Partial<StoredConversation>;
+      /** What the n-th `/sync` makes of the first conversation. */
+      synced?: readonly (Partial<StoredConversation> | undefined)[];
       /** Whether the completion report is taken. */
       delivered?: boolean;
       /** The announcement is withdrawn during this `/sync`. */
@@ -164,10 +171,19 @@ describe('a loss audit difference that lasts', () => {
     const storage = options.storage ?? new MemoryStorage();
     await storage.open();
     const watermark = options.watermark ?? 10n;
-    const rows = [
-      { ...conversation(1), lastSeq: watermark, seqWatermark: watermark },
-      conversation(2),
-    ];
+    const rows = [conversation(2)];
+    const change = (to: Partial<StoredConversation> | undefined) => {
+      const at = rows.findIndex((c) => c.id === conversation(1).id);
+      const row = rows[at];
+      if (row !== undefined && to !== undefined) rows[at] = { ...row, ...to };
+    };
+    if (options.first !== null)
+      rows.unshift({
+        ...conversation(1),
+        lastSeq: watermark,
+        seqWatermark: watermark,
+        ...options.first,
+      });
     const ranges: string[] = [];
     const reports: ClientErrorReport[] = [];
     const left = [...syncs];
@@ -177,13 +193,22 @@ describe('a loss audit difference that lasts', () => {
       conversations: () => rows,
       conversation: (id: string) => rows.find((c) => c.id === id),
       listMessages: () => Promise.resolve([]),
-      fillNow: () => Promise.resolve(),
+      fillNow: (id: string) => {
+        if (id === conversation(1).id) change(options.filled);
+        return Promise.resolve();
+      },
       reconcile: () => {
         asked += 1;
         if (asked === options.withdrawnAt) announced = false;
         const ok = left.shift() ?? false;
+        if (ok) change(options.synced?.[asked - 1]);
         if (ok && asked === 2)
-          rows[1] = { ...conversation(2), visibleFromSeq: 11n, historyFrontier: 10n };
+          rows[rows.length - 1] = {
+            ...conversation(2),
+            visibleFromSeq: 11n,
+            historyFrontier: 10n,
+            heldSince: 2,
+          };
         return Promise.resolve(ok);
       },
     } as unknown as SyncEngine;
@@ -221,12 +246,15 @@ describe('a loss audit difference that lasts', () => {
     });
     const state = JSON.parse((await storage.kv.get('yanki.audit.v1')) ?? '{}') as {
       checked: Record<string, string>;
+      open: Record<string, unknown>;
     };
     return {
       syncs: asked,
       mismatches: result.mismatches,
       checked: Object.keys(state.checked),
+      open: Object.keys(state.open),
       reports: reports.map((report) => report.kind),
+      sent: reports.filter((report) => report.kind === 'audit_mismatch'),
       ranges,
       retryAfterMs: result.retryAfterMs,
     };
@@ -356,6 +384,75 @@ describe('a loss audit difference that lasts', () => {
     for (let i = 0; i < 3; i += 1)
       seen.push((await run([true, true], { storage, digests })).reports);
     expect(seen).toEqual([['audit_mismatch'], [], []]);
+  });
+
+  // SC-4: the client skipped a gap of more than 500 messages before a later run could judge it.
+  const jumped = { historyFrontier: 900n, lastSeq: 1_000n, seqWatermark: 1_000n };
+  const unjudged = {
+    message: 'loss audit difference could not be judged: its range left the held history',
+    context: { fromSeq: '1', toSeq: '10' },
+  };
+
+  it('is reported once as not judged, and closed, when a skip passed its range', async () => {
+    const storage = new MemoryStorage();
+    const digests = missing();
+    await run([true, false], { storage });
+    // Its /sync fails, then its completion report: counted in each run, sent in the first it can.
+    expect(await run([false], { storage, digests, first: jumped })).toMatchObject({ reports: [] });
+    const second = await run([true], { storage, digests, first: jumped, delivered: false });
+    expect(second).toMatchObject({ sent: [unjudged], mismatches: 1, open: [conversation(1).id] });
+    const third = await run([true], { storage, digests, first: jumped });
+    // What is still held is compared as usual.
+    expect(third).toMatchObject({
+      ranges: ['901-1000'],
+      mismatches: 1,
+      open: [],
+      reports: ['audit_completed'],
+    });
+    expect(await run([], { storage, digests, first: jumped })).toMatchObject({
+      ranges: [],
+      mismatches: 0,
+      reports: ['audit_completed'],
+    });
+  });
+
+  it('is reported as not judged when the fill of its own run made the skip', async () => {
+    expect(
+      await run([true, true, true], {
+        digests: (n) => (n === 1 ? {} : missing()(n, 1n, 1n)),
+        filled: jumped,
+      }),
+    ).toMatchObject({
+      sent: [unjudged],
+      mismatches: 1,
+      open: [],
+      ranges: ['1-10', '1-10', '1-10', '901-1000'],
+    });
+  });
+
+  it.each([
+    ['a /sync reset it, also when a skip followed', { first: { ...jumped, heldSince: 2 } }],
+    ['the /sync before the report resets it', { first: jumped, synced: [{ heldSince: 2 }] }],
+    ['the user left', { first: null }],
+  ])('is closed silently when %s', async (_, change) => {
+    const storage = new MemoryStorage();
+    await run([true, false], { storage });
+    expect(await run([true], { storage, digests: missing(), ...change })).toMatchObject({
+      mismatches: 0,
+      open: [],
+      reports: ['audit_completed'],
+    });
+  });
+
+  it('is not claimed for a skipped conversation whose answers were all overtaken', async () => {
+    const storage = new MemoryStorage();
+    await storage.open();
+    const open = { [conversation(1).id]: { from: '1', since: 1 } };
+    await storage.kv.set('yanki.audit.v1', JSON.stringify({ open }));
+    expect(await run([], { storage, digests: missing(), first: jumped })).toMatchObject({
+      open: [],
+      reports: ['audit_completed'],
+    });
   });
 
   it('is not reported when the node stops announcing the audit during that /sync', async () => {
@@ -488,6 +585,71 @@ describe('a loss audit whose answers are overtaken by a change', () => {
       { requests: 2, reports: ['audit_mismatch', 'audit_completed'] },
     ]);
   });
+});
+
+// SC-4 through the real engine: what tells the skip from a reset is in the client's own row.
+it.each([
+  ['a skip', false, ['audit_mismatch', 'audit_completed']],
+  ['a reset by /sync and then a skip', true, ['audit_completed']],
+] as const)('an undecided difference after %s', async (_, reset, reports) => {
+  const h = createChatHarness();
+  try {
+    const bob = h.server.actor(h.server.addUser('bob'));
+    const group = h.server.createGroup(bob.userId, [h.userId]);
+    const row = () => h.client.engine.conversation(group);
+    const until = async (seq: bigint) => {
+      for (let i = 0; i < 240 && row()?.seqWatermark !== seq; i += 1) await h.advance(500);
+      expect(row()?.seqWatermark).toBe(seq);
+    };
+    const audit = async () => {
+      const state = { done: false };
+      const run = h.client.runLossAudit().finally(() => {
+        state.done = true;
+      });
+      for (let i = 0; i < 60 && !state.done; i += 1) await h.advance(i < 10 ? 0 : 1_000);
+      await run;
+    };
+    await h.start();
+    for (let i = 0; i < 60 && !h.client.store.getState().listSynced; i += 1) await h.advance(500);
+    bob.send(group, 'hello');
+    await until(1n);
+
+    const serve = h.server.fetch.bind(h.server);
+    let asked = 0;
+    (h.server as { fetch: HttpFetch }).fetch = async (url, init) => {
+      const response = await serve(url, init);
+      if (!new URL(url).pathname.endsWith('/audit')) return response;
+      asked += 1;
+      if (asked > 2) return response;
+      // The first answer differs, the second check fails.
+      const body = JSON.parse(await response.text()) as Record<string, unknown>;
+      const text = JSON.stringify({ ...body, digest: '0'.repeat(64) });
+      return {
+        status: asked === 1 ? 200 : 503,
+        headers: { get: () => null },
+        text: () => Promise.resolve(text),
+      };
+    };
+    await audit();
+    expect(h.clientErrors).toEqual([]);
+
+    if (reset) {
+      h.server.reference.lineage = 'after-restore';
+      const done = h.client.reconcile();
+      await h.advance(5_000);
+      await done;
+      expect(row()?.historyFrontier).toBe(1n);
+    }
+    h.server.dropClients();
+    for (let i = 0; i < 700; i += 1) bob.send(group, 'later');
+    await h.crash();
+    await until(701n);
+    expect(row()?.historyFrontier).toBeGreaterThan(100n);
+    await audit();
+    expect(h.clientErrors.map((report) => report.kind)).toEqual(reports);
+  } finally {
+    h.dispose();
+  }
 });
 
 // P17 (c), T12: on a node that did not announce the audit, a client of the core that calls the

@@ -33,14 +33,17 @@ import { auditDigest, DEFAULT_LOSS_AUDIT_BUDGET } from './lossAudit.js';
  * and a conversation whose every answer the client was ahead of. It is neither reported nor marked
  * as checked, and the run is not completed (`reported` is `false`), so the application runs it
  * again. Undecided conversations are stored, and no later run is completed before each of them was
- * judged, was reset by a `/sync`, or the user left it. One is judged over the range in question and
+ * judged or reported as lost to a skip (below), was reset by a `/sync`, or the user left it. One is judged over the range in question and
  * then over what follows it, range by range up to `W`, in the same run when it can. A mismatch
  * stays stored the same way until a completion report that counts it was delivered; its
  * `audit_mismatch` is sent once per range and UTC day meanwhile.
  *
- * Known open case (docs/client-core.md): only `(H, W]` is compared, so when `H` passed the range in
- * question without a reset (the skip of a gap of more than 500 messages), that range is given up
- * unjudged and the run may complete.
+ * Only `(H, W]` is compared, so a difference whose range `H` entered (the skip of a gap of more
+ * than 500 messages) can no longer be judged. It is reported as an `audit_mismatch` that says so
+ * and counted like a mismatch, unless a `/sync` reset the conversation meanwhile
+ * (`StoredConversation.heldSince` changed) or the user left it; what is still held is compared as
+ * usual. A conversation in which no difference was seen (every answer overtaken) is given up silently.
+ *
  * Completion is reported with the counts (`audit_completed`). The day's request budget is kept in
  * the key/value area.
  *
@@ -59,17 +62,23 @@ const AGAIN = 2;
 /** The pause after a refused digest request whose answer named none. */
 const REFUSED_PAUSE_MS = 3_600_000;
 
+/** An undecided conversation: from where on it is to be asked for. */
+interface OpenRange {
+  from: string;
+  /** The end of the range in which a difference was seen; absent while none was. */
+  to?: string | undefined;
+  /** The row's `heldSince` then: another one now means a `/sync` reset it, or a new membership. */
+  since?: number | undefined;
+}
+
 interface AuditState {
   /** UTC day `YYYY-MM-DD` the request count belongs to. */
   day: string;
   requests: number;
   /** `conversationId → "lastSeq:lastRev"` at its last check. */
   checked: Record<string, string>;
-  /**
-   * Undecided conversations of any day and the first seq of the range in question: no run is
-   * completed while one is left.
-   */
-  open: Record<string, string>;
+  /** Undecided conversations of any day: no run is completed while one is left. */
+  open: Record<string, OpenRange>;
   /** `"<conversationId>:<first seq>"` of the open mismatches already sent on `day`. */
   sent: string[];
 }
@@ -133,15 +142,20 @@ interface Target {
   mark: string;
   from: bigint;
   to: bigint;
+  /** The row's `heldSince`. */
+  since: number | undefined;
+  /** A difference was seen in the range, by this run or an earlier one. */
+  seen: boolean;
   /** Requests left for answers the client was ahead of. */
   again: number;
-  digest?: AuditDigest;
+  /** Absent: `H` entered the range, so only a `/sync` before the report is left. */
+  digest?: AuditDigest | undefined;
 }
 
 /**
  * A comparison, or why there is none: `behind` (not caught up), `ahead` (a held message is newer
  * than the answer), `gone` (nothing of the range is above `H` any more: reset by a `/sync`, left,
- * or a large gap was skipped, the known open case above), `failed` (no answer).
+ * or a large gap was skipped), `failed` (no answer).
  */
 type Outcome = 'match' | 'differs' | 'behind' | 'ahead' | 'gone' | 'failed';
 
@@ -168,7 +182,7 @@ export async function runLossAudit(
   /** Undecided: those of earlier runs, less what this run judges, plus its own. */
   const open = new Map(Object.entries(state.open));
   /** The same without what this run judged: what an aborted run leaves. */
-  const openIfAborted = { ...state.open };
+  const openIfAborted = new Map(open);
   let requests = 0;
   let checked = 0;
   let budgetExhausted = false;
@@ -179,6 +193,27 @@ export async function runLossAudit(
   let reconciled = false;
   const save = (value: AuditState): Promise<void> =>
     kv.set(STATE_KEY, JSON.stringify(value)).catch(() => undefined);
+
+  /** Whether a skip took the start of the range out of the held history (no reset, not left). */
+  const skipped = (id: string, from: bigint, since: number | undefined): boolean => {
+    const c = engine.conversation(id);
+    return c !== undefined && c.heldSince === since && c.historyFrontier >= from;
+  };
+
+  /** Leaves the conversation open, a difference with its range; whether that was news. */
+  const keepOpen = (t: Target): boolean => {
+    let news = false;
+    for (const map of [open, openIfAborted]) {
+      const old = map.get(t.id);
+      const held = old?.since === t.since ? old : undefined;
+      const from = held !== undefined && BigInt(held.from) < t.from ? held.from : t.from.toString();
+      const to = t.seen && BigInt(held?.to ?? 0) < t.to ? t.to.toString() : held?.to;
+      if (held !== undefined && from === held.from && to === held.to) continue;
+      map.set(t.id, { from, to, since: t.since });
+      news = true;
+    }
+    return news;
+  };
 
   /** The latest answer against the rows held now. */
   const compare = async (t: Target, digest: AuditDigest): Promise<Outcome> => {
@@ -233,12 +268,10 @@ export async function runLossAudit(
           retryAfterMs = error.retryAfterMs ?? REFUSED_PAUSE_MS;
         return failed(error);
       }
-      if ((outcome === 'differs' || outcome === 'ahead') && !open.has(t.id)) {
-        open.set(t.id, t.from.toString());
-        openIfAborted[t.id] = t.from.toString();
-        // Stored at once: the page may be closed before the run ends.
-        await save({ ...state, checked: checkedBefore, open: openIfAborted });
-      }
+      if (outcome === 'differs') t.seen = true;
+      // Stored at once: the page may be closed before the run ends.
+      if ((outcome === 'differs' || outcome === 'ahead') && keepOpen(t))
+        await save({ ...state, checked: checkedBefore, open: Object.fromEntries(openIfAborted) });
       if (outcome !== 'ahead' || t.again === 0) return outcome;
       t.again -= 1;
     }
@@ -282,8 +315,14 @@ export async function runLossAudit(
       found.set(t.id, '');
     }
     if (found.has(t.id)) found.set(t.id, t.mark);
-    else if (t.mark === '') open.set(t.id, (t.to + 1n).toString());
-    else {
+    else if (t.mark === '') {
+      const to = open.get(t.id)?.to;
+      open.set(t.id, {
+        from: (t.to + 1n).toString(),
+        to: BigInt(to ?? 0) > t.to ? to : undefined,
+        since: t.since,
+      });
+    } else {
       open.delete(t.id);
       if (outcome === 'gone') return;
       checked += 1;
@@ -291,20 +330,25 @@ export async function runLossAudit(
     }
   };
 
-  const report = async (t: Target, digest: AuditDigest): Promise<void> => {
-    deps.logger.warn('loss audit found a difference', { count: digest.count });
+  const report = async (t: Target): Promise<void> => {
+    const digest = t.digest;
+    const message =
+      digest === undefined
+        ? 'loss audit difference could not be judged: its range left the held history'
+        : 'loss audit digest differs after a fill';
+    deps.logger.warn(message);
     const key = `${t.id}:${t.from.toString()}`;
     if (state.sent.includes(key)) return;
     await deps.ops
       .reportClientError({
         kind: 'audit_mismatch',
-        message: 'loss audit digest differs after a fill',
+        message,
         occurredAt: timers.now(),
         ...origin(deps.client),
         context: {
-          fromSeq: digest.fromSeq.toString(),
-          toSeq: digest.toSeq.toString(),
-          serverCount: digest.count,
+          fromSeq: (digest?.fromSeq ?? t.from).toString(),
+          toSeq: (digest?.toSeq ?? t.to).toString(),
+          serverCount: digest?.count,
         },
       })
       .then(
@@ -332,6 +376,24 @@ export async function runLossAudit(
   const walk = async (row: StoredConversation | undefined, judged?: bigint): Promise<void> => {
     for (let c = row; c !== undefined && !ended && !stopped(); c = engine.conversation(c.id)) {
       const mark = `${c.lastSeq.toString()}:${c.lastRev.toString()}`;
+      const { id, heldSince: since } = c;
+      // Reset by a `/sync` since: what was in question is no longer held, and no loss.
+      if (open.get(id)?.since !== since) open.delete(id);
+      const held = open.get(id);
+      const seen = held?.to !== undefined && (judged === undefined || BigInt(held.from) > judged);
+      if (seen && skipped(id, BigInt(held.from), since)) {
+        lasting.push({
+          ...held,
+          id,
+          mark: '',
+          from: BigInt(held.from),
+          to: BigInt(held.to ?? 0),
+          since,
+          seen,
+          again: 0,
+        });
+        return;
+      }
       if (c.seqWatermark <= c.historyFrontier) {
         // Nothing held to compare.
         if (found.has(c.id)) found.set(c.id, mark);
@@ -344,22 +406,25 @@ export async function runLossAudit(
       // An undecided conversation is asked for the range in question first, not for the newest:
       // 1,000 messages later that one would match without the row that may be missing.
       let start = c.seqWatermark - MAX_RANGE;
-      const before = judged === undefined ? BigInt(open.get(c.id) ?? start) : judged + 1n;
+      const before = judged === undefined ? BigInt(held?.from ?? start) : judged + 1n;
       if (judged !== undefined || before < start) start = before;
       const from = [c.historyFrontier + 1n, c.visibleFromSeq, start].reduce((a, b) =>
         a > b ? a : b,
       );
       const newest = c.seqWatermark - from <= MAX_RANGE;
       const t: Target = {
-        id: c.id,
+        id,
+        since,
+        seen,
         mark: newest ? mark : '',
         from,
         to: newest ? c.seqWatermark : from + MAX_RANGE,
         again: AGAIN,
       };
       const outcome = await audit(t);
-      if (outcome === 'differs') lasting.push(t);
-      if (outcome !== 'match' && outcome !== 'gone') return;
+      const lost = outcome === 'gone' && t.seen && skipped(id, from, since);
+      if (outcome === 'differs' || lost) lasting.push(lost ? { ...t, digest: undefined } : t);
+      if (lost || (outcome !== 'match' && outcome !== 'gone')) return;
       settle(t, outcome);
       if (newest) return;
       judged = t.to;
@@ -381,10 +446,19 @@ export async function runLossAudit(
     const round = lasting;
     lasting = []; // what this round finds is judged after a /sync of its own
     for (const t of round) {
-      if (t.digest === undefined) continue;
-      let outcome = await compare(t, t.digest);
+      let outcome = t.digest && (await compare(t, t.digest));
       // Stopped or withdrawn during the /sync or a report: nothing more is sent.
       if (stopped()) break;
+      if (t.digest === undefined) {
+        const lost = skipped(t.id, t.from, t.since);
+        if (lost) {
+          settle(t, 'differs');
+          await report(t);
+        }
+        // What is held above `H`; all of it when the /sync explained it.
+        await walk(engine.conversation(t.id), lost ? t.from : undefined);
+        continue;
+      }
       if (outcome === 'ahead' && t.again > 0) {
         t.again -= 1;
         outcome = await ask(t);
@@ -393,9 +467,13 @@ export async function runLossAudit(
           continue;
         }
       }
+      if (outcome === 'gone' && skipped(t.id, t.from, t.since)) {
+        lasting.push({ ...t, digest: undefined });
+        continue;
+      }
       if (outcome !== 'match' && outcome !== 'gone' && outcome !== 'differs') continue;
       settle(t, outcome);
-      if (outcome === 'differs') await report(t, t.digest);
+      if (outcome === 'differs') await report(t);
       if (t.mark === '') await walk(engine.conversation(t.id), t.to);
     }
   }
@@ -406,7 +484,7 @@ export async function runLossAudit(
     // A mismatch it sent stays open too, so the completion report counts it
     // (LossAuditOptions.signal).
     state.checked = checkedBefore;
-    state.open = openIfAborted;
+    state.open = Object.fromEntries(openIfAborted);
   } else {
     // An undecided conversation the user left does not keep the run open.
     state.open = Object.fromEntries(

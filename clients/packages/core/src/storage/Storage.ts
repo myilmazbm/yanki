@@ -230,6 +230,12 @@ export interface StoredConversation {
   lastReceivedAt?: number;
   /** A membership hint arrived whose `membersRev` is newer than the member list last read. */
   membersStale: boolean;
+  /**
+   * Local time `/sync` started this row, or reset it (dropped what was held and started over).
+   * While it is unchanged, `H` rose only by the skip of a large gap. Absent: a stub, or a row no
+   * `/sync` has touched since the field exists.
+   */
+  heldSince?: number;
 
   // ---- v2: the M3 fields of the `/sync` row (docs/protocol.md "HTTP API (M3)"); absent = default.
   /** The channel's team; absent when not a team channel. */
