@@ -116,6 +116,18 @@ test('a tab reloaded in a call takes its seat back from the page it replaced', a
   expect(window.sessionStorage.getItem(HERE_KEY)).toBeNull();
 });
 
+test('a take-back cut short by another reload leaves nothing for a later join of the call', async () => {
+  // The page before this one was joining (`RESUMED_KEY` written, its window not yet open).
+  window.sessionStorage.setItem(
+    RESUMED_KEY,
+    JSON.stringify({ id: CALL, at: Date.now(), joined: true, mic: true }),
+  );
+  loadedBy('reload');
+  renderRoot();
+  await nothingAsked();
+  expect(window.sessionStorage.getItem(RESUMED_KEY)).toBeNull();
+});
+
 test.each([
   ['a new load (a duplicated tab)', 'navigate', 2_000],
   ['a restored or back load', 'back_forward', 2_000],

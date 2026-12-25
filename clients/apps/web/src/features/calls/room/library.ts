@@ -17,8 +17,12 @@ export interface LibLocalTrack extends LibTrack {
   mute(): Promise<unknown>;
   /** Turns a muted track on again (a camera is opened again: it was stopped while off). */
   unmute(): Promise<unknown>;
-  /** Opens another device in place of this one; a publication keeps sending the new one. */
-  restartTrack(options: { readonly deviceId: string }): Promise<void>;
+  /**
+   * Opens another device in place of this one, with the same options; a publication keeps sending
+   * the new one. A muted track captures nothing now and opens the device when it is turned on.
+   * `exact`: for a bare id, which only prefers the device, Chromium opens the default microphone.
+   */
+  setDeviceId(deviceId: { readonly exact: string }): Promise<boolean>;
   /** The device the track captures (`false`: as the browser names it, without a lookup). */
   getDeviceId(normalize: false): Promise<string | undefined>;
   stop(): void;

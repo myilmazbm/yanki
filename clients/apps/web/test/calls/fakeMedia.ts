@@ -41,8 +41,14 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
   readonly mediaStreamTrack = {
     getSettings: () => ({ deviceId: this.deviceId ?? 'default', groupId: this.groupId }),
   } as MediaStreamTrack;
+  /** Every device this track opened again on (`setDeviceId`, or the unmute after it). */
+  readonly restarts: (string | undefined)[] = [];
+  /** The device a muted track opens when it is turned on (`setDeviceId`). */
+  private pending: string | undefined;
   /** The next `unmute` fails with this. */
   unmuteError: unknown;
+  /** The next `setDeviceId` of a track that is on fails with this. */
+  switchError: Error | undefined;
   private readonly listeners = new Map<string, Set<() => void>>();
   constructor(kind: 'audio' | 'video', deviceId: string | undefined) {
     super(kind);
@@ -63,19 +69,36 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
       this.unmuteError = undefined;
       return Promise.reject(error instanceof Error ? error : new Error('unmute'));
     }
-    if (this.ended) {
+    if (this.ended || this.pending !== undefined) {
       this.ended = false;
+      this.deviceId = this.pending ?? this.deviceId;
+      this.pending = undefined;
+      this.restarts.push(this.deviceId);
       this.emit('restarted');
     }
     this.isMuted = false;
     this.emit('unmuted');
     return Promise.resolve(this);
   }
-  restartTrack(options: { readonly deviceId: string }): Promise<void> {
-    this.deviceId = options.deviceId;
-    this.ended = false;
-    this.emit('restarted');
-    return Promise.resolve();
+  /**
+   * As the library: a muted track captures the device only when it is turned on; a switch that
+   * fails has stopped the old capture, keeps the new device for later and leaves the track unmuted.
+   */
+  setDeviceId({ exact }: { readonly exact: string }): Promise<boolean> {
+    if (this.isMuted) this.pending = exact;
+    else if (this.switchError !== undefined) {
+      const error = this.switchError;
+      this.switchError = undefined;
+      this.ended = true;
+      this.pending = exact;
+      return Promise.reject(error);
+    } else {
+      this.deviceId = exact;
+      this.restarts.push(exact);
+      this.ended = false;
+      this.emit('restarted');
+    }
+    return Promise.resolve(true);
   }
   /** As the browser: a track opened without a device id captures the default one. */
   getDeviceId(): Promise<string | undefined> {

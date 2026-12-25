@@ -1,8 +1,9 @@
 // Flow E1 (flows.md, m5-e2e-meetings): a meeting by link, against the real media server. One person
 // starts a meeting from the new-chat page and copies its link; a second opens the link and joins
-// after the check before joining; a third opens it signed out and joins after signing in. Each page
-// really decodes the other two (the statistics of its own peer connections, tied to a person by
-// LiveKit's participant list), the meeting views are drawn, and the people panel says who is host.
+// after the check before joining (reloading on it first shows it again, and publishes nothing); a
+// third opens it signed out and joins after signing in. Each page really decodes the other two (the
+// statistics of its own peer connections, tied to a person by LiveKit's participant list), the
+// meeting views are drawn, and the people panel says who is host.
 // The link's secret appears in no request line, socket address, console line or history entry of
 // any of the three pages (docs/protocol.md "Toplantılar": it lives in the address's fragment).
 import { createTranslator } from '@yanki/i18n';
@@ -14,9 +15,13 @@ import {
   copiedText,
   decodesVideo,
   expect,
+  hearsAudio,
   joinPastCheck,
+  liveKitParticipants,
   MEDIA_WAIT,
   meetingWindow,
+  receivedFrom,
+  sidsByIdentity,
   test,
   turnCameraOn,
   watchMedia,
@@ -81,7 +86,32 @@ test('a meeting by link: started, copied, opened signed in and signed out; video
 
   // Can opens the link (as a mail would open it, in this tab) and joins past the check.
   await can.page.goto(link);
+  // He reloads on the check first: it comes back, with the seat, and the meeting gets no microphone
+  // of him (LiveKit's own list, and Ada's page) until he joins.
+  const check = can.page.locator('[data-call-window="check"]');
+  const canJoin = check.getByRole('button', { name: t.callRoom('checkJoin'), exact: true });
+  const checkMicrophone = check.getByRole('button', {
+    name: t.callKit('microphone'),
+    exact: true,
+  });
+  await expect(checkMicrophone).toHaveAttribute('aria-pressed', 'true', { timeout: MEDIA_WAIT });
+  const oldSid = (await sidsByIdentity(callId)).get(can.userId);
+  await can.page.reload();
+  await expect(canJoin).toBeVisible({ timeout: MEDIA_WAIT });
+  await expect(checkMicrophone).toHaveAttribute('aria-pressed', 'true', { timeout: MEDIA_WAIT });
+  const sources = async (): Promise<string[] | null> => {
+    const seat = (await liveKitParticipants(callId)).find((p) => p.identity === can.userId);
+    return seat === undefined || seat.sid === oldSid
+      ? null
+      : seat.tracks.map((track) => track.source);
+  };
+  await expect.poll(sources, { timeout: MEDIA_WAIT, message: 'he is connected again' }).toEqual([]);
+  await can.page.waitForTimeout(3_000);
+  expect(await sources(), 'nothing published before Join').toEqual([]);
+  expect((await receivedFrom(ada.page, callId, can.userId)).audioBytes).toBe(0);
+  await expect(canJoin).toBeVisible();
   await joinPastCheck(can.page, t);
+  await hearsAudio(ada.page, callId, can.userId, 'Ada hears Can once he joined');
   const canWindow = meetingWindow(can.page, t, 'Haftalık plan');
   await expect(canWindow.locator('[data-meeting]')).toBeVisible({ timeout: MEDIA_WAIT });
 

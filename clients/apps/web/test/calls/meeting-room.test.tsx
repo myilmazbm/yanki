@@ -61,7 +61,8 @@ function Host() {
 
 /** A meeting this device is in, past the check, connected (`canPublish` as the token says). */
 async function openMeeting(call: Partial<CallView> = {}, canPublish = true): Promise<void> {
-  window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
+  if (window.localStorage.getItem(DEVICE_PREFS_KEY) === null)
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
   const Providers = providers(chat);
   let first: CallMediaPort | null = null;
   const attach = calls.attachMedia.bind(calls);
@@ -465,6 +466,22 @@ describe('a webinar', () => {
       calls.enter(CALL, { role: 'cohost' }, { via: 'meeting' });
     });
     expect(await screen.findByText(/You can speak now/)).toBeTruthy();
+  });
+
+  test('a viewer promoted turns on the microphone the menu marks: the remembered one', async () => {
+    window.localStorage.setItem(
+      DEVICE_PREFS_KEY,
+      JSON.stringify({ check: false, microphone: 'headset', cameraOn: true }),
+    );
+    await openMeeting({ webinar: true, role: 'viewer', startedBy: OTHER, canEnd: false }, false);
+    act(() => {
+      library.room.localParticipant.permissions = { canPublish: true, canSubscribe: true };
+      library.room.emit('participantPermissionsChanged');
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Microphone' }));
+    await waitFor(() => {
+      expect(library.tracks.map((t) => t.deviceId)).toEqual(['headset']);
+    });
   });
 
   test('demoted twice and promoted between, by the server\'s drop (P28): "Reconnecting", then back as a viewer by itself; never "ended"', async () => {
