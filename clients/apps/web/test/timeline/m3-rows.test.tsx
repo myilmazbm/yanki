@@ -21,6 +21,9 @@ import { CONVERSATION, FakeChat, message, OTHER, providers, SELF, T0, loadParts 
 
 // The lazy parts are loaded before any test renders one.
 beforeAll(loadParts);
+// A whole test here types and opens menus for two to four seconds: its total is no claim, and five
+// seconds is too near on a busy machine. Each wait inside keeps its one second.
+vi.setConfig({ testTimeout: 30_000 });
 
 beforeEach(() => {
   HTMLElement.prototype.scrollBy = () => undefined;
@@ -259,11 +262,15 @@ test('an edit in progress outlives its row: the list drawn anew, the message del
 
   await user.click(screen.getByRole('button', { name: /^Cancel$|^Vazgeç$/ }));
   expect(screen.queryByRole('textbox', { name })).toBeNull();
-  view.rerender(<Screen />);
+  // Drawn anew by a jump, not by taking the target away: the jump to 3 ends by itself once the
+  // newest message was seen on screen (a timer), and then the list rightly stays as it is.
+  view.rerender(<Screen targetSeq={5n} />);
   await waitFor(() => {
     expect(removed.isConnected).toBe(false);
+    expect(screen.getByText(/moderator|yönetici/i)).toBeDefined();
   });
-  expect(screen.queryByRole('textbox', { name })).toBeNull();
+  // Any field, seen or not: the new list hides its rows at first, and what is hidden has no name.
+  expect(screen.queryByRole('textbox', { hidden: true })).toBeNull();
 });
 
 test('a half-written edit comes back with its conversation, on its own message; not to another person', async () => {
@@ -285,12 +292,13 @@ test('a half-written edit comes back with its conversation, on its own message; 
   view.unmount();
 
   // Another person's session on this page: other drafts, the same conversation.
+  // Any field, seen or not, here and below: a new list hides its rows at first.
   const other = new FakeChat();
   other.stored = chat.stored;
   other.patch({ messagesVersion: 1 });
   view = render(<Screen />, { wrapper: providers(other) });
   await screen.findByText('ilk');
-  expect(screen.queryByRole('textbox', { name })).toBeNull();
+  expect(screen.queryByRole('textbox', { hidden: true })).toBeNull();
   view.unmount();
 
   // Back: the field with its text, on its message; the focus is left where it was.
@@ -308,7 +316,7 @@ test('a half-written edit comes back with its conversation, on its own message; 
   view.unmount();
   view = render(<Screen />, { wrapper: providers(chat) });
   await screen.findByText('ikinci');
-  expect(screen.queryByRole('textbox', { name })).toBeNull();
+  expect(screen.queryByRole('textbox', { hidden: true })).toBeNull();
 
   // The person was removed from the conversation: the edit is not kept for a return.
   await user.type(await edit('ikinci'), ' yarım');
@@ -324,7 +332,7 @@ test('a half-written edit comes back with its conversation, on its own message; 
   });
   render(<Screen />, { wrapper: providers(chat) });
   await screen.findByText('ikinci');
-  expect(screen.queryByRole('textbox', { name })).toBeNull();
+  expect(screen.queryByRole('textbox', { hidden: true })).toBeNull();
 });
 
 test('the delete question and "who reacted" outlive their row; a message already gone is not deleted', async () => {
