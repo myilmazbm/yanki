@@ -1564,7 +1564,7 @@ export interface components {
       /** @description Users to add; current members are ignored. */
       userIds: string[];
       /**
-       * @description Whether the added users see earlier messages (K7). Default false.
+       * @description Whether the added users see earlier messages, at most those the adder can read (K7). Default false.
        * @default false
        */
       includeHistory?: boolean;

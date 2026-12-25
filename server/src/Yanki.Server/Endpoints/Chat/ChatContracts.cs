@@ -188,7 +188,7 @@ public sealed record CreateGroupRequest(
 
 /// <summary>Body of <c>POST /api/v1/conversations/{id}/members</c>.</summary>
 /// <param name="UserIds">Users to add; current members are ignored.</param>
-/// <param name="IncludeHistory">Whether the added users see earlier messages (K7). Default false.</param>
+/// <param name="IncludeHistory">Whether the added users see earlier messages, at most those the adder can read (K7). Default false.</param>
 public sealed record AddMembersRequest(IReadOnlyList<Guid> UserIds, bool IncludeHistory = false);
 
 /// <summary>Response of <c>POST /api/v1/conversations/{id}/members</c>.</summary>
