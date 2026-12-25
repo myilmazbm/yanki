@@ -1492,6 +1492,43 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   mesaj). Gözden kaçan: aynı gün iki paket aynı olay numarasını seçti; yük altındaki zaman aşımlarını kimse kovalamadı
   (istendiği gibi), ama biriktiler: üç arama testi günün sonunda ayrı bir paketle (`m5-fix-calls-test-waits`) makinenin
   hızından bağımsız kılındı.
+- **P81. Günün sonu: ilk gönderme, koşucunun gösterdikleri, kayıp denetiminin yargı kuralları (2026-12-25).**
+  (a) **Gönderme.** Tam denetim birleşmiş ağaçta (`7dce4777`) hatasız geçti: web akışları 74 (medyayla; oturum baştan
+  sona kilitliydi), derleme 0 uyarı, birim 1.028, bütünleşme 1.084 (+11 atlanan), sözleşme 173 (+10), arama 103, yük
+  araçları 91, kabuk 96 + 96. `b153aeca` gönderildi (yirmi üç paket). Desktop yeşil; CI'da sunucu işi tek bir arama
+  testinde düştü; iş bir kez yeniden koşturuldu ve geçti.
+  (b) **O test** (`DeletedTextPurgeTests`, M3'ten): iki duvar saati süresini oranlıyordu; koşucuda bir işlem, silme
+  geçişinin kaydının disk eşitlemesini beklerken 681 ms durdu (1.923 ms'lik geçişte). Okuyunca bir şey daha çıktı: test
+  hiçbir şeyi korumuyordu (doğal bir birleştirme bütün dilimleri alıyor, geçiş hiçbirini yeniden yazmıyordu; asıl kusur on
+  denemenin onunda geçti). `m5-fix-search-purge-test`: test artık her tek dilimlik yeniden yazımı açık tutar ve o sırada
+  bir besleme işleminin, yenilemesinin ve kaydının bitmesini ister; süre karşılaştırmaz. *Bilgi:* bir kayıt dosyalarını
+  eşitlerken beslemenin yenilemesi bekleyebilir; büyük indekste yavaş diskte bunun ne kadar sürdüğü ölçülmedi (M7).
+  (c) **Kurulumun anahtar izni adımları koşucuda ilk kez koştu ve düştü; "başarılı" görünüyorlardı** (işi düşürmeme
+  işareti), günlükten okundu. her kabukta 30 denetimin 29'u geçti; gerçek bir CNG anahtarında "bir girdi eklendi, hiçbiri kaybolmadı"
+  iki kabukta da düştü (CSP anahtarında geçti; okuma izni verildi). Fazladan neyin değiştiği yazılmamıştı: denetim artık
+  karşılaştırdığı girdileri yazar, bir sonraki koşunun günlüğünden okunur. O zamana dek işaret kalır ve laboratuvarda
+  gerçek hizmet hesabıyla kurulumdan önce anahtar dosyasının izinleri elle karşılaştırılır. *Ders:* işi düşürmeyen bir
+  adımın sonucu rozetten değil günlükten okunur.
+  (d) **Yük altında düşen web testleri** (`m5-fix-calls-test-waits`, `m5-fix-web-test-waits`): hepsi testin kusuruydu
+  (tembel parçanın ilk içe aktarımı bir saniyelik sınıra karşı; ürünün bir saniyelik bekleyişini gerçekten bekleyen test;
+  duyurucunun canlı bölgesindeki ikinci kopyayı bulan sorgu; atlamanın kendiliğinden bittiği 150 ms ile yarışan test).
+  Metin sorguları artık her web testinde duyurucunun bölgelerini görmez; uzun sınır yalnız çabukluğu kendisi doğrulayan
+  dosyaya verilir. Üç "yok" denetimi hiçbir şeyi denetlemiyordu (gizli alanı görmüyordu; biri "yarım düzenleme başka
+  kişiye görünmez"): artık denetliyor. B18 akışının bir adımı da yeniden çizilen listede eski öğeyi tutuyordu.
+  (e) **Kayıp denetimi** (`m5-fix-convergence-rare`, ikinci ve üçüncü oturum). Kural: *bir koşu, gördüğü bir farkı
+  yargılamadan günü temiz saymaz; yargılayamadığını gizlemez.* (1) Dördüncü karşılaştırma koşulu (protokol T12):
+  aralıkta tutulan bir mesajın `rev`'i yanıtın `R`'sinden büyükse istemci özetin önündedir, karşılaştırmaz; aynı aralığı
+  doldurma yapmadan en çok iki kez daha sorar. (2) Karara bağlanamayan fark (karşılaştırılabilir yanıt yok, ikinci
+  denetim yapılamadı) saklanır; koşu `audit_completed` göndermez; sonraki koşu aynı aralıktan, sonra biner biner `W`'ye
+  dek sorar. (3) Tamamlanmayan koşu 1, 2, 4 … 60 dakikayla yinelenir; özet bütçesi reddederse sunucunun dediği süreden
+  (yoksa bir saatten) önce denemez. (4) Aralığı tutulan geçmişin dışına düşen fark (500'den büyük bir boşluğun
+  atlanması) bir kez, kendi iletisiyle "yargılanamadı" diye bildirilir, sayılır ve kapanır; `/sync`'in sıfırlaması ve
+  ayrılma sessizce kapatır (ayırt eden: sohbet satırının `/sync`'te yazılan `heldSince`'i; doldurma yoluna bir şey
+  eklenmedi). (5) Sunucuya ulaşmayan `audit_mismatch`, `audit_completed`'i tutar. Seyrek bir yanlış alarm kabul edildi
+  (gizlenen bir farka yeğlenir). Çekirdeğin sınırı 38 kB (37,88): bugünün üçüncü ve son yükseltmesi; denetimin
+  çekirdeğin tembel bir parçası olması M7'nin izleme listesine. Oraya ayrıca: fazla geniş aralık adlandıran bir
+  "yargılanamadı" bildirimi ve yarıda kesilen koşudan sonra atlamayla gelebilen yanlış bildirim (ikisi de kayıp
+  gizlemez); kilitli oturumda `call-tray`'in son denetimi.
 
 ## 4. İş paketleri
 
@@ -2790,6 +2827,9 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   (öncesinde laboratuvar kurulumu yükseltilir; sertifika adımı ve hizmet hesabıyla kurulum orada denenir), denetimin
   ikinci bölümü; ayrıca kayıp denetiminin dördüncü koşulu (`m5-fix-convergence-rare`, ikinci oturum, koşuyor) ve
   sürümden önceki 210 orta bulgunun M7'ye aktarılması.
+- **İlk gönderme ve günün sonu (2026-12-25).** P81. `b153aeca` gönderildi; ardından `m5-fix-convergence-rare` (üç
+  oturum), `m5-fix-search-purge-test` ve iki küçük düzeltme. Açık: kurulumun anahtar izni adımlarının koşucudaki düşüşü
+  (bir sonraki koşunun günlüğü okunur). Kalanlar bir önceki girdideki gibidir.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
