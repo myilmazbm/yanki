@@ -1,6 +1,15 @@
 import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import { ArrowDown } from 'lucide-react';
-import { forwardRef, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { KeyboardEvent, Ref } from 'react';
 import { flushSync } from 'react-dom';
 import { Virtuoso } from 'react-virtuoso';
@@ -26,6 +35,7 @@ import { boxOf, KeptList, keptSize, pageLook, restoredState } from './keptList.t
 import type { Restore, RowInputs } from './keptList.ts';
 import { anchoredTop, firstStretch, rangesOf, stillToMeasure } from './measuredOpen.ts';
 import type { Anchor } from './measuredOpen.ts';
+import { KeptParts, typedRow } from './kept.tsx';
 import { focusRowWhenDrawn, onJumpAgain } from './target.ts';
 import { timelineMessages } from './messages.ts';
 
@@ -141,14 +151,17 @@ export function ConversationTimeline({
   // Keyed: everything held for one conversation (the window, the placement, what was announced)
   // starts again for another; the route reuses this component when only its parameter changes.
   return (
-    <OpenTimeline
-      key={conversationId}
-      conversationId={conversationId}
-      unreadAfter={opened.unreadAfter}
-      targetSeq={targetSeq}
-      onLeaveTarget={onLeaveTarget}
-      focusTarget={focusTarget}
-    />
+    <>
+      <OpenTimeline
+        key={conversationId}
+        conversationId={conversationId}
+        unreadAfter={opened.unreadAfter}
+        targetSeq={targetSeq}
+        onLeaveTarget={onLeaveTarget}
+        focusTarget={focusTarget}
+      />
+      <KeptParts conversationId={conversationId} />
+    </>
   );
 }
 
@@ -453,16 +466,20 @@ function TimelineList({
     // To the new end, but not past the top of the row the list was placed at while that row is
     // still on screen: where the person landed (the first unread message, a jump's target) stays
     // in view (M3's rule). The list then stands above its end and says so; the rows it holds are
-    // below. Read only on a growth, from the layout the callback's step already holds.
+    // below. Read only on a growth, from the layout the callback's step already holds. The row of
+    // an editor someone is typing in stays in view the same way.
     const follow = (end: number): void => {
       const key = placedKey.current;
+      const typed = typedRow(feed);
       // Row keys are message ids and client ids: nothing in them needs escaping.
-      const row = key === undefined ? null : (feed?.querySelector(`[data-row="${key}"]`) ?? null);
+      const row =
+        typed ?? (key === undefined ? null : (feed?.querySelector(`[data-row="${key}"]`) ?? null));
       let top = end;
       if (row !== null) {
         const rowTop =
           row.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
         if (rowTop >= element.scrollTop) top = Math.min(end, rowTop);
+        else if (typed !== null) return;
       }
       if (top > element.scrollTop) moveTo(top);
     };
@@ -562,6 +579,14 @@ function TimelineList({
     }
     return bottom ? 'auto' : false;
   };
+
+  // Someone typing in a row's editor is not taken away from it: the list follows only as far as the
+  // row stays (`follow` above), until the reader is at the end again. Given to the list as `false`,
+  // not as an answer of the function: given one, the list also goes to its end when the rows grow.
+  // Read in each render (a new message makes one), so it needs no subscription.
+  const typing = useSyncExternalStore(never, () => typedRow(frame.current) !== null);
+  const [held, setHeld] = useState(false);
+  if (typing ? !held : held && atBottom) setHeld(typing);
 
   // A jump ends here too (the address then drops its `seq`, see OpenTimeline).
   const goToLatest = (): void => {
@@ -792,7 +817,7 @@ function TimelineList({
                 }
               : { restoreStateFrom: restoring.state })}
             computeItemKey={(_index, entry) => entry.key}
-            followOutput={followOutput}
+            followOutput={held && tailSend === undefined ? false : followOutput}
             atBottomStateChange={(bottom) => {
               // Before a list mounted from kept sizes is placed, it stands at its top for a moment
               // that is never painted: what it reports then is not the reader's.
@@ -940,6 +965,9 @@ function placedTop(element: HTMLElement, feed: Element | null, at: Restore | und
     height: element.clientHeight,
   });
 }
+
+/** No subscription (`useSyncExternalStore`): the value is read when the list renders. */
+const never = () => () => undefined;
 
 function scrollerIn(frame: HTMLElement | null): HTMLElement | null {
   return frame?.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? null;

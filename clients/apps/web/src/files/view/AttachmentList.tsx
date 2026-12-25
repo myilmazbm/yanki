@@ -1,7 +1,7 @@
 import type { StoredAttachment } from '@yanki/core';
 import { AlertTriangle, Download, File as FileIcon, FileImage, ShieldAlert } from 'lucide-react';
 import { Suspense, useEffect, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { useMessageLimits } from '../../data/index.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { lazyPart } from '../../shell/lazyPart.ts';
@@ -54,6 +54,11 @@ export interface AttachmentListProps {
   readonly pending?: boolean;
   /** The message's `seq`: the viewer's place among the conversation's pictures. */
   readonly seq?: bigint | undefined;
+  /**
+   * Draws the open viewer (`null` closes it) above the message rows, so it does not go with its
+   * row; absent while the message is pending (nothing of it can be opened).
+   */
+  readonly show?: (conversationId: string, viewer: ReactNode) => void;
 }
 
 const STATE_KEYS = {
@@ -74,50 +79,47 @@ export function AttachmentList({
   tabIndex,
   pending = false,
   seq,
+  show,
 }: AttachmentListProps) {
   const t = useT(viewMessages);
   const { unscannedDownloadAllowed: allowed } = useMessageLimits();
-  const [viewing, setViewing] = useState<string | null>(null);
-  return (
-    <>
-      <ul aria-label={t('listLabel')} className={layout.list}>
-        {attachments.map((attachment) => (
-          <Tile
-            key={attachment.id}
-            layout={layout}
-            box={box(attachment)}
+  const open = (attachmentId: string): void => {
+    const close = (): void => {
+      show?.(conversationId, null);
+    };
+    show?.(
+      conversationId,
+      <PartBoundary className="mt-1" onFailed={close}>
+        <Suspense fallback={null}>
+          <PictureViewer
             conversationId={conversationId}
-            attachment={attachment}
-            allowed={allowed}
-            pending={pending}
-            tabIndex={tabIndex}
-            onOpen={() => {
-              setViewing(attachment.id);
-            }}
+            attachmentId={attachmentId}
+            attachments={attachments}
+            seq={seq}
+            onClose={close}
           />
-        ))}
-      </ul>
-      {viewing === null ? null : (
-        <PartBoundary
-          className="mt-1"
-          onFailed={() => {
-            setViewing(null);
+        </Suspense>
+      </PartBoundary>,
+    );
+  };
+  return (
+    <ul aria-label={t('listLabel')} className={layout.list}>
+      {attachments.map((attachment) => (
+        <Tile
+          key={attachment.id}
+          layout={layout}
+          box={box(attachment)}
+          conversationId={conversationId}
+          attachment={attachment}
+          allowed={allowed}
+          pending={pending}
+          tabIndex={tabIndex}
+          onOpen={() => {
+            open(attachment.id);
           }}
-        >
-          <Suspense fallback={null}>
-            <PictureViewer
-              conversationId={conversationId}
-              attachmentId={viewing}
-              attachments={attachments}
-              seq={seq}
-              onClose={() => {
-                setViewing(null);
-              }}
-            />
-          </Suspense>
-        </PartBoundary>
-      )}
-    </>
+        />
+      ))}
+    </ul>
   );
 }
 

@@ -40,6 +40,7 @@ const ACTION_PARTS = [
   'ReactButton-',
   'EmojiPicker-',
   'ReactionDetailDialog-',
+  'EditorPlace-',
   'MessageEditor-',
   'MentionPicker-',
   'ThreadPanel-',

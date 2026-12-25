@@ -8,6 +8,11 @@ export const messageActionsPart = lazyPart('MessageActions', () =>
   import('./MessageActions.tsx').then((module) => module.MessageActions),
 );
 
+/** The place of a message's editor in its row: loaded when a row is first edited, or on idle. */
+export const editorPlacePart = lazyPart('EditorPlace', () =>
+  import('./EditorPlace.tsx').then((module) => module.EditorPlace),
+);
+
 export const deleteDialogPart = lazyPart('DeleteDialog', () =>
   import('./DeleteDialog.tsx').then((module) => module.DeleteDialog),
 );
@@ -29,6 +34,7 @@ export const failureAnnouncementsPart = lazyPart('FailureAnnouncements', () =>
 export async function preloadTimelineParts(): Promise<boolean> {
   for (const part of [
     messageActionsPart,
+    editorPlacePart,
     deleteDialogPart,
     failureNotePart,
     failureAnnouncementsPart,

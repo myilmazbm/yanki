@@ -239,4 +239,26 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
       return `${newest?.body ?? ''} | ${newest?.attachments?.at(0)?.name ?? ''}`;
     })
     .toMatch(/^ekran görüntüsü \| Görsel \d{4}-\d{2}-\d{2} \d{6}\.png$/);
+
+  // The viewer over the newest picture stays open while messages push its row out of the list, and
+  // steps through the conversation's pictures, not only its message's (m5-fix-web-threads).
+  await filesSettled(bora.api, conversationId, 'ATTACHMENT_STATE_CLEAN');
+  const shot = messageRows(bora.page, t, 'ekran görüntüsü').getByRole('button', {
+    name: /^Görsel|Görsel \d{4}/,
+  });
+  await shot.click();
+  const open = bora.page.getByRole('dialog');
+  await expect(open.getByText(t.fileView('viewerPosition', { index: 3, count: 3 }))).toBeVisible();
+  for (let index = 1; index <= 40; index += 1) await send(ada.page, t, `ara ${String(index)}`);
+  await expect(bora.page.locator('article', { hasText: 'ara 40' })).toBeAttached();
+  await expect(shot).toHaveCount(0);
+  await expect(open).toBeVisible();
+  await bora.page.keyboard.press('ArrowLeft');
+  await expect(bora.page.getByRole('dialog', { name: 'dikey.jpg' })).toBeVisible();
+  // The picture that opened it is not drawn any more: the focus goes to the messages.
+  await bora.page.keyboard.press('Escape');
+  await expect(open).toHaveCount(0);
+  await expect
+    .poll(() => bora.page.evaluate(() => document.activeElement?.closest('[role="feed"]') !== null))
+    .toBe(true);
 });
