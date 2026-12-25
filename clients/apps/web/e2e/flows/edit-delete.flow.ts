@@ -2,7 +2,15 @@
 // owner removes someone else's, and the organisation administrator removes one by the link a
 // member copied from the message menu; everybody sees the same, the server and the audit log agree.
 import { expect, test } from './fixtures.ts';
-import { messageRows, openConversation, rowMenu, send, serverHistory, textsOf } from './chat.ts';
+import {
+  messageRows,
+  openConversation,
+  rowMenu,
+  send,
+  serverHistory,
+  textsOf,
+  timeline,
+} from './chat.ts';
 import { ADMIN, PEOPLE_M } from './people.ts';
 import { channelByApi } from './teams.ts';
 
@@ -102,4 +110,36 @@ test('edit, delete, moderator removal, administrator removal by link', async ({
   );
   const actions = audit.rows.map((row) => row.action);
   expect(actions.filter((action) => action === 'message.moderator_delete')).toHaveLength(2);
+
+  // An edit in progress (m5-fix-web-threads): new messages do not push the field away from the one
+  // who types in it, and a row that leaves the drawn range gives the text back when it returns.
+  await send(ada.page, t, 'Yarın depoya');
+  await rowMenu(ada.page, t, 'Yarın depoya', t.actions('edit'));
+  await editor.pressSequentially(' uğra');
+  for (let index = 1; index <= 40; index += 1) await send(can.page, t, `ara ${String(index)}`);
+  const down = ada.page.getByRole('button', { name: /yeni mesaj/ });
+  await expect(down).toBeVisible();
+  await expect(editor).toBeFocused();
+  await expect(editor).toBeInViewport();
+  await editor.pressSequentially('yalım');
+  // The app's shortcuts work from the field, as from the writing field (P20 (ha) 3).
+  await editor.press('Control+G');
+  const jump = ada.page.getByRole('dialog', { name: t.jump('jumpTitle') });
+  await expect(jump).toBeVisible();
+  await ada.page.keyboard.press('Escape');
+  await expect(jump).toBeHidden();
+  await expect(editor).toBeFocused();
+  await down.click();
+  await expect(messageRows(ada.page, t, 'ara 40')).toBeInViewport();
+  await expect(editor).toHaveCount(0);
+  await timeline(ada.page, t).hover();
+  await expect(async () => {
+    await ada.page.mouse.wheel(0, -300);
+    await expect(editor).toBeInViewport({ timeout: 200 });
+  }).toPass();
+  await expect(editor).toHaveValue('Yarın depoya uğrayalım');
+  await editor.press('Enter');
+  await expect
+    .poll(async () => (await serverHistory(ada.api, channelId)).map((m) => m.body))
+    .toContain('Yarın depoya uğrayalım');
 });

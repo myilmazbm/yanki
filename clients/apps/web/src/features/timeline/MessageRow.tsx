@@ -12,9 +12,10 @@ import { textMessages } from '../../text/messages.ts';
 import { CALL_KIND, callLine } from '../../text/callLine.ts';
 import { Body } from './Body.tsx';
 import type { RowActionHandlers } from './MessageActions.tsx';
+import { keptEdit, showAbove } from './kept.tsx';
 import { timelineMessages } from './messages.ts';
 import { dayOf, isKnownKind, rowFacts } from './rows.ts';
-import { deleteDialogPart, failureNotePart, messageActionsPart } from './parts.ts';
+import { deleteDialogPart, editorPlacePart, failureNotePart, messageActionsPart } from './parts.ts';
 import { MessageSlotsContext } from './slots.ts';
 import { useDayStart } from '../../platform/day.ts';
 
@@ -27,6 +28,7 @@ import { useDayStart } from '../../platform/day.ts';
 const MessageActions = messageActionsPart.Component;
 const DeleteDialog = deleteDialogPart.Component;
 const FailureNote = failureNotePart.Component;
+const EditorPlace = editorPlacePart.Component;
 /** The place of the action area's note: the same box the actions draw. */
 const ACTION_NOTE =
   'w-max max-w-80 rounded-md border border-line bg-raised px-2 py-1 shadow-popover';
@@ -121,7 +123,8 @@ export const MessageRow = memo(function MessageRow({
   const [hover, setHover] = useState(false);
   const [focused, setFocused] = useState(false);
   const [pinned, setPinned] = useState(false);
-  const [editing, setEditing] = useState(false);
+  // An edit in progress outlives the row (`kept.tsx`): a row drawn again takes it up.
+  const [editing, setEditing] = useState(() => keptEdit(entry.key) !== undefined);
   const [dialog, setDialog] = useState<RowDialog | null>(null);
   const tabIndex = navigation === null || navigation.activeIndex === index ? 0 : -1;
   const mention =
@@ -233,6 +236,7 @@ export const MessageRow = memo(function MessageRow({
             </div>
           ) : (
             <StoredContent
+              rowKey={entry.key}
               bodyId={bodyId}
               view={stored.view}
               message={stored.message}
@@ -292,6 +296,7 @@ function mentions(view: MessageView, self: string): 'you' | 'everyone' | null {
 }
 
 function StoredContent({
+  rowKey,
   bodyId,
   view,
   message,
@@ -303,6 +308,7 @@ function StoredContent({
   editing,
   onEditDone,
 }: {
+  rowKey: string;
   bodyId: string;
   view: MessageView;
   message: StoredMessage;
@@ -321,13 +327,24 @@ function StoredContent({
   const deleting = view.pending.includes('delete');
   const deleted = message.deletedAt !== undefined || deleting;
   const known = isKnownKind(message.kind);
-  const { CallBack, Editor, Reactions, ThreadSummary, openThread } = slots;
+  const { CallBack, Reactions, ThreadSummary, openThread } = slots;
   const thread = view.thread;
   // A file message's caption may be empty: then only its files are drawn.
   const body =
     view.displayBody === '' && view.attachments !== undefined ? null : (
       <Body body={view.displayBody} mentions={view.displayMentions} />
     );
+  // Drawn also under a deleted message: removed while it was being edited, what was typed stays
+  // to be copied until the person cancels or saves. A save ends the edit too, though the server can
+  // only refuse it: the editor (the composer's) does not look at the message's state.
+  const shown = deleted ? null : body;
+  const editor = editing ? (
+    <PartBoundary className="mt-1" keep={shown}>
+      <Suspense fallback={shown}>
+        <EditorPlace id={rowKey} view={view} body={shown} onDone={onEditDone} />
+      </Suspense>
+    </PartBoundary>
+  ) : null;
   return (
     <>
       <div id={bodyId}>
@@ -343,6 +360,7 @@ function StoredContent({
                 {t(offline ? 'deletingOffline' : 'deleting')}
               </p>
             ) : null}
+            {editor}
           </>
         ) : message.kind === CALL_KIND ? (
           <CallCardLine card={message.call}>
@@ -354,21 +372,14 @@ function StoredContent({
           <p className="text-sm text-fg-muted italic">{t('unsupportedKind')}</p>
         ) : (
           <>
-            {editing && Editor !== undefined ? (
-              <PartBoundary className="mt-1" keep={body}>
-                <Suspense fallback={body}>
-                  <Editor conversationId={conversationId} view={view} onDone={onEditDone} />
-                </Suspense>
-              </PartBoundary>
-            ) : (
-              body
-            )}
+            {editor ?? body}
             {view.attachments === undefined ? null : (
               <Attachments
                 conversationId={conversationId}
                 attachments={view.attachments}
                 tabIndex={tabIndex}
                 seq={message.seq}
+                show={showAbove}
               />
             )}
             {editing ? null : <Status view={view} message={message} own={own} offline={offline} />}

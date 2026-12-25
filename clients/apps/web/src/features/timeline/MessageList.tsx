@@ -28,9 +28,10 @@ export function MessageList({
   /**
    * The row a jump asked for (a search hit or an Activity item in a reply, P20 (gb)): marked as the
    * timeline marks its target, the list's tab stop, brought on screen, and given the focus when
-   * `focus` (never from a field or a dialog).
+   * `focus` (never from a field or a dialog); a new `request` does so again for the same row.
    */
-  readonly target?: { readonly key: string; readonly focus: boolean } | undefined;
+  readonly target?:
+    { readonly key: string; readonly focus: boolean; readonly request: number } | undefined;
 }) {
   const self = useSelfId();
   const offline = useConnectionState() !== 'online';
@@ -56,10 +57,11 @@ export function MessageList({
   }
   const feed = useRef<HTMLDivElement | null>(null);
   const focusTarget = target?.focus === true;
+  const request = target?.request;
   useEffect(() => {
     if (targetKey === undefined) return;
     focusRowWhenDrawn(() => feed.current, targetKey, { focus: focusTarget, scroll: true });
-  }, [targetKey, focusTarget]);
+  }, [targetKey, focusTarget, request]);
   const activeIndex =
     activeKey === undefined ? -1 : entries.findIndex((entry) => entry.key === activeKey);
   const currentEntries = useRef(entries);

@@ -8,6 +8,7 @@ import {
   composer,
   messageRows,
   openConversation,
+  rowActions,
   rowMenu,
   send,
   serverHistory,
@@ -84,4 +85,53 @@ test('a copied message link pasted into another conversation opens that message 
   await expect(shown).toBeInViewport();
   await expect(shown).toHaveAttribute('aria-current', 'true');
   await expect(shown).toBeFocused();
+
+  // A reply's link, copied in the thread pane, opens its thread with the reply marked and focused
+  // (m5-fix-web-threads), on a page that never had the thread open.
+  const actions = await rowActions(ada.page, t, 'Sevkiyat planı burada');
+  await actions.getByRole('button', { name: t.actions('replyInThread') }).click();
+  const pane = ada.page.getByRole('complementary', { name: t.shell('threadPane') });
+  const replyField = pane.getByRole('textbox', { name: t.composer('replyLabel') });
+  for (let index = 1; index <= 25; index += 1) {
+    await replyField.fill(index === 2 ? 'Palet sayısı on iki' : `yanıt ${String(index)}`);
+    await replyField.press('Enter');
+  }
+  const reply = pane.getByRole('article', { description: 'Palet sayısı on iki' });
+  await expect(reply.getByText(t.timeline('sent'), { exact: true })).toBeAttached();
+  await reply.hover();
+  await reply.getByRole('button', { name: t.actions('moreActions') }).click();
+  await ada.page.getByRole('menuitem', { name: t.actions('copyLink') }).click();
+  await expect
+    .poll(() => ada.page.evaluate(() => navigator.clipboard.readText()))
+    .toContain(`thread=${target.id}`);
+  await openConversation(ada.page, t, notes);
+  await field.fill('Yanıt: ');
+  await field.press('End');
+  await field.press('Control+V');
+  await field.press('Enter');
+  await messageRows(ada.page, t, 'Yanıt: ').getByRole('link').click();
+  await expect(reply).toHaveAttribute('aria-current', 'true');
+  await expect(reply).toBeInViewport();
+  await expect(reply).toBeFocused();
+
+  // Followed again with the panel scrolled elsewhere (here: at the reply that holds the link): the
+  // same address while the jump lasts, and once it ended and the address lost its `seq`.
+  await replyField.press('Control+V');
+  await replyField.press('Enter');
+  const again = pane.getByRole('link', { name: `thread=${target.id}` });
+  await expect(again).toBeInViewport();
+  await expect(reply).not.toBeInViewport();
+  await expect(ada.page).toHaveURL(/[?&]seq=/);
+  await again.click();
+  await expect(reply).toBeInViewport();
+  await expect(reply).toBeFocused();
+  await ada.page
+    .getByRole('button', { name: t.timeline('newMessagesButton', { count: 0 }) })
+    .click();
+  await expect(ada.page).not.toHaveURL(/[?&]seq=/);
+  await again.scrollIntoViewIfNeeded();
+  await expect(reply).not.toBeInViewport();
+  await again.click();
+  await expect(reply).toBeInViewport();
+  await expect(reply).toBeFocused();
 });

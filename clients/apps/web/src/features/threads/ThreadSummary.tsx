@@ -2,6 +2,7 @@ import type { ChatState, MessageView } from '@yanki/core';
 import { MessageSquareText } from 'lucide-react';
 import { memo, useCallback } from 'react';
 import { useChatSelector } from '../../data/index.ts';
+import { useDayStart } from '../../platform/day.ts';
 import { useFormatters, useT } from '../../ui/index.ts';
 import { threadMessages } from './messages.ts';
 
@@ -39,6 +40,7 @@ export const ThreadSummary = memo(function ThreadSummary({
       [id],
     ),
   );
+  const today = useDayStart();
   const thread = view.thread;
   if (thread === undefined || thread.replyCount === 0) return null;
   const last = thread.lastReplyAt;
@@ -56,7 +58,8 @@ export const ThreadSummary = memo(function ThreadSummary({
       )}
       {last === undefined ? null : (
         <span className="font-normal text-fg-muted">
-          {t('lastReply', { time: format.time(last) })}
+          {/* The day separator above is the root's: a reply of another day names its own. */}
+          {t('lastReply', { time: last < today ? format.dateTime(last) : format.time(last) })}
         </span>
       )}
     </button>

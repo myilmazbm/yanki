@@ -23,7 +23,8 @@ interface Item {
  * zoomed; the previous and next pictures of the conversation as this device holds them (read from
  * the local store when the viewer opens: it costs no request; a picture whose message is not held
  * here is not among them). Keyboard: left and right arrow, + and − (zoom), 0 (fit), Escape (close);
- * the focus returns to the picture that opened it.
+ * the focus returns to the picture that opened it, or, when the list stopped drawing that row
+ * meanwhile, to the row through the list (its active message, brought back on screen).
  */
 export function PictureViewer({
   conversationId,
@@ -52,31 +53,27 @@ export function PictureViewer({
   const [loaded, setLoaded] = useState<string | null>(null);
   // What had the focus when the viewer opened (the picture): it gets it back.
   const [opener] = useState(() => document.activeElement);
+  const [feed] = useState(() => opener?.closest('[role="feed"]'));
 
   // The conversation's pictures around this message, from the local store.
   useEffect(() => {
     if (seq === undefined) return;
     let live = true;
-    const low = seq > BigInt(AROUND) ? seq - BigInt(AROUND) : 0n;
+    // Two reads: the store takes one bound at a time. A read that fails leaves the opened message's
+    // own pictures and is not caught here: the page reports it as an unhandled rejection
+    // (`data/reporter.ts`).
     void Promise.all([
-      client.messageViews(conversationId, {
-        afterSeq: low,
-        beforeSeq: seq + 1n,
-        limit: AROUND + 1,
-      }),
+      client.messageViews(conversationId, { beforeSeq: seq + 1n, limit: AROUND + 1 }),
       client.messageViews(conversationId, { afterSeq: seq, limit: AROUND }),
-    ]).then(
-      ([before, after]) => {
-        if (!live) return;
-        const found = [...before, ...after]
-          .filter((view) => view.stored?.deletedAt === undefined)
-          .flatMap((view) => view.attachments ?? [])
-          .filter((a) => canView(a, allowed))
-          .map((attachment) => ({ attachment }));
-        if (found.some((item) => item.attachment.id === attachmentId)) setItems(found);
-      },
-      () => undefined,
-    );
+    ]).then(([before, after]) => {
+      if (!live) return;
+      const found = [...before, ...after]
+        .filter((view) => view.stored?.deletedAt === undefined)
+        .flatMap((view) => view.attachments ?? [])
+        .filter((a) => canView(a, allowed))
+        .map((attachment) => ({ attachment }));
+      if (found.some((item) => item.attachment.id === attachmentId)) setItems(found);
+    });
     return () => {
       live = false;
     };
@@ -135,8 +132,11 @@ export function PictureViewer({
         <RadixDialog.Content
           onKeyDown={onKeyDown}
           onCloseAutoFocus={(event) => {
-            const back = opener;
-            if (back instanceof HTMLElement && back.isConnected) {
+            const back =
+              opener?.isConnected === true
+                ? opener
+                : (feed?.querySelector('[data-active]') ?? feed);
+            if (back instanceof HTMLElement) {
               event.preventDefault();
               back.focus();
             }

@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
   useChatClient,
@@ -12,6 +12,9 @@ import {
 import type { TimelineEntry } from '../../data/index.ts';
 import { Banner, Button, IconButton, Spinner, useT } from '../../ui/index.ts';
 import { threadPanelMessages } from './panel/messages.ts';
+
+/** How far above its end the panel still counts as at the end (the timeline's threshold). */
+const AT_END_THRESHOLD = 48;
 
 export interface ThreadPanelProps {
   readonly conversationId: string;
@@ -27,6 +30,8 @@ export interface ThreadPanelProps {
    * panel is open: the conversation's own jump drops the address's `seq` when it ends.
    */
   readonly targetSeq?: bigint | undefined;
+  /** Counts the jumps: a link followed again brings its reply back into view. */
+  readonly targetRequest?: number;
   readonly onClose: () => void;
   /**
    * Draws the root and the replies (the shell gives the timeline's message list); `target` is the
@@ -35,7 +40,7 @@ export interface ThreadPanelProps {
   readonly renderList: (
     entries: readonly TimelineEntry[],
     label: string,
-    target: { readonly key: string; readonly focus: boolean } | undefined,
+    target: { readonly key: string; readonly focus: boolean; readonly request: number } | undefined,
   ) => ReactNode;
   /** The thread's writing field (the shell gives the composer with `parentId`). */
   readonly composer: ReactNode;
@@ -47,13 +52,16 @@ export interface ThreadPanelProps {
  * their parent. It reads the thread's page when the device cannot show the thread as its summary
  * says (`useThread`), and it marks nothing as read: the read cursor belongs to the main timeline,
  * and nothing here moves the reader's place there. The route keeps it open (`?thread=`), so it
- * survives a reload. Escape (outside the field and the menus) closes it.
+ * survives a reload. Escape (outside the field and the menus) closes it. It opens at the newest
+ * replies (or at the reply a jump asked for) and follows new ones while the reader is at the end; an
+ * own reply just sent is always brought into view.
  */
 export default function ThreadPanel({
   conversationId,
   rootId,
   focusRequest = 0,
   targetSeq,
+  targetRequest = 0,
   onClose,
   renderList,
   composer,
@@ -67,6 +75,7 @@ export default function ThreadPanel({
   const heading = useRef<HTMLHeadingElement>(null);
   const client = useChatClient();
   const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
 
   // Opening the panel (or another thread, or the same one again) takes the focus to its heading.
   // The list is a lazy part with a boundary of its own, so its loading does not hide the panel and
@@ -114,6 +123,59 @@ export default function ThreadPanel({
   useEffect(() => {
     if (targetKey === undefined && below && loaded && hasOlder && !loading && !failed) loadOlder();
   }, [targetKey, below, loaded, hasOlder, loading, failed, loadOlder]);
+
+  // At the end, as the timeline: a reader who was at the end before the rows grew (or before the
+  // panel's box shrank: the field below grew) still is. Nothing is drawn at first, so the panel
+  // opens at its end however its parts arrive. A jump's target is placed by the list: from the
+  // moment its row is drawn it counts as where the reader is. Someone typing in a row's editor is
+  // not moved.
+  const seen = useRef({ height: 0, box: 0 });
+  const placed = useRef<string>(undefined);
+  const settle = useRef<() => void>(() => undefined);
+  useLayoutEffect(() => {
+    settle.current = () => {
+      const box = scroller.current;
+      if (box === null) return;
+      const before = seen.current;
+      seen.current = { height: box.scrollHeight, box: box.clientHeight };
+      if (targetKey !== undefined && placed.current !== targetKey) {
+        if (box.querySelector(`[data-row="${CSS.escape(targetKey)}"]`) !== null)
+          placed.current = targetKey;
+        return;
+      }
+      const active = document.activeElement;
+      if (active instanceof HTMLTextAreaElement && box.contains(active)) return;
+      if (box.scrollTop + before.box >= before.height - AT_END_THRESHOLD)
+        box.scrollTop = box.scrollHeight;
+    };
+    if (targetKey !== undefined && placed.current !== targetKey) settle.current();
+  }, [targetKey]);
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    const rows = content.current;
+    if (box === null || rows === null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      settle.current();
+    });
+    observer.observe(box);
+    observer.observe(rows);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+  // An own reply just sent: to the end, wherever the reader was. One that was already on its way
+  // when the panel opened is not news.
+  const tail = thread.entries.at(-1);
+  const sent = tail?.kind === 'pending' ? tail.key : undefined;
+  const followed = useRef<{ readonly key: string | undefined }>(undefined);
+  useLayoutEffect(() => {
+    if (!loaded) return;
+    const first = followed.current === undefined;
+    if (sent === undefined ? !first : followed.current?.key === sent) return;
+    followed.current = { key: sent };
+    const box = scroller.current;
+    if (!first && box !== null) box.scrollTop = box.scrollHeight;
+  }, [loaded, sent]);
 
   // The replies drawn here count as seen on this device (P20 (hc)): their Activity items lose the
   // "passed unseen" mark, and a read report passing them later sets none. Only rows on the page
@@ -187,7 +249,9 @@ export default function ThreadPanel({
         {renderList(
           entries,
           t('repliesLabel'),
-          targetKey === undefined ? undefined : { key: targetKey, focus: true },
+          targetKey === undefined
+            ? undefined
+            : { key: targetKey, focus: true, request: targetRequest },
         )}
         {thread.entries.length === 0 && thread.rootState === 'shown' ? (
           <p className="px-4 py-2 text-sm text-fg-muted">{t('noReplies')}</p>
@@ -229,7 +293,7 @@ export default function ThreadPanel({
         </div>
       ) : null}
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto py-2">
-        {body}
+        <div ref={content}>{body}</div>
       </div>
       {composer}
     </div>

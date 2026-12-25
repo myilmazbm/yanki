@@ -2,8 +2,9 @@
 // or the bytes (state, policy, a 404), a selection of ten and of eleven files, a picture that
 // cannot be decoded, a set with one failed file, and what a reload leaves behind.
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import type { ChatClient, StoredAttachment } from '@yanki/core';
-import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
+import userEvent from '@testing-library/user-event';
+import type { ChatClient, MessageQuery, StoredAttachment } from '@yanki/core';
+import { DEFAULT_MESSAGE_LIMITS, MemoryStorage } from '@yanki/core';
 import { UPLOADS_KEY as CORE_UPLOADS_KEY } from '@yanki/core/uploads';
 import { createFormatters, createTranslator } from '@yanki/i18n';
 import { setLocalePreference } from '@yanki/i18n/web';
@@ -29,6 +30,7 @@ import { pictureFields } from '../../src/files/runtime/thumbnail.ts';
 import { FilesTray } from '../../src/files/runtime/Tray.tsx';
 import { formatSize, shownName as lazyShownName } from '../../src/files/size.ts';
 import { AttachmentList } from '../../src/files/view/AttachmentList.tsx';
+import { PictureViewer } from '../../src/files/viewer/Viewer.tsx';
 import { asksPreview, canDownload } from '../../src/files/view/rule.ts';
 import { shownName } from '../../src/text/plainText.ts';
 import * as timeline from '../timeline/chat.tsx';
@@ -735,4 +737,40 @@ test('after a reload the unfinished uploads are cancelled and the field says whi
   await screen.findByText(t('interrupted', { names: 'rapor.pdf' }));
   expect(requests).toContain('DELETE /api/v1/uploads/0193a2b4-0000-7000-b000-000000000001');
   expect(kv.has(UPLOADS_KEY)).toBe(false);
+});
+
+test("the viewer steps through the conversation's pictures, asked as the store answers", async () => {
+  const chat = new timeline.FakeChat();
+  const store = new MemoryStorage();
+  const pictures = [1, 2, 3].map((n) =>
+    timeline.message(n, {
+      kind: 2,
+      body: '',
+      attachments: [attachment({ id: `f${String(n)}`, name: `foto${String(n)}.jpg`, state: 1 })],
+    }),
+  );
+  await store.write({ putMessages: pictures });
+  Object.assign(chat.client, {
+    messageViews: async (id: string, query: MessageQuery) =>
+      (await store.listMessages(id, query)).map((m) => chat.viewOf(m)),
+  });
+  render(
+    <PictureViewer
+      conversationId={CONVERSATION}
+      attachmentId="f2"
+      attachments={pictures[1]?.attachments ?? []}
+      seq={2n}
+      onClose={() => undefined}
+    />,
+    { wrapper: timeline.providers(chat) },
+  );
+  const t = createTranslator(viewMessages, 'tr');
+  await screen.findByText(t('viewerPosition', { index: 2, count: 3 }));
+  await userEvent.keyboard('{ArrowRight}');
+  expect(screen.getByRole('dialog', { name: 'foto3.jpg' })).toBeDefined();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: t('viewerNext') }).disabled).toBe(
+    true,
+  );
+  await userEvent.keyboard('{ArrowRight}{ArrowLeft}{ArrowLeft}');
+  expect(screen.getByRole('dialog', { name: 'foto1.jpg' })).toBeDefined();
 });

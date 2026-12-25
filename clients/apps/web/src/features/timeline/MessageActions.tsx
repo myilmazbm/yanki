@@ -66,6 +66,7 @@ export function MessageActions({
       conversationId,
       messageId: message.id,
       seq: message.seq,
+      parentId: message.parentId,
     });
     navigator.clipboard.writeText(link).then(
       () => {

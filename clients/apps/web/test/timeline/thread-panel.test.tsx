@@ -3,6 +3,7 @@
 // marks anything read; a root below the user's visibility is a placeholder; the replies it drew
 // count as seen, and the root's button says when one passed unseen (P20 (hc)).
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { createFormatters } from '@yanki/i18n';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import type { TimelineEntry } from '../../src/data/index.ts';
 import { Composer } from '../../src/features/composer/index.ts';
@@ -268,4 +269,30 @@ test("the root's reply button says a reply passed unseen mentions the user (P20 
     chat.publish({ unseenThreads: new Map() });
   });
   expect(screen.getByRole('button').textContent).not.toContain('bahsediliyor');
+});
+
+test("the root's button names the day of a last reply that is not from today", () => {
+  const chat = new FakeChat();
+  chat.add(ROOT);
+  const format = createFormatters('tr');
+  const line = (lastReplyAt: number): string => {
+    cleanup();
+    const view = {
+      ...chat.viewOf(ROOT),
+      thread: { replyCount: 1, lastReplySeq: 6n, lastReplyAt },
+    };
+    render(
+      <ThreadSummary
+        conversationId={CONVERSATION}
+        view={view}
+        tabIndex={0}
+        onOpen={() => undefined}
+      />,
+      { wrapper: providers(chat) },
+    );
+    return screen.getByRole('button').textContent;
+  };
+  const today = new Date().setHours(0, 0, 0, 0);
+  expect(line(today)).toContain(`son yanıt ${format.time(today)}`);
+  expect(line(today - 1)).toContain(`son yanıt ${format.dateTime(today - 1)}`);
 });

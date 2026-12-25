@@ -59,7 +59,7 @@ function CountedReactions(props: ReactionsPartProps) {
   return <ReactionBar {...props} />;
 }
 
-function Screen({ opened }: { opened?: (rootId: string) => void }) {
+function Screen({ opened, targetSeq }: { opened?: (rootId: string) => void; targetSeq?: bigint }) {
   const [slots] = useState<MessageSlots>(() => ({
     Reactions: CountedReactions,
     ReactButton,
@@ -71,7 +71,7 @@ function Screen({ opened }: { opened?: (rootId: string) => void }) {
   return (
     <MessageSlotsContext value={slots}>
       <OperationFailureAnnouncer />
-      <ConversationTimeline conversationId={CONVERSATION} />
+      <ConversationTimeline conversationId={CONVERSATION} targetSeq={targetSeq} />
     </MessageSlotsContext>
   );
 }
@@ -216,6 +216,48 @@ test('edit in place and delete through the actions; pending shown until the stat
   expect(chat.changes.at(-1)).toEqual(['delete', message(1).id, '']);
 });
 
+test('an edit in progress outlives its row: the list drawn anew, the message deleted; Cancel ends it', async () => {
+  const chat = new FakeChat();
+  chat.add(...Array.from({ length: 30 }, (_, index) => message(index + 1)));
+  chat.add(message(31, { senderId: SELF, body: 'eski metin' }));
+  const view = render(<Screen />, { wrapper: providers(chat) });
+  await screen.findByText('eski metin');
+  const user = userEvent.setup();
+  await openMenu(user, rowOf('eski metin'));
+  await user.click(await screen.findByRole('menuitem', { name: /^Edit$|^Düzenle$/ }));
+  const name = /Edit message|Mesajı düzenle/;
+  await user.type(await screen.findByRole('textbox', { name }), ' yarım');
+  const row = screen.getByRole('textbox', { name }).closest('article');
+
+  // A jump draws the list anew: every row is another one.
+  view.rerender(<Screen targetSeq={3n} />);
+  await waitFor(() => {
+    expect(row?.isConnected).toBe(false);
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name }).value).toBe(
+      'eski metin yarım',
+    );
+  });
+  // Its message removed by a moderator meanwhile: the row says so, the text stays to be copied.
+  act(() => {
+    chat.stored = chat.stored.map((m) =>
+      m.seq === 31n ? { ...m, body: '', rev: 1n, deletedAt: T0, deletedByModerator: true } : m,
+    );
+    chat.patch({ messagesVersion: 99 });
+  });
+  const removed = await screen.findByText(/moderator|yönetici/i);
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name });
+  expect(field.value).toBe('eski metin yarım');
+  expect(removed.closest('article')?.contains(field)).toBe(true);
+
+  await user.click(screen.getByRole('button', { name: /^Cancel$|^Vazgeç$/ }));
+  expect(screen.queryByRole('textbox', { name })).toBeNull();
+  view.rerender(<Screen />);
+  await waitFor(() => {
+    expect(removed.isConnected).toBe(false);
+  });
+  expect(screen.queryByRole('textbox', { name })).toBeNull();
+});
+
 test('a row says whom it mentions: the user before everyone, everyone alone in its own words; an edit of another is one word', async () => {
   const chat = new FakeChat();
   chat.add(
@@ -351,6 +393,15 @@ test('a message link names the conversation and the message and opens through th
     seq: 7n,
   });
   expect(parseMessageLink('https://yanki.corp.example/chat/x?seq=7')).toBeUndefined();
+  // A reply's link names its thread too: the route opens the panel, which marks the reply.
+  const reply = formatMessageLink('https://yanki.corp.example', {
+    conversationId: CONVERSATION,
+    messageId: message(8).id,
+    seq: 8n,
+    parentId: message(7).id,
+  });
+  expect(new URL(reply).searchParams.get('thread')).toBe(message(7).id);
+  expect(parseMessageLink(reply)?.messageId).toBe(message(8).id);
   // The one reader is strict (the admin panel uses it too): two ids in loose text are no link.
   expect(parseMessageLink(`${CONVERSATION} ${message(7).id}`)).toBeUndefined();
 });
