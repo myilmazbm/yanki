@@ -167,6 +167,62 @@ export function mentionQuery(text: string, caret: number): MentionQuery | undefi
   return { start: at, query };
 }
 
+/** An `@` whose suggestions are closed: Escape was pressed there, or a person was picked. */
+export interface ClosedMention {
+  /** Index of the `@`. */
+  readonly at: number;
+  /** The picked label; closed while it stands there as a whole word. Empty after Escape. */
+  readonly label: string;
+}
+
+/** Whether the suggestions of the `@` at `start` are closed. */
+export function isClosed(text: string, closed: readonly ClosedMention[], start: number): boolean {
+  return closed.some(
+    ({ at, label }) =>
+      at === start && text.startsWith(label, at) && !WORD.test(text[at + label.length] ?? ''),
+  );
+}
+
+/**
+ * The closed ones of a text put in the field whole (a draft, an edit): where each picked label
+ * stands last, so a text that ends in a mention comes back with its list closed.
+ */
+export function closedLabels({ text, picked }: FieldText): ClosedMention[] {
+  return picked.map(({ label }) => ({ at: text.lastIndexOf(label), label }));
+}
+
+/** What the field holds: its text and picked people, the caret, the closed `@`s. */
+export interface FieldState extends FieldText {
+  readonly caret: number;
+  readonly closed: readonly ClosedMention[];
+  /**
+   * The index of the space the last pick added, while the field still holds what the pick left and
+   * the caret has not moved (P20 fl); any input or caret move forgets it.
+   */
+  readonly space?: number | undefined;
+}
+
+/**
+ * The field after one input, which replaces what lies between the caret before it and the caret
+ * after it: a closed `@` in the replaced part is gone (one typed there again is a new one), one
+ * after it moves with its text.
+ */
+export function edited(before: FieldState, text: string, caret: number): FieldState {
+  const by = text.length - before.text.length;
+  return {
+    text,
+    picked: before.picked,
+    caret,
+    closed: before.closed.flatMap((mention) =>
+      mention.at < Math.min(before.caret, caret)
+        ? mention
+        : mention.at < caret - by
+          ? []
+          : { ...mention, at: mention.at + by },
+    ),
+  };
+}
+
 /** The text with `@query` replaced by the label and a space; the caret goes after the space. */
 export function insertMention(
   text: string,

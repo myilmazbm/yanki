@@ -158,6 +158,93 @@ test('a dead-key apostrophe (a composition) right after a pick takes the place o
   expect(field().selectionStart).toBe("@Name a1'".length);
 });
 
+/** A group with one other person, `Name a1`. */
+function groupOfOne(): FakeChat {
+  const chat = new FakeChat();
+  chat.patch({ type: 'group', title: 'Ekip' });
+  chat.members = [{ userId: ALI, role: 'member' }];
+  return chat;
+}
+
+const expanded = (): string | null => field().getAttribute('aria-expanded');
+
+test('after a pick the list is closed and Enter sends; a broken label is offered again', async () => {
+  const chat = groupOfOne();
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  await user.type(field(), '@name');
+  await screen.findByRole('option', { name: /Name a1/ });
+  await user.keyboard('{Enter}');
+  expect(expanded()).toBe('false');
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(field().hasAttribute('aria-activedescendant')).toBe(false);
+
+  // A second one after it, and text before both: each picked place stays closed.
+  await user.keyboard('@name');
+  await screen.findByRole('option', { name: /Name a1/ });
+  await user.keyboard('{Enter}{Home}ah {End}');
+  expect(field().value).toBe('ah @Name a1 @Name a1 ');
+  expect(expanded()).toBe('false');
+  // Its space deleted, the name is whole: nothing is offered. A broken name is no mention any
+  // more: people are offered for it again.
+  await user.keyboard('{Backspace}');
+  expect(expanded()).toBe('false');
+  await user.keyboard('{Backspace}');
+  await screen.findByRole('option', { name: /Name a1/ });
+  await user.keyboard('{Tab}');
+  expect(expanded()).toBe('false');
+
+  await user.keyboard('{Enter}');
+  expect(chat.sendsWith).toEqual([
+    [`ah <@${ALI}> <@${ALI}>`, undefined, { userIds: [ALI], everyone: false }],
+  ]);
+});
+
+test('a draft that ends in a mention comes back with the list closed: Enter sends it', async () => {
+  const chat = groupOfOne();
+  const first = render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  await user.type(field(), '@name');
+  await screen.findByRole('option', { name: /Name a1/ });
+  await user.keyboard('{Enter}');
+  first.unmount();
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  expect(expanded()).toBe('false');
+  await user.type(field(), '{Enter}');
+  expect(chat.sendsWith).toHaveLength(1);
+});
+
+test('Escape closes the list for that @ only: one typed anew or a new message offers again', async () => {
+  const chat = groupOfOne();
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  await user.type(field(), '@n');
+  await screen.findByRole('option', { name: /Name a1/ });
+  await user.keyboard('{Escape}');
+  expect(expanded()).toBe('false');
+  // The same @: closed while its name goes on, and when text before it moves it.
+  await user.keyboard('a{Home}x {End}');
+  expect(field().value).toBe('x @na');
+  expect(expanded()).toBe('false');
+
+  // Deleted and typed anew at the same place.
+  await user.keyboard('{Backspace}{Backspace}{Backspace}@');
+  await screen.findByRole('option', { name: /Name a1/ });
+  await user.keyboard('{Escape}n');
+  expect(expanded()).toBe('false');
+  // The whole text selected and typed over: a new one too.
+  await user.keyboard('{Control>}a{/Control}@');
+  expect(field().value).toBe('@');
+  await screen.findByRole('option', { name: /Name a1/ });
+
+  // Sent as text after an Escape; the next message offers people at the same place.
+  await user.keyboard('{Escape}{Enter}');
+  expect(chat.sendsWith).toHaveLength(1);
+  expect(field().value).toBe('');
+  await user.keyboard('@');
+  await screen.findByRole('option', { name: /Name a1/ });
+});
+
 test('a restored draft keeps its picks and labels; token-shaped text typed by the user stays text', async () => {
   const chat = new FakeChat();
   chat.patch({ type: 'group', title: 'Ekip' });

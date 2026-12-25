@@ -11,8 +11,10 @@
  *   element: while the active item is not rendered (scrolled away with the mouse), the list
  *   itself is the tab stop and hands focus on to the item.
  * - `focus: 'none'`: focus stays where the key was pressed (the search input of a picker); the
- *   caller points `aria-activedescendant` at `itemId(activeIndex)`. Home and End stay with the
- *   text box (they move its caret), as in the APG combobox pattern.
+ *   caller points `aria-activedescendant` at `itemId(activeIndex)` and puts that id on the item. A
+ *   key brings the active item into view (nearest edge); when the text changes, the caller takes
+ *   the list back to its top. Home and End stay with the text box (they move its caret), as in the
+ *   APG combobox pattern.
  *
  * Keys pressed in a text field inside an item (an inline message edit) belong to the field.
  */
@@ -122,7 +124,7 @@ export function useListNavigation(options: ListNavigationOptions): ListNavigatio
     if (focus === 'roving') {
       pendingFocus.current = true;
       ensureVisible?.(next);
-    }
+    } else document.getElementById(itemId(next))?.scrollIntoView({ block: 'nearest' });
     if (next !== activeIndex) onActiveIndexChange(next);
     else if (focus === 'roving') focusIfRendered(next);
   };

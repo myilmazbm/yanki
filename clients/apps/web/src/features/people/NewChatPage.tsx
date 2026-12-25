@@ -133,9 +133,14 @@ function Picker({
   const [activeIndex, setActiveIndex] = useState(0);
   const search = usePeopleSearch(query, available);
   const listId = useId();
+  const list = useRef<HTMLUListElement>(null);
   const users = 'users' in search ? search.users.filter((user) => user.id !== self) : [];
   usePresenceInterest(users.map((user) => user.id));
-  const active = Math.min(activeIndex, Math.max(0, users.length - 1));
+  // The rows of an older text (its successor's answer on its way, or failed) stay drawn, but none of
+  // them is active: the keys act only on the answer to the text as it stands.
+  const current = search.status === 'done';
+  const rows = current ? users.length : 0;
+  const active = Math.min(activeIndex, rows - 1);
   const selectedIds = new Set(selected.map((user) => user.id));
 
   function toggle(user: DirectoryUser) {
@@ -149,7 +154,7 @@ function Picker({
   }
 
   const navigation = useListNavigation({
-    count: users.length,
+    count: rows,
     activeIndex: active,
     onActiveIndexChange: setActiveIndex,
     focus: 'none',
@@ -178,21 +183,20 @@ function Picker({
         aria-expanded={users.length > 0}
         aria-controls={listId}
         aria-autocomplete="list"
-        {...(users.length === 0 ? {} : { 'aria-activedescendant': navigation.itemId(active) })}
+        {...(rows === 0 ? {} : { 'aria-activedescendant': navigation.itemId(active) })}
         autoComplete="off"
         spellCheck={false}
         onChange={(event) => {
           setQuery(event.currentTarget.value);
           setActiveIndex(0);
+          if (list.current !== null) list.current.scrollTop = 0;
         }}
         onKeyDown={(event) => {
           navigation.onKeyDown(event);
           if (event.key === 'Enter' && !event.defaultPrevented) {
-            const user = users.at(active);
-            if (user !== undefined) {
-              event.preventDefault();
-              toggle(user);
-            }
+            const user = rows === 0 ? undefined : users[active];
+            if (user !== undefined || !current) event.preventDefault();
+            if (user !== undefined) toggle(user);
           } else if (event.key === 'Escape' && query !== '') {
             event.preventDefault();
             setQuery('');
@@ -211,6 +215,7 @@ function Picker({
         ) : null}
       </p>
       <ul
+        ref={list}
         id={listId}
         role="listbox"
         aria-label={t('results')}
@@ -225,7 +230,7 @@ function Picker({
             active={index === active}
             selected={selectedIds.has(user.id)}
             onToggle={() => {
-              setActiveIndex(index);
+              if (current) setActiveIndex(index);
               toggle(user);
             }}
           />

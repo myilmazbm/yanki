@@ -13,17 +13,20 @@ import { useT } from '../../ui/index.ts';
 import { textMessages } from '../../text/messages.ts';
 import { composerMessages } from './messages.ts';
 import {
+  closedLabels,
   dropPickSpace,
+  edited,
   fromDraft,
   fromWire,
   insertMention,
+  isClosed,
   mentionQuery,
   putBack,
   toDraft,
   toWire,
   uniqueLabel,
 } from './mentionText.ts';
-import type { FieldText, MentionQuery, PickedMention } from './mentionText.ts';
+import type { FieldState, FieldText, MentionQuery, PickedMention } from './mentionText.ts';
 
 /** What the (lazy) mention picker gives the field to drive it from the keyboard. */
 export interface PickerHandle {
@@ -86,9 +89,10 @@ export interface MentionField {
 /**
  * A writing field with mentions (K6, T4): typing `@` offers people of the conversation (and,
  * where the writer may use it, everyone) in a picker that loads when first used; the arrow keys
- * move in it, Enter or Tab picks, Escape closes it. A pick puts `@Name` in the field; what is sent
- * is the body with tokens and the typed list ({@link toWire}). Below feature level 3 nothing is
- * offered (a mention would wait in the queue until the server announces level 3).
+ * move in it, Enter or Tab picks, Escape closes it. After either the keys at that `@` are the
+ * field's again ({@link isClosed}); an `@` typed anew offers people. A pick puts `@Name` in the
+ * field; what is sent is the body with tokens and the typed list ({@link toWire}). Below feature
+ * level 3 nothing is offered (a mention would wait in the queue until the server announces it).
  *
  * `initial` is a draft ({@link toDraft}: the field's own text with its picked people), or the
  * message being edited: its body in the wire form with its typed list.
@@ -104,16 +108,7 @@ export function useMentionField(
   const directory = useDirectoryCache();
   const enabled = useFeatureLevel() >= FEATURE_LEVEL_M3;
   const listId = useId();
-  /**
-   * `space`: the index of the space the last pick added, while the field still holds what the pick
-   * left and the caret has not moved (P20 fl); any input or caret move forgets it.
-   */
-  const [state, setState] = useState<{
-    text: string;
-    picked: readonly PickedMention[];
-    caret: number;
-    space?: number;
-  }>(() => {
+  const [state, setState] = useState<FieldState>(() => {
     const read =
       'draft' in initial
         ? fromDraft(initial.draft)
@@ -122,9 +117,8 @@ export function useMentionField(
               ? words('everyone')
               : `@${directory.get(id)?.displayName ?? t('someone')}`,
           );
-    return { text: read.text, picked: read.picked, caret: read.text.length };
+    return { ...read, caret: read.text.length, closed: closedLabels(read) };
   });
-  const [dismissed, setDismissed] = useState<number>();
   const [activeId, setActiveId] = useState<string>();
   const handleRef = useRef<PickerHandle | null>(null);
   // The caret a pick puts after the inserted name. It is set in the same commit that writes the
@@ -148,22 +142,22 @@ export function useMentionField(
   const query: MentionQuery | undefined = enabled
     ? mentionQuery(state.text, state.caret)
     : undefined;
-  const open = query !== undefined && query.start !== dismissed;
+  const open = query !== undefined && !isClosed(state.text, state.closed, query.start);
 
   const setText = (text: string): void => {
-    setState((previous) => ({ text, picked: previous.picked, caret: text.length }));
+    setState((previous) => edited(previous, text, text.length));
   };
 
   const giveBack = (failed: FieldText): void => {
     setState((previous) => {
-      const next = putBack(failed, previous);
-      if (next.offset === 0)
-        return { text: next.text, picked: next.picked, caret: next.text.length };
-      const caret = previous.caret + next.offset;
+      const { text, picked, offset } = putBack(failed, previous);
+      const back = { text, picked, closed: closedLabels({ text, picked }) };
+      if (offset === 0) return { ...back, caret: text.length };
+      const caret = previous.caret + offset;
       // The field keeps the focus and the caret it had; nothing takes the focus from elsewhere.
       if (field.current !== null && field.current === document.activeElement)
         pendingCaret.current = caret;
-      return { text: next.text, picked: next.picked, caret };
+      return { ...back, caret };
     });
   };
 
@@ -180,11 +174,10 @@ export function useMentionField(
         typed && previous.space !== undefined
           ? dropPickSpace(previous.text, previous.space, value, selectionStart)
           : undefined;
-      if (dropped === undefined)
-        return { text: value, picked: previous.picked, caret: selectionStart };
+      if (dropped === undefined) return edited(previous, value, selectionStart);
       // The value differs from what the browser shows: the caret goes after the character.
       pendingCaret.current = dropped.caret;
-      return { text: dropped.text, picked: previous.picked, caret: dropped.caret };
+      return edited(previous, dropped.text, dropped.caret);
     });
   };
 
@@ -203,13 +196,13 @@ export function useMentionField(
     const dropped = dropPickSpace(base.text, base.space, value, selectionStart);
     if (dropped === undefined) return;
     pendingCaret.current = dropped.caret;
-    setState((previous) => ({ text: dropped.text, picked: previous.picked, caret: dropped.caret }));
+    setState((previous) => edited(previous, dropped.text, dropped.caret));
   };
 
   const onSelect = (event: SyntheticEvent<HTMLTextAreaElement>): void => {
     const caret = event.currentTarget.selectionStart;
     setState((previous) =>
-      previous.caret === caret ? previous : { text: previous.text, picked: previous.picked, caret },
+      previous.caret === caret ? previous : { ...previous, caret, space: undefined },
     );
   };
 
@@ -219,11 +212,12 @@ export function useMentionField(
     const wanted = choice.id === 'everyone' ? choice.name : `@${choice.name}`;
     const label = existing?.label ?? uniqueLabel(wanted, choice.id, state.picked);
     const next = insertMention(state.text, query, state.caret, label);
+    const after = edited(state, next.text, next.caret);
     setState({
-      text: next.text,
-      caret: next.caret,
+      ...after,
       picked: existing === undefined ? [...state.picked, { id: choice.id, label }] : state.picked,
       space: next.caret - 1,
+      closed: [...after.closed, { at: query.start, label }],
     });
     setActiveId(undefined);
     pendingCaret.current = next.caret;
@@ -247,7 +241,7 @@ export function useMentionField(
       case 'Escape':
         event.preventDefault();
         event.stopPropagation();
-        setDismissed(query.start);
+        setState({ ...state, closed: [...state.closed, { at: query.start, label: '' }] });
         setActiveId(undefined);
         return true;
       default:
