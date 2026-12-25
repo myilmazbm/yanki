@@ -501,6 +501,13 @@ describe('calls: a person added to or taken out of a conversation while its call
     stub.membership({ removed: [ME] });
     await stub.advance(1_000);
     expect(stub.calls.getState().calls).toEqual([]);
+    // Put back while the call stands at the same version: a late hint of it says nothing, the list does.
+    stub.hint({ kind: 3, state: ACTIVE, version: 4n });
+    expect(stub.calls.getState().calls).toEqual([]);
+    stub.list = [meeting];
+    stub.membership({ added: [ME] });
+    await stub.advance(1_000);
+    expect(stub.calls.getState().calls).toMatchObject([{ id: CALL, me: 'none', canJoin: true }]);
   });
 });
 

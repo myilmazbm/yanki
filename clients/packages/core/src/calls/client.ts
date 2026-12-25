@@ -297,7 +297,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   const events = createEmitter<CallsClientEvents>();
 
   const held = new Map<string, Held>();
-  const tombstones = new Map<string, bigint>();
+  /** The calls forgotten, with the version each had then and whether it had ended. */
+  const tombstones = new Map<string, { readonly version: bigint; readonly ended: boolean }>();
   let order = 0;
   let current: Current | null = null;
   let level = 0;
@@ -509,7 +510,11 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
 
   function apply(next: Incoming): Held | undefined {
     const tomb = tombstones.get(next.id);
-    if (tomb !== undefined && next.version <= tomb) return undefined;
+    if (tomb !== undefined && next.version <= tomb.version) {
+      // A call that only left this person's sight (taken out of its conversation) goes on, and its
+      // version says nothing of them: an answer that shows it again brings it back, a hint does not.
+      if (tomb.ended || next.extra === undefined || next.version < tomb.version) return undefined;
+    }
     let h = held.get(next.id);
     if (h !== undefined && next.version < h.version) return h; // rule 1: older, ignored
     const newer = h === undefined || next.version > h.version;
@@ -624,7 +629,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   /** The call is over for this person: dropped, remembered against late hints. */
   function forget(h: Held): void {
     held.delete(h.id);
-    tombstones.set(h.id, h.version);
+    tombstones.set(h.id, { version: h.version, ended: h.state === S_ENDED });
     if (tombstones.size > TOMBSTONES) {
       const oldest = tombstones.keys().next().value;
       if (oldest !== undefined) tombstones.delete(oldest);

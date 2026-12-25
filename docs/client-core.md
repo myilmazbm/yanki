@@ -995,7 +995,9 @@ okuma kuralı M4'ünkidir. Web uygulaması girişin parçasını yalnız aramala
   Her `CallView` çizmek için gerekeni hazır taşır: `ringing`, `silent` (K8), `here`, `elsewhere`, `canJoin`,
   `canCancel`, `canEnd`, `me` (kişinin kendi satırı). `missed` olayı kişinin satırı `MISSED` bitince bir kez gelir (P13).
 - **İstemci kuralları.** Eski sürümlü ipucu yok sayılır, aynısı zararsızdır, biten arama bir mezar taşıyla hatırlanır
-  (geç gelen eski ipucu onu geri getiremez). Kişiye ait alanlar yalnız onları taşıyan ipucundan alınır. Zil kişinindir
+  (geç gelen eski ipucu onu geri getiremez). Bitmeden kişinin görüşünden çıkan aramayı da (konuşmadan çıkarılma: listede yok
+  ya da okuma `404`) aynı sürümlü ipucu geri getirmez, ama onu yeniden gösteren bir okuma getirir: çıkarılıp yeniden eklenen
+  kişi sürümü değişmemiş aramayı yine görür. Kişiye ait alanlar yalnız onları taşıyan ipucundan alınır. Zil kişinindir
   (P10) ve sunucunun verdiği süre, ipucunun geldiği andan monoton saatle sayılarak kendiliğinden biter; aynı sürüm bitişi
   öne alabilir, ileri alamaz; okumadan gelen bitiş `ringDeadline − serverTime`'dır. Koltuğu başka bir isteğin tuttuğunu
   söyleyen ipucu zili susturur ya da cihazı aramadan çıkarır (`elsewhere`). Her `Welcome`'dan sonra hemen, her
