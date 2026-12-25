@@ -21,7 +21,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { createHmac, randomUUID } from 'node:crypto';
-import type { Browser, BrowserContext, Locator, Page, Response } from '@playwright/test';
+import type { Browser, BrowserContext, JSHandle, Locator, Page, Response } from '@playwright/test';
 import type { Locale } from '@yanki/i18n';
 import { watchIceServers } from '../rig/ice-guard.ts';
 import { MEDIA_LIVEKIT_FOLDER } from '../rig/run-state.ts';
@@ -804,7 +804,7 @@ export function mediaSockets(page: Page): { opened(): number; longestLine(): num
 }
 
 /** The web build's media chunk (`assets/media-*.js`), by its path on the node. */
-export function mediaChunkPath(): string {
+function mediaChunkPath(): string {
   const { webDir } = readRigInfo();
   const found = readdirSync(join(webDir, 'assets')).filter((name) =>
     /^media-[\w-]+\.js$/.test(name),
@@ -814,13 +814,50 @@ export function mediaChunkPath(): string {
   return `/assets/${found[0] ?? ''}`;
 }
 
+/** What the flows use of the page's media library (`livekitLibrary`, src/features/calls/room/media.ts). */
+export interface PageLibrary {
+  createRoom(speaker?: string): {
+    connect(url: string, token: string): Promise<void>;
+    disconnect(stop?: boolean): Promise<void>;
+    on(event: 'disconnected', listener: () => void): unknown;
+    localParticipant: {
+      permissions?: { canPublish: boolean; canPublishSources: unknown[] };
+      publishTrack(track: unknown, options?: { source: string }): Promise<unknown>;
+    };
+  };
+  createMicrophone(deviceId?: string): Promise<{ stop(): void }>;
+}
+
 /**
- * Tries `pair` against the media server with the page's own media library (the web's media
- * chunk: the module instance the app itself uses), not through the product's interface:
- * connects, and with `publish` also publishes the fake microphone after making the library
- * believe it may (its own permission check is the client's; the media server's is the one under
- * test). Returns what happened: `refused` (the connection was refused, with the media server's
- * HTTP status when the library had one), `no-answer` (neither within 20 s), `connected` (and, with
+ * The page's own media library, for `page.evaluate`: loads the web's media chunk (the module
+ * instance the app itself uses) and finds the library among its exports by what it can do, since
+ * a build may rename them. test/calls/reconnect-policy.test.ts holds the module to that export.
+ */
+export function pageLibrary(page: Page): Promise<JSHandle<PageLibrary>> {
+  return page.evaluateHandle(async (chunk) => {
+    const module = (await import(chunk)) as Record<string, unknown>;
+    const library = Object.values(module).find(
+      (value): value is PageLibrary =>
+        typeof value === 'object' &&
+        value !== null &&
+        typeof (value as Partial<PageLibrary>).createRoom === 'function' &&
+        typeof (value as Partial<PageLibrary>).createMicrophone === 'function',
+    );
+    if (library === undefined)
+      throw new Error(
+        `the media chunk exports no library (livekitLibrary in room/media.ts); it exports ${Object.keys(module).join(', ')}`,
+      );
+    return library;
+  }, mediaChunkPath());
+}
+
+/**
+ * Tries `pair` against the media server with the page's own media library (`pageLibrary`), not
+ * through the product's interface: connects, and with `publish` also publishes the fake microphone
+ * after making the library believe it may (its own permission check is the client's; the media
+ * server's is the one under test). Returns what happened: `refused` (the connection was refused,
+ * with the media server's HTTP status when the library had one), `no-answer` (neither within
+ * 20 s), `connected` (and, with
  * `publish`, `published` or `publish-refused`). Always disconnects. The error's text is not
  * returned (it may carry the address).
  */
@@ -839,27 +876,7 @@ export async function tryPairInPage(
   publishStatus?: number;
 }> {
   return page.evaluate(
-    async ({ chunk, url, token, publish }) => {
-      interface Library {
-        createRoom(speaker?: string): {
-          connect(url: string, token: string): Promise<void>;
-          disconnect(stop?: boolean): Promise<void>;
-          localParticipant: {
-            permissions?: { canPublish: boolean; canPublishSources: unknown[] };
-            publishTrack(track: unknown, options?: { source: string }): Promise<unknown>;
-          };
-        };
-        createMicrophone(deviceId?: string): Promise<{ stop(): void }>;
-      }
-      const module = (await import(chunk)) as Record<string, unknown>;
-      const library = Object.values(module).find(
-        (value): value is Library =>
-          typeof value === 'object' &&
-          value !== null &&
-          typeof (value as Partial<Library>).createRoom === 'function' &&
-          typeof (value as Partial<Library>).createMicrophone === 'function',
-      );
-      if (library === undefined) throw new Error('the media chunk exports no library');
+    async ({ library, url, token, publish }) => {
       const room = library.createRoom();
       try {
         // The library retries a refused signal connection for a while; a refusal is quick.
@@ -916,7 +933,7 @@ export async function tryPairInPage(
       }
     },
     {
-      chunk: mediaChunkPath(),
+      library: await pageLibrary(page),
       url: pair.url,
       token: pair.token,
       publish: options.publish === true,
