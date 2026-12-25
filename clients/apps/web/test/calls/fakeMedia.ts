@@ -38,71 +38,93 @@ export class FakeLocalTrack extends FakeTrack implements LibLocalTrack {
   sender: FakeLocalParticipant | undefined;
   /** The group of the device behind the track (the browser's `groupId`). */
   readonly groupId = 'group-1';
-  readonly mediaStreamTrack = {
-    getSettings: () => ({ deviceId: this.deviceId ?? 'default', groupId: this.groupId }),
-  } as MediaStreamTrack;
+  readonly mediaStreamTrack: MediaStreamTrack;
   /** Every device this track opened again on (`setDeviceId`, or the unmute after it). */
   readonly restarts: (string | undefined)[] = [];
-  /** The device a muted track opens when it is turned on (`setDeviceId`). */
-  private pending: string | undefined;
+  /** What the track asks for when it opens again: exactly a device, or a device if it can. */
+  private constraint: string | { readonly exact: string } | undefined;
+  /** `setDeviceId` of a muted track: the next unmute opens it. */
+  private pending = false;
   /** The next `unmute` fails with this. */
   unmuteError: unknown;
   /** The next `setDeviceId` of a track that is on fails with this. */
   switchError: Error | undefined;
+  /** `setDeviceId` of a track that is on waits for this between the old capture and the new. */
+  beforeOpen: (() => Promise<unknown>) | undefined;
   private readonly listeners = new Map<string, Set<() => void>>();
-  constructor(kind: 'audio' | 'video', deviceId: string | undefined) {
+  /** `refused`: the devices that cannot be opened now, by id (the library's, shared). */
+  constructor(
+    kind: 'audio' | 'video',
+    deviceId: string | undefined,
+    private readonly refused: ReadonlyMap<string, Error> = new Map(),
+  ) {
     super(kind);
     this.deviceId = deviceId;
+    this.constraint = deviceId;
+    const state = (): MediaStreamTrackState => (this.ended || this.stopped ? 'ended' : 'live');
+    this.mediaStreamTrack = {
+      // As the browser: a track opened without a device id captures the default one.
+      getSettings: () => ({ deviceId: this.deviceId ?? 'default', groupId: this.groupId }),
+      // A stop raises no `ended` event.
+      stop: () => {
+        this.ended = true;
+      },
+      get readyState() {
+        return state();
+      },
+    } as MediaStreamTrack;
+  }
+  /** The browser opens what the track asks for (a throw: its error). */
+  private open(): void {
+    const wanted = this.constraint;
+    if (typeof wanted === 'object') {
+      const error = this.refused.get(wanted.exact);
+      if (error !== undefined) throw error;
+      this.deviceId = wanted.exact;
+    } else if (wanted === undefined || this.refused.has(wanted)) this.deviceId = 'default';
+    else this.deviceId = wanted;
+    this.ended = false;
+    this.pending = false;
+    this.restarts.push(this.deviceId);
+    this.emit('restarted');
   }
   mute(): Promise<this> {
     // As the library: nothing for a track already muted.
     if (this.isMuted) return Promise.resolve(this);
     this.isMuted = true;
+    // The library stops a camera that is muted.
+    if (this.kind === 'video') this.mediaStreamTrack.stop();
     this.emit('muted');
     return Promise.resolve(this);
   }
-  unmute(): Promise<this> {
+  // eslint-disable-next-line @typescript-eslint/require-await -- as the library: a rejection
+  async unmute(): Promise<this> {
     // As the library: "Track already unmuted" changes nothing, also for an ended track.
-    if (!this.isMuted) return Promise.resolve(this);
-    if (this.unmuteError !== undefined) {
-      const error: unknown = this.unmuteError;
-      this.unmuteError = undefined;
-      return Promise.reject(error instanceof Error ? error : new Error('unmute'));
-    }
-    if (this.ended || this.pending !== undefined) {
-      this.ended = false;
-      this.deviceId = this.pending ?? this.deviceId;
-      this.pending = undefined;
-      this.restarts.push(this.deviceId);
-      this.emit('restarted');
-    }
+    if (!this.isMuted) return this;
+    const error: unknown = this.unmuteError;
+    this.unmuteError = undefined;
+    if (error !== undefined) throw error instanceof Error ? error : new Error('unmute');
+    if (this.ended || this.pending) this.open();
     this.isMuted = false;
     this.emit('unmuted');
-    return Promise.resolve(this);
+    return this;
   }
   /**
    * As the library: a muted track captures the device only when it is turned on; a switch that
    * fails has stopped the old capture, keeps the new device for later and leaves the track unmuted.
    */
-  setDeviceId({ exact }: { readonly exact: string }): Promise<boolean> {
-    if (this.isMuted) this.pending = exact;
-    else if (this.switchError !== undefined) {
-      const error = this.switchError;
-      this.switchError = undefined;
-      this.ended = true;
-      this.pending = exact;
-      return Promise.reject(error);
-    } else {
-      this.deviceId = exact;
-      this.restarts.push(exact);
-      this.ended = false;
-      this.emit('restarted');
-    }
-    return Promise.resolve(true);
-  }
-  /** As the browser: a track opened without a device id captures the default one. */
-  getDeviceId(): Promise<string | undefined> {
-    return Promise.resolve(this.deviceId ?? 'default');
+  async setDeviceId(deviceId: string | { readonly exact: string }): Promise<boolean> {
+    this.constraint = deviceId;
+    this.pending = true;
+    if (this.isMuted) return true;
+    // The old capture is stopped before the new one is asked for.
+    this.ended = true;
+    await this.beforeOpen?.();
+    const error = this.switchError;
+    this.switchError = undefined;
+    if (error !== undefined) throw error;
+    this.open();
+    return true;
   }
   stop(): void {
     this.stopped = true;
@@ -294,6 +316,10 @@ export class FakeLibrary implements MediaLibrary {
     camera?: Error | undefined;
     screen?: Error | undefined;
   } = {};
+  /** The devices that cannot be opened, by id, with the browser's error. */
+  readonly refused = new Map<string, Error>();
+  /** The tracks opened on exactly a device (tried before a switch), in order. */
+  readonly tried: FakeLocalTrack[] = [];
   /** The shared screens made (m5-web-meeting). */
   readonly screens: FakeLocalTrack[] = [];
   createRoom(): FakeRoom {
@@ -301,10 +327,12 @@ export class FakeLibrary implements MediaLibrary {
     this.rooms.push(room);
     return room;
   }
-  createMicrophone(deviceId: string | undefined): Promise<FakeLocalTrack> {
+  createMicrophone(
+    deviceId: string | { readonly exact: string } | undefined,
+  ): Promise<FakeLocalTrack> {
     return this.create('microphone', 'audio', deviceId);
   }
-  createCamera(deviceId: string | undefined): Promise<FakeLocalTrack> {
+  createCamera(deviceId: string | { readonly exact: string } | undefined): Promise<FakeLocalTrack> {
     return this.create('camera', 'video', deviceId);
   }
   createScreen(): Promise<FakeLocalTrack> {
@@ -328,14 +356,23 @@ export class FakeLibrary implements MediaLibrary {
   private create(
     kind: 'microphone' | 'camera',
     trackKind: 'audio' | 'video',
-    deviceId: string | undefined,
+    deviceId: string | { readonly exact: string } | undefined,
   ): Promise<FakeLocalTrack> {
     const error = this.failNext[kind];
     if (error !== undefined) {
       this.failNext[kind] = undefined;
       return Promise.reject(error);
     }
-    const track = new FakeLocalTrack(trackKind, deviceId);
+    if (typeof deviceId === 'object') {
+      const refused = this.refused.get(deviceId.exact);
+      if (refused !== undefined) return Promise.reject(refused);
+      const tried = new FakeLocalTrack(trackKind, deviceId.exact, this.refused);
+      this.tried.push(tried);
+      return Promise.resolve(tried);
+    }
+    // As the library: a bare id that is not there opens the default device.
+    const there = deviceId === undefined || !this.refused.has(deviceId) ? deviceId : undefined;
+    const track = new FakeLocalTrack(trackKind, there, this.refused);
     this.tracks.push(track);
     return Promise.resolve(track);
   }

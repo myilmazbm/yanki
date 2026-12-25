@@ -10,6 +10,11 @@ export interface LibTrack {
   detach(element?: HTMLMediaElement): HTMLMediaElement | HTMLMediaElement[];
 }
 
+/** This device or none (it rejects when the device cannot be opened). */
+export interface ExactDevice {
+  readonly exact: string;
+}
+
 /** A track of this device (microphone or camera). */
 export interface LibLocalTrack extends LibTrack {
   readonly isMuted: boolean;
@@ -21,10 +26,9 @@ export interface LibLocalTrack extends LibTrack {
    * Opens another device in place of this one, with the same options; a publication keeps sending
    * the new one. A muted track captures nothing now and opens the device when it is turned on.
    * `exact`: for a bare id, which only prefers the device, Chromium opens the default microphone.
+   * A bare `default` is the system's default device.
    */
-  setDeviceId(deviceId: { readonly exact: string }): Promise<boolean>;
-  /** The device the track captures (`false`: as the browser names it, without a lookup). */
-  getDeviceId(normalize: false): Promise<string | undefined>;
+  setDeviceId(deviceId: ExactDevice | 'default'): Promise<boolean>;
   stop(): void;
   on(event: LocalTrackEventName, listener: () => void): unknown;
   off(event: LocalTrackEventName, listener: () => void): unknown;
@@ -89,8 +93,7 @@ export interface LibRoom {
 export type MediaSource = 'microphone' | 'camera' | 'screen_share';
 
 /**
- * The room events the wrapper listens to, by their meaning (the adapter names the library's
- * events, `media.ts`).
+ * The room events the wrapper listens to, by the library's own names.
  */
 export type RoomEventName =
   | 'signalReconnecting'
@@ -122,8 +125,9 @@ export type RoomEventName =
 export interface MediaLibrary {
   /** A room with the product's options (T17, `media.ts`); `speaker` is the chosen output. */
   createRoom(speaker: string | undefined): LibRoom;
-  createMicrophone(deviceId: string | undefined): Promise<LibLocalTrack>;
-  createCamera(deviceId: string | undefined): Promise<LibLocalTrack>;
+  /** A bare id that cannot be opened gives way to the default device; an `ExactDevice` does not. */
+  createMicrophone(deviceId: string | ExactDevice | undefined): Promise<LibLocalTrack>;
+  createCamera(deviceId: string | ExactDevice | undefined): Promise<LibLocalTrack>;
   /**
    * The browser's screen picker (m5-web-meeting): the shared surface's video, without its sound
    * (the study did not see a shared tab's sound work, docs/spike-media.md §5). Rejects when the

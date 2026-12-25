@@ -68,6 +68,11 @@ export interface DeviceSelectProps {
    * button ("Try again").
    */
   readonly hint?: ReactNode;
+  /**
+   * What an empty list means when it is not "none found" (the browser has not been allowed to
+   * show the devices yet): said in place of it.
+   */
+  readonly empty?: string | undefined;
   /** Under the field: the caller's level meter or camera preview. */
   readonly preview?: ReactNode;
   readonly disabled?: boolean;
@@ -90,6 +95,7 @@ export function DeviceSelect({
   onValueChange,
   blocked = false,
   hint,
+  empty,
   preview,
   disabled = false,
   className,
@@ -100,13 +106,13 @@ export function DeviceSelect({
   const labelId = `${id}-label`;
   const chosen = devices.some((device) => device.id === value);
   const hasField = !blocked && devices.length > 0;
-  const message = hasField ? undefined : t(blocked ? blockedTexts[kind] : none[kind]);
+  const message = hasField ? undefined : blocked ? t(blockedTexts[kind]) : (empty ?? t(none[kind]));
   const messageRef = useRef<HTMLDivElement>(null);
   // Set while the select has the focus. React ignores the blur its removal causes, so the flag is
   // still set when the effect below runs.
   const fieldFocused = useRef(false);
   // The state, not its text: a change of language is not news.
-  const state = hasField ? 'field' : blocked ? 'blocked' : 'none';
+  const state = hasField ? 'field' : blocked ? 'blocked' : empty === undefined ? 'none' : 'empty';
   const shown = useRef(state);
   useLayoutEffect(() => {
     if (shown.current === state) return;
@@ -195,13 +201,26 @@ export interface DeviceMenuGroupProps {
   readonly devices: readonly DeviceOption[];
   readonly value: string | undefined;
   readonly onValueChange: (id: string) => void;
+  /**
+   * As `DeviceSelect`'s: the permission was refused; what an empty list means otherwise (one short
+   * line, as every item of a menu).
+   */
+  readonly blocked?: boolean;
+  readonly empty?: string | undefined;
 }
 
 /**
  * One kind of device as a labelled group of radio items inside a `Menu`; with no device, one
- * disabled item says so. Put two or three in one menu, `MenuSeparator` between them.
+ * disabled item says why. Put two or three in one menu, `MenuSeparator` between them.
  */
-export function DeviceMenuGroup({ kind, devices, value, onValueChange }: DeviceMenuGroupProps) {
+export function DeviceMenuGroup({
+  kind,
+  devices,
+  value,
+  onValueChange,
+  blocked = false,
+  empty,
+}: DeviceMenuGroupProps) {
   const t = useT(callMessages);
   const name = useDeviceName(kind);
   const labelId = useId();
@@ -215,7 +234,7 @@ export function DeviceMenuGroup({ kind, devices, value, onValueChange }: DeviceM
       </div>
       {devices.length === 0 ? (
         <MenuItem disabled onSelect={() => undefined}>
-          {t(none[kind])}
+          {blocked ? t(blockedTexts[kind]) : (empty ?? t(none[kind]))}
         </MenuItem>
       ) : (
         <MenuRadioGroup value={value ?? ''} onValueChange={onValueChange}>

@@ -81,6 +81,43 @@ function Host() {
   );
 }
 
+/** The browser's devices and permissions, which a test changes (`changed` tells the page). */
+function fakeBrowser(
+  devices: Partial<MediaDeviceInfo>[],
+  permissions: Record<string, PermissionState>,
+) {
+  const listeners = new Set<() => void>();
+  const browser = {
+    devices,
+    permissions,
+    changed: () =>
+      act(async () => {
+        for (const listener of listeners) listener();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }),
+    restore: () => {
+      Reflect.deleteProperty(navigator, 'mediaDevices');
+      Reflect.deleteProperty(navigator, 'permissions');
+    },
+  };
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: {
+      enumerateDevices: () => Promise.resolve(browser.devices),
+      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+    },
+  });
+  Object.defineProperty(navigator, 'permissions', {
+    configurable: true,
+    value: {
+      query: ({ name }: { readonly name: string }) =>
+        Promise.resolve({ state: browser.permissions[name] }),
+    },
+  });
+  return browser;
+}
+
 async function openCall(
   options: {
     readonly strict?: boolean;
@@ -581,6 +618,109 @@ describe('the call window', () => {
       });
     } finally {
       Reflect.deleteProperty(navigator, 'mediaDevices');
+    }
+  });
+
+  test('the check before the camera was ever allowed: said so, never "not found"; once allowed and none there, "not found"', async () => {
+    const mic = { kind: 'audioinput', deviceId: 'default', label: 'Built-in microphone' } as const;
+    const browser = fakeBrowser(
+      // As Edge and Chrome before a grant: an entry of the kind, without id and label.
+      [mic, { kind: 'videoinput', deviceId: '', label: '' }],
+      { microphone: 'granted', camera: 'prompt' },
+    );
+    try {
+      await openCall();
+      expect(await screen.findByText(/^The camera has not been allowed yet\./)).toBeTruthy();
+      expect(screen.queryByText(/found/)).toBeNull();
+      // Not even an entry, still not allowed: not said either (nobody has asked for one).
+      browser.devices = [mic];
+      await browser.changed();
+      expect(screen.queryByText(/No camera/)).toBeNull();
+      // Refused before this call: the refusal's words and what to do, without an attempt.
+      browser.permissions.camera = 'denied';
+      await browser.changed();
+      expect(await screen.findByText('Camera permission was refused.')).toBeTruthy();
+      expect(screen.getByText(/^The browser does not allow the camera/)).toBeTruthy();
+      browser.permissions.camera = 'granted';
+      await browser.changed();
+      expect(await screen.findByText('No camera found.')).toBeTruthy();
+    } finally {
+      browser.restore();
+    }
+  });
+
+  test('the menu of a call says the same, also of the speakers', async () => {
+    const browser = fakeBrowser(
+      [
+        { kind: 'audioinput', deviceId: '', label: '' },
+        { kind: 'videoinput', deviceId: '', label: '' },
+        { kind: 'audiooutput', deviceId: '', label: '' },
+      ],
+      { microphone: 'prompt', camera: 'prompt' },
+    );
+    Object.defineProperty(HTMLMediaElement.prototype, 'setSinkId', {
+      configurable: true,
+      value: () => Promise.resolve(),
+    });
+    try {
+      await openCall({ via: 'answer' });
+      await userEvent.click(await screen.findByRole('button', { name: 'More actions' }));
+      const menu = await screen.findByRole('menu');
+      expect(menu.textContent).toContain('Not allowed yet: turn the camera on');
+      expect(menu.textContent).toContain('Listed once the microphone is allowed');
+      expect(menu.textContent).not.toMatch(/found/);
+    } finally {
+      Reflect.deleteProperty(HTMLMediaElement.prototype, 'setSinkId');
+      browser.restore();
+    }
+  });
+
+  test('a camera that cannot be opened in a switch: the menu marks the one in use; "Try again" tries the chosen one', async () => {
+    const browser = fakeBrowser(
+      [
+        { kind: 'videoinput', deviceId: 'built-in', label: 'Built-in camera' },
+        { kind: 'videoinput', deviceId: 'usb', label: 'USB camera' },
+      ],
+      { microphone: 'granted', camera: 'granted' },
+    );
+    window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ camera: 'built-in' }));
+    const marked = async (): Promise<string | null | undefined> => {
+      await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
+      const items = await screen.findAllByRole('menuitemradio');
+      const name = items.find((item) => item.getAttribute('aria-checked') === 'true')?.textContent;
+      await userEvent.keyboard('{Escape}');
+      return name;
+    };
+    try {
+      await openCall({ via: 'answer' });
+      const camera = await screen.findByRole('button', { name: 'Camera' });
+      await userEvent.click(camera);
+      await waitFor(() => {
+        expect(camera.getAttribute('aria-pressed')).toBe('true');
+      });
+      library.refused.set(
+        'usb',
+        Object.assign(new Error('Could not start'), { name: 'NotReadableError' }),
+      );
+      await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
+      await userEvent.click(await screen.findByRole('menuitemradio', { name: 'USB camera' }));
+      expect((await screen.findByRole('alert')).textContent).toContain('could not be started');
+      expect(camera.getAttribute('aria-pressed')).toBe('true');
+      expect(await marked()).toBe('Built-in camera');
+      // Still refused: tried, and said again.
+      await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => {
+        expect(reports.map((report) => report.message)).toHaveLength(1);
+      });
+      expect(screen.getByRole('alert')).toBeTruthy();
+      library.refused.clear();
+      await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('alert')).toBeNull();
+      });
+      expect(await marked()).toBe('USB camera');
+    } finally {
+      browser.restore();
     }
   });
 

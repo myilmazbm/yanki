@@ -14,7 +14,6 @@ import {
   createLocalVideoTrack,
   LogLevel,
   Room,
-  RoomEvent,
   ScreenSharePresets,
   setLogLevel,
   Track,
@@ -29,13 +28,7 @@ import type {
 } from 'livekit-client';
 import { createCallMediaSession } from './callMedia.ts';
 import type { CallMediaOptions, CallMediaSession } from './callMedia.ts';
-import type {
-  LibLocalParticipant,
-  LibRoom,
-  MediaLibrary,
-  MediaSource,
-  RoomEventName,
-} from './library.ts';
+import type { LibLocalParticipant, LibRoom, MediaLibrary, MediaSource } from './library.ts';
 import { keepTrying } from './reconnect.ts';
 
 // The library logs to the console at `info` by default (its own lines name no token: the signal
@@ -98,29 +91,6 @@ const SOURCES: Readonly<Record<MediaSource, Track.Source>> = {
 /** A test rig's switch (localStorage, `'1'`): screen sharing offers this tab only. */
 export const SHARE_THIS_TAB_KEY = 'yanki.call.shareThisTab';
 
-/** The library's names of the events the wrapper listens to. */
-export const ROOM_EVENTS: Readonly<Record<RoomEventName, RoomEvent>> = {
-  signalReconnecting: RoomEvent.SignalReconnecting,
-  reconnecting: RoomEvent.Reconnecting,
-  reconnected: RoomEvent.Reconnected,
-  disconnected: RoomEvent.Disconnected,
-  participantConnected: RoomEvent.ParticipantConnected,
-  participantDisconnected: RoomEvent.ParticipantDisconnected,
-  trackPublished: RoomEvent.TrackPublished,
-  trackUnpublished: RoomEvent.TrackUnpublished,
-  trackSubscribed: RoomEvent.TrackSubscribed,
-  trackUnsubscribed: RoomEvent.TrackUnsubscribed,
-  trackMuted: RoomEvent.TrackMuted,
-  trackUnmuted: RoomEvent.TrackUnmuted,
-  localTrackPublished: RoomEvent.LocalTrackPublished,
-  localTrackUnpublished: RoomEvent.LocalTrackUnpublished,
-  activeSpeakersChanged: RoomEvent.ActiveSpeakersChanged,
-  connectionQualityChanged: RoomEvent.ConnectionQualityChanged,
-  audioPlaybackChanged: RoomEvent.AudioPlaybackStatusChanged,
-  participantPermissionsChanged: RoomEvent.ParticipantPermissionsChanged,
-  participantMetadataChanged: RoomEvent.ParticipantMetadataChanged,
-};
-
 /** The library's room seen through the wrapper's seam. */
 function adaptRoom(room: Room): LibRoom {
   const local = room.localParticipant;
@@ -178,11 +148,12 @@ function adaptRoom(room: Room): LibRoom {
     disconnect: (stopTracks) => room.disconnect(stopTracks),
     startAudio: () => room.startAudio(),
     switchActiveDevice: (kind, deviceId) => room.switchActiveDevice(kind, deviceId),
+    // The wrapper's names of the events are the library's own (the compiler checks each).
     on(event, listener) {
-      room.on(ROOM_EVENTS[event], listener);
+      room.on(event, listener);
     },
     off(event, listener) {
-      room.off(ROOM_EVENTS[event], listener);
+      room.off(event, listener);
     },
   };
 }

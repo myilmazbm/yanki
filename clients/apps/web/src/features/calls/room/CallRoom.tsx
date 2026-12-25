@@ -526,7 +526,9 @@ function InCall({
   if (!large && (call.kind === 'meeting' || snapshot.remotes.length + 1 > SMALL_CALL_MAX))
     setLarge(true);
 
-  const lists = useDevices(`${String(snapshot.self.micOn)}${String(snapshot.self.cameraOn)}`);
+  const { micOn, cameraOn, micProblem, cameraProblem } = snapshot.self;
+  // Turned on, or refused: what the browser shows may have changed.
+  const lists = useDevices([micOn, cameraOn, micProblem, cameraProblem].join());
   const choose = (kind: DeviceKind, id: string): void => {
     setPrefs(writeDevicePrefs({ [kind]: id }));
     void media.chooseDevice(kind, id);
@@ -645,7 +647,7 @@ function InCall({
               </Button>
             </p>
           ) : null}
-          <Problems media={media} snapshot={snapshot} />
+          <Problems media={media} snapshot={snapshot} prefs={prefs} />
           {large ? (
             // The meeting's views (m5-web-meeting); while their chunk loads, the controls alone. A
             // chunk that cannot be loaded leaves the small call's tiles and the controls with the
@@ -843,13 +845,61 @@ function problemText(kind: 'microphone' | 'camera', problem: DeviceProblem) {
   return PROBLEM_TEXT[kind][problem];
 }
 
+/**
+ * "Try again": turns the kind on. One that is on has a problem when the device chosen for it could
+ * not be opened (the one before goes on): the chosen device, the remembered one, is tried again.
+ */
+function tryAgain(
+  media: CallMediaSession,
+  { self }: MediaSnapshot,
+  prefs: DevicePrefs,
+  kind: 'microphone' | 'camera',
+): void {
+  const id = prefs[kind];
+  if ((kind === 'microphone' ? self.micOn : self.cameraOn) && id !== undefined)
+    void media.chooseDevice(kind, id);
+  else void (kind === 'microphone' ? media.setMicrophone(true) : media.setCamera(true));
+}
+
+/** The device the lists mark: the one in use (or the one turning the kind on opens). */
+function markedDevice(
+  { self }: MediaSnapshot,
+  lists: DeviceLists,
+  prefs: DevicePrefs,
+  kind: 'microphone' | 'camera',
+): string | undefined {
+  return (
+    presentDevice(lists[kind], kind === 'microphone' ? self.micDevice : self.cameraDevice) ??
+    presentDevice(lists[kind], prefs[kind])
+  );
+}
+
+const WAITING_TEXT = {
+  microphone: ['micWaiting', 'micWaitingShort'],
+  camera: ['cameraWaiting', 'cameraWaitingShort'],
+  speaker: ['speakerWaiting', 'speakerWaitingShort'],
+} as const;
+
+/** What an empty list of a kind says (`short`: in the menu); `undefined`: none was found. */
+function useEmptyText({ self }: MediaSnapshot, lists: DeviceLists, short: boolean) {
+  const t = useT(roomMessages);
+  // A kind whose opening was tried, and the browser answered that there is none.
+  const none = { microphone: self.micProblem, camera: self.cameraProblem, speaker: undefined };
+  return (kind: DeviceKind): string | undefined =>
+    lists.access[kind] === 'granted' || none[kind] === 'none'
+      ? undefined
+      : t(WAITING_TEXT[kind][short ? 1 : 0]);
+}
+
 /** A device that failed, in a sentence, with a retry. */
 function Problems({
   media,
   snapshot,
+  prefs,
 }: {
   readonly media: CallMediaSession;
   readonly snapshot: MediaSnapshot;
+  readonly prefs: DevicePrefs;
 }) {
   const t = useT(roomMessages);
   const lines: ReactNode[] = [];
@@ -859,7 +909,9 @@ function Problems({
       <ProblemLine
         key="microphone"
         text={t(problemText('microphone', micProblem))}
-        onRetry={() => void media.setMicrophone(true)}
+        onRetry={() => {
+          tryAgain(media, snapshot, prefs, 'microphone');
+        }}
       />,
     );
   if (cameraProblem !== undefined)
@@ -867,7 +919,9 @@ function Problems({
       <ProblemLine
         key="camera"
         text={t(problemText('camera', cameraProblem))}
-        onRetry={() => void media.setCamera(true)}
+        onRetry={() => {
+          tryAgain(media, snapshot, prefs, 'camera');
+        }}
       />,
     );
   return lines.length === 0 ? null : <div className="yc:flex yc:flex-col yc:gap-1">{lines}</div>;
@@ -890,17 +944,20 @@ function ProblemLine({ text, onRetry }: { readonly text: string; readonly onRetr
 }
 
 function DeviceMenu({
+  snapshot,
   lists,
   prefs,
   onChoose,
   viewer,
 }: {
+  readonly snapshot: MediaSnapshot;
   readonly lists: DeviceLists;
   readonly prefs: DevicePrefs;
   readonly onChoose: (kind: DeviceKind, id: string) => void;
   /** A webinar's viewer chooses only the speaker (m5-web-meeting). */
   readonly viewer: boolean;
 }) {
+  const empty = useEmptyText(snapshot, lists, true);
   if (viewer && !speakerChoice()) return null;
   return (
     <Menu align="end" trigger={<CallAction kind="more" />}>
@@ -909,7 +966,9 @@ function DeviceMenu({
           <DeviceMenuGroup
             kind="microphone"
             devices={lists.microphone}
-            value={presentDevice(lists.microphone, prefs.microphone)}
+            value={markedDevice(snapshot, lists, prefs, 'microphone')}
+            blocked={lists.access.microphone === 'denied'}
+            empty={empty('microphone')}
             onValueChange={(id) => {
               onChoose('microphone', id);
             }}
@@ -918,7 +977,9 @@ function DeviceMenu({
           <DeviceMenuGroup
             kind="camera"
             devices={lists.camera}
-            value={presentDevice(lists.camera, prefs.camera)}
+            value={markedDevice(snapshot, lists, prefs, 'camera')}
+            blocked={lists.access.camera === 'denied'}
+            empty={empty('camera')}
             onValueChange={(id) => {
               onChoose('camera', id);
             }}
@@ -932,6 +993,7 @@ function DeviceMenu({
             kind="speaker"
             devices={lists.speaker}
             value={presentDevice(lists.speaker, prefs.speaker)}
+            empty={empty('speaker')}
             onValueChange={(id) => {
               onChoose('speaker', id);
             }}
@@ -987,7 +1049,13 @@ export function CallControlsRow({
           />
         </>
       )}
-      <DeviceMenu lists={lists} prefs={prefs} onChoose={onChoose} viewer={viewer} />
+      <DeviceMenu
+        snapshot={snapshot}
+        lists={lists}
+        prefs={prefs}
+        onChoose={onChoose}
+        viewer={viewer}
+      />
       {extra}
       <CallAction
         kind="leave"
@@ -1072,13 +1140,20 @@ function PreJoin({
   const { self } = snapshot;
   const level = useLevel(media, self.micOn);
   const join = useRef<HTMLButtonElement>(null);
+  const empty = useEmptyText(snapshot, lists, false);
+  // Refused before this call: said as a refusal in it is (in the shell the policy refuses, K6).
+  const problemOf = (kind: 'microphone' | 'camera'): DeviceProblem | undefined =>
+    (kind === 'microphone' ? self.micProblem : self.cameraProblem) ??
+    (lists.access[kind] === 'denied' ? (desktopShell() === null ? 'denied' : 'system') : undefined);
+  const micProblem = problemOf('microphone');
+  const cameraProblem = problemOf('camera');
   const hint = (kind: 'microphone' | 'camera', problem: DeviceProblem | undefined) =>
     problem === undefined ? undefined : (
       <ProblemLine
         text={t(problemText(kind, problem))}
-        onRetry={() =>
-          void (kind === 'microphone' ? media.setMicrophone(true) : media.setCamera(true))
-        }
+        onRetry={() => {
+          tryAgain(media, snapshot, prefs, kind);
+        }}
       />
     );
   const blocked = (problem: DeviceProblem | undefined): boolean =>
@@ -1119,18 +1194,19 @@ function PreJoin({
               kind="microphone"
               devices={lists.microphone}
               value={
-                presentDevice(lists.microphone, prefs.microphone) ?? lists.microphone.at(0)?.id
+                markedDevice(snapshot, lists, prefs, 'microphone') ?? lists.microphone.at(0)?.id
               }
               onValueChange={(id) => {
                 onChoose('microphone', id);
               }}
-              blocked={blocked(self.micProblem)}
-              hint={hint('microphone', self.micProblem)}
+              blocked={blocked(micProblem)}
+              hint={hint('microphone', micProblem)}
+              empty={empty('microphone')}
               preview={
-                blocked(self.micProblem) ? undefined : (
+                blocked(micProblem) ? undefined : (
                   <>
                     <LevelMeter level={level} />
-                    {self.micProblem === undefined ? null : hint('microphone', self.micProblem)}
+                    {hint('microphone', micProblem)}
                   </>
                 )
               }
@@ -1138,17 +1214,14 @@ function PreJoin({
             <DeviceSelect
               kind="camera"
               devices={lists.camera}
-              value={presentDevice(lists.camera, prefs.camera) ?? lists.camera.at(0)?.id}
+              value={markedDevice(snapshot, lists, prefs, 'camera') ?? lists.camera.at(0)?.id}
               onValueChange={(id) => {
                 onChoose('camera', id);
               }}
-              blocked={blocked(self.cameraProblem)}
-              hint={hint('camera', self.cameraProblem)}
-              preview={
-                blocked(self.cameraProblem) || self.cameraProblem === undefined
-                  ? undefined
-                  : hint('camera', self.cameraProblem)
-              }
+              blocked={blocked(cameraProblem)}
+              hint={hint('camera', cameraProblem)}
+              empty={empty('camera')}
+              preview={blocked(cameraProblem) ? undefined : hint('camera', cameraProblem)}
             />
           </>
         )}
@@ -1157,6 +1230,7 @@ function PreJoin({
             kind="speaker"
             devices={lists.speaker}
             value={presentDevice(lists.speaker, prefs.speaker) ?? lists.speaker.at(0)?.id}
+            empty={empty('speaker')}
             onValueChange={(id) => {
               onChoose('speaker', id);
             }}

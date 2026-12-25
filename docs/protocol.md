@@ -2368,7 +2368,8 @@ sıralayıcıdan geçmez, kaçırılan ipucu yeniden gönderilmez; doğrusu `GET
      medyasını bırakır ve "başka cihazda sürüyor" der. Aramayı geri almak kullanıcının eylemidir: yeni bir `requestId` ile `join`.
      **Yenilenen sekme** (P52 a) bu eylemi kendisi yapar: koltuğu kendi yenilenmesine dek tutan sekme (gerçek bir yenileme, sayfa
      gittikten sonraki 60 saniye içinde) aramayı okur ve sormadan bir kez yeniden katılır; mikrofon sayfa giderkenki hâlindedir ve
-     hiçbir zaman ondan açık değildir, kamera kapalıdır. Kopyalanan sekme ve tarayıcının geri getirdiği oturum koltuk almaz. Sayfa
+     hiçbir zaman ondan açık değildir, kamera kapalıdır. Yenilendiğinde "Katılmadan önce" denetiminde duran sekme denetimi
+     yeniden gösterir. Kopyalanan sekme ve tarayıcının geri getirdiği oturum koltuk almaz. Sayfa
      giderken medya bağlantısı LiveKit'e ayrıldığını söyler; koltuk bu yüzden bitmez (yukarıda "Medyanın gitmesi ayrılış değildir").
   6. **Okuma** (T1 a). İstemci **her `Welcome`'dan ve her `ResyncRequired`'dan sonra** `GET /api/v1/calls`'u çağırır:
      `Welcome`'dan sonra gecikmesiz (zil otuz saniye sürer; `/sync`'in yeniden bağlanma gecikmesi burada yoktur),

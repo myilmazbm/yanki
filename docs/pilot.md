@@ -605,10 +605,15 @@ Aramalar ve toplantılar için aynı mailin ikinci yarısı:
 > (<Edge ya da Chrome>) ya da masaüstü uygulamasında çalışır.
 >
 > - **Kulaklık kullanın.** Tarayıcı yankıyı bastırır, ama kulaklıkla ses ikiniz için de daha temiz olur.
-> - **Kamera ve mikrofon izni.** Tarayıcı ilk aramada kamera ve mikrofon için izin ister: "İzin ver" deyin. Yanlışlıkla
+> - **Kamera ve mikrofon izni.** Tarayıcı ilk aramada mikrofon, kamerayı ilk açtığınızda kamera için izin ister: "İzin
+>   ver" deyin. "Kameraya henüz izin verilmedi" yazısı bir arıza değildir: kamerayı açınca izin sorulur. Yanlışlıkla
 >   engellediyseniz adres çubuğundaki kilit simgesinden kamera ve mikrofona izin verin. Masaüstü uygulaması izin sormaz.
 >   Uygulama "Windows kameraya (ya da mikrofona) erişimi engelliyor" derse: Windows Ayarları > Gizlilik ve güvenlik >
 >   Kamera (ya da Mikrofon); oradaki erişimi ve "masaüstü uygulamalarının erişmesine izin ver"i açın.
+> - **Mikrofon ya da kamera değiştirmek.** Aramadayken "Diğer işlemler" menüsünden seçersiniz. Seçtiğiniz aygıt açılamazsa
+>   (çoğu kez başka bir program kullanıyordur) Yankı bunu yazar ve önceki aygıtla devam eder; o programı kapatıp "Yeniden
+>   dene"ye basın. Aramada kullandığınız aygıtı çıkarırsanız mikrofon (ya da kamera) kapanır ve ekranda yazar: düğmesine
+>   yeniden basınca sistemin varsayılan aygıtı açılır. Menüde işaretli olan, o an kullanılandır.
 > - **Arama nasıl çalar.** Birebir konuşmada ve en çok sekiz kişilik grupta herkes aranır; zil 30 saniye çalar.
 >   Daha büyük grupta ve kanalda kimse aranmaz: konuşmanın üstünde "toplantı sürüyor" bandı ve "Katıl" düğmesi görünür. Başka
 >   bir aramadayken gelen arama zil çalmaz, sessizce görünür; cevapsız arama konuşmada bir kart olarak kalır. Bir aramaya aynı

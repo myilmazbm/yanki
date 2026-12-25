@@ -10,7 +10,16 @@ export interface DeviceOption {
   readonly label: string;
 }
 
-export type DeviceLists = Readonly<Record<DeviceKind, readonly DeviceOption[]>>;
+/**
+ * Whether the browser shows a kind's devices: only with `granted` does an empty list mean that
+ * there is none. `waiting`: not allowed yet (nobody has asked, or the browser does not say). The
+ * speakers are shown with the microphone's permission.
+ */
+export type DeviceAccess = 'granted' | 'waiting' | 'denied';
+
+export type DeviceLists = Readonly<Record<DeviceKind, readonly DeviceOption[]>> & {
+  readonly access: Readonly<Record<DeviceKind, DeviceAccess>>;
+};
 
 /**
  * Why a microphone or camera could not be used:
@@ -86,23 +95,47 @@ const KINDS: Readonly<Record<MediaDeviceKind, DeviceKind>> = {
   audiooutput: 'speaker',
 };
 
-export const NO_DEVICES: DeviceLists = { microphone: [], camera: [], speaker: [] };
+/** Before the browser was asked. */
+export const NO_DEVICES: DeviceLists = {
+  microphone: [],
+  camera: [],
+  speaker: [],
+  access: { microphone: 'waiting', camera: 'waiting', speaker: 'waiting' },
+};
 
-/** The browser's devices by kind (labels are empty before a permission was given). */
+/**
+ * The browser's devices by kind. Before a kind is allowed Edge and Chrome list one entry of it
+ * without id and label when there is such a device, and none when there is not.
+ */
 export async function listDevices(): Promise<DeviceLists> {
   const media = navigator.mediaDevices as MediaDevices | undefined;
   if (media?.enumerateDevices === undefined) return NO_DEVICES;
+  // The permissions first: one given in between must not make a list read before it look empty.
+  const [microphone, camera] = await Promise.all([
+    permissionOf('microphone'),
+    permissionOf('camera'),
+  ]);
+  const accessOf = (state: PermissionState | undefined): DeviceAccess =>
+    state === undefined || state === 'prompt' ? 'waiting' : state;
+  const access = {
+    microphone: accessOf(microphone),
+    camera: accessOf(camera),
+    speaker: accessOf(microphone),
+  };
   const found = await media.enumerateDevices().catch(() => []);
   const lists: Record<DeviceKind, DeviceOption[]> = { microphone: [], camera: [], speaker: [] };
   for (const device of found) {
     const kind = KINDS[device.kind];
     // Chromium lists "default" and "communications" next to the real devices; the remembered id is
-    // one of those as well, so they stay. A device without an id is a pre-permission placeholder.
-    if (device.deviceId === '') continue;
+    // one of those as well, so they stay. A device without an id is there, but not shown yet.
+    if (device.deviceId === '') {
+      if (access[kind] === 'granted') access[kind] = 'waiting';
+      continue;
+    }
     if (!lists[kind].some((d) => d.id === device.deviceId))
       lists[kind].push({ id: device.deviceId, label: device.label });
   }
-  return lists;
+  return { ...lists, access };
 }
 
 /** The output can be chosen (`setSinkId`; Chromium and WebView2). */

@@ -43,6 +43,7 @@
 import type { CallMedia as MediaPair, CallMediaPort, CallMediaSignal } from '@yanki/core/calls';
 import type { DeviceKind, DeviceProblem, OpenedKind } from './devices.ts';
 import type {
+  ExactDevice,
   LibLocalTrack,
   LibParticipant,
   LibRoom,
@@ -124,14 +125,20 @@ export interface SelfView {
    */
   readonly recheck: number;
   /** Why the microphone or camera is not available, when it failed. */
-  readonly micProblem?: DeviceProblem;
-  readonly cameraProblem?: DeviceProblem;
+  readonly micProblem?: DeviceProblem | undefined;
+  readonly cameraProblem?: DeviceProblem | undefined;
+  /**
+   * The device in use while the kind is on (the browser's id for it, also when it is not the one
+   * chosen); while it is off, the chosen one, which turning it on opens.
+   */
+  readonly micDevice?: string | undefined;
+  readonly cameraDevice?: string | undefined;
   /** The microphone or camera is being opened. */
   readonly micBusy: boolean;
   readonly cameraBusy: boolean;
   /** This device shares a screen (m5-web-meeting), and what kind of surface. */
   readonly screenOn: boolean;
-  readonly screenSurface?: ScreenSurface;
+  readonly screenSurface?: ScreenSurface | undefined;
   /** The browser's picker is open. */
   readonly screenBusy: boolean;
 }
@@ -152,7 +159,7 @@ export interface MediaSnapshot {
   /** The browser refuses to play the call's sound until the person presses something. */
   readonly audioBlocked: boolean;
   /** The chosen speaker (`undefined`: the system's default). */
-  readonly speaker?: string;
+  readonly speaker?: string | undefined;
 }
 
 /** Plays the others' audio: an element per track, kept out of the layout. */
@@ -229,6 +236,8 @@ export interface CallMediaSession {
    * Another device of a kind (a speaker takes effect on the call's sound). It never turns a
    * microphone or camera on: one that is off in the call opens the chosen device when the person
    * turns it on. On the check a kind not opened yet opens its preview (only the person sees it).
+   * One that is on moves once the new device has opened; until then, and when it cannot be opened,
+   * the one in use goes on (the failure is its problem while the kind stays on).
    */
   chooseDevice(kind: DeviceKind, deviceId: string): Promise<void>;
   /** After `audioBlocked`, from the person's press. */
@@ -245,7 +254,7 @@ export interface CallMediaSession {
   dispose(): void;
 }
 
-const NOT_BUSY = { micBusy: false, cameraBusy: false } as const;
+const OWN_KINDS = ['microphone', 'camera', 'screen'] as const;
 
 export function createCallMediaSession(options: CallMediaOptions): CallMediaSession {
   const { library, audio } = options;
@@ -265,15 +274,19 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   /** P50, P53: `SelfView.recheck`. */
   let recheck = 0;
   let speaker: string | undefined;
-  let microphone: LibLocalTrack | null = null;
-  let camera: LibLocalTrack | null = null;
-  let screen: LibLocalTrack | null = null;
+  /** This device's tracks. */
+  const own: Record<OpenedKind, LibLocalTrack | null> = {
+    microphone: null,
+    camera: null,
+    screen: null,
+  };
   let screenBusy = false;
   /** The remote videos on screen (`showVideo`); `null`: all. */
   let shown: ReadonlySet<string> | null = null;
-  let micProblem: DeviceProblem | undefined;
-  let cameraProblem: DeviceProblem | undefined;
-  let busy: { micBusy: boolean; cameraBusy: boolean } = NOT_BUSY;
+  const problems: { microphone?: DeviceProblem | undefined; camera?: DeviceProblem | undefined } =
+    {};
+  /** Being opened now. */
+  const busy = { microphone: false, camera: false };
   let analyser: { track: MediaStreamTrack; level(): number; cleanup(): void } | null = null;
   /** The devices the person chose (a device opened again opens the same one). */
   const chosen: { microphone?: string | undefined; camera?: string | undefined } = {};
@@ -290,16 +303,19 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   function build(): MediaSnapshot {
     const local = room?.localParticipant;
     const self: SelfView = {
-      micOn: microphone !== null && !microphone.isMuted,
-      cameraOn: camera !== null && !camera.isMuted,
+      micOn: own.microphone?.isMuted === false,
+      cameraOn: own.camera?.isMuted === false,
       speaking: joined && local?.isSpeaking === true,
       canPublish: publishAllowed(),
       recheck,
-      ...(micProblem === undefined ? {} : { micProblem }),
-      ...(cameraProblem === undefined ? {} : { cameraProblem }),
-      ...busy,
-      screenOn: screen !== null,
-      ...surfaceOf(screen),
+      micProblem: problems.microphone,
+      cameraProblem: problems.camera,
+      micDevice: deviceNow('microphone'),
+      cameraDevice: deviceNow('camera'),
+      micBusy: busy.microphone,
+      cameraBusy: busy.camera,
+      screenOn: own.screen !== null,
+      screenSurface: surfaceOf(own.screen),
       screenBusy,
     };
     const remotes: RemoteView[] = [];
@@ -312,7 +328,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       self,
       remotes,
       audioBlocked,
-      ...(speaker === undefined ? {} : { speaker }),
+      speaker,
     };
   }
 
@@ -416,15 +432,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     leaveRoom();
     phase = 'idle';
     joined = false;
-    analyser?.cleanup();
-    analyser = null;
-    for (const entry of videos.values()) unbindVideo(entry);
-    microphone?.stop();
-    camera?.stop();
-    screen?.stop();
-    microphone = null;
-    camera = null;
-    screen = null;
+    for (const kind of OWN_KINDS) drop(kind);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -527,9 +535,10 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
 
   function localTracks(): [LibLocalTrack, MediaSource][] {
     const tracks: [LibLocalTrack, MediaSource][] = [];
-    if (microphone !== null) tracks.push([microphone, 'microphone']);
-    if (camera !== null) tracks.push([camera, 'camera']);
-    if (screen !== null) tracks.push([screen, 'screen_share']);
+    for (const kind of OWN_KINDS) {
+      const track = own[kind];
+      if (track !== null) tracks.push([track, kind === 'screen' ? 'screen_share' : kind]);
+    }
     return tracks;
   }
 
@@ -548,21 +557,18 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   /** Without the right to publish nothing of this device is captured or published. */
   function enforcePermission(): void {
     if (publishAllowed()) return;
-    drop('microphone');
-    drop('camera');
-    drop('screen');
+    for (const kind of OWN_KINDS) drop(kind);
   }
 
   /** A local track goes: out of the room, stopped (the device's light goes out). */
-  function drop(kind: 'microphone' | 'camera' | 'screen'): void {
-    const track = kind === 'microphone' ? microphone : kind === 'camera' ? camera : screen;
+  function drop(kind: OpenedKind): void {
+    const track = own[kind];
     if (track === null) return;
+    own[kind] = null;
     if (kind === 'microphone') {
-      microphone = null;
       analyser?.cleanup();
       analyser = null;
-    } else if (kind === 'camera') camera = null;
-    else screen = null;
+    }
     if (room !== null)
       void room.localParticipant.unpublishTrack(track, false).catch(() => undefined);
     track.stop();
@@ -627,7 +633,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   // ---------------------------------------------------------------------------------------------
 
   function trackFor(key: string): LibTrack | null {
-    if (key === 'self') return camera;
+    if (key === 'self') return own.camera;
     if (room === null || (phase !== 'connected' && phase !== 'signal-lost')) return null;
     const screen = key.endsWith(':screen');
     const identity = screen ? key.slice(0, -':screen'.length) : key;
@@ -674,7 +680,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       changed();
       return 'shared';
     }
-    if (disposed || screen !== null || screenBusy || !publishAllowed()) return 'failed';
+    if (disposed || own.screen !== null || screenBusy || !publishAllowed()) return 'failed';
     screenBusy = true;
     changed();
     let track: LibLocalTrack;
@@ -695,10 +701,10 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       changed();
       return 'failed';
     }
-    screen = track;
+    own.screen = track;
     // The browser's own "stop sharing" ends the track: the share is over.
     track.on('ended', () => {
-      if (screen !== track) return;
+      if (own.screen !== track) return;
       drop('screen');
       changed();
     });
@@ -715,22 +721,31 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   // ---------------------------------------------------------------------------------------------
 
   function setBusy(kind: 'microphone' | 'camera', value: boolean): void {
-    busy = kind === 'microphone' ? { ...busy, micBusy: value } : { ...busy, cameraBusy: value };
+    busy[kind] = value;
     changed();
-  }
-
-  /** Keeps `kind`'s problem (`undefined`: none). */
-  function setProblem(kind: 'microphone' | 'camera', problem: DeviceProblem | undefined): void {
-    if (kind === 'microphone') micProblem = problem;
-    else cameraProblem = problem;
   }
 
   /** `kind` could not be opened: what it means is kept as its problem, and it is told. */
   async function failed(kind: 'microphone' | 'camera', error: unknown): Promise<void> {
-    const problem = await options.classify(error, kind);
-    setProblem(kind, problem);
-    if (problem !== 'denied') options.openFailed?.(kind, error);
+    problems[kind] = await options.classify(error, kind);
+    if (problems[kind] !== 'denied') options.openFailed?.(kind, error);
   }
+
+  /** `SelfView.micDevice`, `cameraDevice`. */
+  function deviceNow(kind: 'microphone' | 'camera'): string | undefined {
+    const track = own[kind];
+    return track === null || track.isMuted ? chosen[kind] : captured(track);
+  }
+
+  const create = (
+    kind: 'microphone' | 'camera',
+    deviceId: string | ExactDevice | undefined,
+  ): Promise<LibLocalTrack> =>
+    kind === 'microphone' ? library.createMicrophone(deviceId) : library.createCamera(deviceId);
+
+  /** `false`: the browser no longer lists the device (unknown counts as listed). */
+  const listed = async (kind: 'microphone' | 'camera', id: string | undefined): Promise<boolean> =>
+    id === undefined || (await options.listed?.(kind, id)) !== false;
 
   /** Opens a device; a failure is kept as its problem. */
   async function open(
@@ -739,15 +754,12 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   ): Promise<LibLocalTrack | null> {
     setBusy(kind, true);
     try {
-      const track =
-        kind === 'microphone'
-          ? await library.createMicrophone(deviceId)
-          : await library.createCamera(deviceId);
+      const track = await create(kind, deviceId);
       if (disposed) {
         track.stop();
         return null;
       }
-      setProblem(kind, undefined);
+      problems[kind] = undefined;
       watch(track, kind);
       return track;
     } catch (error) {
@@ -779,31 +791,33 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
    * moving a published microphone to the default device behind the person's back.
    */
   function watch(track: LibLocalTrack, kind: 'microphone' | 'camera'): void {
-    const mine = (): boolean => (kind === 'microphone' ? microphone : camera) === track;
+    const mine = (): boolean => own[kind] === track;
     const update = (): void => {
       if (mine()) changed();
     };
-    track.on('muted', update);
+    track.on('muted', () => {
+      if (!mine()) return;
+      // Off now, whoever turned it off: a problem it had while on was a failed switch's, and that
+      // is over. One that turned it off is said after this.
+      problems[kind] = undefined;
+      changed();
+    });
     track.on('unmuted', update);
     track.on('restarted', () => {
       // It captures again (also after the library's own restart): the problem is over.
       if (!mine()) return;
-      setProblem(kind, undefined);
+      problems[kind] = undefined;
       changed();
     });
     track.on('ended', () => {
       if (!mine()) return;
       void (async () => {
         await track.mute().catch(() => undefined);
-        const id = await track.getDeviceId(false).catch(() => undefined);
-        const listed =
-          id === undefined || options.listed === undefined
-            ? true
-            : await options.listed(kind, id).catch(() => true);
+        const there = await listed(kind, captured(track));
         if (!mine() || disposed) return;
-        setProblem(kind, listed ? 'in-use' : 'none');
+        problems[kind] = there ? 'in-use' : 'none';
         changed();
-        if (listed) options.trackEnded?.(kind, track.mediaStreamTrack);
+        if (there) options.trackEnded?.(kind, track.mediaStreamTrack);
       })();
     });
   }
@@ -814,24 +828,23 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     readonly cameraOn: boolean;
     readonly microphoneOn?: boolean;
   }): Promise<void> {
-    if (choice.microphone !== undefined) chosen.microphone = choice.microphone;
-    if (choice.camera !== undefined) chosen.camera = choice.camera;
+    chosen.microphone ??= choice.microphone;
+    chosen.camera ??= choice.camera;
     const opening: Promise<void>[] = [];
     // Off: nothing is captured until the person turns it on (`setMicrophone` opens it then).
-    if (microphone === null && choice.microphoneOn !== false)
+    if (own.microphone === null && choice.microphoneOn !== false)
       opening.push(openAndAdopt('microphone'));
-    if (choice.cameraOn && camera === null) opening.push(openAndAdopt('camera'));
+    if (choice.cameraOn && own.camera === null) opening.push(openAndAdopt('camera'));
     await Promise.all(opening);
   }
 
   /** A newly opened track becomes this device's (and is published when joined and allowed). */
   function adopt(track: LibLocalTrack, kind: 'microphone' | 'camera'): void {
-    if (disposed || !publishAllowed() || (kind === 'microphone' ? microphone : camera) !== null) {
+    if (disposed || !publishAllowed() || own[kind] !== null) {
       track.stop();
       return;
     }
-    if (kind === 'microphone') microphone = track;
-    else camera = track;
+    own[kind] = track;
     if (joined && room !== null && phase === 'connected' && teardown === null) {
       publish(room, track, kind);
       scheduleCheck(room, generation, 0);
@@ -840,29 +853,44 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   }
 
   /**
-   * Moves a track that is on to another device. The library stops the old capture first, so a
-   * failure leaves nothing captured on a track it still calls unmuted: it is muted, so the toggle
-   * shows it off and turning it on opens the device anew.
+   * Moves a track that is on to another device. The library stops the old capture before it asks
+   * for the new one, so the new device is opened first, beside it: one that cannot be opened
+   * leaves the old one running, which is then the chosen one again. While the new device is held
+   * open the library's own opening of it finds it running. A switch that fails even so has nothing
+   * captured on a track the library still calls unmuted: it is muted, so the toggle shows it off
+   * and turning it on opens the chosen device anew.
    */
   async function switchTo(
     track: LibLocalTrack,
     kind: 'microphone' | 'camera',
     deviceId: string,
   ): Promise<void> {
+    // Not when yet another device was chosen meanwhile (that switch says how it went), and not
+    // when the track is no longer this device's (the call was left).
+    const wanted = (): boolean => chosen[kind] === deviceId && own[kind] === track;
+    let opened: LibLocalTrack | undefined;
     try {
+      opened = await create(kind, { exact: deviceId });
+      if (!wanted()) return;
       await track.setDeviceId({ exact: deviceId });
+      // Turned off while the library was opening it: nothing stays open (turning it on opens it).
+      if (track.isMuted) track.mediaStreamTrack.stop();
+      else if (wanted()) problems[kind] = undefined;
     } catch (error) {
-      // Yet another device was chosen meanwhile: that switch is under way and says how it went.
-      if (chosen[kind] !== deviceId) return;
-      await track.mute().catch(() => undefined);
-      throw error;
+      if (!wanted()) return;
+      if (opened !== undefined) await track.mute().catch(() => undefined);
+      await failed(kind, error);
+      // Turned off meanwhile: the choice stays, for "Try again".
+      if (opened === undefined && wanted() && !track.isMuted) chosen[kind] = captured(track);
+    } finally {
+      opened?.stop();
     }
   }
 
   /** On or off; on again after a failure opens the device anew. */
   async function setDevice(kind: 'microphone' | 'camera', on: boolean): Promise<void> {
     if (disposed || !publishAllowed()) return;
-    const track = kind === 'microphone' ? microphone : camera;
+    const track = own[kind];
     if (track === null) {
       if (on) await openAndAdopt(kind);
       return;
@@ -873,14 +901,36 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       changed();
       return;
     }
+    // The call was left (or the right to publish taken back) while the browser was asked for its
+    // devices: the library would forget that the track was stopped, and open the device for good.
+    const left = (): boolean => own[kind] !== track;
     setBusy(kind, true);
     const id = chosen[kind];
     try {
-      await track.unmute();
+      // The chosen device, if it is there, unless the track (a microphone runs on while it is off)
+      // has it open: it was chosen while the kind was off, or is back after the default stood in.
+      if (
+        id !== undefined &&
+        (track.mediaStreamTrack.readyState === 'ended' || captured(track) !== id) &&
+        (await listed(kind, id)) &&
+        !left()
+      )
+        await track.setDeviceId({ exact: id });
+      if (left()) return;
+      try {
+        await track.unmute();
+      } catch (error) {
+        // The chosen device was unplugged: the system's default stands in for it.
+        const there = await listed(kind, id);
+        if (left()) return;
+        if (there) throw error;
+        await track.setDeviceId('default');
+        await track.unmute();
+      }
       // Another device chosen while this one was opening.
       const now = chosen[kind];
+      if (!track.isMuted) problems[kind] = undefined;
       if (now !== undefined && now !== id) await switchTo(track, kind, now);
-      if (!track.isMuted) setProblem(kind, undefined);
     } catch (error) {
       await failed(kind, error);
     } finally {
@@ -897,28 +947,21 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       return;
     }
     chosen[kind] = deviceId;
-    const track = kind === 'microphone' ? microphone : camera;
+    const track = own[kind];
     // On the check the choice opens the preview, unless one is opening: that takes it by itself.
-    if (track === null && !joined && !busy[kind === 'microphone' ? 'micBusy' : 'cameraBusy']) {
+    if (track === null && !joined && !busy[kind]) {
       await openAndAdopt(kind);
       return;
     }
     // Off: the choice waits for the person to turn it on. A problem was the device's before it.
     if (track === null || track.isMuted) {
-      await track?.setDeviceId({ exact: deviceId });
-      setProblem(kind, undefined);
+      problems[kind] = undefined;
       changed();
       return;
     }
-    setBusy(kind, true);
-    try {
-      await switchTo(track, kind, deviceId);
-      setProblem(kind, undefined);
-    } catch (error) {
-      await failed(kind, error);
-    } finally {
-      setBusy(kind, false);
-    }
+    // Not busy: the one in use goes on meanwhile, and the person can turn it off.
+    await switchTo(track, kind, deviceId);
+    changed();
   }
 
   return {
@@ -973,6 +1016,7 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       };
     },
     microphoneLevel() {
+      const { microphone } = own;
       if (microphone === null || microphone.isMuted) return 0;
       if (analyser?.track !== microphone.mediaStreamTrack) {
         analyser?.cleanup();
@@ -991,13 +1035,15 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   };
 }
 
-function surfaceOf(track: LibLocalTrack | null): { screenSurface?: ScreenSurface } {
-  // A fake track (tests) has no settings.
-  const settings = (track?.mediaStreamTrack as Partial<MediaStreamTrack> | undefined)?.getSettings;
-  const surface: unknown = settings?.call(track?.mediaStreamTrack).displaySurface;
+/** The device a track captures, as the browser names it. */
+const captured = (track: LibLocalTrack): string | undefined =>
+  track.mediaStreamTrack.getSettings().deviceId;
+
+function surfaceOf(track: LibLocalTrack | null): ScreenSurface | undefined {
+  const surface = track?.mediaStreamTrack.getSettings().displaySurface;
   return surface === 'monitor' || surface === 'window' || surface === 'browser'
-    ? { screenSurface: surface }
-    : {};
+    ? surface
+    : undefined;
 }
 
 function remoteView(participant: LibParticipant): RemoteView {
@@ -1011,6 +1057,6 @@ function remoteView(participant: LibParticipant): RemoteView {
     cameraOn: cam !== undefined && !cam.isMuted,
     screenOn: screen !== undefined && !screen.isMuted,
     speaking: participant.isSpeaking,
-    quality: quality === 'poor' ? 'poor' : quality === 'lost' ? 'lost' : 'good',
+    quality: quality === 'poor' || quality === 'lost' ? quality : 'good',
   };
 }

@@ -1,7 +1,7 @@
 // The call's devices (features/calls/room/devices.ts) and the media chunk's settings (media.ts):
 // each refusal and failure as the sentence's kind, the remembered choice and a vanished device,
 // T17's options as set, and the wrapper's names checked against the library's.
-import { DisconnectReason, RoomEvent } from 'livekit-client';
+import { DisconnectReason } from 'livekit-client';
 import { afterEach, describe, expect, test } from 'vitest';
 import { DISCONNECT_REASON } from '../../src/features/calls/room/callMedia.ts';
 import {
@@ -12,11 +12,7 @@ import {
   readDevicePrefs,
   writeDevicePrefs,
 } from '../../src/features/calls/room/devices.ts';
-import {
-  ROOM_EVENTS,
-  ROOM_OPTIONS,
-  SCREEN_PUBLISH_OPTIONS,
-} from '../../src/features/calls/room/media.ts';
+import { ROOM_OPTIONS, SCREEN_PUBLISH_OPTIONS } from '../../src/features/calls/room/media.ts';
 
 const named = (name: string, message = ''): Error => Object.assign(new Error(message), { name });
 
@@ -107,7 +103,7 @@ describe('the media chunk', () => {
     expect(SCREEN_PUBLISH_OPTIONS.degradationPreference).toBe('maintain-resolution');
   });
 
-  test("the wrapper's names are the library's", () => {
+  test("the wrapper's disconnect reasons are the library's", () => {
     expect(DISCONNECT_REASON).toEqual({
       clientInitiated: DisconnectReason.CLIENT_INITIATED,
       duplicateIdentity: DisconnectReason.DUPLICATE_IDENTITY,
@@ -115,9 +111,5 @@ describe('the media chunk', () => {
       participantRemoved: DisconnectReason.PARTICIPANT_REMOVED,
       roomDeleted: DisconnectReason.ROOM_DELETED,
     });
-    expect(ROOM_EVENTS.signalReconnecting).toBe(RoomEvent.SignalReconnecting);
-    expect(ROOM_EVENTS.reconnecting).toBe(RoomEvent.Reconnecting);
-    expect(ROOM_EVENTS.reconnected).toBe(RoomEvent.Reconnected);
-    expect(ROOM_EVENTS.disconnected).toBe(RoomEvent.Disconnected);
   });
 });
