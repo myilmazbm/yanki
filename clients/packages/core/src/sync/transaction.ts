@@ -32,6 +32,8 @@ export class Transaction {
   readonly messagesChanged = new Set<string>();
   /** Conversations whose hole check should not wait for the grace period (sync-detected). */
   readonly fillNow = new Set<string>();
+  /** A page the client read itself: no news of a hole for a fill that runs. */
+  page = false;
   /** A `/sync` is needed (unknown conversation, own membership change). */
   needSync = false;
   /** `GET /api/v1/teams` is needed (an unknown team id in a `/sync` row). */

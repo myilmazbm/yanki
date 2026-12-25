@@ -403,8 +403,8 @@ export async function runConvergence(
     const sent = new Map<string, string[]>(); // conversation → client clientMsgIds, send order
     /**
      * Sends that may leave the queue with their conversation: not on the server when the client was
-     * removed from it, and a `/sync` was answered before the client was added back. Without such an
-     * answer nothing told the client to drop them: they must go out.
+     * removed from it, and the server answered one process two `/sync` requests before the client was
+     * added back ("Outbox kuralları (T11)": two answers in a row). With fewer they must go out.
      */
     const mayGo = new Set<string>();
     /**
@@ -412,12 +412,22 @@ export async function runConvergence(
      * the queue although the server holds the message (its `Ack` was lost).
      */
     const editMayGo = new Set<string>();
-    /** Per conversation the client is removed from: both, and `syncsServed` at the removal. */
-    const atRemoval = new Map<string, { sends: string[]; queued: string[]; syncs: number }>();
+    /**
+     * Per conversation the client is removed from: both, `syncsServed` at the removal or the last
+     * crash since (a new process counts anew), and whether some process had two answers.
+     */
+    const atRemoval = new Map<
+      string,
+      { sends: string[]; queued: string[]; syncs: number; twice: boolean }
+    >();
+    const countAnswers = (before: { syncs: number; twice: boolean }): boolean => {
+      before.twice ||= h.syncsServed - before.syncs >= 2;
+      return before.twice;
+    };
     const settleRemoval = (c: string): void => {
       const before = atRemoval.get(c);
       atRemoval.delete(c);
-      if (before === undefined || h.syncsServed === before.syncs) return;
+      if (before === undefined || !countAnswers(before)) return;
       for (const id of before.sends) mayGo.add(id);
       for (const id of before.queued) editMayGo.add(id);
     };
@@ -665,6 +675,7 @@ export async function runConvergence(
               sends: (sent.get(c) ?? []).filter((id) => !stored.has(id)),
               queued: (await h.storage.listOutbox()).map((entry) => entry.clientMsgId),
               syncs: h.syncsServed,
+              twice: false,
             });
             h.server.removeMember(owner, c, h.userId);
             removed.add(c);
@@ -688,6 +699,10 @@ export async function runConvergence(
           h.server.dropClients();
           break;
         case 'crash':
+          for (const before of atRemoval.values()) {
+            countAnswers(before);
+            before.syncs = h.syncsServed;
+          }
           await h.crash();
           break;
         case 'wait':

@@ -70,6 +70,35 @@ describe('client convergence (pinned runs)', () => {
     ] as Command[]);
   });
 
+  it('a hole below a visibility frontier the client was not told of is closed by a fill', async () => {
+    // Removed and added back without the history: the fill's empty page closed nothing, and its own
+    // commit asked for the fill again at 0 ms, so the clock never moved on.
+    await runConvergence(1712488426, [
+      { kind: 'audit' },
+      { kind: 'client-send', conversation: 0 },
+      { kind: 'wait', ms: 0 },
+      { kind: 'audit' },
+      { kind: 'other-send', conversation: 0, actor: 0 },
+      { kind: 'client-react', conversation: 0, pick: 0, emoji: 0, add: false },
+      { kind: 'client-reply', conversation: 1, pick: 0 },
+      { kind: 'other-delete', conversation: 0, actor: 0, pick: 0 },
+      { kind: 'client-send', conversation: 0 },
+      { kind: 'other-send', conversation: 0, actor: 0 },
+      { kind: 'device-read', conversation: 0 },
+      { kind: 'other-send', conversation: 0, actor: 0 },
+      { kind: 'device-send', conversation: 0 },
+      { kind: 'level' },
+      { kind: 'device-read', conversation: 0 },
+      { kind: 'client-reply', conversation: 0, pick: 0 },
+      { kind: 'device-send', conversation: 0 },
+      { kind: 'other-send', conversation: 0, actor: 0 },
+      { kind: 'membership', conversation: 0, includeHistory: false },
+      { kind: 'client-edit', conversation: 0, pick: 0 },
+      { kind: 'membership', conversation: 0, includeHistory: false },
+      { kind: 'client-react', conversation: 0, pick: 0, emoji: 0, add: false },
+    ] as Command[]);
+  });
+
   it('an edit queued on a clientMsgId after a page stored the message keeps its order', async () => {
     // The send's Ack was dropped by a whole-queue overflow; a fill stored the message first.
     await runConvergence(

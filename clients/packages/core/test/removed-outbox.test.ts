@@ -43,6 +43,12 @@ async function after(h: ChatHarness, ms: number): Promise<void> {
   await h.advance(ms);
 }
 
+/** Steps the clock until the server has answered `count` `/sync` requests in all. */
+async function untilSyncs(h: ChatHarness, count: number): Promise<void> {
+  for (let i = 0; i < 100 && h.syncsServed < count; i += 1) await after(h, 50);
+  expect(h.syncsServed).toBe(count);
+}
+
 const bodies = (h: ChatHarness): string[] => h.client.outbox.list().map((e) => e.body);
 
 async function failedInAudit(h: ChatHarness): Promise<number> {
@@ -128,6 +134,63 @@ describe('a conversation the person left or was removed from', () => {
     release();
     await after(h, 5_000);
     expect(calls).toBeGreaterThan(1);
+    expect(h.client.engine.conversation(group)?.synced).toBe(true);
+    expect(bodies(h)).toEqual(['refused', 'refused']);
+    h.dispose();
+  });
+
+  it('keeps them when the person is added back after one /sync that missed the group', async () => {
+    const { h, owner, group } = await setup();
+    h.server.removeMember(owner, group, h.userId);
+    await h.settle();
+    const before = h.syncsServed;
+    await untilSyncs(h, before + 1);
+    // Applied, and the entries still wait for a second answer.
+    expect(h.client.engine.conversation(group)).toBeUndefined();
+    expect(bodies(h)).toEqual(['refused', 'refused']);
+    h.server.addMembers(owner, group, [h.userId]);
+    await after(h, 10_000);
+    expect(h.client.engine.conversation(group)?.synced).toBe(true);
+    expect(bodies(h)).toEqual(['refused', 'refused']);
+    h.dispose();
+  });
+
+  it('asks for one more /sync and no third', async () => {
+    const { h, owner, group, stays } = await setup();
+    h.server.removeMember(owner, group, h.userId);
+    await h.settle();
+    const before = h.syncsServed;
+    await after(h, 60_000);
+    expect(h.syncsServed - before).toBe(2);
+    expect(h.client.outbox.list().map((e) => e.conversationId)).toEqual([stays]);
+    // With nothing of such a conversation in the queue a removal costs its one /sync.
+    const other = h.server.createGroup(owner, [h.userId]);
+    await after(h, 5_000);
+    const next = h.syncsServed;
+    h.server.removeMember(owner, other, h.userId);
+    await after(h, 60_000);
+    expect(h.syncsServed - next).toBe(1);
+    h.dispose();
+  });
+
+  it('waits for the newer /sync a hint asked for while the second answer was on its way', async () => {
+    const { h, owner, group } = await setup();
+    const sync = h.client.api.sync.bind(h.client.api);
+    let release: () => void = () => undefined;
+    let calls = 0;
+    h.client.api.sync = async () => {
+      const result = await sync();
+      calls += 1;
+      if (calls === 2) await new Promise<void>((resolve) => (release = resolve));
+      return result;
+    };
+    h.server.removeMember(owner, group, h.userId);
+    await after(h, 6_000);
+    expect(calls).toBe(2);
+    h.server.addMembers(owner, group, [h.userId]);
+    await h.settle();
+    release();
+    await after(h, 5_000);
     expect(h.client.engine.conversation(group)?.synced).toBe(true);
     expect(bodies(h)).toEqual(['refused', 'refused']);
     h.dispose();
