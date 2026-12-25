@@ -17,7 +17,8 @@ let openings = 0;
 /**
  * Opens a dialog of a message above the rows (`kept.tsx`): it stays, whatever the list behind it
  * does, until the person closes it or leaves the conversation. Closed, it stays mounted until
- * another part takes its place: a dialog whose code could not be loaded closes and leaves the note.
+ * another part takes its place: a dialog whose code could not be loaded closes and leaves the note,
+ * which the person can close too.
  */
 export function openRowDialog({
   conversationId,
@@ -38,7 +39,7 @@ export function openRowDialog({
     onOpenChange(open);
     showAbove(
       conversationId,
-      <RowDialog key={key} open={open} feed={feed} onFailed={close}>
+      <RowDialog key={key} open={open} feed={feed} onFailed={close} onDismiss={dismiss}>
         {draw({ open, onOpenChange: show })}
       </RowDialog>,
     );
@@ -46,18 +47,35 @@ export function openRowDialog({
   const close = (): void => {
     show(false);
   };
+  const dismiss = (): void => {
+    showAbove(conversationId, null);
+    setTimeout(() => {
+      focusList(feed);
+    }, 0);
+  };
   show(true);
+}
+
+/** Gives a focus that fell to the page, with what had it, to the list's active message. */
+function focusList(feed: Element | null): void {
+  if (document.activeElement !== document.body) return;
+  const list = feed?.isConnected === true ? feed : document.querySelector('[role="feed"]');
+  const back = list?.querySelector('[data-active]') ?? list;
+  if (back instanceof HTMLElement) back.focus();
 }
 
 function RowDialog({
   open,
   feed,
   onFailed,
+  onDismiss,
   children,
 }: {
   readonly open: boolean;
   readonly feed: Element | null;
   readonly onFailed: () => void;
+  /** Closes the note of a dialog that did not load: it floats over the conversation. */
+  readonly onDismiss: () => void;
   readonly children: ReactNode;
 }) {
   // The dialog gives the focus back to the menu's button. When that went with its row the focus
@@ -65,10 +83,7 @@ function RowDialog({
   useEffect(() => {
     if (open) return undefined;
     const timer = setTimeout(() => {
-      if (document.activeElement !== document.body) return;
-      const list = feed?.isConnected === true ? feed : document.querySelector('[role="feed"]');
-      const back = list?.querySelector('[data-active]') ?? list;
-      if (back instanceof HTMLElement) back.focus();
+      focusList(feed);
     }, 0);
     return () => {
       clearTimeout(timer);
@@ -77,7 +92,7 @@ function RowDialog({
   return (
     // Only a failed load draws something here: the dialogs draw on the page's body.
     <div className="fixed inset-x-0 bottom-32 z-(--yk-z-dialog) mx-auto w-max max-w-80 rounded-md border border-line bg-raised px-2 py-1 shadow-popover empty:hidden">
-      <PartBoundary onFailed={onFailed}>
+      <PartBoundary onFailed={onFailed} onDismiss={onDismiss}>
         <Suspense fallback={null}>{children}</Suspense>
       </PartBoundary>
     </div>
