@@ -1703,7 +1703,9 @@ aynı aralığı yeniden ister, bir koşuda konuşma başına en çok **iki kez*
 bir `/sync`'ten sonra yeniden karşılaştırılır (görünürlük sınırını istemci yalnız `/sync`'ten öğrenir; bu `/sync` özet
 bütçesine girmez). Karara bağlanamayan fark (karşılaştırılabilir yanıt gelmedi, ikinci denetimin isteği başarısız oldu ya da
 bütçeye takıldı, ya da istemci artık yetişmiş değildi) **ne bildirilir ne denetlenmiş sayılır**: koşu `audit_completed`
-göndermez, istemci konuşmayı kararsız olarak saklar ve sonraki bir koşuda karara bağlar. Fark ve sonuç istemci hata raporuyla bildirilir
+göndermez, istemci konuşmayı kararsız olarak saklar ve aralık `(H, W]` içinde kaldıkça sonraki bir koşuda karara bağlar. Görülmüş
+bir farkın aralığı `/sync` ile sıfırlanmadan `(H, W]` dışına çıktıysa (500'den büyük deliğin atlanması) fark, bir `/sync`'ten sonra,
+karara bağlanamayan bir uyuşmazlık olarak kendi iletisiyle bir kez bildirilir, sayıma girer ve kapanır. Fark ve sonuç istemci hata raporuyla bildirilir
 (`docs/m3-plan.md` T12; raporun biçimi işletim sözleşmesindedir). Akışlar özetin değerini `{{audit:…}}` yer tutucusuyla
 denetler ("M3 ekleri"); istemcinin "yalnız yetiştiğinde karşılaştır" kuralını yakınsama özellik testi kanıtlar.
 

@@ -759,7 +759,11 @@ Bir gün şu durumların **herhangi birinde** başarısızdır:
    İstemci hataları ekranındaki raporları ve kullanıcının kendisi (o gün sekme açık mıydı, ne kadar).
 3. Sonuç **"Uyuşmazlık"** (Uyuşmazlık sütunu > 0): istemcinin elindeki mesajlar sunucudakilerle tutmadı. Bu, kayıp şüphesidir; o gün
    §6.4'teki her şeyi toplayın. Tutmayan mesaj çoğunlukla satırın gününden değil bir önceki gündendir (§6.1): iki günün
-   kayıtlarını da alın.
+   kayıtlarını da alın. İstemci hataları satırının iletisi `loss audit difference could not be judged: its range left the held
+   history` ise istemci bir fark gördü ama yeniden sınayamadan o mesajları elinde tutmaz oldu (uzun bir kopukluktan sonra 500'den
+   çok mesaj atladı); kayıp kesin değildir, yine de uyuşmazlık gibi ele alınır: satırdaki aralığın (`fromSeq`–`toSeq`) sunucudaki
+   mesajlarını katılımcının gördükleriyle karşılaştırın. Satır konuşmayı adıyla söylemez: katılımcının uzun kopukluktan sonra çok
+   mesaj biriken konuşmalarından başlayın.
 4. Sonuç **"Kalıcı hatalı işlem"** (o sütun > 0): istemcinin o günkü son denetiminde, gönderilemeyip kalıcı hataya düşmüş
    ve kullanıcının henüz çözmediği (yeniden denemediği ya da silmediği) gönderimler vardı. Sayı değiştikçe istemci yeniden
    denetlediğinden (§6.1) bu, oturumun o günkü son durumudur; gün içinde düşüp aynı gün çözülen bir gönderim sayılmaz.

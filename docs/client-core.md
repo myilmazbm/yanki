@@ -732,9 +732,9 @@ düzeltmelerinden sonra giriş 35,53 kB'tır (+0,02 kB: dosya mesajının `Ack`'
 düzeltmelerle 5,90 kB'tan 6,56 kB'a çıktı (0,16 kB'ı açıklamanın bahsetme ve thread kökünün seçimde denetlenmesi); kendi
 bütçesi için 7 kB önerilir.
 
-**Pilot öncesi düzeltmeler (2026-12-25):** sohbet istemcisi girişinin bütçesi 37,5 kB'tır (aynı gün 37 kB'tan); `m5-fix-sync-roles` (üyesi olunmayan
+**Pilot öncesi düzeltmeler (2026-12-25):** sohbet istemcisi girişinin bütçesi 38 kB'tır (aynı gün 37 kB'tan 37,5 kB'a, sonra 38 kB'a); `m5-fix-sync-roles` (üyesi olunmayan
 konuşmanın gönderimleri, `/sync`'i bekleyen `MarkRead`, delik doldurma) 36,05 kB'tan 36,31 kB'a çıkardı. `m5-fix-convergence-rare` (yanlış `audit_mismatch`, `Ack`'ten önce okunan
-tarihçe mesajı) 36,82 kB'a, ikinci oturumu (denetimin dördüncü koşulu ve kararsız konuşmaları) 37,25 kB'a çıkardı.
+tarihçe mesajı) 36,82 kB'a, ikinci oturumu (denetimin dördüncü koşulu ve kararsız konuşmaları) 37,25 kB'a, üçüncü oturumu (atlanan aralıktaki farkın bildirilmesi) 37,76 kB'a çıkardı.
 
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
 WebSocket istemcisi) için 34 kB gzip'tir (web uygulamasında bağlayıcı kapı ilk yüklemenin 250 kB'sidir; motor ayrı, tembel bir parçadır). Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
@@ -764,17 +764,23 @@ tane daha (en çok iki). Bir aralık bir koşuda en çok dört özet isteği har
 yetişmiş değil) ya da istemcinin her yanıttan ileride olduğu konuşma. Bildirilmez, denetlenmiş sayılmaz ve koşu tamamlanmış
 sayılmaz (`audit_completed` gitmez, `reported: false`); web böyle bir koşuyu 1, 2, 4 … 60 dk'lık aralarla yineler ve yalnız kalan
 ya da değişen konuşmalara bakar. Kararsız konuşmalar farkın görüldüğü anda, sorulan aralığın başıyla saklanır (`yanki.audit.v1`,
-`open`): her biri aynı aralıkta yeniden sınanana (araya binlerce mesaj girse de), `/sync` ile sıfırlanana ya da kullanıcı
-konuşmadan ayrılana kadar hiçbir koşu `audit_completed` göndermez (tek istisnası aşağıdaki açık durumdur). O aralık karara
+`open`): her biri aynı aralıkta yeniden sınanana (araya binlerce mesaj girse de), aşağıdaki kuralla bildirilene, `/sync` ile
+sıfırlanana ya da kullanıcı konuşmadan ayrılana kadar hiçbir koşu `audit_completed` göndermez. O aralık karara
 bağlanınca aynı koşu ondan sonraki mesajları da `W`'ye kadar 1.000'lik aralıklarla sınar (1.000 mesaja bir istek; fark çıkan
 aralık kendi `/sync`'ini ister); koşu yarıda biterse konuşma sınanmamış ilk `seq`'le kararsız kalır ve sonraki koşu oradan
 sürdürür. Bulunan uyuşmazlık da onu sayan `audit_completed` sunucuya ulaşana kadar orada kalır: her koşu onu yeniden bulur ve
 sayar, ama `audit_mismatch`'i aynı aralık için UTC gününde bir kez gönderir (rapor ulaşmadıysa ya da sayfa koşu bitmeden
 kapandıysa yeniden).
 
-**Bilinen açık durum:** denetim yalnız `(H, W]`'yi karşılaştırır, `H` ise sıfırlama olmadan da yükselebilir: 500'den büyük
-delikte motor son sayfaya atlar. Kararsız konuşmanın aralığı böylece `H`'nin altında kalırsa o bölüm bir daha sorulmaz; `H`'nin
-üstü tutuyorsa koşu tamamlanır ve görülmüş fark bildirilmeden düşer. Ne yapılacağı karara bağlanmamıştır.
+**Aralığı artık tutulmayan fark:** denetim yalnız `(H, W]`'yi karşılaştırır, `H` ise sıfırlama olmadan da yükselebilir: 500'den
+büyük delikte motor son sayfaya atlar. `H`, fark görülmüş bir aralığın başına ulaştıysa o fark bir daha sınanamaz. Koşu bir `/sync`
+yapar; konuşma hâlâ sıfırlanmamışsa saklanan aralık `audit_mismatch` olarak bildirilir (iletisi `loss audit difference could not be
+judged: its range left the held history`; sunucu sayısı taşımaz), uyuşmazlık sayılır ve onu sayan `audit_completed` ulaşınca
+kapanır; `H`'nin üstünde kalan aynı koşuda olağan yoldan sınanır. `/sync` başarısızsa kararsız kalır. Atlama ile sıfırlamayı satırın
+`heldSince` alanı ayırır: onu yalnız `/sync`, satırı başlattığında ya da sıfırladığında yazar (doldurma yolunda iş yoktur), denetim
+de aralıkla birlikte saklar; değer değişmişse ya da kullanıcı ayrılmışsa kayıt sessizce kapanır. Hiç fark görülmemiş (yalnız her
+yanıtı geride kalmış) bir konuşma atlanırsa da sessizce kapanır. Yanlış alarm mümkündür: ikinci
+denetimin (olağan doldurmadan sonra) kapatacağı bir ilk fark, o denetim yapılamadan atlanmışsa da bildirilir.
 
 Bitiş `audit_completed` ile, kalıcı hataya düşmüş gönderim sayısıyla bildirilir (`failedOperations`;
 kalıcı hataya düşen düzenleme, silme ve tepki kuyruktan çıktığından yalnız gönderimler kalır, P20 (be)). Günlük istek
