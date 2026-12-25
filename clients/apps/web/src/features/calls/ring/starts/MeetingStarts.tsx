@@ -199,6 +199,8 @@ export function MeetingStarts({
     const offs = [
       calls.subscribe(look),
       environment.onSeenChange(look),
+      // Opening the conversation inside the focused page changes only the address.
+      context.router.subscribe('onResolved', look),
       onCloseNotices(() => {
         for (const notice of shown.values()) notice.close();
         shown.clear();

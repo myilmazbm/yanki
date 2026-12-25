@@ -74,7 +74,7 @@ function loadChunk(): void {
     {
       chat: chat.client,
       services: {} as AppServices,
-      router: { navigate: () => Promise.resolve() },
+      router: { navigate: () => Promise.resolve(), subscribe: () => () => undefined },
       registerCallSlot,
     },
     () => calls,

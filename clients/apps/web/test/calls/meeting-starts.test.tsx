@@ -31,6 +31,15 @@ let seen: boolean;
 let content: 'full' | 'sender' | 'hidden';
 let navigated: unknown[];
 const seenListeners = new Set<() => void>();
+const routeListeners = new Set<() => void>();
+
+/** The person opens a conversation inside the page, which keeps the focus. */
+function opens(conversationId: string): void {
+  window.history.replaceState(null, '', `/chat/${conversationId}`);
+  act(() => {
+    for (const listener of routeListeners) listener();
+  });
+}
 
 const environment: RingEnvironment = {
   shell: {
@@ -93,6 +102,12 @@ beforeEach(() => {
         navigate: (to) => {
           navigated.push(to);
           return Promise.resolve();
+        },
+        subscribe: (event, listener) => {
+          if (event !== 'onResolved') return () => undefined;
+          const run = listener as () => void;
+          routeListeners.add(run);
+          return () => routeListeners.delete(run);
         },
       },
       registerCallSlot: () => () => undefined,
@@ -200,6 +215,20 @@ describe('a meeting that starts in a channel', () => {
     act(() => {
       for (const listener of seenListeners) listener();
     });
+    expect(shown[0]?.closed).toBe(true);
+  });
+
+  test('it goes when the person opens that conversation in the focused page, not another', async () => {
+    draw();
+    starts();
+    await waitFor(() => {
+      expect(shown).toHaveLength(1);
+    });
+    // Back at the page, on another conversation: still unread.
+    seen = true;
+    opens(OTHER_CONVERSATION);
+    expect(shown[0]?.closed).toBe(false);
+    opens(CONVERSATION);
     expect(shown[0]?.closed).toBe(true);
   });
 

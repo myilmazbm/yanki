@@ -50,7 +50,7 @@ beforeEach(() => {
     {
       chat: chat.client,
       services: {} as AppServices,
-      router: { navigate: () => Promise.resolve() },
+      router: { navigate: () => Promise.resolve(), subscribe: () => () => undefined },
       registerCallSlot: () => () => undefined,
     },
     () => calls,
@@ -221,7 +221,7 @@ describe("the entry's end", () => {
       {
         chat: new FakeChat().client,
         services: {} as AppServices,
-        router: { navigate: () => Promise.resolve() },
+        router: { navigate: () => Promise.resolve(), subscribe: () => () => undefined },
         registerCallSlot: () => () => undefined,
       },
       () => next,

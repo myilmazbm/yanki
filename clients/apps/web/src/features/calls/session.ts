@@ -19,8 +19,11 @@ import { CallBack, HeaderCalls, LiveBand } from './surfaces/Surfaces.tsx';
 export interface CallsContext {
   readonly chat: ChatClient;
   readonly services: AppServices;
-  /** The app's router (from the first load): a clicked missed call opens its conversation. */
-  readonly router: Pick<ReturnType<typeof useRouter>, 'navigate'>;
+  /**
+   * The app's router (from the first load): a clicked missed call opens its conversation; a
+   * meeting's start notice goes when the person opens the meeting's conversation.
+   */
+  readonly router: Pick<ReturnType<typeof useRouter>, 'navigate' | 'subscribe'>;
   /** The first load's slot registry (`slots.tsx`): the chunk draws its buttons and band there. */
   readonly registerCallSlot: (
     name: CallSlotName,
