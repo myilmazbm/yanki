@@ -2,6 +2,7 @@ import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { MessageView, StoredMessage } from '@yanki/core';
 import { Link, MessageSquareReply, MoreHorizontal, Pencil, Trash2, Users } from 'lucide-react';
 import { Suspense, use, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useConversation, useFeatureLevel, useMessageLimits } from '../../data/index.ts';
 import { formatMessageLink } from '../../data/messageLink.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
@@ -10,6 +11,7 @@ import { timelineActionMessages } from './actions/messages.ts';
 import { deleteDialogPart } from './parts.ts';
 import { isModerator, withinEditWindow } from './permissions.ts';
 import { LiveReactionDetail, openRowDialog } from './RowDialog.tsx';
+import type { DialogState } from './RowDialog.tsx';
 import { isEditableKind, isKnownKind } from './rows.ts';
 import { MessageSlotsContext } from './slots.ts';
 
@@ -84,7 +86,7 @@ export function MessageActions({
     );
   };
 
-  const ask = (draw: Parameters<typeof openRowDialog>[0]['draw']): void => {
+  const ask = (draw: (state: DialogState) => ReactNode): void => {
     openRowDialog({
       conversationId,
       from: group.current,

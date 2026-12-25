@@ -6,7 +6,7 @@ import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { showAbove } from './kept.tsx';
 import type { ReactionDetailProps } from './slots.ts';
 
-interface DialogState {
+export interface DialogState {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }
