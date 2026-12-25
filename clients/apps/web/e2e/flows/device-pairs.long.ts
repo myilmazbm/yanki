@@ -12,6 +12,12 @@
 // library sends (features/calls/room/media.ts). The record (`pairs.jsonl` in the test's folder) has a line for each
 // pair with every step's time and answer; the summary is printed. A trial records, it does not judge: it fails only
 // when it could not run.
+//
+// Its answer (2026-12-25): no order or distance of the two pages refuses a camera. The Windows session's lock does:
+// from the lock to the unlock Chromium starts no new camera in any browser that was open when the session locked
+// ("NotReadableError: Could not start video source" within milliseconds; content/browser/renderer_host/media/
+// video_capture_manager.cc, ConnectClient), while the microphone opens. A browser started during the lock does not
+// know of it. Run the trial with the session unlocked; refusals that come and go together in every lane are a lock.
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Browser, BrowserContext, Page, TestInfo } from '@playwright/test';

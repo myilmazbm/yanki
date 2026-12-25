@@ -67,8 +67,10 @@ aygıt kimliği ve etiketi yok), verdiği parça türleriyle ya da tarayıcını
 kendiliğinden bitişi; sayfanın sunucuya gönderdiği `operation_failed` bildirimlerinin gövdesi. Bunlar `[e2e] devices before
 the failure` satırları olarak yazılır ve sınamaya `devices` adıyla eklenir; geçen akış hiçbir şey yazmaz. Düşen bir koşunun
 LiveKit logu, aşağıdaki kuyrukların süzgecinden geçirilip bütünüyle `results/livekit-logs/<koşu>.txt`'ye konur (sonraki koşu
-üzerine yazmaz; CI yüklemez). İki sayfanın aygıtlarını aynı anda açan deneme `flows/device-pairs.long.ts`'dir: elle koşar,
-hiçbir standart koşuda ve CI'da yoktur.
+üzerine yazmaz; CI yüklemez). Mikrofon açılırken kameranın `NotReadableError: Could not start video source` ile hemen
+reddinin bilinen nedeni Windows oturumunun kilitlenmesidir: Chromium, oturum kilitlenirken açık olan tarayıcıda kilit
+kalkana dek yeni kamera başlatmaz; medya akışları koşarken oturum kilitlenmemelidir. İki sayfanın aygıtlarını aynı anda
+açan deneme `flows/device-pairs.long.ts`'dir: elle koşar, hiçbir standart koşuda ve CI'da yoktur.
 
 ## Gerçek medya (`m5-e2e-rig`)
 
