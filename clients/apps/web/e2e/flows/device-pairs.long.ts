@@ -1,0 +1,321 @@
+// The trial of m5-rig-device-evidence: can a page's camera be refused because of what another page does with its own
+// devices at the same moment? In flow C1 the caller's camera was refused once while the other person's page, in the
+// same browser process, was loading its call window (docs/m5-plan.md P63, P64, P74); openings one after another never
+// failed. By hand only (rig/long.config.ts): no standard run and no CI job takes this file. From clients/apps/web:
+//   pnpm exec playwright test -c e2e/rig/long.config.ts device-pairs [-g <title>]
+//   YANKIE2E_PAIRS   pairs per condition (default 2013)
+//   YANKIE2E_LANES   pairs running at once, each in browser processes of its own (default 1)
+//   YANKIE2E_CALLS   real calls of the last test (default 300)
+//
+// A condition runs with its two pages in one browser process and, as the control, in two. The second page starts
+// 0 to 300 ms after the first, in steps of 5 ms. The pages open plain `getUserMedia` with the constraints the product's
+// library sends (features/calls/room/media.ts). The record (`pairs.jsonl` in the test's folder) has a line for each
+// pair with every step's time and answer; the summary is printed. A trial records, it does not judge: it fails only
+// when it could not run.
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { Browser, BrowserContext, Page, TestInfo } from '@playwright/test';
+import { deviceLines, recordDevices } from '../rig/device-record.ts';
+import type { DeviceEvent } from '../rig/device-record.ts';
+import { mediaSkipReason } from '../rig/media.ts';
+import { callWindow, MEDIA_WAIT, ringBox, startCall } from './calls-real.ts';
+import { openConversation, send, startDirectChat, textsOf } from './chat.ts';
+import { expect, MEDIA_BROWSER_ARGS, test } from './fixtures.ts';
+import { PEOPLE_MEDIA } from './people.ts';
+
+const PAIRS = Number(process.env.YANKIE2E_PAIRS ?? '2013');
+const LANES = Number(process.env.YANKIE2E_LANES ?? '1');
+const CALLS = Number(process.env.YANKIE2E_CALLS ?? '300');
+const OFFSETS = Array.from({ length: 61 }, (_, i) => i * 5);
+
+type What = 'list' | 'microphone' | 'camera' | 'stop';
+
+/** One step of a page: what, and when (ms after the pair's start). */
+interface Step {
+  readonly what: What;
+  readonly at: number;
+}
+
+interface Condition {
+  readonly name: string;
+  /** New browser processes for every pair: nothing of the browser's capture has run before. */
+  readonly fresh?: boolean;
+  /** The second page does nothing: no control in two processes. */
+  readonly alone?: boolean;
+  readonly first: (offset: number) => readonly Step[];
+  readonly second: (offset: number) => readonly Step[];
+}
+
+/** What a call window does when it mounts: lists the devices and opens the microphone. */
+const mounting = (at: number): Step[] => [
+  { what: 'list', at },
+  { what: 'microphone', at },
+];
+
+const CONDITIONS: readonly Condition[] = [
+  {
+    name: 'two cameras',
+    first: () => [{ what: 'camera', at: 0 }],
+    second: (offset) => [{ what: 'camera', at: offset }],
+  },
+  {
+    name: 'two cameras, new browser',
+    fresh: true,
+    first: () => [{ what: 'camera', at: 0 }],
+    second: (offset) => [{ what: 'camera', at: offset }],
+  },
+  {
+    // C1's order: the caller's window, its camera 200 ms later, the other's window around that moment.
+    name: 'camera while the other window mounts, new browser',
+    fresh: true,
+    first: () => [...mounting(0), { what: 'camera', at: 200 }],
+    second: (offset) => mounting(50 + offset),
+  },
+  {
+    // The first page's camera stops (at 450 ms) around the moment the second opens the same device.
+    name: 'camera while the other stops its own',
+    first: () => [
+      { what: 'camera', at: 0 },
+      { what: 'stop', at: 450 },
+    ],
+    second: (offset) => [{ what: 'camera', at: 300 + offset }],
+  },
+  {
+    // One page alone: Chromium ends its capture process five seconds after its last use
+    // (content/browser/video_capture_service_impl.cc); the camera is opened again around that moment.
+    name: 'camera again five seconds after its stop',
+    alone: true,
+    first: (offset) => [
+      { what: 'camera', at: 0 },
+      { what: 'stop', at: 300 },
+      { what: 'camera', at: 5150 + offset },
+    ],
+    second: () => [],
+  },
+];
+
+interface Outcome {
+  readonly what: What;
+  readonly at: number;
+  readonly ms: number;
+  readonly error?: string;
+}
+
+/** Runs `steps` in the page, each at its time; the streams stay open until `closeAll`. */
+function play(page: Page, start: number, steps: readonly Step[]): Promise<Outcome[]> {
+  return page.evaluate(
+    async ([from, plan]) => {
+      const holder = globalThis as unknown as { __streams?: MediaStream[] };
+      const streams = (holder.__streams ??= []);
+      return Promise.all(
+        plan.map(async ({ what, at }) => {
+          const due = from + at;
+          await new Promise((resolve) => setTimeout(resolve, Math.max(0, due - Date.now())));
+          const asked = Date.now();
+          const said = (error?: string) => ({
+            what,
+            at: asked - from,
+            ms: Date.now() - asked,
+            ...(error === undefined ? {} : { error }),
+          });
+          try {
+            if (what === 'list') await navigator.mediaDevices.enumerateDevices();
+            else if (what === 'stop')
+              for (const stream of streams.splice(0))
+                for (const track of stream.getTracks()) track.stop();
+            else
+              streams.push(
+                await navigator.mediaDevices.getUserMedia(
+                  what === 'camera'
+                    ? {
+                        audio: false,
+                        video: {
+                          deviceId: { ideal: 'default' },
+                          width: 1280,
+                          height: 720,
+                          frameRate: 30,
+                          aspectRatio: 16 / 9,
+                        },
+                      }
+                    : {
+                        audio: {
+                          deviceId: { ideal: 'default' },
+                          echoCancellation: true,
+                          noiseSuppression: true,
+                          autoGainControl: true,
+                        },
+                        video: false,
+                      },
+                ),
+              );
+            return said();
+          } catch (error) {
+            const { name, message } = error as Error;
+            return said(`${name}: ${message}`);
+          }
+        }),
+      );
+    },
+    [start, steps] as const,
+  );
+}
+
+const closeAll = (page: Page) =>
+  page.evaluate(() => {
+    const holder = globalThis as unknown as { __streams?: MediaStream[] };
+    for (const stream of holder.__streams?.splice(0) ?? [])
+      for (const track of stream.getTracks()) track.stop();
+  });
+
+interface Couple {
+  readonly pages: readonly [Page, Page];
+  close(): Promise<void>;
+}
+
+/** Two pages, each in a context of its own, in one browser process or in two. */
+async function couple(
+  launch: () => Promise<Browser>,
+  processes: 1 | 2,
+  kept: DeviceEvent[],
+): Promise<Couple> {
+  const one = await launch();
+  const two = processes === 1 ? one : await launch();
+  const open = async (browser: Browser, who: string) => {
+    const context: BrowserContext = await browser.newContext({
+      permissions: ['camera', 'microphone'],
+    });
+    await recordDevices(context, who, kept);
+    // An empty document on loopback, a secure context; no request leaves the browser.
+    await context.route('**/*', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>pair</title>' }),
+    );
+    const page = await context.newPage();
+    await page.goto('http://127.0.0.1:1/');
+    return page;
+  };
+  return {
+    pages: [await open(one, 'first'), await open(two, 'second')],
+    async close() {
+      await one.close();
+      if (two !== one) await two.close();
+    },
+  };
+}
+
+/** Prints and keeps the refusals and the tracks that ended, from the recorder itself. */
+function summary(testInfo: TestInfo, title: string, kept: readonly DeviceEvent[], pairs: string) {
+  const bad = kept.filter(({ what }) => / refused | ended by itself /.test(what));
+  const opened = kept.filter(({ what }) => what.includes(' opened ')).length;
+  const lines = [
+    `${title}: ${pairs}, ${String(opened)} opened, ${String(bad.length)} refused or ended`,
+    ...deviceLines(bad),
+  ];
+  writeFileSync(testInfo.outputPath('summary.txt'), lines.join('\n'));
+  for (const line of lines.slice(0, 40)) console.info(`[trial] ${line}`);
+}
+
+for (const condition of CONDITIONS)
+  for (const processes of condition.alone === true ? ([1] as const) : ([1, 2] as const)) {
+    const title = `${condition.name}: ${processes === 1 ? 'one browser process' : 'two browser processes'}`;
+    test(title, async ({ playwright }, testInfo) => {
+      test.setTimeout(3 * 3_600_000);
+      const launch = () =>
+        playwright.chromium.launch({
+          channel: 'msedge',
+          headless: true,
+          args: [...MEDIA_BROWSER_ARGS],
+        });
+      const kept: DeviceEvent[] = [];
+      const record = testInfo.outputPath('pairs.jsonl');
+      let next = 0;
+      const lane = async () => {
+        let now: Couple | undefined;
+        try {
+          while (next < PAIRS) {
+            const pair = next++;
+            const offset = OFFSETS[pair % OFFSETS.length] ?? 0;
+            now ??= await couple(launch, processes, kept);
+            const [first, second] = now.pages;
+            const start = Date.now() + 60;
+            const answers = await Promise.all([
+              play(first, start, condition.first(offset)),
+              play(second, start, condition.second(offset)),
+            ]);
+            appendFileSync(record, `${JSON.stringify({ pair, offset, start, answers })}\n`);
+            await Promise.all([closeAll(first), closeAll(second)]);
+            if (condition.fresh === true) {
+              await now.close();
+              now = undefined;
+            }
+          }
+        } finally {
+          await now?.close();
+        }
+      };
+      await Promise.all(Array.from({ length: LANES }, lane));
+      summary(testInfo, title, kept, `${String(PAIRS)} pairs`);
+    });
+  }
+
+// What C1 does, again and again: a real call, the caller's camera pressed as soon as its window is there and the
+// answer went out (0 to 300 ms later), while the other person's page loads and mounts its call window.
+test('real calls: the camera pressed while the other window loads', async ({
+  person,
+  pageGuard,
+}, testInfo) => {
+  test.skip(mediaSkipReason() !== null, mediaSkipReason() ?? '');
+  test.setTimeout(3 * 3_600_000);
+  const record = testInfo.outputPath('pairs.jsonl');
+  const [ada, can] = await Promise.all(
+    PEOPLE_MEDIA.firstCall.map((ordinal) => person(ordinal, { node: 'media' })),
+  );
+  if (ada === undefined || can === undefined) throw new Error('two people');
+  const t = textsOf(ada);
+  const conversationId = await startDirectChat(ada.page, t, can.displayName);
+  await send(ada.page, t, 'Seni bir dakikalığına arıyorum.');
+  const adaWindow = callWindow(ada.page, t, can.displayName);
+  const camera = adaWindow.getByRole('button', { name: t.callKit('camera'), exact: true });
+  let refused = 0;
+  for (let call = 0; call < CALLS; call += 1) {
+    const offset = OFFSETS[call % OFFSETS.length] ?? 0;
+    // Loaded anew: the call window's parts come from the node again, as in C1.
+    await can.page.goto('/');
+    await openConversation(can.page, t, conversationId);
+    await startCall(ada.page, t, conversationId);
+    await expect(camera).toHaveAttribute('aria-pressed', 'false', { timeout: MEDIA_WAIT });
+    const ring = ringBox(can.page, ada.displayName);
+    await ring
+      .getByRole('button', { name: t.callKit('answer'), exact: true })
+      .click({ timeout: MEDIA_WAIT });
+    const answered = Date.now();
+    await sleep(offset);
+    const before = pageGuard.devices.length;
+    await camera.click();
+    const pressed = Date.now() - answered;
+    const settled = () =>
+      pageGuard.devices
+        .slice(before)
+        .filter(({ page }) => page.startsWith(`person ${String(ada.ordinal)},`));
+    await expect
+      .poll(() => settled().some(({ what }) => / (opened|refused) /.test(what)), {
+        timeout: MEDIA_WAIT,
+      })
+      .toBe(true);
+    if (settled().some(({ what }) => what.includes(' refused '))) refused += 1;
+    else await expect(camera).toHaveAttribute('aria-pressed', 'true', { timeout: MEDIA_WAIT });
+    await expect(callWindow(can.page, t, ada.displayName)).toBeVisible({ timeout: MEDIA_WAIT });
+    appendFileSync(
+      record,
+      `${JSON.stringify({ call, offset, answered, pressed, events: deviceLines(pageGuard.devices.slice(before)) })}\n`,
+    );
+    await adaWindow.getByRole('button', { name: t.callKit('leave'), exact: true }).click();
+    await expect(adaWindow).toBeHidden({ timeout: MEDIA_WAIT });
+    await expect(callWindow(can.page, t, ada.displayName)).toBeHidden({ timeout: MEDIA_WAIT });
+  }
+  summary(
+    testInfo,
+    'real calls',
+    pageGuard.devices,
+    `${String(CALLS)} calls, ${String(refused)} camera refusals`,
+  );
+});
