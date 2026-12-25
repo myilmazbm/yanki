@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LOCATE_AFTER_MS, LOCATE_REPEAT_MS } from '../src/calls/index.js';
-import { CALL, createStub, DM, ME, ringingDto } from './calls/stub.js';
+import { CALL, CALLER, createStub, DM, ME, ringingDto } from './calls/stub.js';
 import type { Scripted, Stub } from './calls/stub.js';
 
 /**
@@ -466,6 +466,189 @@ describe('calls: where is my call (T6)', () => {
     await stub.settle();
     expect(stub.calls.getState().current?.out).toBe('elsewhere');
     expect(stub.port.disconnects).toBe(1);
+  });
+});
+
+describe('calls: a person added to or taken out of a conversation while its call runs', () => {
+  const meeting = {
+    ...ringingDto(4, ''),
+    kind: 'CALL_KIND_MEETING',
+    state: 'CALL_STATE_ACTIVE',
+    ringDeadline: undefined,
+    seat: undefined,
+  };
+
+  it('an added person learns of the live call at once; a removed one loses it', async () => {
+    const stub = createStub();
+    stub.welcome();
+    await stub.settle();
+    const reads = (): number =>
+      stub.requests.filter((r) => r.method === 'GET' && r.path === '/api/v1/calls').length;
+    expect(reads()).toBe(1);
+    stub.membership({ added: [CALLER] }); // somebody else: nothing to learn
+    await stub.advance(1_000);
+    expect(reads()).toBe(1);
+    stub.list = [meeting];
+    // Several at once (a team's channels) are one read.
+    stub.membership({ added: [CALLER, ME.toUpperCase()] });
+    stub.membership({ added: [ME] });
+    await stub.advance(1_000);
+    expect(reads()).toBe(2);
+    expect(stub.calls.getState().calls).toMatchObject([
+      { id: CALL, conversationId: DM, me: 'none', canJoin: true },
+    ]);
+    stub.list = [];
+    stub.membership({ removed: [ME] });
+    await stub.advance(1_000);
+    expect(stub.calls.getState().calls).toEqual([]);
+  });
+});
+
+describe('calls: the seat ended because its media was gone, the call goes on (P48)', () => {
+  const READ = `GET /api/v1/calls/${CALL}`;
+  const LOCATE = `POST /api/v1/calls/${CALL}/locate`;
+  let mine = '';
+
+  /** The meeting (a link's unless `conversation`) at `version`, the person's row as given. */
+  const meeting = (
+    version: number,
+    state: string,
+    place: string,
+    seat?: string,
+    conversation = false,
+  ) => ({
+    ...ringingDto(version, ''),
+    kind: 'CALL_KIND_MEETING',
+    state: `CALL_STATE_${state}`,
+    ringDeadline: undefined,
+    ...(conversation ? {} : { conversationId: undefined }),
+    seat: {
+      state: `CALL_PARTICIPANT_STATE_${place}`,
+      role: 'participant',
+      ...(seat === undefined ? {} : { requestId: seat }),
+    },
+  });
+  const answered = (stub: Stub, call: unknown): Scripted => ({
+    status: 200,
+    json: { call, serverTime: stub.serverTime },
+  });
+  const moved: Scripted = { status: 409, json: { status: 409, code: 'seat_moved' } };
+  const out = (stub: Stub) => stub.calls.getState().current?.out;
+
+  /** This device is in the meeting, its media connected. */
+  async function joined(conversation = false): Promise<Stub> {
+    const stub = createStub();
+    stub.welcome();
+    await stub.settle();
+    stub.answer(`POST /api/v1/calls/${CALL}/join`, (request) => {
+      mine = String(request.body?.requestId);
+      return {
+        status: 200,
+        json: {
+          call: meeting(2, 'ACTIVE', 'JOINED', mine, conversation),
+          media: { url: 'wss://n1.corp.example/media/a/rtc', token: 'media-token' },
+          serverTime: stub.serverTime,
+        },
+      };
+    });
+    expect((await stub.calls.join(CALL)).ok).toBe(true);
+    return stub;
+  }
+
+  it('the list after the reconnect shows the row left: dropped, the media released, joined again', async () => {
+    const stub = await joined(true);
+    stub.list = [meeting(3, 'ACTIVE', 'LEFT', undefined, true)];
+    stub.welcome();
+    await stub.settle();
+    expect(stub.calls.getState().current).toMatchObject({
+      out: 'dropped',
+      locating: false,
+      call: { here: false, me: 'left', canJoin: true },
+    });
+    expect(stub.port.disconnects).toBe(1);
+    stub.answer(`POST /api/v1/calls/${CALL}/join`, (request) => ({
+      status: 200,
+      json: {
+        call: meeting(4, 'ACTIVE', 'JOINED', String(request.body?.requestId), true),
+        media: { url: 'wss://n1.corp.example/media/a/rtc', token: 'media-token' },
+        serverTime: stub.serverTime,
+      },
+    }));
+    expect((await stub.calls.join(CALL)).ok).toBe(true);
+    expect(stub.calls.getState().current).toMatchObject({ call: { here: true } });
+    expect(out(stub)).toBeUndefined();
+  });
+
+  it('a link meeting missing from the list is read before anything is said', async () => {
+    const stub = await joined();
+    stub.answer(READ, answered(stub, meeting(3, 'ACTIVE', 'LEFT')));
+    stub.welcome();
+    await stub.settle();
+    expect(out(stub)).toBe('dropped');
+    // It ended while the note stood: the next reconnect says so.
+    stub.answer(READ, answered(stub, meeting(5, 'ENDED', 'LEFT')));
+    stub.welcome();
+    await stub.settle();
+    expect(out(stub)).toBe('ended');
+  });
+
+  it('missing from the list while the seat stands: nothing is said, the media stays', async () => {
+    const stub = await joined();
+    stub.answer(READ, 'drop', 'drop', 'drop', answered(stub, meeting(2, 'ACTIVE', 'JOINED', mine)));
+    stub.welcome();
+    await stub.advance(500);
+    await stub.advance(1_000); // the read's own retries are used up: asked again, not given up
+    expect(out(stub)).toBeUndefined();
+    await stub.advance(LOCATE_REPEAT_MS * 1.2);
+    expect(stub.calls.getState().current).toMatchObject({ locating: false, call: { here: true } });
+    expect(out(stub)).toBeUndefined();
+    expect(stub.port.disconnects).toBe(0);
+  });
+
+  it.each([
+    [
+      'the row left: dropped',
+      (stub: Stub) => answered(stub, meeting(3, 'ACTIVE', 'LEFT')),
+      'dropped',
+    ],
+    [
+      'another device: elsewhere',
+      (stub: Stub) => answered(stub, meeting(3, 'ACTIVE', 'JOINED', SEAT)),
+      'elsewhere',
+    ],
+    [
+      'ended meanwhile: ended',
+      (stub: Stub) => answered(stub, meeting(4, 'ENDED', 'LEFT')),
+      'ended',
+    ],
+  ])('a locate that finds the seat not held here reads the call: %s', async (_, read, reason) => {
+    const stub = await joined();
+    stub.answer(LOCATE, moved);
+    stub.answer(READ, read(stub));
+    stub.calls.mediaSignal('gone');
+    await stub.settle();
+    expect(out(stub)).toBe(reason);
+    await stub.advance(60_000);
+    expect(stub.requests.filter((r) => r.path.endsWith('/locate'))).toHaveLength(1);
+  });
+
+  it('a hint with the row left: the media goes at once; the read tells a drop from a lost membership', async () => {
+    const left = { kind: 3, state: ACTIVE, version: 3n, ownState: 3 };
+    const stub = await joined(true);
+    stub.answer(READ, answered(stub, meeting(3, 'ACTIVE', 'LEFT', undefined, true)));
+    stub.hint(left);
+    expect(stub.port.disconnects).toBe(1);
+    expect(out(stub)).toBeUndefined();
+    await stub.settle();
+    expect(out(stub)).toBe('dropped');
+    // The call's end reaches the note; the person's own join from another device would too.
+    stub.hint({ kind: 3, state: ENDED, version: 4n });
+    expect(out(stub)).toBe('ended');
+
+    const other = await joined(true);
+    other.hint(left); // the read answers 404: no longer a member
+    await other.settle();
+    expect(out(other)).toBe('not-member');
   });
 });
 

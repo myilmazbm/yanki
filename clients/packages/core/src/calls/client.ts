@@ -191,6 +191,7 @@ const S_RINGING = 1;
 const S_ENDED = 3;
 const P_RINGING = 1;
 const P_JOINED = 2;
+const P_LEFT = 3;
 const P_MISSED = 5;
 const P_REMOVED = 6;
 
@@ -269,6 +270,8 @@ interface Answer {
 
 /** Whether this device is out of the call (read through a function: it changes across awaits). */
 const gone = (c: Current): boolean => c.out !== undefined;
+/** In the call, or told the seat was lost while the call goes on: what the call does still counts. */
+const open = (c: Current): boolean => c.out === undefined || c.out === 'dropped';
 const isObject = (value: unknown): value is Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const str = (value: unknown): string | undefined =>
@@ -312,6 +315,11 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
    * returns is handed over whatever its address; locate until it is.
    */
   let dropped = false;
+  /**
+   * The seat's fate is open (its row left, the list without the call, a locate refused for the
+   * seat): the call is read before the interface is told why this device is out.
+   */
+  let doubt = false;
   /** The address the port was last told to connect to (no token), the port, and when. */
   let placedAt: string | undefined;
   let placedPort: CallMediaPort | null = null;
@@ -554,7 +562,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
           ? { from: h.began.from, at: Math.min(h.began.at, next.began.at) }
           : next.began;
     }
-    afterApply(h, before);
+    afterApply(h, before, next);
     return held.get(next.id) === undefined ? undefined : h;
   }
 
@@ -571,13 +579,15 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   }
 
   /** What a change of the call or of the person's place means for this device. */
-  function afterApply(h: Held, before: number): void {
+  function afterApply(h: Held, before: number, next: Incoming): void {
     if (h.own === P_MISSED && before !== P_MISSED) {
       const missed = view(h, clock());
       for (const cause of events.emit('missed', missed))
         logger.error('a calls listener threw', { cause });
     }
-    if (current?.id === h.id && current.out === undefined) {
+    if (current?.id === h.id && open(current)) {
+      const answered = next.extra !== undefined; // an HTTP answer carries the call as it is
+      if (answered) doubt = false;
       if (h.state === S_ENDED) out('ended');
       else if (h.own === P_REMOVED) out('removed');
       else if (
@@ -588,7 +598,17 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
         ![...pendingSeats.values()].includes(h.seat)
       )
         out('elsewhere'); // rule 5
-      else if (h.own !== P_JOINED && h.own !== 0) out('ended');
+      else if (h.own !== P_JOINED && h.own !== 0) {
+        if (h.kind === DIRECT || h.own !== P_LEFT) out('ended');
+        else if (answered) out('dropped');
+        else if (!gone(current) && !doubt) {
+          // A hint: the media was away too long (P48), or the person left the conversation (P19).
+          // The media goes now; the read tells which.
+          release();
+          dropped = true;
+          verify();
+        }
+      }
     }
     if (h.state === S_ENDED) forget(h);
     else if (
@@ -684,6 +704,12 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       // Reserved ("Arama ipucu" rule 7): each entry is applied as a hint.
       for (const hint of frame.body.value.calls) apply(fromHint(hint, arrived));
       changed();
+    } else if (frame.body.case === 'membershipChanged') {
+      // Nothing else tells an added person of a call already running (T11), nor a removed one to
+      // forget it: the list is read, once for several of these.
+      const { addedUserIds, removedUserIds } = frame.body.value;
+      if ([...addedUserIds, ...removedUserIds].some((id) => id.toLowerCase() === userId))
+        onResync();
     }
   }
 
@@ -720,7 +746,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
 
   /**
    * Rule 6: the list read. Every call in it is applied like a hint; a call held before the read was
-   * sent and absent from the list is over for this person. The one place the reserved `callList`
+   * sent and absent from the list is over for this person (the one this device is in is read first:
+   * a link's meeting leaves the list with the seat, and goes on). The one place the reserved `callList`
    * choice would change ("Arama ipucu" rule 7).
    */
   async function refresh(): Promise<void> {
@@ -753,7 +780,14 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     for (const id of before) {
       const h = held.get(id);
       if (h === undefined || listed.has(id)) continue;
-      if (current?.id === id && current.out === undefined) out('ended');
+      if (current?.id === id && open(current)) {
+        if (h.kind !== DIRECT) {
+          if (gone(current)) outcomes.push(id);
+          else verify();
+          continue;
+        }
+        out('ended');
+      }
       // A ring of the person's that ended unseen: its outcome is read once (a missed call, P13).
       if (h.own === P_RINGING && !h.quiet) outcomes.push(id);
       forget(h);
@@ -1005,14 +1039,22 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     }
     if (answer.status === 404) {
       // The person can no longer see the call: it is over for them.
-      const h = held.get(id);
-      if (h !== undefined) {
-        if (current?.id === id && current.out === undefined) out('ended');
-        forget(h);
-        changed();
-      }
+      unseen(id);
+      changed();
     }
     return refused(problemOf(answer));
+  }
+
+  /** A 404: a link's meeting is over; a call of a conversation, only its members see. */
+  function unseen(id: string): void {
+    const h = held.get(id);
+    if (current?.id === id && open(current))
+      out(
+        h?.kind !== DIRECT && (h ?? current.last)?.conversationId !== undefined
+          ? 'not-member'
+          : 'ended',
+      );
+    if (h !== undefined) forget(h);
   }
 
   async function leave(callId: string): Promise<CallResult> {
@@ -1065,6 +1107,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     waitingTimer.clear();
     needsPair = false;
     dropped = false;
+    doubt = false;
     placedAt = undefined;
     placedPort = null;
     quickGones = 0;
@@ -1076,7 +1119,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   }
 
   function out(reason: CallOutReason): void {
-    if (current === null || current.out !== undefined) return;
+    if (current === null || !open(current)) return;
     const h = held.get(current.id);
     if (h !== undefined) current.last = view(h, clock());
     release();
@@ -1084,8 +1127,11 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     if (current.last !== undefined) current.last = { ...current.last, here: false };
   }
 
+  /** Read through a function: it changes across awaits. */
+  const inDoubt = (): boolean => doubt;
+
   /** The entry still owes the port a pair, or waits on a connection that is not working. */
-  const asking = (): boolean => signalLost || reconnecting || needsPair || dropped;
+  const asking = (): boolean => signalLost || reconnecting || needsPair || dropped || doubt;
 
   /**
    * T6: ask where the call is; the same place waits, another place is connected to. P40 (a): after
@@ -1098,38 +1144,59 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     locating = true;
     lastLocate = clock();
     changed();
-    const answer = await send('POST', callPath(cur.id, 'locate'), { requestId: cur.mine }, 0);
+    let problem: CallProblem | undefined;
+    if (!doubt) {
+      const answer = await send('POST', callPath(cur.id, 'locate'), { requestId: cur.mine }, 0);
+      // The request crossed an await: the call may have been left, ended or moved meanwhile.
+      if (current === cur && !gone(cur) && !disposed) {
+        if (answer.status === 200) {
+          settle(answer);
+          const media = answer.body?.media;
+          if (
+            current === cur &&
+            !gone(cur) &&
+            !inDoubt() &&
+            isObject(media) &&
+            typeof media.url === 'string' &&
+            typeof media.token === 'string' &&
+            (dropped || media.url !== placedAt)
+          ) {
+            place({ url: media.url, token: media.token });
+          }
+        } else {
+          problem = problemOf(answer);
+          if (problem === 'removed') out('removed');
+          else if (problem === 'ended') out('ended');
+          else if (problem === 'not-found') unseen(cur.id);
+          else if (problem === 'answered-elsewhere') {
+            // `seat_moved`: another device holds the seat, or nobody does (P48).
+            if (held.get(cur.id)?.kind === DIRECT) out('elsewhere');
+            else doubt = true;
+          }
+        }
+      }
+    }
+    // The read applies its answer: the call as it is says whether, and why, this device is out.
+    if (current === cur && !gone(cur) && !disposed && inDoubt()) {
+      const result = await read(cur.id);
+      problem = result.ok ? undefined : result.problem;
+    }
     locating = false;
-    // The request crossed an await: the call may have been left, ended or moved meanwhile.
     if (current !== cur || gone(cur) || disposed) {
       changed();
       return;
     }
-    if (answer.status === 200) {
-      locateFailures = 0;
-      settle(answer);
-      const media = answer.body?.media;
-      if (
-        current === cur &&
-        !gone(cur) &&
-        isObject(media) &&
-        typeof media.url === 'string' &&
-        typeof media.token === 'string' &&
-        (dropped || media.url !== placedAt)
-      ) {
-        place({ url: media.url, token: media.token });
-      }
-    } else {
-      // 503 (no media node now) and 429 are not the end: asked again below, with backoff.
-      const problem = problemOf(answer);
-      if (problem === 'answered-elsewhere') out('elsewhere');
-      else if (problem === 'removed') out('removed');
-      else if (problem === 'ended' || problem === 'not-found') out('ended');
-      else locateFailures += 1;
-    }
+    // 503 (no media node now) and 429 are not the end: asked again, with backoff.
+    locateFailures = problem === undefined ? 0 : locateFailures + 1;
     if (current === cur && !gone(cur) && asking())
       locateTimer.arm(nextLocateIn(), () => void locate());
     changed();
+  }
+
+  /** The seat may be gone: the call is read (the locate loop asks until an answer settles it). */
+  function verify(): void {
+    doubt = true;
+    if (!locating) void locate();
   }
 
   /** T6's pace after an answer; after refusals in a row, the backoff (jittered: not in step). */
