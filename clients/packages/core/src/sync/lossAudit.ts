@@ -79,8 +79,9 @@ export interface LossAuditResult {
    */
   budgetExhausted: boolean;
   /**
-   * `true` when the completion report reached the server. A run whose last `/sync` failed with
-   * differences still open sends none (they are undecided): run it again soon.
+   * `true` when the completion report reached the server. A run sends none while a difference it
+   * or an earlier run found is undecided (the `/sync` that decides it failed, and its digest could
+   * not be asked for again): run it again soon.
    */
   reported: boolean;
   /**

@@ -141,13 +141,26 @@ describe('loss audit run', () => {
  * and added back without its history after the run's first `/sync` (only a later one tells).
  */
 describe('a loss audit difference that lasts', () => {
-  const run = async (syncs: readonly boolean[]) => {
-    const storage = new MemoryStorage();
+  const run = async (
+    syncs: readonly boolean[],
+    options: {
+      /** An earlier run's store. */
+      storage?: MemoryStorage;
+      /** Whether the digest answers (otherwise 503). */
+      digests?: boolean;
+      /** Whether the completion report is taken. */
+      delivered?: boolean;
+      /** The announcement is withdrawn during this `/sync`. */
+      withdrawnAt?: number;
+    } = {},
+  ) => {
+    const storage = options.storage ?? new MemoryStorage();
     await storage.open();
     const rows = [conversation(1), conversation(2)];
     const reports: ClientErrorReport[] = [];
     const left = [...syncs];
     let asked = 0;
+    let announced = true;
     const engine = {
       conversations: () => rows,
       conversation: (id: string) => rows.find((c) => c.id === id),
@@ -155,6 +168,7 @@ describe('a loss audit difference that lasts', () => {
       fillNow: () => Promise.resolve(),
       reconcile: () => {
         asked += 1;
+        if (asked === options.withdrawnAt) announced = false;
         const ok = left.shift() ?? false;
         if (ok && asked === 2)
           rows[1] = { ...conversation(2), visibleFromSeq: 11n, historyFrontier: 10n };
@@ -163,13 +177,19 @@ describe('a loss audit difference that lasts', () => {
     } as unknown as SyncEngine;
     const api = {
       auditDigest: (_id: string, fromSeq: bigint, toSeq: bigint) =>
-        Promise.resolve({ fromSeq, toSeq, lastRev: 0n, count: 3, digest: 'other' }),
+        options.digests === false
+          ? Promise.reject(
+              new YankiApiError({ reason: 'http', status: 503, message: 'Unavailable' }),
+            )
+          : Promise.resolve({ fromSeq, toSeq, lastRev: 0n, count: 3, digest: 'other' }),
     } as unknown as ChatApi;
     const result = await runLossAudit({
       engine,
       api,
       ops: {
         reportClientError: (report) => {
+          if (options.delivered === false && report.kind === 'audit_completed')
+            return Promise.reject(new Error('Unavailable'));
           reports.push(report);
           return Promise.resolve();
         },
@@ -178,7 +198,7 @@ describe('a loss audit difference that lasts', () => {
       timers: { setTimeout: () => 0, clearTimeout: () => undefined, now: () => 1_780_000_000_000 },
       logger: noopLogger,
       failedOperations: () => 0,
-      announced: () => true,
+      announced: () => announced,
       client: { platform: 'web', appVersion: '1.2.3' },
     });
     const state = JSON.parse((await storage.kv.get('yanki.audit.v1')) ?? '{}') as {
@@ -205,6 +225,34 @@ describe('a loss audit difference that lasts', () => {
     expect(await run([true, false])).toEqual({
       syncs: 2,
       mismatches: 0,
+      checked: [],
+      reports: [],
+    });
+  });
+
+  // `/sync` failed in the first run, or its completion report (the only one that counts the
+  // mismatch) was not delivered: a later run that cannot ask again must not say the day is clean.
+  it.each([
+    ['undecided', [true, false], true],
+    ['a mismatch whose count was not delivered', [true, true], false],
+  ] as const)('holds back every completion report while it is %s', async (_, syncs, delivered) => {
+    const storage = new MemoryStorage();
+    await run(syncs, { storage, delivered });
+    expect(await run([], { storage, digests: false })).toMatchObject({ checked: [], reports: [] });
+    expect(await run([true, true], { storage })).toMatchObject({
+      mismatches: 1,
+      reports: ['audit_mismatch', 'audit_completed'],
+    });
+    // Judged and counted: nothing is left that would hold back the next one.
+    expect(await run([], { storage, digests: false })).toMatchObject({
+      mismatches: 0,
+      reports: ['audit_completed'],
+    });
+  });
+
+  it('is not reported when the node stops announcing the audit during that /sync', async () => {
+    expect(await run([true, true], { withdrawnAt: 2 })).toMatchObject({
+      syncs: 2,
       checked: [],
       reports: [],
     });

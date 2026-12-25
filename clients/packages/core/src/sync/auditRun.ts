@@ -24,7 +24,11 @@ import { auditDigest, DEFAULT_LOSS_AUDIT_BUDGET } from './lossAudit.js';
  * difference while caught up, so that the usual fill can heal it, and one after the last
  * conversation, for every difference that lasted. When that one fails the differences are
  * undecided: neither reported nor marked as checked, and the run is not completed (`reported` is
- * `false`), so the application runs it again soon. Completion is reported with the counts
+ * `false`), so the application runs it again soon. They are stored, and no later run is completed
+ * before each of them was judged, its conversation was reset by a `/sync`, or the user left it: a
+ * run that could not ask for its digest again must not say the day is clean. A mismatch stays
+ * stored the same way until a completion report that counts it was delivered (its `audit_mismatch`
+ * may be sent twice). Completion is reported with the counts
  * (`audit_completed`). The day's request budget is kept in the key/value area.
  *
  * Only on a node that announced the audit (`Welcome.limits.lossAuditEnabled`, P17 (c): while the
@@ -44,6 +48,8 @@ interface AuditState {
   requests: number;
   /** `conversationId → "lastSeq:lastRev"` at its last check. */
   checked: Record<string, string>;
+  /** Conversations with an undecided difference, of any day: no run is completed while one is left. */
+  open: string[];
 }
 
 export interface AuditDeps {
@@ -85,10 +91,15 @@ async function readState(kv: KvStore, today: string): Promise<AuditState> {
     const raw = await kv.get(STATE_KEY);
     const parsed = raw === undefined ? undefined : (JSON.parse(raw) as Partial<AuditState>);
     const checked = parsed?.checked ?? {};
-    if (parsed?.day !== today) return { day: today, requests: 0, checked };
-    return { day: today, requests: parsed.requests ?? 0, checked };
+    const open = parsed?.open ?? [];
+    return {
+      day: today,
+      requests: parsed?.day === today ? (parsed.requests ?? 0) : 0,
+      checked,
+      open,
+    };
   } catch {
-    return { day: today, requests: 0, checked: {} };
+    return { day: today, requests: 0, checked: {}, open: [] };
   }
 }
 
@@ -114,9 +125,10 @@ export async function runLossAudit(
   const state = await readState(kv, day(timers.now()));
   /** What was checked before this run: an aborted run keeps none of its own marks. */
   const checkedBefore = { ...state.checked };
+  /** Undecided differences: those of earlier runs, less what this run decides, plus its own. */
+  const open = new Set(state.open);
   let requests = 0;
   let checked = 0;
-  let mismatches = 0;
   let budgetExhausted = false;
   /** A `/sync` for a first difference while caught up was awaited in this run (at most one). */
   let reconciled = false;
@@ -204,20 +216,27 @@ export async function runLossAudit(
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   /** The latest `Welcome` stopped announcing the audit during this run. */
   let withdrawn = false;
-  /** The `/sync` that decides the lasting differences failed. */
-  let undecided = false;
+  /** The client stopped, or the latest `Welcome` no longer announces the audit. */
+  const stopped = (): boolean => {
+    if (!deps.announced()) withdrawn = true;
+    return withdrawn || options.signal?.aborted === true;
+  };
+  const save = (value: AuditState): Promise<void> =>
+    kv.set(STATE_KEY, JSON.stringify(value)).catch(() => undefined);
   /** Differences that lasted through the second check, judged after the loop. */
   const lasting: { id: string; mark: string; digest: AuditDigest }[] = [];
+  /**
+   * The mismatches of this run, id and mark. They stay open until the completion report that counts
+   * them reached the server: the row of the day has the number from nowhere else.
+   */
+  const found = new Map<string, string>();
   for (const c of targets) {
-    if (options.signal?.aborted === true) break;
-    if (!deps.announced()) {
-      withdrawn = true;
-      break;
-    }
+    if (stopped()) break;
     const mark = `${c.lastSeq.toString()}:${c.lastRev.toString()}`;
     if (state.checked[c.id] === mark) continue;
     if (c.seqWatermark <= c.historyFrontier) {
       state.checked[c.id] = mark; // nothing held to compare
+      open.delete(c.id);
       continue;
     }
     let outcome: Outcome;
@@ -245,45 +264,57 @@ export async function runLossAudit(
     }
     checked += 1;
     state.checked[c.id] = mark;
+    open.delete(c.id);
   }
-  if (lasting.length > 0 && !withdrawn && options.signal?.aborted !== true) {
+  for (const { id } of lasting) open.add(id);
+  /** What an aborted run leaves: everything undecided before it, and what it found itself. */
+  const openIfAborted = [...new Set([...state.open, ...open])];
+  if (lasting.length > 0 && !stopped()) {
+    // Stored before the wait: the page may be closed during it.
+    await save({ ...state, checked: checkedBefore, open: openIfAborted });
     if (await engine.reconcile()) {
       for (const { id, mark, digest } of lasting) {
         const mine = await local(id, digest);
-        // The frontier moved, or the user left: the answer is about another range.
-        if (mine === null) continue;
-        checked += 1;
-        state.checked[id] = mark;
-        if (mine === digest.digest) continue;
-        mismatches += 1;
-        await report(digest);
+        // Stopped or withdrawn during the /sync or a report: nothing more is sent.
+        if (stopped()) break;
+        if (mine !== null) checked += 1;
+        if (mine !== null && mine !== digest.digest) {
+          found.set(id, mark);
+          await report(digest);
+          continue;
+        }
+        open.delete(id);
+        // `null`: the frontier moved, or the user left: the answer is about another range.
+        if (mine !== null) state.checked[id] = mark;
       }
     } else {
-      undecided = true;
       deps.logger.warn('loss audit differences left undecided: /sync failed', {
         count: lasting.length,
       });
     }
   }
   // A reconnect during the last conversation may have withdrawn it too.
-  if (!withdrawn && !deps.announced()) withdrawn = true;
-  const aborted = options.signal?.aborted === true || withdrawn;
+  const aborted = stopped();
   if (aborted) {
     // Its counts are partial: the next run checks these conversations again and reports them. An
     // audit_mismatch already sent is sent again then if the difference remains: dropping its mark
     // keeps the mismatch in the completion report's counts (LossAuditOptions.signal).
     state.checked = checkedBefore;
+    state.open = openIfAborted;
   } else {
+    // Nor does a difference in one of them keep the run open.
+    state.open = [...open].filter((id) => engine.conversation(id) !== undefined);
     // Conversations the user left are not checked again.
     const present = new Set(targets.map((c) => c.id));
     for (const id of Object.keys(state.checked)) {
       if (!present.has(id)) Reflect.deleteProperty(state.checked, id);
     }
   }
-  await kv.set(STATE_KEY, JSON.stringify(state)).catch(() => undefined);
+  await save(state);
   const failedOperations = deps.failedOperations();
+  const mismatches = found.size;
   let reported = false;
-  if (!aborted && !undecided) {
+  if (!aborted && state.open.every((id) => found.has(id))) {
     try {
       await deps.ops.reportClientError({
         kind: 'audit_completed',
@@ -295,6 +326,11 @@ export async function runLossAudit(
       reported = true;
     } catch (error) {
       deps.logger.warn('the loss audit report did not reach the server', { error });
+    }
+    if (reported && mismatches > 0) {
+      for (const [id, mark] of found) state.checked[id] = mark;
+      state.open = [];
+      await save(state);
     }
   }
   return {
