@@ -52,6 +52,9 @@ const READ_BACK = 20;
  * - is not a channel's reply, unless it mentions the user, or everyone at level `all`: a reply
  *   reaches whom the push table names (docs/protocol.md "Push kuralı (T15 a)"), so in a direct
  *   chat or a group it is a message like any other (and still not one the unread count counts),
+ *   A channel's root message does not follow that table: it passes by the settings above alone (at
+ *   level `all` without a mention, at `mentions` also when it calls everyone; the table sends a
+ *   push for neither),
  * and only while the user is not reading that conversation. The first state it sees is the
  * starting point: what the device catches up on at sign-in is not announced. A conversation the
  * device knows only from a live message (no `/sync` row yet) is waited for, a few seconds at most,
