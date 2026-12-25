@@ -8,8 +8,10 @@ import { configure } from '@testing-library/react';
 import { vi } from 'vitest';
 
 /**
- * Called once at the top of a test file, before its tests. The limits only end a test that hangs:
- * how soon something happens is asserted on fake timers, never by these.
+ * Called once at the top of a test file, before its tests. The limits only end a test that hangs, so
+ * `findBy…` and `waitFor` no longer say that something came soon: what comes seconds late passes
+ * them. A file that calls this asserts promptness itself where it matters: on fake timers, or with
+ * `getBy…` after one turn of the loop.
  */
 export function waitPatiently(): void {
   vi.setConfig({ testTimeout: 30_000 });

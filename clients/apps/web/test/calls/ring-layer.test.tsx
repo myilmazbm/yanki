@@ -1,7 +1,7 @@
 // The calls chunk on the screen (features/calls): the ring's box from the entry, Answer through the
 // entry into the call window, each refusal said in a sentence, the key that reaches the
 // box past an open modal dialog, and the entry's end (a leave first on a sign-out or a hand-over).
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createFakeCallsClient } from '@yanki/core/testing/calls';
 import type { FakeCallsClient } from '@yanki/core/testing/calls';
@@ -75,24 +75,33 @@ function renderCalls(extra?: React.ReactNode, ring: RingEnvironment = environmen
   );
 }
 
+/**
+ * What a press or a ring sets off has happened, as far as it waits for no timer: every answer here
+ * is at hand. A step that takes the page real time is still missing after it, on any machine.
+ */
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+/** A press, and at once what follows from it. */
+async function press(name: string): Promise<void> {
+  await act(() => userEvent.click(screen.getByRole('button', { name })));
+  await settle();
+}
+
 describe('the ring on the screen', () => {
   test('a box from the entry; Answer through it; the call window takes the focus; Leave', async () => {
     renderCalls();
     act(() => {
       calls.ring({ id: CALL, conversationId: CONVERSATION, startedBy: CALLER });
     });
-    const box = await screen.findByRole('dialog', { name: 'Ayşe Yılmaz' });
+    const box = screen.getByRole('dialog', { name: 'Ayşe Yılmaz' });
     // A call has no audio or video kind in the contract: the box says "incoming call".
     expect(box.textContent).toContain('Incoming call');
     expect(box.textContent).not.toContain('Audio');
-    await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    await press('Answer');
     expect(calls.requests.map((r) => r.method)).toEqual(['accept']);
-    const leave = await screen.findByRole('button', { name: 'Leave' });
-    await waitFor(() => {
-      expect(document.activeElement).toBe(leave);
-    });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Leave' }));
     expect(screen.queryByRole('dialog', { name: 'Ayşe Yılmaz' })).toBeNull();
-    await userEvent.click(leave);
+    await press('Leave');
     expect(calls.requests.map((r) => r.method)).toEqual(['accept', 'leave']);
   });
 
@@ -110,8 +119,8 @@ describe('the ring on the screen', () => {
       calls.ring({ id: CALL, conversationId: CONVERSATION, startedBy: CALLER });
     });
     calls.refuseNext('accept', problem);
-    await userEvent.click(await screen.findByRole('button', { name: 'Answer' }));
-    expect(await screen.findByText(sentence)).toBeDefined();
+    await press('Answer');
+    expect(screen.getByText(sentence)).toBeDefined();
   });
 
   test('the key reaches the box past an open modal dialog: the dialog closes, the focus goes to Answer', async () => {
@@ -127,14 +136,13 @@ describe('the ring on the screen', () => {
     act(() => {
       calls.ring({ id: CALL, conversationId: CONVERSATION, startedBy: CALLER });
     });
-    await screen.findByRole('dialog', { name: 'Ayşe Yılmaz' });
+    expect(screen.getByRole('dialog', { name: 'Ayşe Yılmaz' })).toBeDefined();
     await userEvent.keyboard('{Control>}{Shift>} {/Shift}{/Control}');
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
-    });
-    await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Answer' }));
-    });
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
+    // The focus goes two turns of the loop later: after the dialog has put its own back.
+    await settle();
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Answer' }));
   });
 });
 
@@ -155,9 +163,8 @@ describe("the shell's notification", () => {
     act(() => {
       calls.ring({ id: CALL, conversationId: CONVERSATION, startedBy: CALLER });
     });
-    await waitFor(() => {
-      expect(asked).toHaveLength(1);
-    });
+    await settle();
+    expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({ title: brand.name, body: 'Incoming call' });
     expect(JSON.stringify(asked[0])).not.toContain('Ayşe');
   });
@@ -202,10 +209,9 @@ describe('a ring is not subject to the notification switch', () => {
     act(() => {
       calls.ring({ id: CALL, conversationId: CONVERSATION, startedBy: CALLER });
     });
-    expect(await screen.findByRole('dialog', { name: 'Ayşe Yılmaz' })).toBeDefined();
-    await waitFor(() => {
-      expect(tone.starts).toBeGreaterThan(0);
-    });
+    expect(screen.getByRole('dialog', { name: 'Ayşe Yılmaz' })).toBeDefined();
+    await settle();
+    expect(tone.starts).toBeGreaterThan(0);
     expect(asked).toHaveLength(1);
     // What the shell shows follows the content choice, and names the call as a call.
     expect(asked[0]).toMatchObject({ title: 'Ayşe Yılmaz is calling', body: 'Incoming call' });
