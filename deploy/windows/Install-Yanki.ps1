@@ -972,7 +972,8 @@ if ($relayOnly) {
 }
 elseif ($PSBoundParameters.ContainsKey('RelayCertificateThumbprint') -or $RelayClientThumbprints.Count -gt 0) {
     Write-Warning ('The -Relay* parameters render a push relay only with -Roles push-relay; on a combined node set Yanki:Push:Relay ' +
-        'in appsettings.json by hand (docs/operations.md section 21).')
+        'in appsettings.json by hand (docs/operations.md section 21). Without that role the private key of ' +
+        '-RelayCertificateThumbprint is not granted to the service account either.')
 }
 
 if ($ServiceAccount -ne 'LocalSystem' -and $ServiceAccount -notmatch '\\') {
@@ -1077,12 +1078,24 @@ foreach ($name in $(if ($relayOnly) { 'RelayCertificateThumbprint' } else { 'Cer
     $keyCertificates += @{ Parameter = "-$name"; Thumbprint = ($PSBoundParameters[$name] -replace '[^0-9A-Fa-f]', '').ToUpperInvariant(); Path = $null }
 }
 
-if ($keyCertificates.Count -eq 0 -or $nodeAccount -eq 'LocalSystem') {
-    Write-Verbose 'No private key to grant: no certificate given, or the service runs as LocalSystem.'
+if ($keyCertificates.Count -eq 0) {
+    Write-Verbose 'No private key to grant: no certificate given.'
+}
+elseif ($nodeAccount -eq 'LocalSystem') {
+    Write-Host ("key      nothing granted: the account is LocalSystem, which needs no grant. If the service is to run as another account, " +
+        "name it: -ServiceAccount '<account>'.")
 }
 elseif ($ConfigOnly) {
-    Write-Host ("key      not granted (-ConfigOnly): the service does not start unless $nodeAccount can read the private keys. Unless done already, run: " +
-        "-AclOnly $(($keyCertificates | ForEach-Object { "$($_.Parameter) $($_.Thumbprint)" }) -join ' ')")
+    # The whole command: without the role a relay's certificate is not looked at, and without the account a
+    # machine that has no service yet would be treated as LocalSystem.
+    $grantCommand = @('.\Install-Yanki.ps1 -AclOnly')
+    if ($relayOnly) { $grantCommand += '-Roles push-relay' }
+    if ($nodeAccount -match '\\') { $grantCommand += "-ServiceAccount '$nodeAccount'" }
+    if ($PSBoundParameters.ContainsKey('InstallDir')) { $grantCommand += "-InstallDir '$InstallDir'" }
+    if ($PSBoundParameters.ContainsKey('DataDir')) { $grantCommand += "-DataDir '$DataDir'" }
+    foreach ($entry in $keyCertificates) { $grantCommand += "$($entry.Parameter) $($entry.Thumbprint)" }
+    Write-Host ("key      not granted (-ConfigOnly): the service does not start unless $nodeAccount can read the private keys. " +
+        "Unless done already, run: $($grantCommand -join ' ')")
 }
 elseif ($SkipKeyGrant) {
     Write-Host "key      skipped (-SkipKeyGrant): $nodeAccount must already be able to read the private keys of the given certificates."

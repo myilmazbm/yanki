@@ -118,6 +118,17 @@ try {
     Assert-True ((Get-ErrorText { Grant-YankiKeyRead -Path $cspFile -Identity $account -Description 'stand-in' }) -like '*Deny entry*') 'a Deny entry for the account is an error'
     Assert-True ((Get-ErrorText { Grant-YankiKeyRead -Path $cspDir -Identity $account -Description 'stand-in' }) -like '*is not a file.') 'a folder is never granted'
 
+    # The command -ConfigOnly prints for the grant is complete. A dry run: it writes nothing and looks no certificate up.
+    $thumb = 'A' * 40
+    $preview = @{ ConfigOnly = $true; WhatIf = $true; DataDir = (Join-Path $root 'preview'); CertificateThumbprint = $thumb; PublicUrl = 'https://yanki.corp.example' }
+    $printed = (& $installer @preview -ServiceAccount 'CORP\yanki$' 6>&1 3>$null | Out-String -Width 4096)
+    Assert-True ($printed -like "*-AclOnly -ServiceAccount 'CORP\yanki$' -DataDir '*' -CertificateThumbprint $thumb*") '-ConfigOnly prints the grant command with the account'
+    $printed = (& $installer -ConfigOnly -WhatIf -DataDir $preview.DataDir -Roles push-relay -ServiceAccount 'NT AUTHORITY\LocalService' `
+            -RelayCertificateThumbprint $thumb -RelayClientThumbprints $thumb 6>&1 3>$null | Out-String -Width 4096)
+    Assert-True ($printed -like "*-AclOnly -Roles push-relay -ServiceAccount 'NT AUTHORITY\LocalService' * -RelayCertificateThumbprint $thumb*") 'on a relay also with the role'
+    $printed = (& $installer @preview -ServiceAccount LocalSystem 6>&1 3>$null | Out-String -Width 4096)
+    Assert-True ($printed -like '*nothing granted: the account is LocalSystem*') 'a certificate given for LocalSystem: says that nothing is granted'
+
     # --- the installer, with real keys --------------------------------------------------
 
     if ($RealKeys) {
