@@ -292,8 +292,9 @@ test('real calls: the camera pressed while the other window loads', async ({
   test.setTimeout(3 * 3_600_000);
   const record = testInfo.outputPath('pairs.jsonl');
   let refused = 0;
-  const refusal = ({ page, what }: DeviceEvent, whose: number) =>
-    page.startsWith(`person ${String(whose)},`) && what.includes(' refused ');
+  // Any context of the person: the same people come back in new ones (rig/device-record.ts).
+  const isOf = ({ page }: DeviceEvent, whose: number) =>
+    page.startsWith(`person ${String(whose)},`) || page.startsWith(`person ${String(whose)} (`);
   // Two people make a few calls and go: the node limits how often one person may start a call.
   for (let call = 0; call < CALLS; call += CALLS_PER_PAIR) {
     const caller = FIRST_PERSON + 2 * ((call / CALLS_PER_PAIR) % PEOPLE_PAIRS);
@@ -322,16 +323,13 @@ test('real calls: the camera pressed while the other window loads', async ({
       const before = pageGuard.devices.length;
       await camera.click();
       const pressed = Date.now() - answered;
-      const settled = () =>
-        pageGuard.devices
-          .slice(before)
-          .filter(({ page }) => page.startsWith(`person ${String(caller)},`));
+      const settled = () => pageGuard.devices.slice(before).filter((event) => isOf(event, caller));
       await expect
         .poll(() => settled().some(({ what }) => / (opened|refused) /.test(what)), {
           timeout: MEDIA_WAIT,
         })
         .toBe(true);
-      if (settled().some((event) => refusal(event, caller))) refused += 1;
+      if (settled().some(({ what }) => what.includes(' refused '))) refused += 1;
       else await expect(camera).toHaveAttribute('aria-pressed', 'true', { timeout: MEDIA_WAIT });
       await expect(callWindow(can.page, t, ada.displayName)).toBeVisible({ timeout: MEDIA_WAIT });
       appendFileSync(

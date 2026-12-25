@@ -14,12 +14,15 @@ import type { BrowserContext, Page } from '@playwright/test';
 export interface DeviceEvent {
   /** `Date.now()`: of the page, or of the runner for a report. */
   readonly at: number;
-  /** Whose page (`person 88, page 1`). */
+  /** Whose page (`person 88, page 1`; of the same person's second context `person 88 (context 2), page 1`). */
   readonly page: string;
   readonly what: string;
 }
 
 const REPORTS = '/api/v1/client-errors';
+
+/** How many contexts each name has in a record: two devices of one person are told apart. */
+const contextsOf = new WeakMap<DeviceEvent[], Map<string, number>>();
 
 /**
  * Adds to `kept` what every document of `context` does with its devices from now on (documents already open are not
@@ -34,11 +37,16 @@ export async function recordDevices(
   who: string,
   kept: DeviceEvent[],
 ): Promise<void> {
+  const contexts = contextsOf.get(kept) ?? new Map<string, number>();
+  contextsOf.set(kept, contexts);
+  const nth = (contexts.get(who) ?? 0) + 1;
+  contexts.set(who, nth);
+  const name = nth === 1 ? who : `${who} (context ${String(nth)})`;
   const pages: Page[] = [];
   const nameOf = (page: Page | undefined): string => {
-    if (page === undefined) return who;
+    if (page === undefined) return name;
     if (!pages.includes(page)) pages.push(page);
-    return `${who}, page ${String(pages.indexOf(page) + 1)}`;
+    return `${name}, page ${String(pages.indexOf(page) + 1)}`;
   };
   await context.exposeBinding('__yankiE2eDevices', ({ page }, at: number, what: string) => {
     kept.push({ at, page: nameOf(page), what });
