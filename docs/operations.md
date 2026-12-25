@@ -1504,7 +1504,7 @@ Geri yükleme sırası:
    (`Yanki:Search:IndexDirectory`); servis açılışta indeksi geri yüklenen veritabanından yeniden kurar. Geri
    yükleme `message_changes`'i ve mesajları geri götürdüğü için eski indeks yeni veritabanıyla uyuşmaz.
 5. İstemcilere veritabanının geri gittiği bildirilmelidir. `RESTORE` ile yapılan dönüşü `api` düğümleri açılışta kendileri fark
-   eder (düğüm logunda ve Uygulama günlüğünde olay **3806**, Warning; küme başına bir kez). `yanki doctor`'ın `sql` satırı "After a
+   eder (düğüm logunda ve Uygulama günlüğünde olay **3807**, Warning; küme başına bir kez). `yanki doctor`'ın `sql` satırı "After a
    restore run 'yanki lineage renew'" diyorsa (kullanılabilirlik grubundaki veritabanı; çatalı okuyamayan servis hesabı) ya da
    veritabanı `RESTORE` olmadan geri götürüldüyse (disk ya da sanal makine anlık görüntüsü, kopyalanıp geri konan `.mdf`/`.ldf`:
    bunu ne SQL Server ne `doctor` söyler) servisler başlamadan **bir** düğümde, yükseltilmiş istemde ve veritabanına yazabilen bir
@@ -2133,6 +2133,8 @@ bunu zaten bilinen olayıyla söyler (1104, 1107, 1610, 1617, 3804, 3850, 4306, 
 | 1583 | Warning | Süreç duraklamaları log için okunamadı (yalnız `Yanki:Realtime:InstrumentDumpPath` ayarlıyken) |
 | 1621 | Error | Mesh bakımının (bağlantı heartbeat'i, bağlantı zaman aşımı, düzenli yakalama) bir eş için başarısız (satır eşin düğüm kimliğini yazar; `(all)` turun tamamıdır); öteki eşlerin bakımı sürer, sonraki tik yeniden dener. Dakikada en çok bir satır, bastırılanların sayısıyla. Yineleniyorsa düğümün mesh'i sağlıklı değildir: düğümü yeniden başlatın |
 | 3806 | Warning | İstemci hata raporları ya da kayıp denetimi satırları beklenmeyen bir hatayla yazılamadı (yalnız hata sınıfı yazılır); sonraki deneme için tutulur |
+| 3807 | Warning | Veritabanının, düğümler onun üzerinde son çalıştığından beri yedekten geri yüklendiği anlaşıldı: `/sync` yeni bir `lineage` değeri verir ve her istemci tuttuğu sohbetleri bırakıp yeniden yükler. Küme başına bir kez yazılır (bölüm 7) |
+| 3808 | Warning | Veritabanının geri yüklenip yüklenmediği okunamadı; `/sync` bilinen son `lineage` değerini vermeyi sürdürür (ilk okumadan önce hiçbirini). Yeniden denenir; okuma düzelene dek bir kez yazılır |
 | 4004 | Warning | Dosya payının bir denetimi beklenmeyen bir hatayla bitti; payın bilinen durumu değişmez, sonraki denetim zamanında çalışır. Dakikada en çok bir satır, bastırılanların sayısıyla |
 
 3851 bir döngünün adıyla yine de görülürse bu beklenmeyen bir durumdur; düğüm logundaki önceki satırla birlikte bildirin.

@@ -87,11 +87,11 @@ public sealed partial class HistoryLineage(IHistoryLineageStore store, TimeProvi
         }
     }
 
-    [LoggerMessage(EventId = YankiLogEventIds.OperationsFirst + 6, Level = LogLevel.Warning,
+    [LoggerMessage(EventId = YankiLogEventIds.OperationsFirst + 7, Level = LogLevel.Warning,
         Message = "The database was restored since the nodes last ran on it: every client drops its stored conversations and loads them again.")]
     private static partial void LogRestoreNoticed(ILogger logger);
 
-    [LoggerMessage(EventId = YankiLogEventIds.OperationsFirst + 7, Level = LogLevel.Warning,
+    [LoggerMessage(EventId = YankiLogEventIds.OperationsFirst + 8, Level = LogLevel.Warning,
         Message = "Whether the database was restored could not be read; /sync keeps the last known lineage (none before the first read). Tried again; written once until a read succeeds.")]
     private static partial void LogReadFailed(ILogger logger, Exception exception);
 }
