@@ -120,7 +120,7 @@ interface Cut {
 /** One state of the other person's tile on the page: its mark, and when its picture last moved. */
 interface TileState {
   readonly at: number;
-  /** `none`: no tile; else the connection mark's icon on screen (`poor`, `lost`) or `good`. */
+  /** `none`: no tile; `lost`: its words on screen; `poor`: its icon; else `good`. */
   readonly mark: string;
   /** What the tile says of it to a screen reader (its marks, as text). */
   readonly text: string;
@@ -130,31 +130,44 @@ interface TileState {
 
 /**
  * Keeps, from now on, every change of `identity`'s tile on `page` (looked at every 50 ms on the page's own
- * timer): the connection mark a person sees and its text. Only recorded: when the media server calls a
- * connection poor or lost is its own affair and no part of what D10 checks.
+ * timer): the connection mark a person sees and its text. When the media server calls a connection poor or lost
+ * is its own affair and only recorded; that the words of a lost one are on screen before the sentence is checked.
  */
-async function watchTile(page: Page, identity: string): Promise<void> {
-  await page.evaluate((key) => {
-    const states: TileState[] = [];
-    (window as unknown as { __yankiE2eTile?: TileState[] }).__yankiE2eTile = states;
-    let frames = 0;
-    let lastFrameAt = 0;
-    setInterval(() => {
-      const video = document.querySelector<HTMLVideoElement>(`video[data-call-video="${key}"]`);
-      const tile = video?.closest('[role="group"]') ?? null;
-      const count = video?.getVideoPlaybackQuality().totalVideoFrames ?? 0;
-      if (count > frames) lastFrameAt = Date.now();
-      frames = count;
-      const shown = (icon: string) =>
-        tile?.querySelector(`svg.lucide-${icon}`)?.checkVisibility() === true;
-      const mark =
-        tile === null ? 'none' : shown('wifi-off') ? 'lost' : shown('signal-low') ? 'poor' : 'good';
-      const text = tile?.querySelector('.yc\\:sr-only')?.textContent ?? '';
-      const last = states.at(-1);
-      if (last?.mark !== mark || last.text !== text)
-        states.push({ at: Date.now(), mark, text, lastFrameAt });
-    }, 50);
-  }, identity);
+async function watchTile(page: Page, t: Texts, identity: string): Promise<void> {
+  const words = t.callKit('qualityLost');
+  await page.evaluate(
+    ({ key, words }) => {
+      const states: TileState[] = [];
+      (window as unknown as { __yankiE2eTile?: TileState[] }).__yankiE2eTile = states;
+      let frames = 0;
+      let lastFrameAt = 0;
+      setInterval(() => {
+        const video = document.querySelector<HTMLVideoElement>(`video[data-call-video="${key}"]`);
+        const tile = video?.closest('[role="group"]') ?? null;
+        const count = video?.getVideoPlaybackQuality().totalVideoFrames ?? 0;
+        if (count > frames) lastFrameAt = Date.now();
+        frames = count;
+        const shown = (part: string) => {
+          const element = tile?.querySelector(part);
+          const box = element?.getBoundingClientRect();
+          return element?.checkVisibility() === true && (box?.width ?? 0) > 1 ? element : undefined;
+        };
+        const mark =
+          tile === null
+            ? 'none'
+            : shown('[data-lost-mark]')?.textContent === words
+              ? 'lost'
+              : shown('svg.lucide-signal-low') !== undefined
+                ? 'poor'
+                : 'good';
+        const text = tile?.querySelector('.yc\\:sr-only')?.textContent ?? '';
+        const last = states.at(-1);
+        if (last?.mark !== mark || last.text !== text)
+          states.push({ at: Date.now(), mark, text, lastFrameAt });
+      }, 50);
+    },
+    { key: identity, words },
+  );
 }
 
 /** What `watchTile` kept, as times since the cut. */
@@ -162,6 +175,10 @@ async function tileHistory(page: Page, cutAt: number): Promise<string> {
   const states = await page.evaluate(
     () => (window as unknown as { __yankiE2eTile?: TileState[] }).__yankiE2eTile ?? [],
   );
+  expect(
+    states.some(({ mark, at }) => mark === 'lost' && at >= cutAt),
+    'the tile said in words that the connection was lost',
+  ).toBe(true);
   return states
     .map(({ at, mark, text, lastFrameAt }) => {
       const picture = at > cutAt ? `, picture still since ${String(lastFrameAt - cutAt)} ms` : '';
@@ -207,7 +224,7 @@ async function callAndCut(
   await decodesVideo(ada.page, callId, ben.userId, { message: 'Ada decodes Ben' });
   await decodesVideo(ben.page, callId, ada.userId, { message: 'Ben decodes Ada' });
 
-  await watchTile(ada.page, ben.userId);
+  await watchTile(ada.page, t, ben.userId);
   await ada.page.waitForTimeout(500);
   const cutAt = Date.now();
   await ben.cut();
