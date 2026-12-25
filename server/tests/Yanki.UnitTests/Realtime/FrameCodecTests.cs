@@ -87,6 +87,19 @@ public sealed class FrameCodecTests
     }
 
     [Fact]
+    public void TryParseClientFrame_RejectsAnUnpairedSurrogate()
+    {
+        // The connection then ends with 1003 (docs/protocol.md "Kodlama"), so a client makes a body well formed first.
+        byte[] half = Encoding.UTF8.GetBytes("""{"rid":"r1","sendMessage":{"body":"cut \ud83d"}}""");
+        byte[] whole = Encoding.UTF8.GetBytes("""{"rid":"r1","sendMessage":{"body":"cut \ud83d\ude00"}}""");
+
+        Assert.False(FrameCodec.TryParseClientFrame(half, MaxBytes, out ClientFrame? refused, out string? error));
+        Assert.Null(refused);
+        Assert.NotNull(error);
+        Assert.True(FrameCodec.TryParseClientFrame(whole, MaxBytes, out _, out _));
+    }
+
+    [Fact]
     public void TryParseClientFrame_RejectsOversizedPayload()
     {
         byte[] utf8 = Encoding.UTF8.GetBytes("""{"ping":{"ts":"1"}}""");
