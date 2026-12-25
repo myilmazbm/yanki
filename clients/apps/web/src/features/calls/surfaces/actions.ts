@@ -10,15 +10,30 @@
 //   member count: the conversation view does not carry it, so the member list is read once per
 //   group and session, and again after the store marks the members stale. A failed first read is
 //   tried once more; a failed re-read keeps the count last read.
+// - A press that would take this device out of the call it is in asks first, with the
+//   question of the meeting link; its dialog is a lazy chunk the press loads. One that cannot be
+//   loaded leaves nothing: the network's sentence is shown. Answering on the ring's own box is the
+//   person's choice there and is not asked again (`ring/`).
 // - After a start or a join the call belongs to the call window (`openCallWindow`).
 import type { ChatClient } from '@yanki/core';
 import { normalizeId } from '@yanki/hooks';
+import type { ComponentType } from 'react';
 import type { CallProblem, CallResult, CallsClient, CallView } from '@yanki/core/calls';
 import { openCallWindow } from '../window.tsx';
+import type { LeaveQuestionProps } from './question/LeaveQuestion.tsx';
 
-/** What a surface tells about a refused request (drawn in the band's place). */
+/**
+ * What a surface tells about a refused request (drawn in the band's place), or asks: `leave` is a
+ * press that would leave the call this device is in and waits for the person's word.
+ */
 export type SurfaceNote =
   | { readonly kind: 'ring-not-allowed' }
+  | {
+      readonly kind: 'leave';
+      readonly action: AskedAction;
+      /** The dialog (`./question/`), as the press loaded it. */
+      readonly Question: ComponentType<LeaveQuestionProps>;
+    }
   | { readonly kind: 'problem'; readonly problem: CallProblem; readonly action: 'start' | 'join' };
 
 /** Whether a conversation may be rung: unknown while its member count is being read. */
@@ -169,14 +184,19 @@ export type SurfaceAction =
   | { readonly kind: 'answer'; readonly call: CallView }
   | { readonly kind: 'return'; readonly call: CallView };
 
+/** The actions that take a seat, so that may leave the call this device is in. */
+export type AskedAction = Exclude<SurfaceAction, { readonly kind: 'return' }>;
+
 /**
  * Does `action` in `conversationId` unless a request is already on its way there; a call taken
- * goes to the call window, a refusal becomes the conversation's note.
+ * goes to the call window, a refusal becomes the conversation's note. In another call the person
+ * is asked first (the note `leave`); `confirmed` is their "leave".
  */
 export async function act(
   calls: CallsClient,
   conversationId: string,
   action: SurfaceAction,
+  confirmed = false,
 ): Promise<void> {
   if (action.kind === 'return') {
     openCallWindow(action.call);
@@ -188,6 +208,19 @@ export async function act(
   surfaces.busy.add(id);
   surfaces.notes.delete(id);
   changed(surfaces);
+  // In another call (a surface offers "return" for the one this device is in): a granted seat
+  // would leave it.
+  const { current } = calls.getState();
+  if (!confirmed && current !== null && current.out === undefined) {
+    const note = await import('./question/LeaveQuestion.tsx').then(
+      ({ LeaveQuestion }): SurfaceNote => ({ kind: 'leave', action, Question: LeaveQuestion }),
+      (): SurfaceNote => ({ kind: 'problem', problem: 'network', action: 'start' }),
+    );
+    surfaces.busy.delete(id);
+    surfaces.notes.set(id, note);
+    changed(surfaces);
+    return;
+  }
   let result: CallResult;
   switch (action.kind) {
     case 'ring':

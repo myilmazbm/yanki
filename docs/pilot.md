@@ -610,9 +610,12 @@ Aramalar ve toplantılar için aynı mailin ikinci yarısı:
 >   Uygulama "Windows kameraya (ya da mikrofona) erişimi engelliyor" derse: Windows Ayarları > Gizlilik ve güvenlik >
 >   Kamera (ya da Mikrofon); oradaki erişimi ve "masaüstü uygulamalarının erişmesine izin ver"i açın.
 > - **Arama nasıl çalar.** Birebir konuşmada ve en çok sekiz kişilik grupta herkes aranır; zil 30 saniye çalar.
->   Daha büyük grupta ve kanalda kimse aranmaz: konuşmanın üstünde "toplantı sürüyor, katıl" bandı görünür. Başka bir
->   aramadayken gelen arama zil çalmaz, sessizce görünür; cevapsız arama konuşmada bir kart olarak kalır. Bir aramaya aynı
+>   Daha büyük grupta ve kanalda kimse aranmaz: konuşmanın üstünde "toplantı sürüyor" bandı ve "Katıl" düğmesi görünür. Başka
+>   bir aramadayken gelen arama zil çalmaz, sessizce görünür; cevapsız arama konuşmada bir kart olarak kalır. Bir aramaya aynı
 >   anda tek cihazla katılırsınız: başka cihazınızdan katılırsanız arama oraya geçer.
+> - **Bir aramadayken başka bir arama.** Başka bir konuşmada arama ya da toplantı başlatmak, katılmak ya da geri aramak
+>   isterseniz Yankı önce sorar: "Ondan ayrılıp ..." Vazgeçerseniz aramanız sürer. Gelen aramanın kutusunda "Yanıtla"ya
+>   basarsanız sormadan geçersiniz: önceki aramadan ayrılırsınız, birebir ise o arama karşınızdaki için de biter.
 > - **Masaüstü uygulamasında.** Pencere önde ise arama pencerede çalar. Pencere küçültülmüş, tepside ya da arkadaysa
 >   Windows'un köşesinde **Yanıtla** ve **Reddet** düğmeli bir arama bildirimi çıkar; pencere kendiliğinden öne gelmez.
 >   Windows'ta "Rahatsız etmeyin" açıksa bildirim ekrana gelmeyip bildirim merkezine düşebilir: aramaların yine görünmesi
@@ -621,8 +624,10 @@ Aramalar ve toplantılar için aynı mailin ikinci yarısı:
 >   hiç tıklanmamış bir sekmede zilin sesini çalmaz (zil yine ekranda görünür). Edge'in kullanılmayan sekmeleri
 >   "uyutması" o sekmenin çalmasını da durdurur; Yankı sekmesi uyumuşsa arama gelmez. Gelen aramaya klavyeyle
 >   Ctrl+Shift+Boşluk ile ulaşırsınız.
-> - **Toplantılar.** Bir grubun ya da kanalın başlığındaki "Toplantı başlat" düğmesiyle toplantı başlatabilirsiniz. Birebir
->   konuşmada bu düğme yoktur, yalnız "Arama başlat (çaldır)" vardır. Konuşmaya bağlı olmayan bir toplantı için sohbet
+> - **Toplantılar.** Bir grubun ya da kanalın başlığındaki "Toplantı başlat" düğmesiyle toplantı başlatabilirsiniz. Kimse
+>   çaldırılmaz: bildirimleri açık, o konuşmanın bildirim düzeyi "bütün mesajlar" olan ve konuşmaya o an bakmayan üyelere
+>   "... toplantı başlattı" bildirimi bir kez gelir; tıklayınca konuşma açılır, banttan katılırlar. Acele birini çağırıyorsanız
+>   ayrıca yazın. Birebir konuşmada bu düğme yoktur, yalnız "Arama başlat (çaldır)" vardır. Konuşmaya bağlı olmayan bir toplantı için sohbet
 >   listesinin üstündeki "Yeni sohbet"e, açılan sayfada "Toplantı başlat"a, sonra "Toplantıyı başlat"a basın; toplantıya
 >   girince "Toplantı bağlantısını kopyala" ile bağlantıyı alıp istediğiniz kişilere yazın. Bağlantıyla yalnız şirket hesabıyla oturum açmış kişiler katılır; şirket dışından misafir katılamaz. Toplantıya
 >   girmeden önce kameranızı ve mikrofonunuzu deneyebilirsiniz. Ekranda aynı anda en çok on altı kişinin görüntüsü
@@ -645,11 +650,11 @@ Aramalar ve toplantılar için aynı mailin ikinci yarısı:
 >   konuşmanın üstündeki banttan ("Buraya taşı") yeniden katılın; bağlantıyla girdiğiniz bir toplantıya bağlantıyı yeniden
 >   açarak dönersiniz. Bunu <sorumlu kişi>'ye de söyleyin.
 > - **Uygulamayı kapatırken.** Arama sürerken tepsiden "Çık" bir kez "Aramadasınız; ayrılıp çıkılsın mı?" diye sorar.
-> - **Bildirimler.** Mesaj ve cevapsız arama bildirimleri siz açana kadar **kapalıdır**. İlk girişinizde açın: sol şeritte
+> - **Bildirimler.** Mesaj, cevapsız arama ve başlayan toplantı bildirimleri siz açana kadar **kapalıdır**. İlk girişinizde açın: sol şeritte
 >   **Ayarlar** → "Bildirimler" → "Masaüstü bildirimlerini göster". Tarayıcı bildirim için izin isteyince izin verin;
 >   vermezseniz anahtar açılmaz (engellediyseniz önce tarayıcının site ayarlarından bildirimlere izin verin). Masaüstü
->   uygulaması izin sormaz, ama anahtarı orada da açın: kapalıyken uygulama yalnız gelen aramayı bildirir, mesajları ve
->   cevapsız aramaları bildirmez. Tarayıcıda, sekme arkadayken gelen aramanın bildirimi de bu anahtara bağlıdır. Seçim
+>   uygulaması izin sormaz, ama anahtarı orada da açın: kapalıyken uygulama yalnız gelen aramayı bildirir, mesajları,
+>   cevapsız aramaları ve başlayan toplantıları bildirmez. Tarayıcıda, sekme arkadayken gelen aramanın bildirimi de bu anahtara bağlıdır. Seçim
 >   kullandığınız her tarayıcıda ve masaüstü uygulamasında ayrı saklanır: her birinde bir kez açın.
 >   Pilotta Yankı yalnız açıkken haber verir: masaüstü uygulaması ve tarayıcı sekmesi kapalıyken mesaj,
 >   arama ya da cevapsız arama bildirimi gelmez. Aramaların size ulaşmasını istiyorsanız masaüstü uygulamasını açık tutun

@@ -289,6 +289,14 @@ aşağıdaki döküm `m5-web-diet`'in ölçümüdür. Sınır yükseltilmez: ilk
   keser); konuşma değişince önceki konuşmanın bant boyu yeni listeye uygulanmaz. Bir grubun çaldırılıp çaldırılamayacağı üye
   sayısına bağlıdır (`ringMaxMembers`); konuşma görünümü sayıyı taşımadığı için üye listesi oturumda grup başına bir kez, üyeler
   değişince yeniden okunur. Başarısız ilk okuma bir kez daha denenir; başarısız yeniden okuma son bilinen sayıyı korur.
+  Bu cihaz başka bir aramadayken bu düğmelerin hepsi (başlat, katıl, bandın "yanıtla"sı, "geri ara") önce sorar: soru
+  (`surfaces/question/`) toplantı bağlantısının sözleridir, basınca yüklenen kendi parçasındadır ve bandın yuvasında çizilir;
+  yüklenemezse hiçbir şey yapılmaz, ağ cümlesi görünür. Zil kutusundaki "Yanıtla" sormaz.
+- **Başlayan toplantının bildirimi** (`features/calls/ring/starts`): konuşmada başlayan toplantı kimseyi çaldırmaz; düzeyi
+  "bütün mesajlar" olan üyelere arama başına bir kez, zilin bildirim yolundan sıradan bir bildirim gösterilir. Başlatana,
+  toplantıdakine ve o konuşmayı okuyana gösterilmez; sayfanın bağlantısı açılmadan önce başlamış toplantı duyurulmaz. Aramalar
+  başlayınca yüklenen kendi parçasıdır ve boş anda yüklenen arama parçasından çalışan kod içe aktarmaz (ihtiyacını özellik
+  olarak alır): aktarırsa o parça bölünür ve bütçe satırı bölünen kısmı saymaz.
 - **Devralma sorusu** ("öteki sekmede arama sürüyor"; `data/takeover/`) ilk yükte değildir: öteki sekme "aramada" dediğinde
   yüklenir. Yüklenemezse hiçbir şey alınmaz: soru düşer, öteki sekme uygulamayı ve aramayı tutar, bu sekme devrin "açılamadı,
   yeniden deneyin" notunu gösterir; sonraki "burada kullan" yeniden sorar.

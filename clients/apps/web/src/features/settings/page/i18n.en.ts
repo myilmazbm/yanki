@@ -19,7 +19,7 @@ export default {
   notifications: 'Notifications',
   notifyEnable: 'Show desktop notifications',
   notifyEnableHint:
-    "For new messages you are not reading at the moment, in chats you have not muted; for replies in a channel, only when they mention you or everyone. Each chat's notification level is in its menu in the chat list.",
+    "For new messages you are not reading at the moment, in chats you have not muted. Each chat's notification level is in its menu in the chat list. At “every message”, meetings that start are announced too, and replies in a channel only when they mention you or everyone. At “only when I am mentioned”, messages that mention everyone are announced in groups, not in channels.",
   notifyDenied:
     "The browser blocks notifications for this site. To turn them on, allow notifications in the browser's site settings.",
   notifyUnsupported: 'This browser does not show notifications.',

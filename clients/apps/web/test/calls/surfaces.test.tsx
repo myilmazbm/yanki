@@ -2,17 +2,20 @@
 // calls entry's fake: the header's buttons by the kind of conversation and the announced ring
 // limit, "ring not allowed" turning into the offer of a meeting, one request at a time, a sentence
 // for each refusal, "join" / "move here" / "return to call" for a live call, the band above the
-// timeline (and the timeline kept still when it comes and goes), "call back" on a call card, and
+// timeline (and the timeline kept still when it comes and goes), "call back" on a call card, the
+// question before a press takes the person out of the call they are in, and
 // nothing at all while calls are not available or the chunk has not drawn its slots.
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ConversationMember, ConversationView, StoredMessage } from '@yanki/core';
-import type { CallProblem, CallResult } from '@yanki/core/calls';
+import type { CallProblem, CallResult, CallView } from '@yanki/core/calls';
 import { createFakeCallsClient } from '@yanki/core/testing/calls';
 import type { FakeCallsClient } from '@yanki/core/testing/calls';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { useState } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import linkEn from '../../src/features/calls/meeting/link/i18n.en.ts';
+import linkTr from '../../src/features/calls/meeting/link/i18n.tr.ts';
 import { CallsRoot } from '../../src/features/calls/root.tsx';
 import type { RingEnvironment } from '../../src/features/calls/ring/RingLayer.tsx';
 import { startCalls, stopCalls } from '../../src/features/calls/session.ts';
@@ -24,6 +27,8 @@ import {
   readMembers,
   ringVerdict,
 } from '../../src/features/calls/surfaces/actions.ts';
+import questionEn from '../../src/features/calls/surfaces/question/i18n.en.ts';
+import questionTr from '../../src/features/calls/surfaces/question/i18n.tr.ts';
 import { ConversationTimeline, MessageSlotsContext } from '../../src/features/timeline/index.ts';
 import type { CallBackProps, MessageSlots } from '../../src/features/timeline/index.ts';
 import type { AppServices } from '../../src/platform/services.tsx';
@@ -69,7 +74,7 @@ function loadChunk(): void {
     {
       chat: chat.client,
       services: {} as AppServices,
-      router: { navigate: () => Promise.resolve() },
+      router: { navigate: () => Promise.resolve(), subscribe: () => () => undefined },
       registerCallSlot,
     },
     () => calls,
@@ -436,6 +441,192 @@ describe('"call back" on a call card', () => {
     render(<Screen />, { wrapper: providers(chat) });
     await screen.findByText('message 2');
     expect(screen.queryByRole('button', { name: 'Call back' })).toBeNull();
+  });
+});
+
+describe('in another call: leaving it is asked first', () => {
+  const OTHER_CALL = '0193a2b4-0000-7000-8000-0000000000e9';
+
+  beforeAll(timeline.loadParts);
+
+  beforeEach(() => {
+    HTMLElement.prototype.scrollBy = () => undefined;
+    HTMLElement.prototype.scrollTo = () => undefined;
+    HTMLElement.prototype.scrollIntoView = () => undefined;
+  });
+
+  function renderAll() {
+    const slots: MessageSlots = {
+      CallBack: (props: CallBackProps) => <CallSlot name="call-back" {...props} />,
+    };
+    render(
+      <MessageSlotsContext value={slots}>
+        <Column />
+        <ConversationTimeline conversationId={CONVERSATION} />
+      </MessageSlotsContext>,
+      { wrapper: providers(chat) },
+    );
+  }
+
+  const live = (patch: Partial<CallView>) => () => {
+    calls.live({ id: CALL, conversationId: CONVERSATION, ...patch });
+  };
+  const cases: {
+    what: string;
+    type: 'dm' | 'channel';
+    stage?: () => void;
+    button: string;
+    index: number;
+    question: string;
+    leave: string;
+    request: unknown[];
+  }[] = [
+    {
+      what: "the header's call",
+      type: 'dm',
+      button: 'Call',
+      index: 0,
+      question: 'You are in a call. Leave it and start this call?',
+      leave: 'Leave and start',
+      request: ['start', CONVERSATION, 'ring', undefined],
+    },
+    {
+      what: "a call card's call back",
+      type: 'dm',
+      stage: () => {
+        chat.add(
+          timeline.message(1, {
+            kind: 3,
+            body: '',
+            call: { callId: CALL, kind: 1, outcome: 2, startedAt: timeline.T0 },
+          }),
+        );
+      },
+      button: 'Call back',
+      index: 0,
+      question: 'You are in a call. Leave it and start this call?',
+      leave: 'Leave and start',
+      request: ['start', CONVERSATION, 'ring', undefined],
+    },
+    {
+      what: "the header's meeting",
+      type: 'channel',
+      button: 'Start a meeting',
+      index: 0,
+      question: 'You are in a call. Leave it and start this meeting?',
+      leave: 'Leave and start',
+      request: ['start', CONVERSATION, 'meeting', undefined],
+    },
+    {
+      what: "the header's join",
+      type: 'channel',
+      stage: live({ kind: 'meeting' }),
+      button: 'Join',
+      index: 0,
+      question: 'You are in a call. Leave it and join this meeting?',
+      leave: 'Leave and join',
+      request: ['join', CALL, undefined],
+    },
+    {
+      what: "the band's join",
+      type: 'dm',
+      stage: live({ kind: 'direct' }),
+      button: 'Join',
+      index: 1,
+      question: 'You are in a call. Leave it and join this call?',
+      leave: 'Leave and join',
+      request: ['join', CALL, undefined],
+    },
+    {
+      what: "the band's answer",
+      type: 'dm',
+      stage: live({ kind: 'direct', state: 'ringing', me: 'ringing', ringing: true, silent: true }),
+      button: 'Answer',
+      index: 1,
+      question: 'You are in a call. Leave it and answer this call?',
+      leave: 'Leave and answer',
+      request: ['accept', CALL],
+    },
+  ];
+  test.each(cases)('$what', async ({ type, stage, button, index, question, leave, request }) => {
+    loadChunk();
+    calls.enter(OTHER_CALL);
+    chat.patch({ type, title: 'general' });
+    stage?.();
+    renderAll();
+    const press = async () => {
+      await userEvent.click(nth(await screen.findAllByRole('button', { name: button }), index));
+    };
+    await press();
+    expect(await screen.findByText(question)).toBeDefined();
+    expect(calls.requests).toEqual([]);
+    // "Stay": the call goes on, nothing was asked of the server, and the button is there again.
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByText(question)).toBeNull();
+    });
+    expect(calls.requests).toEqual([]);
+    expect(calls.getState().current).toMatchObject({ call: { id: OTHER_CALL } });
+    // Asked again; "leave" does what the button says, once.
+    await press();
+    await userEvent.click(await screen.findByRole('button', { name: leave }));
+    await waitFor(() => {
+      expect(calls.requests.map((r) => [r.method, ...r.args])).toEqual([request]);
+    });
+    expect(screen.queryByText(question)).toBeNull();
+  });
+
+  test('left, and then refused: the refusal is said, the call goes on', async () => {
+    loadChunk();
+    calls.enter(OTHER_CALL);
+    renderColumn({ type: 'dm' });
+    calls.refuseNext('start', 'media-unavailable');
+    await userEvent.click(await screen.findByRole('button', { name: 'Call' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Leave and start' }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(
+      screen.getByText('Calls are not available right now. Messaging keeps working.'),
+    ).toBeDefined();
+    expect(calls.getState().current).toMatchObject({ call: { id: OTHER_CALL } });
+  });
+
+  test('a call this device is already out of is not asked about', async () => {
+    loadChunk();
+    calls.enter(OTHER_CALL);
+    calls.out('ended');
+    renderColumn({ type: 'dm' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Call' }));
+    expect(calls.requests.map((r) => r.method)).toEqual(['start']);
+  });
+
+  test('a question left behind (the browser went back) does not wait for the person', async () => {
+    loadChunk();
+    calls.enter(OTHER_CALL);
+    chat.patch({ type: 'dm' });
+    const Providers = providers(chat);
+    const { rerender } = render(<Column />, { wrapper: Providers });
+    await userEvent.click(await screen.findByRole('button', { name: 'Call' }));
+    await screen.findByRole('button', { name: 'Leave and start' });
+    rerender(<div />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    rerender(<Column />);
+    await screen.findByRole('button', { name: 'Call' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls.requests).toEqual([]);
+  });
+
+  test('the words are those of the meeting link and of creating a meeting', () => {
+    for (const [question, link] of [
+      [questionTr, linkTr],
+      [questionEn, linkEn],
+    ] as const) {
+      expect(question.joinMeeting).toBe(link.linkInCall);
+      expect(question.startMeeting).toBe(link.createInCall);
+      expect(question.leaveJoin).toBe(link.linkJoin);
+      expect(question.leaveStart).toBe(link.createLeaveStart);
+      expect(question.stay).toBe(link.linkCancel);
+    }
   });
 });
 
