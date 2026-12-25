@@ -42,6 +42,30 @@ async function rejection(promise: Promise<unknown>): Promise<YankiApiError> {
   return error;
 }
 
+describe('a query typed with half a surrogate pair (cut in the middle of an emoji)', () => {
+  it('searches messages and people for the well-formed text', async () => {
+    const urls: string[] = [];
+    const options: ApiOptions = {
+      baseUrl: BASE,
+      getToken: () => Promise.resolve('token'),
+      fetch: (url) => {
+        urls.push(url);
+        return Promise.reject(new Error('offline'));
+      },
+    };
+    await createSearchApi(options)
+      .search({ q: 'plan \ud83d' })
+      .catch(() => undefined);
+    await createDirectoryApi(options)
+      .search('ay\udc4de')
+      .catch(() => undefined);
+    expect(urls.map((url) => new URL(url).searchParams.get('q'))).toEqual([
+      'plan \ufffd',
+      'ay\ufffde',
+    ]);
+  });
+});
+
 describe('ChatApi M3 reads (reference server)', () => {
   it('parses M3 message fields, the myReactions envelope, the thread page, reaction detail and the audit digest', async () => {
     const server = startFakeChatServer();
