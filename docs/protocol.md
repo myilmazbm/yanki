@@ -1705,7 +1705,8 @@ bütçesine girmez). Karara bağlanamayan fark (karşılaştırılabilir yanıt 
 bütçeye takıldı, ya da istemci artık yetişmiş değildi) **ne bildirilir ne denetlenmiş sayılır**: koşu `audit_completed`
 göndermez, istemci konuşmayı kararsız olarak saklar ve aralık `(H, W]` içinde kaldıkça sonraki bir koşuda karara bağlar. Görülmüş
 bir farkın aralığı `/sync` ile sıfırlanmadan `(H, W]` dışına çıktıysa (500'den büyük deliğin atlanması) fark, bir `/sync`'ten sonra,
-karara bağlanamayan bir uyuşmazlık olarak kendi iletisiyle bir kez bildirilir, sayıma girer ve kapanır. Fark ve sonuç istemci hata raporuyla bildirilir
+karara bağlanamayan bir uyuşmazlık olarak kendi iletisiyle bir kez bildirilir, sayıma girer ve kapanır. Bir `audit_mismatch` bildirimi
+sunucuya ulaşmadıysa o koşu `audit_completed` göndermez; sonraki koşu ikisini de gönderir. Fark ve sonuç istemci hata raporuyla bildirilir
 (`docs/m3-plan.md` T12; raporun biçimi işletim sözleşmesindedir). Akışlar özetin değerini `{{audit:…}}` yer tutucusuyla
 denetler ("M3 ekleri"); istemcinin "yalnız yetiştiğinde karşılaştır" kuralını yakınsama özellik testi kanıtlar.
 

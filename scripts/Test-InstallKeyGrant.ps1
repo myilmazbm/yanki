@@ -186,7 +186,7 @@ try {
             foreach ($file in $granted) {
                 $added = @(Get-AccessEntry $file | Where-Object { $entries[$file] -notcontains $_ })
                 $lost = @($entries[$file] | Where-Object { (Get-AccessEntry $file) -notcontains $_ })
-                Assert-True ($added.Count -eq 1 -and $lost.Count -eq 0) "$($case.Name) key: one entry added, none lost"
+                Assert-True ($added.Count -eq 1 -and $lost.Count -eq 0) "$($case.Name) key: one entry added, none lost (added: $($added -join '; '); lost: $($lost -join '; '); before: $($entries[$file] -join '; '))"
             }
         }
 
