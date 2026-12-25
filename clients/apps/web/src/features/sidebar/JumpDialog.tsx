@@ -1,7 +1,7 @@
 import type { ChatState, ConversationView } from '@yanki/core';
 import { useChatSelector, useDirectoryUser } from '@yanki/hooks';
 import { foldForMatch } from '@yanki/i18n';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   ConversationTitleText,
   NamePlaceholder,
@@ -50,6 +50,7 @@ export function JumpDialog({
   const [activeIndex, setActiveIndex] = useState(0);
   const [, setDirectoryVersion] = useState(0);
   const listId = useId();
+  const list = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -135,6 +136,7 @@ export function JumpDialog({
           onChange={(event) => {
             setQuery(event.currentTarget.value);
             setActiveIndex(0);
+            if (list.current !== null) list.current.scrollTop = 0;
           }}
           onKeyDown={(event) => {
             navigation.onKeyDown(event);
@@ -153,6 +155,7 @@ export function JumpDialog({
           </p>
         ) : null}
         <ul
+          ref={list}
           id={listId}
           role="listbox"
           aria-label={t('jumpResults')}

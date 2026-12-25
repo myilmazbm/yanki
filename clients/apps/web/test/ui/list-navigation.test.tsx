@@ -3,9 +3,14 @@
 // active item is scrolled away, and the keys that belong to a text field.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useListNavigation } from '../../src/ui/list-navigation.ts';
 
+const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
+beforeEach(() => {
+  scrolled.mockReset();
+  Element.prototype.scrollIntoView = scrolled;
+});
 afterEach(cleanup);
 
 /**
@@ -154,4 +159,21 @@ test('in a picker, arrows move the active option and Home and End stay with the 
   expect(fireEvent.keyDown(input, { key: 'End' })).toBe(true);
   expect(fireEvent.keyDown(input, { key: 'ArrowDown' })).toBe(false);
   expect(input.getAttribute('aria-activedescendant')).toBe(screen.getByText('result 1').id);
+});
+
+test('in a picker, a key brings the active option into view at the nearest edge, also at the end', () => {
+  render(<Picker />);
+  const input = screen.getByRole('combobox', { name: 'search' });
+  const last = () => scrolled.mock.contexts.at(-1)?.textContent;
+  scrolled.mockClear();
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  expect(last()).toBe('result 1');
+  expect(scrolled).toHaveBeenLastCalledWith({ block: 'nearest' });
+  fireEvent.keyDown(input, { key: 'PageDown' });
+  expect(last()).toBe('result 2');
+  expect(scrolled).toHaveBeenCalledTimes(2);
+  // Already the last one, but the wheel may have scrolled it away.
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  expect(last()).toBe('result 2');
+  expect(scrolled).toHaveBeenCalledTimes(3);
 });

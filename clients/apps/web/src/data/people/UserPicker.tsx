@@ -3,7 +3,7 @@ import { isYankiApiError } from '@yanki/core';
 import type { DirectoryUser } from '@yanki/core';
 import { useChatClient, useDirectoryCache } from '@yanki/hooks';
 import { Check, X } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   announce,
   Avatar,
@@ -119,12 +119,17 @@ export function UserPicker({
   const [activeIndex, setActiveIndex] = useState(0);
   const search = useUserSearch(query, available && !disabled);
   const listId = useId();
+  const list = useRef<HTMLUListElement>(null);
   const users =
     'users' in search ? search.users.filter((user) => exclude?.has(user.id) !== true) : [];
-  const active = Math.min(activeIndex, Math.max(0, users.length - 1));
+  // The rows of an older text (its successor's answer on its way, or failed) stay drawn, but none of
+  // them is active: the keys act only on the answer to the text as it stands.
+  const current = search.status === 'done';
+  const rows = current ? users.length : 0;
+  const active = Math.min(activeIndex, rows - 1);
   const selectedIds = new Set(selected.map((user) => user.id));
   const navigation = useListNavigation({
-    count: users.length,
+    count: rows,
     activeIndex: active,
     onActiveIndexChange: setActiveIndex,
     focus: 'none',
@@ -151,21 +156,22 @@ export function UserPicker({
         aria-expanded={users.length > 0}
         aria-controls={listId}
         aria-autocomplete="list"
-        {...(users.length === 0 ? {} : { 'aria-activedescendant': navigation.itemId(active) })}
+        {...(rows === 0 ? {} : { 'aria-activedescendant': navigation.itemId(active) })}
         autoComplete="off"
         spellCheck={false}
         onChange={(event) => {
           setQuery(event.currentTarget.value);
           setActiveIndex(0);
+          if (list.current !== null) list.current.scrollTop = 0;
         }}
         onKeyDown={(event) => {
           navigation.onKeyDown(event);
           if (event.key === 'Enter' && !event.defaultPrevented) {
-            const user = users.at(active);
-            if (user !== undefined) {
+            const user = rows === 0 ? undefined : users[active];
+            // An empty field has nothing to wait for: its Enter is the form's around it.
+            if (user !== undefined || (!current && search.status !== 'idle'))
               event.preventDefault();
-              toggle(user);
-            }
+            if (user !== undefined) toggle(user);
           } else if (event.key === 'Escape' && query !== '') {
             // Escape clears the field first; a second Escape reaches the dialog around it.
             event.preventDefault();
@@ -186,6 +192,7 @@ export function UserPicker({
         ) : null}
       </p>
       <ul
+        ref={list}
         id={listId}
         role="listbox"
         aria-label={t('results')}
@@ -210,7 +217,7 @@ export function UserPicker({
               event.preventDefault();
             }}
             onClick={() => {
-              setActiveIndex(index);
+              if (current) setActiveIndex(index);
               toggle(user);
             }}
           >
