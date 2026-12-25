@@ -15,7 +15,7 @@
          private key files of the certificates it is given (-CertificateThumbprint,
          -MeshCertificateThumbprint, a relay's -RelayCertificateThumbprint) and grants the service
          account Read on each. A grant that cannot be made stops the script here, before a folder,
-         a file or the service is touched (-SkipKeyGrant when the grant was made by hand);
+         a file or the service is touched (-SkipKeyGrant when that grant was made by hand);
       2. creates InstallDir, DataDir and DataDir\logs, and DataDir\index (the search index
          of the rendered configuration) with a protected ACL: the service account, SYSTEM
          and Administrators only, no inheritance, because the index holds message text
@@ -174,9 +174,10 @@
     Default notify.windows.com (Edge, Microsoft's push service) and fcm.googleapis.com (Chrome).
 
 .PARAMETER SkipKeyGrant
-    Do not grant the service account read access to the certificates' private keys. For a key that has
-    no file of its own on this machine (a hardware module, a TPM) or whose access is managed elsewhere:
-    make the grant by hand first (docs/operations.md section 3, step 2), then run with this switch.
+    Skip a private key the script cannot grant, with a warning that names its certificate, instead of
+    stopping. For a key that has no file of its own on this machine (a hardware module, a TPM): make
+    that grant by hand first (docs/operations.md section 3, step 2), then run with this switch. The
+    keys of the other given certificates are granted as usual.
 
 .PARAMETER SkipFirewall
     Do not touch the firewall.
@@ -1097,9 +1098,6 @@ elseif ($ConfigOnly) {
     Write-Host ("key      not granted (-ConfigOnly): the service does not start unless $nodeAccount can read the private keys. " +
         "Unless done already, run: $($grantCommand -join ' ')")
 }
-elseif ($SkipKeyGrant) {
-    Write-Host "key      skipped (-SkipKeyGrant): $nodeAccount must already be able to read the private keys of the given certificates."
-}
 else {
     foreach ($step in 'find', 'grant') {
         foreach ($entry in $keyCertificates) {
@@ -1113,11 +1111,16 @@ else {
                 $failure = "Cannot grant $nodeAccount read access to the private key of $description`: $($_.Exception.GetBaseException().Message)"
                 if ($WhatIfPreference) {
                     # A dry run may be unelevated, or on a machine that does not hold the certificate yet.
-                    Write-Warning "$failure A real installation stops here."
+                    Write-Warning "$failure A real installation $(if ($SkipKeyGrant) { 'skips this key (-SkipKeyGrant)' } else { 'stops here' })."
+                    continue
+                }
+                if ($SkipKeyGrant) {
+                    Write-Warning "$failure Skipped (-SkipKeyGrant): the service does not start unless this right was granted by hand (docs/operations.md section 3, step 2)."
                     continue
                 }
                 throw ("$failure The script stopped before it touched a folder, the program or the service, which does not start without this right. " +
-                    'Fix the cause and run again; or grant the right by hand (docs/operations.md section 3, step 2) and run again with -SkipKeyGrant.')
+                    'Fix the cause and run again; or grant the right on this key by hand (docs/operations.md section 3, step 2) and run again with -SkipKeyGrant, ' +
+                    'which skips only the keys that cannot be granted.')
             }
         }
     }

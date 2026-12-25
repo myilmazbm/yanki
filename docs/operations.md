@@ -132,8 +132,9 @@ diske konmaz.
 
    **Elle** yalnız iki durumda verilir. (a) Sertifika sonradan yeni bir anahtarla değiştirildiyse: aşağıdaki blokla ya da
    `Install-Yanki.ps1 -AclOnly -CertificateThumbprint <yeni-parmak-izi>` ile (klasör izinlerini de yeniden uygular; program varsayılan
-   klasörde değilse `-InstallDir`'i de verin). (b) Betik anahtarın dosyasını bulamadıysa: izni bloğun altında anlatılan yoldan verin, sonra
-   kurulumu `-SkipKeyGrant` ekleyerek yeniden çalıştırın. Blok, yükseltilmiş PowerShell'de, tamamı bir kerede
+   klasörde değilse `-InstallDir`'i de verin). (b) Betik anahtarın dosyasını bulamadıysa: iletinin adlandırdığı
+   sertifikada izni bloğun altında anlatılan yoldan verin, sonra kurulumu `-SkipKeyGrant` ekleyerek yeniden çalıştırın: betik
+   yalnız izin veremediği anahtarı atlar (sertifikayı adlandıran bir uyarıyla), öteki sertifikalara izni yine verir. Blok, yükseltilmiş PowerShell'de, tamamı bir kerede
    yapıştırılarak:
 
 ```powershell
@@ -170,7 +171,7 @@ diske konmaz.
    `yanki$` → yalnız Read) ya da anahtarı tutan ürünün kendi aracıyla.
 
    **İzin yoksa** servis başlamaz: `yanki serve` açılışta anahtarla bir deneme imzası atar, atamazsa 3 koduyla çıkar.
-   (`-SkipKeyGrant` ile kurulan düğümde ya da sertifika değişince görülür; betik o zaman her şeyi kurduktan sonra "Service
+   (`-SkipKeyGrant` ile atlanan anahtarda ya da sertifika değişince görülür; betik o zaman her şeyi kurduktan sonra "Service
    Yanki did not start" ile biter.) Asıl neden Uygulama günlüğünde
    (kaynak `Yanki`) ve `<veri klasörü>\logs\yanki-startup.log`'dadır: "The private key of … is not accessible to
    CORP\yanki$. Grant the service account read access to the key (Manage Private Keys) …". İzni verin, sonra

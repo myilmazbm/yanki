@@ -12,7 +12,8 @@
     the installer itself with -AclOnly, which goes through the same grant as a full installation:
       - the grant lands on the file that appeared when the key was made, in the folder of its kind;
       - it adds Read for the service account and changes no other entry; a second run changes nothing;
-      - a certificate without a private key stops a full installation before a folder or the service exists.
+      - a certificate without a private key stops a full installation before a folder or the service exists;
+        with -SkipKeyGrant it is skipped with a warning and the other certificate is still granted.
     The certificates and their keys are removed at the end. The account is NT AUTHORITY\LocalService: a gMSA needs a
     domain, so that one is seen in the laboratory only.
 
@@ -171,6 +172,12 @@ try {
 
         $entries = @{}
         foreach ($file in $files) { $entries[$file] = Get-AccessEntry $file }
+        # -SkipKeyGrant skips only the key that cannot be granted: the CNG key gets its grant here.
+        $warnings = @(& $installer @target -AclOnly -SkipKeyGrant -CertificateThumbprint $realCng.Thumbprint -MeshCertificateThumbprint $rsa.Thumbprint 3>&1 |
+                Where-Object { $_ -is [Management.Automation.WarningRecord] -and $_.Message -like '*-SkipKeyGrant*' })
+        Assert-True ($warnings.Count -eq 1 -and $warnings[0].Message -like "*$($rsa.Thumbprint), -MeshCertificateThumbprint*") '-SkipKeyGrant warns about the key it skipped, by its certificate'
+        Assert-True (@($realCng.NewFiles | Where-Object { (Get-AccessEntry $_) -contains "$accountSid|Allow|Read, Synchronize|False" }).Count -eq 1) '-SkipKeyGrant still grants the other key'
+
         & $installer @target -AclOnly -CertificateThumbprint $realCng.Thumbprint -MeshCertificateThumbprint $realCsp.Thumbprint
         foreach ($case in @{ Name = 'CNG'; Files = $realCng.NewFiles; Folder = $machineCng }, @{ Name = 'legacy CSP'; Files = $realCsp.NewFiles; Folder = $machineCsp }) {
             # Another program of the runner may make a key at the same moment: the granted one is looked for among the new files.
