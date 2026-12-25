@@ -17,8 +17,11 @@ internal static class DirectorySyncReport
 
     public const string Failed = "failed";
 
+    /// <summary>Property: accounts read without accountExpires (<c>yanki doctor</c> reads it).</summary>
+    public const string WithoutExpiry = "withoutExpiry";
+
     /// <summary>JSON of a run that applied <paramref name="plan"/>.</summary>
-    public static string ForPlan(SyncPlan plan, DateTime startedAt, TimeSpan duration, int adminMembers, int skippedEntries, int errorLimit)
+    public static string ForPlan(SyncPlan plan, DateTime startedAt, TimeSpan duration, int adminMembers, int skippedEntries, int withoutExpiry, int errorLimit)
     {
         ArgumentNullException.ThrowIfNull(plan);
         return Write(writer =>
@@ -35,6 +38,7 @@ internal static class DirectorySyncReport
             writer.WriteNumber("reenabled", plan.Reenabled);
             writer.WriteNumber("skippedDisabled", plan.SkippedDisabled);
             writer.WriteNumber("skippedEntries", skippedEntries);
+            writer.WriteNumber(WithoutExpiry, withoutExpiry);
             writer.WriteNumber("adminMembers", adminMembers);
             writer.WriteNumber("errorCount", plan.Errors.Count);
             writer.WriteStartArray("errors");

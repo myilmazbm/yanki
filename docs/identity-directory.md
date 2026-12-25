@@ -95,7 +95,9 @@ ve güvenlik noktaları: `docs/m1-plan.md` §2, §4.
   öncesi dolmuş sayılır. Oturumlar tarihten sonraki ilk başarılı sync'te iptal edilir: kaynağın sync aralığı
   (varsayılan 15 dk) artı zamanlayıcının en çok bir dakikayı biraz aşan gecikmesi ve sync'in kendi süresi.
 - **Global catalog `accountExpires` taşımaz**: `globalCatalog: true` olan kaynakta bitiş tarihi görülmez, süresi dolan
-  hesap devre dışı bırakılana kadar etkin kalır; her sync bunu bir uyarıyla loglar (4110). Bitiş tarihi
+  hesap devre dışı bırakılana kadar etkin kalır; her sync bunu bir uyarıyla loglar (4110), `yanki doctor` `ad` satırı da
+  uyarır. Ürün planının (`docs/plan-v1.md`) forest'ı global catalog'dan okuma yolu, tarih her etki alanının bir DC'sinden
+  de okunana kadar (sonraki bir kilometre taşının işi) bu bedeli taşır. Bitiş tarihi
   kullanılacaksa **yeni kurulumda, ilk sync'ten önce** her etki alanı kendi DC'sinden (`globalCatalog: false`) ayrı kaynak
   olarak tanımlanır. Bir UPN soneki yalnız bir etkin kaynağa yazılabilir (iki kaynaktaysa o sonekle LDAP formu
   girişi reddedilir); aynı soneki paylaşan etki alanlarından bu yüzden yalnız biri LDAP formunu kullanabilir.
@@ -133,14 +135,14 @@ aktör yok (sistem). `data`:
 
 ```json
 {"status":"completed_with_errors","startedAt":"…","durationMs":812,"seen":5120,"created":3,"updated":17,
- "unchanged":5100,"disabled":2,"vanished":1,"reenabled":0,"skippedDisabled":40,"skippedEntries":0,"adminMembers":4,
- "errorCount":1,"errors":[{"kind":"name_collision","objectGuid":"…","conflictingUserId":"…"}],"errorsTruncated":false}
+ "unchanged":5100,"disabled":2,"vanished":1,"reenabled":0,"skippedDisabled":40,"skippedEntries":0,"withoutExpiry":0,
+ "adminMembers":4,"errorCount":1,"errors":[{"kind":"name_collision","objectGuid":"…","conflictingUserId":"…"}],"errorsTruncated":false}
 ```
 
 `status`: `succeeded`, `completed_with_errors` veya `failed` (o zaman yalnız `failure` metni). Hata türleri:
 `missing_upn`, `upn_too_long`, `name_collision`, `sid_collision`, `vanish_guard`. Rapor kişisel veri taşımaz (UPN, ad
 yok); nesne `objectGUID`'iyle, çakışan kullanıcı Yankı kimliğiyle gösterilir. En çok `ReportErrorLimit` (200) hata
-satırı tutulur, sayılar her zaman tamdır. Zamanlayıcı da bu satıra bakar (son rapor + aralık).
+satırı tutulur, sayılar her zaman tamdır. `withoutExpiry`, `accountExpires`'sız okunan hesapların sayısıdır. Zamanlayıcı da bu satıra bakar (son rapor + aralık).
 
 ## Giriş yollarının kullandığı arama
 
@@ -194,6 +196,11 @@ Her değer filtreye `LdapFilter` yaprağından girer (`*`, `(`, `)`, `\`, NUL ve
 Her etkin AD kaynağı için sync kimliğiyle bağlanır, dizinli tek bir arama yapar ve son sync raporunu gösterir. Ayrıntı
 satırı kaynak adı başına: `bind and search ok in 35 ms; last sync succeeded (0 errors) 4 min ago`. Bağlanamayan veya
 arayamayan kaynak → Error; son sync başarısız ya da hatalıysa → Warning; etkin AD kaynağı yoksa → Ok.
+
+Hesapların bitiş tarihi görülmüyorsa da → Warning (çıkış kodunu değiştirmez); kaynağın satırı nedenini, özet satırı kaynak
+sayısını (`1 without account end dates`) söyler: `globalCatalog: true` olan etkin kaynakta her zaman ("Eşleme kuralları",
+global catalog maddesi), diğerlerinde son sync `accountExpires`'sız hesap okuduysa (`withoutExpiry` > 0; bir DC'de bu, sync
+hesabının özniteliği okuyamadığı anlamına gelir).
 
 ## Yapılandırma (`Yanki:Identity:Directory`, `DirectoryOptions`)
 

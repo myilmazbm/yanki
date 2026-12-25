@@ -1805,7 +1805,8 @@ Invoke-RestMethod -Method Post -Uri https://yanki.corp/api/v1/admin/identity-sou
 
 ### 11.6 `yanki doctor`
 
-Kimliğin satırları: `ad` (her etkin AD kaynağı için bağlanma + arama süresi ve son sync), `keyring` (gerçek bir
+Kimliğin satırları: `ad` (her etkin AD kaynağı için bağlanma + arama süresi ve son sync; hesapların bitiş tarihi
+görülmüyorsa, ör. `globalCatalog: true`, uyarı: `docs/identity-directory.md`), `keyring` (gerçek bir
 koru/çöz gidiş-dönüşü), `oidc` (`PublicUrl` https değilse OIDC kapalı uyarısı). Örnek (laboratuvar):
 
 ```
