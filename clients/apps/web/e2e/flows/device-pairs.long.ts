@@ -8,7 +8,7 @@
 //   YANKIE2E_CALLS   real calls of the last test (default 300)
 //
 // A condition runs with its two pages in one browser process and, as the control, in two. The second page starts
-// 0 to 300 ms after the first, in steps of 5 ms. The pages open plain `getUserMedia` with the constraints the product's
+// 0 to 300 ms after the first, in steps of 5 ms (two conditions: within 20 ms). The pages open plain `getUserMedia` with the constraints the product's
 // library sends (features/calls/room/media.ts). The record (`pairs.jsonl` in the test's folder) has a line for each
 // pair with every step's time and answer; the summary is printed. A trial records, it does not judge: it fails only
 // when it could not run.
@@ -62,6 +62,12 @@ const CONDITIONS: readonly Condition[] = [
     second: (offset) => [{ what: 'camera', at: offset }],
   },
   {
+    // An open browser opens the fake camera in about 5 ms: here most openings overlap.
+    name: 'two cameras within 20 ms',
+    first: () => [{ what: 'camera', at: 0 }],
+    second: (offset) => [{ what: 'camera', at: Math.round(offset / 15) }],
+  },
+  {
     name: 'two cameras, new browser',
     fresh: true,
     first: () => [{ what: 'camera', at: 0 }],
@@ -83,6 +89,14 @@ const CONDITIONS: readonly Condition[] = [
       { what: 'stop', at: 450 },
     ],
     second: (offset) => [{ what: 'camera', at: 300 + offset }],
+  },
+  {
+    name: 'camera within 20 ms of the stop of the other',
+    first: () => [
+      { what: 'camera', at: 0 },
+      { what: 'stop', at: 450 },
+    ],
+    second: (offset) => [{ what: 'camera', at: 440 + Math.round(offset / 15) }],
   },
   {
     // One page alone: Chromium ends its capture process five seconds after its last use
