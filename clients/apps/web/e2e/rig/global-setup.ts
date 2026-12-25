@@ -11,6 +11,7 @@ import { mediaSkipReason } from './media.ts';
 import {
   cleanUp,
   createRun,
+  keepFailedLiveKitLog,
   killNode,
   readState,
   stopMedia,
@@ -73,6 +74,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       const kept = join(workRoot(), 'results', to);
       rmSync(kept, { recursive: true, force: true });
       if (existsSync(logs)) cpSync(logs, kept, { recursive: true });
+    }
+    try {
+      const kept = keepFailedLiveKitLog(runDir, join(workRoot(), 'results', 'livekit-logs'));
+      if (kept !== undefined) log(`the media server's log of this failed run: ${kept}`);
+    } catch (error) {
+      console.warn(`[e2e] could not keep the media server's log: ${String(error)}`);
     }
     const left = await cleanUp(runDir);
     if (left.length > 0) console.warn(`[e2e] could not remove ${left.join(', ')}`);

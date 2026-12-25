@@ -10,14 +10,17 @@ import type {
   Browser,
   BrowserContext,
   Page,
+  TestInfo,
   WebSocket,
 } from '@playwright/test';
 import type { Locale } from '@yanki/i18n';
+import { deviceLines, recordDevices } from '../rig/device-record.ts';
+import type { DeviceEvent } from '../rig/device-record.ts';
 import { outsideIceServers, watchIceServers } from '../rig/ice-guard.ts';
 import { mediaRig } from '../rig/media.ts';
 import type { MediaRigInfo } from '../rig/media.ts';
 import type { RigInfo } from '../rig/rig-info.ts';
-import { readState } from '../rig/run-state.ts';
+import { markFailed, readState } from '../rig/run-state.ts';
 import { readRigInfo, SESSION_COOKIE, sessionToken } from '../rig/rig-info.ts';
 import { reportTabLocks } from './tab-lock-report.ts';
 
@@ -116,6 +119,8 @@ interface Guard {
   readonly iceServers: string[];
   /** Uncaught page errors matching these are expected by the flow (a missing lazy part). */
   readonly allowed: RegExp[];
+  /** What the pages did with their devices, told only when the flow fails (rig/device-record.ts). */
+  readonly devices: DeviceEvent[];
 }
 
 /** The production policy's script rule (server/src/Yanki.Server/Hosting/SecurityHeaders.cs). */
@@ -146,7 +151,7 @@ export function serverView(request: APIRequestContext): ServerView {
   };
 }
 
-async function guard(context: BrowserContext, state: Guard): Promise<void> {
+async function guard(context: BrowserContext, state: Guard, who: string): Promise<void> {
   // A binding survives navigations and is not subject to the page's policy.
   await context.exposeBinding('__yankiE2eViolation', (_source, text: string) => {
     state.violations.push(text);
@@ -159,6 +164,7 @@ async function guard(context: BrowserContext, state: Guard): Promise<void> {
     });
   });
   await watchIceServers(context, state.iceServers);
+  await recordDevices(context, who, state.devices);
   const watch = (page: Page) => {
     page.on('pageerror', (error) => {
       if (!state.allowed.some((pattern) => pattern.test(error.message)))
@@ -182,6 +188,18 @@ async function guard(context: BrowserContext, state: Guard): Promise<void> {
   // the flows' browsers get the refusal without the challenge and nothing can open on the desktop
   // of whoever runs the suite.
   await context.route('**/api/v1/auth/negotiate', (route) => route.fulfill({ status: 401 }));
+}
+
+/**
+ * After a failed flow: what its pages did with their devices, as `[e2e]` lines and as an attachment
+ * (nothing when no page used one), and a mark for the run's teardown to keep the media server's log.
+ */
+async function reportFailure(testInfo: TestInfo, state: Guard): Promise<void> {
+  markFailed(readRigInfo().runDir);
+  const lines = deviceLines(state.devices);
+  if (lines.length === 0) return;
+  for (const line of lines) console.info(`[e2e] devices before the failure: ${line}`);
+  await testInfo.attach('devices', { body: lines.join('\n'), contentType: 'text/plain' });
 }
 
 /**
@@ -290,19 +308,27 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     { auto: true },
   ],
   // eslint-disable-next-line no-empty-pattern -- Playwright's fixture signature
-  pageGuard: async ({}, provide) => {
+  pageGuard: async ({}, provide, testInfo) => {
     const state: Guard = {
       violations: [],
       pageErrors: [],
       policyProblems: [],
       iceServers: [],
       allowed: [],
+      devices: [],
     };
     await provide(state);
-    expect(state.policyProblems, 'every document carries the production policy').toEqual([]);
-    expect(state.violations, 'no content security policy violation').toEqual([]);
-    expect(state.pageErrors, 'no uncaught page error').toEqual([]);
-    expect(outsideIceServers(state.iceServers), 'no ICE server beyond loopback').toEqual([]);
+    let clean = false;
+    try {
+      expect(state.policyProblems, 'every document carries the production policy').toEqual([]);
+      expect(state.violations, 'no content security policy violation').toEqual([]);
+      expect(state.pageErrors, 'no uncaught page error').toEqual([]);
+      expect(outsideIceServers(state.iceServers), 'no ICE server beyond loopback').toEqual([]);
+      clean = true;
+    } finally {
+      if (!clean || testInfo.status !== testInfo.expectedStatus)
+        await reportFailure(testInfo, state);
+    }
   },
   allowPageErrors: async ({ pageGuard }, provide) => {
     await provide((pattern) => {
@@ -342,7 +368,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       });
       opened.push(() => context.close());
       contexts.push(context);
-      await guard(context, pageGuard);
+      await guard(context, pageGuard, `person ${String(ordinal)}`);
       let cutOff = false;
       let deaf = false;
       let held = false;
@@ -495,7 +521,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     await provide(async () => {
       const context = await browser.newContext({ baseURL: rig.baseUrl, locale: 'tr-TR' });
       contexts.push(context);
-      await guard(context, pageGuard);
+      await guard(context, pageGuard, 'stranger');
       return context.newPage();
     });
     await reportTabLocks(testInfo, contexts);
