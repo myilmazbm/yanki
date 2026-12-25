@@ -4118,6 +4118,10 @@ da kişi taşımaz:
 | 5506 | Warning | Gönderim ya da gecikme kuyruğu doldu, push'lar bırakıldı; dakikada en çok bir satır |
 | 5507 | — | Kullanılmıyor: oturum sonundaki silme iptalin işlemine girdi, ayrıca başarısız olamaz (numara yeniden verilmez) |
 | 5508 | Warning | Web push anahtarı değiştirildi (`--replace`); bütün abonelikler silindi |
+| 5509 | Warning | Bir push beklenmeyen bir hatayla gönderilemedi ve bırakıldı (`not_operable` sayılır); gönderim sürer. Dakikada en çok bir satır, yalnız türü ve hata sınıfını yazar |
+
+Web push anahtarı SQL Server'a o an ulaşılamadığı için okunamazsa push bırakılmaz: bekletilir ve yeniden denenir (`retry`
+sayılır, 5503 yazılır); toplam üç denemeden sonra bırakılır (`retry_exhausted`).
 
 Ölçüler (`Yanki.Push` ölçeri): `yanki.push.attempts` (`kind`, `outcome`:
 `accepted`, `gone`, `retry`, `retry_exhausted`, `rejected`, `refused`, `expired`, `overflow`, `not_operable`,

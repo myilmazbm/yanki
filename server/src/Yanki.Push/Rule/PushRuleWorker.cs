@@ -122,6 +122,12 @@ internal sealed class PushRuleWorker(
                             }
                         }
                     }
+                    else
+                    {
+                        // Not (or no longer) the owner: a push this node already decided and put aside is still its to send.
+                        // Reached only when the offer above got its answer from SQL Server.
+                        sender.PumpRetries();
+                    }
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
