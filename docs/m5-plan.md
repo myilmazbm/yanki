@@ -1529,6 +1529,32 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   çekirdeğin tembel bir parçası olması M7'nin izleme listesine. Oraya ayrıca: fazla geniş aralık adlandıran bir
   "yargılanamadı" bildirimi ve yarıda kesilen koşudan sonra atlamayla gelebilen yanlış bildirim (ikisi de kayıp
   gizlemez); kilitli oturumda `call-tray`'in son denetimi.
+- **P82. Kurulumun anahtar izni: koşucunun gösterdiği gerçek bir kusur (2026-12-25).** P81 (c)'nin devamı. Tanı satırı
+  nedeni gösterdi: gerçek bir CNG anahtar dosyası `CREATOR OWNER` (`S-1-3-0`) için açık bir girdi taşır ve betik listeyi
+  yeniden yazınca o girdi kayboluyordu. `m5-fix-keygrant-creator-owner` anahtar oluşturmadan, geçici dosyalarla iki
+  kabukta gösterdi: erişim listesi `SetAccessControl`, `Set-Acl` ya da `icacls` ile yeniden yazılınca Windows bu yer
+  tutucuyu **dosyanın sahibine kalıcı tam denetime çevirir** (ayrıca "korumalı" işaretini koyar ve devralınan girdileri
+  yeniden hesaplar); `SetFileSecurityW` çevirmez. Yani betik (aktarıcının anahtarında 2026-12-14'ten, düğüm ve mesh
+  anahtarlarında bugünden beri) ve işletim kılavuzunun elle bloğu (2026-09-05'ten beri) özel anahtarın dosyasında sahibin
+  hesabına tam denetim bırakıyordu. **Düzeltme:** betik listeyi diskte olduğu gibi okur ve yazar, yalnız tek okuma
+  girdisini ekler; yer tutucu, sahip, işaretler ve sıra değişmez; hiç listesi olmayan dosya hatadır. Elle blok yer
+  tutucuyu yazmadan önce siler. Kılavuz, bu sürümden önce izin verilmiş anahtarda sahibin girdisine bakılmasını söyler
+  (betik onu göstermez, kaldırmaz: bilerek verilmiş bir girdiden ayıramaz). Test listeyi SDDL ile karşılaştırır, üç
+  olasılığı (kaldı, silindi, sahibe çevrildi) ayırır ve koşucuda izinden önce ve sonra anahtarla imza atar.
+  **Koşucuda** (üçüncü gönderme, `262da737`): gerçek CNG ve CSP anahtarlarında iki kabukta da bütün denetimler geçti (46'şar;
+  sahip, işaretler ve girdiler değişmedi; anahtar izinden sonra imza attı). Adımlar yine de hatayla bitti: testin kendi
+  temizliği bir temsili dosyayı silemedi (`Remove-Item -Force` önce dosyanın özniteliklerini yazar; o dosya çalıştıran
+  hesaba yalnız sahibin liste değiştirme hakkını bırakıyordu). Bu makinede görünmemişti, çünkü Git Bash başlattığı her
+  şeye geri yükleme ayrıcalığını açar ve erişim retlerini gizler. `m5-fix-keygrant-cleanup`: her temsili dosya önce
+  silinebilir bir liste ve sahip alır; silinemeyen, yakalanmamış hata değil düşen bir denetimdir. İşi düşürmeme işareti,
+  iki adımın hatasız bittiği günlükten okunduktan sonra kalkar. *Kural:* bir erişim reddine dayanan denetim bu makinede
+  Git Bash'ten değil PowerShell'den başlatılır.
+  **Laboratuvar:** oradaki kurulumun test sertifikası eski yolla izin almış olabilir; yükseltmede anahtar dosyasının
+  listesi okunur ve yazılır (kaldırma anahtarı zaten siler). **Adlı sınır:** betik küçük bir sınıfı çalışırken derler
+  (`Add-Type`); bunu yasaklayan sunucuda izin, hiçbir şeyi değiştirmeden, hatayla durur. `certlm`'in "Manage Private
+  Keys" penceresinin aynı çevirmeyi yapıp yapmadığına bakılmadı. *Ders:* temsili dosyalarla "yalnız bir girdi eklenir"
+  kanıtlanmıştı; kusuru gerçek anahtarın kendi listesi gösterdi. "Hiç koşmamış bir CI adımı sayılmaz" kuralı
+  burada işini yaptı, ama rozetin arkasını okumak gerekti.
 
 ## 4. İş paketleri
 
@@ -2830,6 +2856,8 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
 - **İlk gönderme ve günün sonu (2026-12-25).** P81. `b153aeca` gönderildi; ardından `m5-fix-convergence-rare` (üç
   oturum), `m5-fix-search-purge-test` ve iki küçük düzeltme. Açık: kurulumun anahtar izni adımlarının koşucudaki düşüşü
   (bir sonraki koşunun günlüğü okunur). Kalanlar bir önceki girdideki gibidir.
+- **Anahtar izni düzeltildi (2026-12-25).** P82. `m5-fix-keygrant-creator-owner`; üçüncü gönderme `262da737`.
+  Kalanlar bir önceki girdideki gibidir; laboratuvar yükseltmesinde test sertifikasının anahtar dosyasına bakılır.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
