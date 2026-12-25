@@ -228,15 +228,41 @@ public sealed class SyncPlannerTests
             ["userAccountControl"] = [Encoding.UTF8.GetBytes("514")],
         });
 
-        DirectoryAccount account = DirectoryAccount.FromEntry(entry)!;
+        DirectoryAccount account = DirectoryAccount.FromEntry(entry, DateTimeOffset.UnixEpoch)!;
 
         Assert.Equal(guid, account.ObjectGuid);
         Assert.Equal("S-1-5-21-1004336348-1177238915-682003330-512", account.Sid);
         Assert.Equal("Ada Lovelace", account.DisplayName);
         Assert.True(account.Disabled);
-        Assert.Null(DirectoryAccount.FromEntry(new LdapEntry("CN=y", new Dictionary<string, IReadOnlyList<byte[]>>())));
+        Assert.Null(DirectoryAccount.FromEntry(new LdapEntry("CN=y", new Dictionary<string, IReadOnlyList<byte[]>>()), DateTimeOffset.UnixEpoch));
         Assert.Null(SecurityIdentifiers.TryParse("S-1-5-21-x"));
         Assert.Null(SecurityIdentifiers.TryFormat([1, 5, 0]));
+    }
+
+    [Theory]
+    [InlineData("0", false)]                   // never
+    [InlineData("9223372036854775807", false)] // never (a new account)
+    [InlineData(null, false)]                  // not returned (a global catalog)
+    [InlineData("134115264000000000", true)]   // exactly now: 2025-12-30T00:00:00Z
+    [InlineData("134115263999999999", true)]
+    [InlineData("134115264000000001", false)]
+    [InlineData("1", true)]
+    [InlineData("2650467744000000000", false)] // the year 10000: beyond DateTimeOffset
+    [InlineData("9223372036854775806", false)]
+    public void An_account_is_disabled_from_its_expiry_date_on(string? accountExpires, bool disabled)
+    {
+        DateTimeOffset now = new(2025, 12, 30, 0, 0, 0, TimeSpan.Zero);
+        var attributes = new Dictionary<string, IReadOnlyList<byte[]>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["objectGUID"] = [Guid.NewGuid().ToByteArray()],
+            ["userAccountControl"] = [Encoding.UTF8.GetBytes("512")],
+        };
+        if (accountExpires is not null)
+        {
+            attributes["accountExpires"] = [Encoding.UTF8.GetBytes(accountExpires)];
+        }
+
+        Assert.Equal(disabled, DirectoryAccount.FromEntry(new LdapEntry("CN=x", attributes), now)!.Disabled);
     }
 
     private static SyncPlan Plan(IReadOnlyCollection<StoredUser> users, IReadOnlyCollection<TakenIdentity> elsewhere, IReadOnlyCollection<DirectoryAccount> accounts, HashSet<Guid>? admins = null) =>

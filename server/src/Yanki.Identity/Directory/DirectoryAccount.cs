@@ -17,7 +17,7 @@ namespace Yanki.Identity.Directory;
 /// <param name="Email">mail, null when absent.</param>
 /// <param name="Title">title.</param>
 /// <param name="Department">department.</param>
-/// <param name="Disabled">userAccountControl ACCOUNTDISABLE.</param>
+/// <param name="Disabled">userAccountControl ACCOUNTDISABLE, or accountExpires at or before the time of the read.</param>
 internal sealed record DirectoryAccount(
     Guid ObjectGuid,
     string? Sid,
@@ -34,11 +34,14 @@ internal sealed record DirectoryAccount(
         DirectoryAttributes.ObjectGuid, DirectoryAttributes.ObjectSid, DirectoryAttributes.UserPrincipalName,
         DirectoryAttributes.DisplayName, DirectoryAttributes.GivenName, DirectoryAttributes.Surname,
         DirectoryAttributes.CommonName, DirectoryAttributes.Mail, DirectoryAttributes.Title,
-        DirectoryAttributes.Department, DirectoryAttributes.UserAccountControl,
+        DirectoryAttributes.Department, DirectoryAttributes.UserAccountControl, DirectoryAttributes.AccountExpires,
     ];
 
     /// <summary>userAccountControl ACCOUNTDISABLE.</summary>
     internal const int AccountDisableFlag = 0x2;
+
+    /// <summary>One of the two accountExpires values that mean "never" (a new account has it); the other is 0.</summary>
+    internal const long NeverExpires = long.MaxValue;
 
     /// <summary>The external id stored for this account: the objectGUID in "D" form, lower case.</summary>
     public string ExternalId => FormatExternalId(ObjectGuid);
@@ -50,7 +53,12 @@ internal sealed record DirectoryAccount(
     public static string FormatExternalId(Guid objectGuid) => objectGuid.ToString("D", CultureInfo.InvariantCulture);
 
     /// <summary>Decodes an entry; null when it has no usable objectGUID (not a directory object we can key).</summary>
-    public static DirectoryAccount? FromEntry(LdapEntry entry)
+    /// <param name="entry">The entry as read.</param>
+    /// <param name="now">
+    /// The node's time at the read. The directory changes nothing on an account whose expiry date passes, so the
+    /// date is compared on every read.
+    /// </param>
+    public static DirectoryAccount? FromEntry(LdapEntry entry, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(entry);
         if (First(entry, DirectoryAttributes.ObjectGuid) is not { Length: 16 } guidBytes)
@@ -82,8 +90,18 @@ internal sealed record DirectoryAccount(
             Text(entry, DirectoryAttributes.Mail),
             Text(entry, DirectoryAttributes.Title),
             Text(entry, DirectoryAttributes.Department),
-            (uac & AccountDisableFlag) != 0);
+            (uac & AccountDisableFlag) != 0 || IsExpired(entry, now));
     }
+
+    /// <summary>
+    /// Whether accountExpires (a FILETIME) lies at or before <paramref name="now"/>. Compared as file times: a stored
+    /// value may lie beyond what <see cref="DateTimeOffset"/> can hold. An absent attribute (a global catalog does not
+    /// hold it) says nothing about the account and does not count as expired.
+    /// </summary>
+    private static bool IsExpired(LdapEntry entry, DateTimeOffset now) =>
+        long.TryParse(Text(entry, DirectoryAttributes.AccountExpires), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long expires) &&
+        expires is not (0 or NeverExpires) &&
+        expires <= now.ToFileTime();
 
     private static byte[]? First(LdapEntry entry, string attribute) =>
         entry.Attributes.TryGetValue(attribute, out IReadOnlyList<byte[]>? values) && values.Count > 0 ? values[0] : null;
@@ -108,6 +126,7 @@ internal static class DirectoryAttributes
     public const string Title = "title";
     public const string Department = "department";
     public const string UserAccountControl = "userAccountControl";
+    public const string AccountExpires = "accountExpires";
     public const string MemberOf = "memberOf";
 }
 

@@ -48,7 +48,10 @@ bildirildi. A1–A4 M3 ve M4'ten kalır (kapandılar; A2 yalnız eski bir sürü
 2. **Katılımcılar**: 20 kişinin listesi (etki alanı hesapları) ve bir haftalık takvim. Hesabı olmayan dış misafir bu
    sürümde toplantıya giremez (`docs/m5-plan.md` K9); katılacaksa ona geçici bir dizin hesabı açmak gerekir. *Bu pilotta:*
    sahip, katılımcıların dizin kullanıcıları olduğunu ve misafirlerin de olacağını söyledi; misafire geçici dizin hesabı
-   liderin okumasıdır (P60). Adlar, misafirlerin kim olduğu ve tarih açıktır.
+   liderin okumasıdır (P60). Adlar, misafirlerin kim olduğu ve tarih açıktır. Misafir hesabına bitiş tarihi verilirse,
+   tarih geçtikten sonraki ilk dizin sync'inde (varsayılan aralık 15 dakika) erişimi biter ve açık oturumları kapanır;
+   global catalog'dan okunan kaynakta bitiş tarihi görülmez, orada hesap elle devre dışı bırakılır
+   (`docs/identity-directory.md`, "Eşleme kuralları").
 3. **Tarayıcılar**: sahibin kararıdır; **Edge ve Chrome önerilir** (ikisi de Kerberos ile sessiz girişi grup ilkesiyle
    destekler; uçtan uca testler bu iki motorla yazıldı).
 4. **Giriş yolu**: Windows tümleşik girişi (Kerberos), LDAP formu, ADFS (OIDC) ya da birkaçı. Kerberos için tarayıcı grup

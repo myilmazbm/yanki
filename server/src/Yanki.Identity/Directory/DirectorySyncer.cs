@@ -105,11 +105,12 @@ internal sealed partial class DirectorySyncer(
         List<DirectoryAccount> accounts;
         HashSet<Guid> admins;
         int skipped;
+        int withoutExpiry;
         try
         {
             await using ILdapConnection connection = await connections.ConnectForSyncAsync(config, ct);
             admins = await DirectoryAccountReader.ReadAdminMembersAsync(connection, config, connections.PageSize, ct);
-            (accounts, skipped) = await DirectoryAccountReader.ReadAllUsersAsync(connection, config, connections.PageSize, ct);
+            (accounts, skipped, withoutExpiry) = await DirectoryAccountReader.ReadAllUsersAsync(connection, config, connections.PageSize, timeProvider, ct);
         }
         catch (LdapOperationException ex)
         {
@@ -129,6 +130,11 @@ internal sealed partial class DirectorySyncer(
                 DirectorySyncReport.ForFailure(startedAt, Elapsed(started), "The bind account's password cannot be decrypted on this node (see 'yanki doctor keyring')."),
                 CancellationToken.None);
             throw;
+        }
+
+        if (withoutExpiry > 0)
+        {
+            LogExpiryNotRead(logger, sourceId, withoutExpiry);
         }
 
         ApplyResult result;
@@ -222,4 +228,10 @@ internal sealed partial class DirectorySyncer(
 
     [LoggerMessage(EventId = 4106, Level = LogLevel.Information, Message = "Directory sync of source {SourceId}: revoked {Revoked} session(s) of disabled users.")]
     private static partial void LogRevoked(ILogger logger, Guid sourceId, int revoked);
+
+    [LoggerMessage(
+        EventId = 4110,
+        Level = LogLevel.Warning,
+        Message = "Directory sync of source {SourceId}: {Count} account(s) came without accountExpires (a global catalog does not hold it), so an expired account among them stays active until it is disabled.")]
+    private static partial void LogExpiryNotRead(ILogger logger, Guid sourceId, int count);
 }

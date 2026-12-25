@@ -24,6 +24,9 @@ internal sealed class FakeUser
 
     public bool Locked { get; set; }
 
+    /// <summary>accountExpires as the directory stores it (a FILETIME); the default is what a new account has: never.</summary>
+    public long AccountExpires { get; set; } = long.MaxValue;
+
     public string Password { get; set; } = "Correct-Horse-1";
 
     /// <summary>DNs of the groups the user is a direct member of.</summary>
@@ -69,6 +72,9 @@ internal sealed class FakeDirectory : ILdapConnector
     /// returned: lets a test act between a sync's read and its apply.
     /// </summary>
     public Func<Task>? AfterLastPage { get; set; }
+
+    /// <summary>Answers like a global catalog, which does not hold accountExpires.</summary>
+    public bool GlobalCatalog { get; set; }
 
     /// <summary>Evaluates an administrator's raw filter; default: matches everyone.</summary>
     public Func<FakeUser, string, bool>? RawFilter { get; set; }
@@ -173,7 +179,7 @@ internal sealed class FakeDirectory : ILdapConnector
         return false;
     }
 
-    private static LdapEntry Entry(FakeUser user, ImmutableArray<string> attributes)
+    private static LdapEntry Entry(FakeUser user, ImmutableArray<string> attributes, bool globalCatalog)
     {
         var all = new Dictionary<string, IReadOnlyList<byte[]>>(StringComparer.OrdinalIgnoreCase)
         {
@@ -181,6 +187,11 @@ internal sealed class FakeDirectory : ILdapConnector
             ["displayName"] = [Encoding.UTF8.GetBytes(user.DisplayName)],
             ["userAccountControl"] = [Encoding.UTF8.GetBytes(user.Disabled ? "514" : "512")],
         };
+        if (!globalCatalog)
+        {
+            all["accountExpires"] = [Encoding.UTF8.GetBytes(user.AccountExpires.ToString(CultureInfo.InvariantCulture))];
+        }
+
         if (user.Upn is not null)
         {
             all["userPrincipalName"] = [Encoding.UTF8.GetBytes(user.Upn)];
@@ -213,7 +224,7 @@ internal sealed class FakeDirectory : ILdapConnector
 
             int offset = cookie is { IsDefaultOrEmpty: false } c ? BinaryPrimitives.ReadInt32LittleEndian(c.AsSpan()) : 0;
             var matching = directory.Users.Where(u => directory.Matches(u, search.Filter)).ToList();
-            var page = matching.Skip(offset).Take(search.PageSize).Select(u => Entry(u, search.Attributes)).ToList();
+            var page = matching.Skip(offset).Take(search.PageSize).Select(u => Entry(u, search.Attributes, directory.GlobalCatalog)).ToList();
             int next = offset + page.Count;
             ImmutableArray<byte>? nextCookie = null;
             if (next < matching.Count)

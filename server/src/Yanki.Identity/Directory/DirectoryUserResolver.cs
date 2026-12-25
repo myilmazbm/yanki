@@ -117,7 +117,7 @@ internal sealed partial class DirectoryUserResolver(
             {
                 ActiveDirectorySourceConfig config = ActiveDirectorySourceConfig.Parse(source.Config);
                 await using ILdapConnection connection = await connections.ConnectForSyncAsync(config, linked.Token);
-                account = await DirectoryAccountReader.FindUserAsync(connection, config, match, linked.Token);
+                account = await DirectoryAccountReader.FindUserAsync(connection, config, match, timeProvider, linked.Token);
                 isAdmin = account is not null && await DirectoryAccountReader.IsAdminAsync(connection, config, account.ObjectGuid, linked.Token);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

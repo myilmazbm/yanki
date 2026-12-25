@@ -32,7 +32,7 @@ ve güvenlik noktaları: `docs/m1-plan.md` §2, §4.
 | `servers` | hayır | Açık sunucu listesi (DNS adı veya IP). Bağlanılan sunucu **yalnız** buradan veya `domain`'den gelir. |
 | `port` | hayır | Varsayılan: `ldaps` 636 (GC 3269), `negotiate` 389 (GC 3268). |
 | `transport` | hayır | `ldaps` (varsayılan) veya `negotiate` (389 üzerinde imzalı + şifreli Negotiate bind). **Korumasız değer yoktur.** |
-| `globalCatalog` | hayır | GC'den sync (çok etki alanlı forest). |
+| `globalCatalog` | hayır | GC'den sync (çok etki alanlı forest). GC'den `accountExpires` okunmaz: süresi dolan hesap etkin kalır; kaynağı kurmadan önce "Eşleme kuralları"ndaki global catalog maddesine bakın. |
 | `baseDn` | evet | Arama tabanı; sunucuya olduğu gibi gider, hiçbir yerde parçalardan birleştirilmez. |
 | `userFilter` | hayır | Yöneticinin ek filtresi; kullanıcı filtresine VE'lenir. Tek, dengeli parantezli bir filtre olmalı. |
 | `upnSuffixes` | hayır | LDAP girişini bu kaynağa yönlendiren UPN sonekleri (küçük harfe çevrilir). Boşsa kaynak LDAP girişinde kullanılmaz. |
@@ -59,7 +59,8 @@ ve güvenlik noktaları: `docs/m1-plan.md` §2, §4.
   kapılanmadığı için her düğüm işçiyi çalıştırır; kilit bu yüzden şarttır.
 - **Okuma**: sayfalı arama (RFC 2696, `PageSize` 500), filtre `(&(objectCategory=person)(objectClass=user)<userFilter>)`,
   öznitelikler `objectGUID`, `objectSid`, `userPrincipalName`, `displayName`, `givenName`, `sn`, `cn`, `mail`, `title`,
-  `department`, `userAccountControl`. `sIDHistory` okunmaz. Admin grubu üyeleri ayrı bir sayfalı aramayla,
+  `department`, `userAccountControl`, `accountExpires`. `sIDHistory` okunmaz. Her çalıştırma bütün hesapları yeniden okur
+  (değişiklik numarası veya "değişmeyeni atla" süzgeci yoktur). Admin grubu üyeleri ayrı bir sayfalı aramayla,
   `(memberOf:1.2.840.113556.1.4.1941:=<grup>)` (LDAP_MATCHING_RULE_IN_CHAIN) ile çözülür.
 - **Okuma yarıda kalırsa hiçbir şey değişmez**: uygulama yalnız tam bir okumadan sonra çalışır; dizin kesintisi kimseyi
   devre dışı bırakmaz. Başarısız çalıştırma (okuma, sır, yapılandırma, uygulama veya oturum iptali hatası) bir `failed`
@@ -86,9 +87,28 @@ ve güvenlik noktaları: `docs/m1-plan.md` §2, §4.
   satırı, aynı UPN'li ikinci bir nesne) elindeki ad veya SID **raporlanır**: yeni hesap oluşturulmaz, mevcut kullanıcı
   eski adını korur. Kırpma ve birleştirme yoktur. İki nesne aynı adı isterse adı zaten taşıyan kazanır, öyle biri yoksa
   ikisi de reddedilir.
-- Dizinde devre dışı (`userAccountControl` ACCOUNTDISABLE) veya artık bulunmayan kullanıcı `Disabled` olur; yeniden
-  etkinleşen `Active` olur. Dizinde devre dışı olup Yankı'da hiç olmamış hesap oluşturulmaz. `Deleted` satırlara
-  dokunulmaz.
+- Dizinde devre dışı (`userAccountControl` ACCOUNTDISABLE), bitiş tarihi geçmiş (`accountExpires`) veya artık bulunmayan
+  kullanıcı `Disabled` olur; yeniden etkinleşen veya bitiş tarihi ileri alınan `Active` olur. Dizinde devre dışı olup
+  Yankı'da hiç olmamış hesap oluşturulmaz. `Deleted` satırlara dokunulmaz.
+- **Bitiş tarihi** bir FILETIME'dır; `0` ve `0x7FFFFFFFFFFFFFFF` "hiç dolmaz" demektir. Tarih geçince AD hesapta hiçbir
+  şeyi değiştirmez; bu yüzden değer her okumada (sync ve üç giriş yolu) düğümün saatiyle karşılaştırılır, o an veya
+  öncesi dolmuş sayılır. Oturumlar tarihten sonraki ilk başarılı sync'te iptal edilir: kaynağın sync aralığı
+  (varsayılan 15 dk) artı zamanlayıcının en çok bir dakikayı biraz aşan gecikmesi ve sync'in kendi süresi.
+- **Global catalog `accountExpires` taşımaz**: `globalCatalog: true` olan kaynakta bitiş tarihi görülmez, süresi dolan
+  hesap devre dışı bırakılana kadar etkin kalır; her sync bunu bir uyarıyla loglar (4110). Bitiş tarihi
+  kullanılacaksa **yeni kurulumda, ilk sync'ten önce** her etki alanı kendi DC'sinden (`globalCatalog: false`) ayrı kaynak
+  olarak tanımlanır. Bir UPN soneki yalnız bir etkin kaynağa yazılabilir (iki kaynaktaysa o sonekle LDAP formu
+  girişi reddedilir); aynı soneki paylaşan etki alanlarından bu yüzden yalnız biri LDAP formunu kullanabilir.
+- **Sync edilmiş bir global catalog kaynağı sonradan bölünmez**: kullanıcı kaynağına bağlıdır ve yeni kaynağa taşınmaz.
+  SID'si, ev alanı aynıysa adı da, eski kaynağın satırında kalır (satır veya kaynak devre dışı olsa da); yeni kaynak
+  hesabı çakışma olarak raporlar ve oluşturmaz. Eski kaynak tek etki alanına daraltılırsa öbür etki alanlarının
+  kullanıcıları kaybolmuş sayılır ve toplu kaybolma koruması durdurmazsa `Disabled` olur, giremez. Birden çok etki
+  alanının kullanıcılarını taşıyan böyle bir kaynakta süresi dolan hesabın erişimini kesmenin tek yolu, hesabı dizinde
+  elle devre dışı bırakmaktır.
+- **Kilitlenmiş** hesap (`lockoutTime`) oturumlarını korur: kilit geçicidir ve yanlış parola yazan herkes başkasının
+  hesabını kilitleyebilir.
+- **Parolasının süresi dolmuş** hesap oturumlarını korur: kişi zaten yeniden giriş yapamaz, bunu dizin uygular.
+- Oturum açma saatleri ve iş istasyonu kısıtları okunmaz.
 - **Toplu kaybolma koruması**: etkin kullanıcıların `MaxVanishedPercent`'inden (%25) fazlası bir anda kaybolursa (yanlış
   `baseDn`/`userFilter` tam böyle görünür; kaynakta en az `VanishGuardMinimumUsers` = 20 etkin kullanıcı varsa) hiçbiri
   devre dışı bırakılmaz, rapora `vanish_guard` hatası yazılır; diğer değişiklikler uygulanır.
@@ -126,7 +146,8 @@ satırı tutulur, sayılar her zaman tamdır. Zamanlayıcı da bu satıra bakar 
 
 - **`FindBySidAsync`** (Negotiate): SID metni katı biçimde ayrıştırılır, ikili biçime çevrilip `objectSid` filtresine
   kaçışlı girer. Önce SQL; kullanıcı biliniyorsa kendi kaynağında, bilinmiyorsa tüm etkin AD kaynaklarında aranır ve
-  satır tek kullanıcılık planla tazelenir (sync'ten önce gelen yeni çalışan, devre dışı bırakılmış hesap, admin grubu).
+  satır tek kullanıcılık planla tazelenir (sync'ten önce gelen yeni çalışan, devre dışı bırakılmış veya süresi dolmuş
+  hesap, admin grubu).
   Dizine ulaşılamazsa bilinen kullanıcı SQL'den döner; kendi kaynağı yanıt verip hesabı bulamazsa (silinmiş veya
   `baseDn`/`userFilter` dışına taşınmış) kullanıcı `Disabled` döner ve oturumları iptal edilir (satırı sync yazar,
   toplu kaybolma koruması orada geçerlidir); bilinmeyen kullanıcı geçici hatadır
@@ -149,8 +170,9 @@ satırı tutulur, sayılar her zaman tamdır. Zamanlayıcı da bu satıra bakar 
 5. AD'nin `data xxx` alt kodu duruma çevrilir: 52e/525 → `InvalidCredentials`, 533/701 → `AccountDisabled`, 775 →
    `AccountLocked`, 532/773 → `PasswordExpired`; ulaşılamayan/meşgul/zaman aşımı → `SourceUnavailable`.
 6. Bind'dan sonra hesap kullanıcının kendi bağlantısıyla okunur; kaynağın `baseDn`/`userFilter`'ı dışındaysa
-   `InvalidCredentials`. Admin grubu aynı bağlantıyla denetlenir, satır tek kullanıcılık planla tazelenir (K8 çakışması
-   veya uzun UPN → `InvalidCredentials`, nedeni logda `objectGUID` ile).
+   `InvalidCredentials`, devre dışı veya süresi dolmuşsa `AccountDisabled`. Admin grubu aynı bağlantıyla denetlenir,
+   satır tek kullanıcılık planla tazelenir (K8 çakışması veya uzun UPN → `InvalidCredentials`, nedeni logda
+   `objectGUID` ile).
 
 Ayrımlar yalnız sunucu logu ve audit içindir; uç (m1-signin-windows) istemciye tek tip yanıt verir ve hız sınırını uygular.
 

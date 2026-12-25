@@ -61,7 +61,7 @@ internal sealed class ActiveDirectoryDoctorCheck(DirectoryStore store, Directory
         {
             ActiveDirectorySourceConfig config = ActiveDirectorySourceConfig.Parse(source.Config);
             await using ILdapConnection connection = await connections.ConnectForSyncAsync(config, cancellationToken);
-            _ = await DirectoryAccountReader.FindUserAsync(connection, config, DirectoryAccountReader.ByObjectGuid(Guid.Empty), cancellationToken);
+            _ = await DirectoryAccountReader.FindUserAsync(connection, config, DirectoryAccountReader.ByObjectGuid(Guid.Empty), timeProvider, cancellationToken);
             bind = string.Create(CultureInfo.InvariantCulture, $"bind and search ok in {timeProvider.GetElapsedTime(started).TotalMilliseconds:0} ms");
         }
         catch (LdapOperationException ex)

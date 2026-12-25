@@ -125,6 +125,31 @@ public sealed class DirectoryLookupTests(YankiDatabaseFixture fixture) : IClassF
     }
 
     [RequiresSqlServerFact]
+    public async Task An_expired_account_is_disabled_on_every_sign_in_path()
+    {
+        await using var harness = new DirectoryHarness(fixture);
+        string suffix = DirectoryHarness.NewSuffix();
+        Guid source = await harness.CreateSourceAsync(DirectoryHarness.Config(suffix));
+        FakeUser guest = harness.Directory.Add($"guest@{suffix}");
+        guest.AccountExpires = fixture.Clock.GetUtcNow().AddMinutes(1).ToFileTime();
+        DirectoryCredentialResult before = await harness.Verifier.VerifyAsync(guest.Upn!, guest.Password, Ct);
+        Assert.Equal(DirectoryCredentialStatus.Verified, before.Status);
+        Guid id = before.User!.UserId;
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        // LDAP form: the fake accepts the bind, like a domain controller whose clock is behind the node's.
+        Assert.Equal(DirectoryCredentialStatus.AccountDisabled, (await harness.Verifier.VerifyAsync(guest.Upn!, guest.Password, Ct)).Status);
+
+        // OIDC, then Negotiate (a Kerberos ticket issued before the date is still valid).
+        DirectoryUser? byGuid = await harness.Resolver.FindByExternalIdAsync(source, DirectoryAccount.FormatExternalId(guest.ObjectGuid), Ct);
+        Assert.Equal(UserState.Disabled, byGuid!.State);
+        Assert.Equal((id, SessionRevocationReason.UserDisabled), Assert.Single(harness.Revoker.UserRevocations));
+        DirectoryUser? bySid = await harness.Resolver.FindBySidAsync(guest.Sid!, Ct);
+        Assert.Equal(UserState.Disabled, bySid!.State);
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_known_user_gone_from_its_own_directory_resolves_disabled_and_loses_its_sessions()
     {
         await using var harness = new DirectoryHarness(fixture);
