@@ -681,7 +681,7 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
         logger.debug('markRead failed', { error });
         // The local cursor already moved: a request lost with its connection, unanswered or
         // refused for a moment goes again (idempotent, the server keeps the maximum), after the
-        // next Welcome or the interval; a permanent refusal (no longer a member) does not.
+        // next `/sync` or the interval; a permanent refusal (no longer a member) does not.
         if (!transientReadFailure(error) || stopped) return;
         const current = reads.get(conversationId);
         if (current === undefined) return;
@@ -769,7 +769,6 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
         outbox.handleOpen();
         if (focusSet.length > 0) requestFocus(focusSet).catch(() => undefined);
         if (presenceSet !== null) requestPresence(presenceSet).catch(() => undefined);
-        for (const id of reads.keys()) flushRead(id);
       })
       .catch((error: unknown) => {
         logger.warn('session start failed', { error });
@@ -798,6 +797,15 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   });
   engine.on('reset', () => {
     outbox.handleReset();
+  });
+  // A read asked for while the connection was down goes after the connection's first `/sync`, not at
+  // its `Welcome`: on another line of history (rule 6) its seq names a message this user never saw.
+  engine.on('synced', () => {
+    for (const id of reads.keys()) flushRead(id);
+  });
+  engine.on('restored', () => {
+    for (const state of reads.values()) state.timer.clear();
+    reads.clear();
   });
   // A read the server never got ("Okundu"): sent again through the same path and limits, unless
   // a request carrying as much is waiting or unanswered (its failure path sends it again).
