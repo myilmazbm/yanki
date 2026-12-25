@@ -77,11 +77,11 @@ Bu yüzden akışların bütün tarayıcıları (kişiler, konuklar, yabancılar
 senaryolarındaki Edge, CI koşucularında olduğu gibi grafik işlemcisi olmadan çizer (`flows/fixtures.ts`, `drawing`). Bu
 anahtarı **taşımayanlar** ölçüm sürücüleridir: masaüstü düzeneğinin `measure-calls`'ı, uzun koşular (`rig/long.config.ts`,
 `drawing: 'hardware'`) ve `clients/tools/web-perf`; onlar kaydedildikleri grafik yolunu korur, medya ölçümü de yalnız oturum
-koşunun başından sonuna dek açıksa geçerlidir (kilitli oturumda başlatılan ölçüm, geçse bile sayılmaz). Masaüstü kabuğunun
-kendi WebView2'si de anahtarsız koşar: oturum kilitliyken kabuğun kamerası Edge'e ulaşmaz ve bu makinede koşan bütün gerçek
-arama senaryoları (`call-real`, `call-tray`, `call-quit`, `call-update`, `call-second`, `call-crash`)
-`edge shows shell's video` beklerken düşer. Kilitliyken bu satırla düşen senaryo ürün hatası sayılmaz, oturum açıkken
-yeniden koşulur.
+koşunun başından sonuna dek açıksa geçerlidir (kilitli oturumda başlatılan ölçüm, geçse bile sayılmaz). Masaüstü düzeneğinin
+arama senaryolarında (`harness/call.ts`) kabuğun kendi WebView2'si de anahtarı taşır: anahtarsızken, oturum kilitliyken
+kabuğun kamerası Edge'e ulaşmıyor ve gerçek arama senaryolarının hepsi `edge shows shell's video` beklerken düşüyordu;
+`measure-calls` kabuğu kendi başlatır ve anahtarı taşımaz. `call-tray`'in son denetimi kilitli oturumda ayrı bir nedenle
+(küçültülmüş pencere geri gelince görünmeyen bir `IME` penceresi) düştü; oturum açıkken koşulana dek nedeni bilinmiyor.
 
 İki sayfanın aygıtlarını aynı anda açan deneme `flows/device-pairs.long.ts`'dir: elle koşar, hiçbir standart koşuda ve
 CI'da yoktur; saatler sürdüğü için `YANKIE2E_PAIRS` ya da `YANKIE2E_CALLS` verilmedikçe uzun koşularda da atlanır.

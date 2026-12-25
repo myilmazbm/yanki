@@ -368,6 +368,8 @@ async function inShell(
       // LiveKit announces only 127.0.0.1 (docs/spike-media.md 1): WebRTC must accept loopback candidates.
       '--test-browser-arg',
       '--allow-loopback-in-peer-connection',
+      '--test-browser-arg',
+      '--disable-gpu',
       ...extra,
     ],
   });
