@@ -1014,20 +1014,35 @@ okuma kuralı M4'ünkidir. Web uygulaması girişin parçasını yalnız aramala
   yani `min(duyurulan, desteklenen)`, en az 5 ve son `Welcome`'da `callsEnabled`: motorun P12 kuralıyla aynı tek kapı;
   değilse hiçbir istek gitmez, hiçbir şey çalmaz), `limits`, `calls` (kişinin canlı aramaları ve üyesi olduğu
   konuşmalardaki canlı aramalar: T11'in bandı), `ringing` (şu an çalanlar, eskiden yeniye), `current` (bu cihazın içinde
-  olduğu arama; `out` dolunca cihaz dışarıdadır: `ended`, `elsewhere`, `removed`, `signed-out`; `dismiss()` siler).
+  olduğu arama; `out` dolunca cihaz dışarıdadır: `ended`, `dropped`, `not-member`, `elsewhere`, `removed`, `signed-out`;
+  `dismiss()` siler; aşağıda "Neden dışarıda").
   Her `CallView` çizmek için gerekeni hazır taşır: `ringing`, `silent` (K8), `here`, `elsewhere`, `canJoin`,
   `canCancel`, `canEnd`, `me` (kişinin kendi satırı). `missed` olayı kişinin satırı `MISSED` bitince bir kez gelir (P13).
 - **İstemci kuralları.** Eski sürümlü ipucu yok sayılır, aynısı zararsızdır, biten arama bir mezar taşıyla hatırlanır
-  (geç gelen eski ipucu onu geri getiremez). Kişiye ait alanlar yalnız onları taşıyan ipucundan alınır. Zil kişinindir
+  (geç gelen eski ipucu onu geri getiremez). Bitmeden kişinin görüşünden çıkan aramayı da (konuşmadan çıkarılma: listede yok
+  ya da okuma `404`) aynı sürümlü ipucu geri getirmez, ama onu yeniden gösteren bir okuma getirir: çıkarılıp yeniden eklenen
+  kişi sürümü değişmemiş aramayı yine görür. Kişiye ait alanlar yalnız onları taşıyan ipucundan alınır. Zil kişinindir
   (P10) ve sunucunun verdiği süre, ipucunun geldiği andan monoton saatle sayılarak kendiliğinden biter; aynı sürüm bitişi
   öne alabilir, ileri alamaz; okumadan gelen bitiş `ringDeadline − serverTime`'dır. Koltuğu başka bir isteğin tuttuğunu
   söyleyen ipucu zili susturur ya da cihazı aramadan çıkarır (`elsewhere`). Her `Welcome`'dan sonra hemen, her
   `ResyncRequired`'dan sonra `[0, 1 sn]` içinde liste okunur (`refresh`, tek fonksiyon: ayrılmış `callList` seçimi
-  buradan değişir); okuma gönderilmeden tutulan ve listede olmayan arama kişi için bitmiştir
+  buradan değişir). Kişinin kendisini ekleyen ya da çıkaran `MembershipChanged` de aynı okumayı aynı gecikmeyle yaptırır
+  (art arda gelenler tek okuma): süren bir aramanın konuşmasına sonradan eklenen kişiye başka hiçbir şey aramayı söylemez
+  (T11), çıkarılan kişinin de aramayı unutması gerekir. Okuma gönderilmeden tutulan ve listede olmayan arama kişi için bitmiştir
   (kişinin çalan satırıysa sonucu bir kez `GET /api/v1/calls/{id}` ile okunur: cevapsız arama bu cihazda da bildirilir).
   Çalma bitişini geçip onu kapatan ipucu beş saniye içinde gelmeyen arama (arayanınki dahil) bir kez okunur; bitmiş
   arama listeden düşer. Tanınmayan tür ya da durum
   çalmaz, arama bir kez okunur.
+- **Neden dışarıda** (`current.out`). `ended` yalnız arama bittiyse, `elsewhere` yalnız koltuğu kişinin başka bir isteği
+  tutuyorsa söylenir. Medyası uzun süre gittiği için koltuğu bırakılan kişi (P48: satırı `LEFT`, grup araması ya da toplantı
+  sürüyor) `dropped` alır: yeniden katılmak kendi eylemidir (`join`). Aramanın konuşmasının artık üyesi olmayan kişi (P19;
+  okuma `404`) `not-member` alır. Üç durum bunu tek başına söylemez ve önce arama okunur (`GET /api/v1/calls/{id}`; geçici
+  hatada `locate`'in geri çekilmesiyle yinelenir): kişinin satırını `LEFT` gösteren ipucu (medya, okumanın yanıtıyla
+  bırakılır: pencere o ana dek "yeniden bağlanıyor" der), listede olmayan arama (bağlantılı toplantı koltukla
+  birlikte listeden çıkar, ama sürer) ve `locate`'in `409 seat_moved`'ı (koltuğu
+  bu istek tutmuyor demektir, başka bir cihaz tutuyor demek değildir). Okuma sürerken `locating` doludur; koltuk duruyorsa
+  hiçbir şey söylenmez. `dropped` kapatılmadan arama biterse ya da kişi başka cihazından katılırsa neden ona döner. Bire bir
+  aramada bu okuma yoktur: koltuğu biten bire bir arama biter.
 - **Rol ve ipucu (P50).** İpucu rol taşımaz ve giriş ipucu yüzünden aramayı okumaz: ipucundaki sürüm bütün aramanındır
   (başkasının her katılışı ve ayrılışı onu yükseltir, kişiye ipucu gitmez), bu yüzden "sürümü yeni, gösterdiği bir şey
   değişmemiş" kendi ipucu kişinin satırının değiştiğini söylemez; mesh onarımı her `JOINED` satırın sahibine ipucunu

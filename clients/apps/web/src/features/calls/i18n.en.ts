@@ -31,6 +31,8 @@ export default {
   declineFailed: 'The call could not be declined; it may keep ringing on your other devices.',
 
   outEnded: 'The call has ended.',
+  outDropped: 'You left the call because your connection was lost; the call goes on.',
+  outNotMember: 'You left the call because you are no longer a member of this conversation.',
   outElsewhere: 'The call continues on another of your devices.',
   outRemoved: 'The host removed you from the meeting.',
   outSignedOut: 'You left the call because the session ended.',

@@ -650,7 +650,10 @@ Aramalar ve toplantılar için aynı mailin ikinci yarısı:
 >   "bağlantısı koptu, geri dönmesi bekleniyor" görür. Arama sırasında sayfayı yenilerseniz (F5) arama kendiliğinden geri
 >   gelir: mikrofonunuz yenilemeden önceki gibidir, kameranız kapalıdır (yeniden açın). Sekmeyi kapatmak aramadan
 >   çıkmak değildir: karşınız bağlantınızın koptuğunu görür ve arama (toplantıda sizin yeriniz) ancak yaklaşık bir dakika
->   sonra biter. Aramadan çıkmak için kapat düğmesini kullanın.
+>   sonra biter. Aramadan çıkmak için kapat düğmesini kullanın. Bir toplantıda ya da grup aramasında bir iki dakika
+>   kopuk kalırsanız (örneğin bilgisayar uyuduysa) yeriniz boşalır, ama arama ötekilerle sürer. Döndüğünüzde
+>   "Bağlantınız koptuğu için aramadan çıktınız; arama sürüyor." yazar: "Yeniden katıl"a basın. Mikrofonunuz kapalı
+>   gelir, konuşacaksanız açın.
 > - **Masaüstü uygulaması çökerse.** Pencere bir iki saniyede kendiliğinden geri gelir, ama aramaya kendiliğinden dönmez:
 >   konuşmanın üstündeki banttan ("Buraya taşı") yeniden katılın; bağlantıyla girdiğiniz bir toplantıya bağlantıyı yeniden
 >   açarak dönersiniz. Bunu <sorumlu kişi>'ye de söyleyin.

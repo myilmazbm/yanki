@@ -1,6 +1,7 @@
 import { create } from '@bufbuild/protobuf';
 import {
   CallHintSchema,
+  MembershipChangedSchema,
   ResyncRequiredSchema,
   ServerFrameSchema,
   WelcomeSchema,
@@ -82,6 +83,8 @@ export interface Stub {
   /** The `serverTime` of every answer (the server's clock, not the device's). */
   serverTime: string;
   hint(init: Partial<HintInit>): void;
+  /** A `MembershipChanged` of `DM`. */
+  membership(change: { added?: string[]; removed?: string[] }): void;
   welcome(level?: number, callsEnabled?: boolean): void;
   resync(): void;
   drop(): void;
@@ -169,6 +172,18 @@ export function createStub(options: StubOptions = {}): Stub {
         ...init,
       });
       ws.emit('frame', create(ServerFrameSchema, { id: 'f', body: { case: 'callHint', value } }));
+    },
+    membership({ added = [], removed = [] }) {
+      const value = create(MembershipChangedSchema, {
+        conversationId: DM,
+        membersRev: 2n,
+        addedUserIds: added,
+        removedUserIds: removed,
+      });
+      ws.emit(
+        'frame',
+        create(ServerFrameSchema, { id: 'f', body: { case: 'membershipChanged', value } }),
+      );
     },
     welcome(level = 5, callsEnabled = true) {
       const previous = state;

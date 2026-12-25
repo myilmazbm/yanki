@@ -35,6 +35,8 @@ export default defineCatalog({
 
   // Why this device is out of its call (the call window's note), and the window's own words.
   outEnded: 'Arama bitti.',
+  outDropped: 'Bağlantınız koptuğu için aramadan çıktınız; arama sürüyor.',
+  outNotMember: 'Bu konuşmanın artık üyesi olmadığınız için aramadan çıktınız.',
   outElsewhere: 'Arama başka bir cihazınızda sürüyor.',
   outRemoved: 'Toplantı sahibi sizi toplantıdan çıkardı.',
   outSignedOut: 'Oturum kapandığı için aramadan çıkıldı.',

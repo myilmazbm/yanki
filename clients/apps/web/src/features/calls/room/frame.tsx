@@ -57,8 +57,12 @@ export function CallWindowFrame(props: CallWindowProps) {
 /** Why this device is out of its call, in a sentence (the calls catalog). */
 export function outText(
   out: CallOutReason,
-): 'outEnded' | 'outElsewhere' | 'outRemoved' | 'outSignedOut' {
+): 'outEnded' | 'outDropped' | 'outNotMember' | 'outElsewhere' | 'outRemoved' | 'outSignedOut' {
   switch (out) {
+    case 'dropped':
+      return 'outDropped';
+    case 'not-member':
+      return 'outNotMember';
     case 'elsewhere':
       return 'outElsewhere';
     case 'removed':

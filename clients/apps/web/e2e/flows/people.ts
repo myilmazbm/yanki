@@ -154,6 +154,10 @@ export const PEOPLE_E = {
   many: [123, 124, 125, 126, 127, 128, 129, 130],
   /** E6 (m5-audit-tests): the host, and the one removed who tries again after LiveKit restarted. */
   removedRestart: [141, 142],
+  /** E7 (m5-fix-calls-client): the host, and the one whose connection is cut until the seat is gone. */
+  dropped: [144, 145],
+  /** E8 (m5-fix-calls-client): the group's owner, a member, the one added while its meeting runs. */
+  added: [146, 147, 148],
 } as const;
 
 /** The start screen's own retries (A19): the person whose page opens while the node does not answer. */
@@ -163,6 +167,6 @@ export const PEOPLE_START = {
 
 // The real call flows (D1-D9, m5-e2e-calls) have 91-110, D10 (m5-calls-media-gone) 131-134, D11
 // (m5-e2e-api-restart) 135-138 and D12 (m5-audit-tests) 139-140 (`PEOPLE_CALLS_REAL` in
-// flows/calls-real.ts); E6 (m5-audit-tests) has 141-142 (`PEOPLE_E`). 143 (`PEOPLE_START`) is the last of the rig's
-// seeded users (`RIG_USERS` in rig/rig-info.ts is 144): a new flow raises `RIG_USERS` for its people
+// flows/calls-real.ts); E6 (m5-audit-tests) has 141-142 (`PEOPLE_E`). 143 is `PEOPLE_START`'s; E7 and E8
+// (m5-fix-calls-client) have 144-148, the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 149): a new flow raises `RIG_USERS` for its people
 // instead of reusing an ordinal of another flow.

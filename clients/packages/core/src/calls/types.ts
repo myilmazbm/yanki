@@ -67,8 +67,16 @@ export interface CallView {
 
 /** Why this device is out of the call it was in (until {@link CallsClient.dismiss}). */
 export type CallOutReason =
-  /** The call ended (or the server no longer lists it for this person). */
+  /** The call ended. */
   | 'ended'
+  /**
+   * The server ended the seat because its media was away too long; the call goes on. Joining again
+   * is the person's own act (`join`); if the call ends, or the person joins on another device,
+   * before the note is dismissed, the reason changes to that.
+   */
+  | 'dropped'
+  /** The person is no longer a member of the call's conversation. */
+  | 'not-member'
   /** Another device of the person took the seat ("continued on another device"). */
   | 'elsewhere'
   /** A host removed the person. */

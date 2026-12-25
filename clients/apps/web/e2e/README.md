@@ -199,7 +199,7 @@ LiveKit ve düğüm ~2 sn), C1'in kendisi ~7 sn: medyalı bir koşu ~14 sn uzar.
 
 ## Süre
 
-Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu M3'te yaklaşık 3 dk idi (27 akış); bugün 69 akış (21'i gerçek medyalı) medyayla yaklaşık 17 dk sürer (gerçek medyalı akışlar 20 sn–1,7 dk; D6–D8 medya sunucusunu, D11 iki kez düğümü yeniden başlatır ve ürünün 45 sn'lik süresini ve mutabakatı bekler). Hazırlık yaklaşık
+Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu M3'te yaklaşık 3 dk idi (27 akış); bugün 71 akış (23'ü gerçek medyalı) medyayla yaklaşık 19 dk sürer (gerçek medyalı akışlar 5 sn–1,9 dk; D6–D8 medya sunucusunu, D11 iki kez düğümü yeniden başlatır ve ürünün 45 sn'lik süresini ve mutabakatı bekler). Hazırlık yaklaşık
 20 sn (web derlemesi 9 sn, artımlı sunucu derlemesi 2 sn, LocalDB 2 sn, tohum 2 sn, düğüm 1 sn); akışların her biri 1–7 sn;
 bilinen kusuru `test.fail` ile sabitleyen akışlar beklenen öğe gelmediği için zaman aşımına kadar ~16 sn sürer.
 `YANKIE2E_SKIP_BUILD=1` son derlemeleri yeniden kullanır: sunucunun ikilileri bu checkout'un kendi `bin` klasöründedir; web
