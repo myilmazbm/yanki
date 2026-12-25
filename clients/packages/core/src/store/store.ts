@@ -514,6 +514,8 @@ export function createChatStoreInternal(
   }
 
   function onPresence(entries: readonly PresenceChange[]): void {
+    // A frame can still come while the socket is closing: presence stays unknown (P20 fk).
+    if (ws.state !== 'open') return;
     for (const entry of entries) presence.set(entry.userId, entry.online);
     publish({ presence: new Map(presence) });
   }

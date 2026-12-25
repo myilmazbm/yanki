@@ -7,6 +7,7 @@ import type { ChatClient } from '../src/index.js';
 import { seededRandom } from './helpers.js';
 
 const USER = '0190f0a1-0000-7000-8000-00000000a11c';
+const PEER = '0190f0a1-0000-7000-8000-00000000b0b0';
 const C1 = '0190f0a1-0000-7000-8000-0000000000c1';
 const PONG_TIMEOUT_MS = 10_000;
 const HEARTBEAT_MS = 25_000;
@@ -172,6 +173,43 @@ describe('outbox while the socket is closing', () => {
     await s.settle();
     expect(states).toEqual(['reconnecting', 'connecting', 'authenticating', 'open']);
     expect(s.server.sockets).toHaveLength(2);
+    s.client.stop();
+  });
+
+  it('takes no presence and no Focus answer from a connection it is closing', async () => {
+    const s = await setup();
+    const focusRids: string[] = [];
+    let typings = 0;
+    // Never answered by itself: the one answer below comes while the socket is closing.
+    s.server.onRequest('focus', (frame: ClientFrameJson) => {
+      focusRids.push(frame.rid ?? '');
+      return undefined;
+    });
+    s.server.onRequest('typing', () => {
+      typings += 1;
+      return undefined;
+    });
+    s.client.focus([C1]).catch(() => undefined);
+    await s.settle();
+    const old = s.server.latest();
+    old.sendReconnect(0, 'draining');
+    await s.settle();
+    expect(s.server.sockets.at(-1)?.readyState).toBe(WS_CLOSING);
+    old.send({
+      presenceUpdate: { entries: [{ userId: PEER, status: 'PRESENCE_STATUS_ONLINE' }] },
+    });
+    old.ack(focusRids[0] ?? '');
+    await s.settle();
+    expect(s.client.store.getState().presence.size).toBe(0);
+
+    await s.clock.advanceAsync(CLOSE_MS);
+    await s.settle();
+    expect(s.client.ws.state).toBe('open');
+    // Focus went again and has no answer on this connection yet: no typing frame before it.
+    expect(focusRids).toHaveLength(2);
+    s.client.typing(C1);
+    await s.settle();
+    expect(typings).toBe(0);
     s.client.stop();
   });
 });

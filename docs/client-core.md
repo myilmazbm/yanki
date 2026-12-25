@@ -165,7 +165,8 @@ stateDiagram-v2
 İstemci kapanışı kendisi başlattığında (Pong zaman aşımı, `Reconnect`) `open`'dan **o anda** çıkar, soketin `onclose`'unu
 beklemez: kapanan soket yeni çerçeve almaz ve ölü bağlantıda `onclose` ancak 3 sn'lik bekçiden gelir. Yeniden bağlanmanın
 gecikmesi yine kapanıştan sonra başlar; bu arada gelen `connect()` bir şey yapmaz. Düşürme (`too_many_connections`) de kapanana
-dek `reconnecting` görünür, sonra `closed` olur. İki durumda soket kapanırken `state` hâlâ `open`'dır: uygulamanın kendi
+dek `reconnecting` görünür, sonra `closed` olur. Kapanana dek gelen çerçeveler yine işlenir; yalnız presence ve
+`Focus` yanıtı yok sayılır (ikisi de bağlantıya aittir). İki durumda soket kapanırken `state` hâlâ `open`'dır: uygulamanın kendi
 `close()`'u ve karşı tarafın başlattığı kapanış; o sırada yapılan istek `disconnected` (ya da `closed`) ile hemen reddedilir.
 
 ## El sıkışma

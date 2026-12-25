@@ -635,6 +635,8 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
       ws
         .request({ case: 'focus', value: create(FocusSchema, { conversationIds: [...ids] }) })
         .then(() => {
+          // An answer that comes while the socket is closing says nothing about the next connection.
+          if (ws.state !== 'open') return;
           focusAcked.clear();
           for (const id of ids) focusAcked.add(id);
         }),
