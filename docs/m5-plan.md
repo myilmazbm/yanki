@@ -1219,7 +1219,7 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   **3. satır tutar, adlı bir istisnayla.** Web ile web yüzde yüz. Kabuğun yanıtladığı çift dördüncü koşusunda yüzde yüz;
   önceki düşüşlerin nedeni (arayanın kamerası başlamadı, kayıtlı 298 döngüde 2) bulunamadı. §6'nın "nedeni bulunmadan
   yinelenmez" kuralına P63 a'dan sonraki ikinci istisnadır (koşunun kuralını P64 b koşudan önce koymuştu); neden pilotta
-  gerçek kamerayla ve M7'nin izleme listesinde aranır.
+  gerçek kamerayla ve M7'nin izleme listesinde aranır. (*Sonradan, 2026-12-25:* neden bulundu: oturum kilidi, P80 e.)
   **5. satır tutar; bir cümlesi kişiyi bekler.** Izgara, konuşmacı görünümü, tarayıcıdan paylaşım, toplantı sahibi
   denetimleri, gerçek medya sunucusunun izleyicinin yayınını reddetmesi ve çıkarılanın geri alınmaması gösterildi (medya
   sunucusu yeniden başladıktan sonra eski belirteçle dönen kişi 0,1 sn içinde yeniden çıkarılır; sınır 30 sn).
@@ -1370,6 +1370,128 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   "yavaş" satırıdır (sonraki liste: yoklama `TimeProvider` alsın). (d) Sahibin masası ve laboratuvar bu gecenin ürün
   değişikliklerini taşımaz: kurulum `fc5a4ebb`'de kalır; pilot hazırlığındaki yükseltme hepsini getirir ve 125 sn
   kuralının ilk gerçek yükseltmesi olur.
+- **P80. Çok ajanlı gün: ürünün derin incelemesi ve ondan çıkan düzeltmeler (2026-12-25).** Sahibin sözleri: "şuan limit
+  var ultracode ye aldım. bir gün çok ajan çalıştırabilirsin" ve, bulgular gelince, "12 yüksek bulguyu düzeltin, devam
+  edin".
+  (a) **İnceleme.** Yalnız okuyan 409 ajan: 21 alan ve kapanış eleştirmeninin adlandırdığı 10 boşluk alanı; alan başına
+  üç okuyucu (gerçek koşullarda doğruluk; güvenilmemesi gereken taraflar; belgelerde verilen sözler; test alanlarında
+  zaman, eşleşme, yalıtım), her turun bulgularını çürütmeye çalışan bir okuyucu, alan kuruyana dek en çok üç tur. 876
+  doğrulanmış bulgu: 12 "yüksek" (sekiz ayrı kusur), 293 orta, 571 düşük. *Liderin düzeltmesi:* yüksek bulgulara bakan üç
+  kişilik kurulun 36 oyunun hepsi "gerçek" dedi, ama ortancaya göre yalnız ikisi (giden kutusunun döngüsü, aygıt
+  seçiminin aygıtı açması) "yüksek" kaldı; iş akışındaki bir hata kurulun derecesini sonuca taşımamıştı. Orta bulgular
+  ikinci, daha sıkı bir ayıklamadan geçti (bulgu başına çürütmeye çalışan bir okuyucu; "pilottan önce" denenlere ikinci
+  bir itirazcı): 35'i pilottan önce (yaklaşık 25 kusur), 210'u sürümden önce (M7'nin girdisi), 34'ü önemsiz, 11'i
+  onarımdakilerin parçası, 3'ü kararlaştırılmış. Düşükler ayıklanmadı; listeleri liderin çalışma klasöründedir ve
+  dosyasına dokunulduğunda bakılır.
+  (b) **Sekiz kusur, her biri önce düşen bir testle gösterildi.**
+  `m5-fix-account-expiry`: bitiş tarihi (`accountExpires`) geçmiş dizin hesabı, eşitlemede ve üç giriş yolunda devre dışı
+  sayılır; her eşitleme her hesabı yeniden okuduğu için ek düzenek gerekmedi. Kilitlenmiş hesap ve süresi dolmuş parola
+  oturumu bitirmez. **Adlı sınır:** global katalogdan okunan kaynak bu özniteliği taşımaz (olay 4110; `yanki doctor`
+  uyarır); tarihin her alanın kendi denetleyicisinden okunması M7'nindir.
+  `m5-fix-history-grant`: eklenen kişi en çok ekleyenin görebildiği geçmişi alır (K7'nin inceltilmesi; politikanın her
+  ayarında; yazıcının deyiminde, konuşma kilidinin altında). Daha önce fazlasını almış üyeler onarılmaz: veri niyeti
+  söylemez.
+  `m5-fix-push-sender`: bir push'un hatası gönderici işçiyi bitirmez (olay 5509); anahtar okumasının geçici hatası yeniden
+  denenir.
+  `m5-fix-outbox`: giden kutusu aynı girdiyi araya zamanlayıcı ya da durum değişimi girmeden iki kez denemez (kapanan
+  bağlantıda tek pencerede 51 deneme görülmüştü: sekme donuyordu); soket istemcisi kapatmayı kendisi başlatınca "açık"
+  demeyi bırakır. Eşi olmayan vekil karakter, yerel satır yapılmadan önce U+FFFD olur ve saklı girdiler iyileşir;
+  sunucunun ayrıştıramadığı çerçeveye 1003 vermesi değişmez ve bir testle sabitlenir.
+  `m5-fix-call-devices`: "Katılmadan önce" denetiminde yenilenen sayfa denetimi yeniden gösterir (geri alma anahtarı
+  kişinin katılıp katılmadığını söyler; işaretsiz eski anahtar her aramada denetimi gösterir); aygıt seçmek aygıtı
+  açmaz; seçilen aygıt tam kimliğiyle açılır (Edge çıplak kimlikte varsayılan mikrofonu açıyordu: bulunan üçüncü kusur).
+  `m5-fix-restore-lineage`: `/sync` hizmet ettiği geçmiş çizgisini adlandırır (`lineage`); değer değişince istemci
+  tuttuğu sohbetleri bırakır, gönderilmemişlerini korur. Düğümler geri yüklemeyi veritabanının kurtarma çatalından
+  kendiliğinden görür; göç yoktur. Deney (SQL Server 2025): çatal her RESTORE'da değişir; yeniden başlatma, yedek ve
+  ayır-bağla değiştirmez; **dosya kopyasıyla ya da anlık görüntüyle geri dönüş de değiştirmez** ve `yanki lineage renew`
+  ister. Kullanılabilirlik grubunda elle (yük devrinin çatalı koruyup korumadığı M7'de görülür). **Adlı kalan:** bu sürüme
+  ilk yükseltmenin eski sürüme geri alınması (kılavuz katılımcılara çıkıp girmelerini söyler).
+  (c) **Düzeltenlerin bulduğu, incelemenin bulmadığı.** `m5-fix-silent-loops`: durdurma olmayan bir iptal (bir iç
+  çağrının zaman aşımı) düğüm kaydının kalp atışını kimse görmeden bitiriyor, bir arka plan hizmetinden çıkınca
+  **düğümün tamamını durduruyordu** (testle gösterildi). Yirmiye yakın döngü artık yalnız durdurmayla biter; başka her
+  şey başarısız bir turdur (olaylar 1018, 1583, 1621, 3806, 4004). Ödünü: her tikte düşen mesh bakımı düğümü yeniden
+  başlatmaz, dakikada bir 1621 yazar. `m5-fix-install-keygrant`: kurulum betiği HTTPS ve mesh sertifikalarının özel
+  anahtarına okuma iznini kendisi verir, veremezse hiçbir şeyi değiştirmeden durur (`-SkipKeyGrant`; yükseltme
+  komutundaki bayat parmak izi artık kurulumu durdurur). Bu makinede yalnız temsili dosyalarla sınandı; gerçek sertifikayla
+  CI'ın iki yeni adımında (yeşil görülene dek işi düşürmezler), gerçek hizmet hesabıyla laboratuvarda sınanır.
+  `m5-fix-sync-roles`: ilerlemeyen bir boşluk doldurmanın beklemeden yeniden kurulması (40.000 rastgele koşuda 4; sonra 0;
+  kökü: boş bir sayfanın `rangeFrom`'u yok sayılıyordu).
+  `m5-fix-convergence-rare`: yakınsama özelliğinin bugünden eski üç seyrek düşüşü (60.000 rastgele koşuda 3; sonra 0).
+  İkisi üründeydi. **Kayıp denetimi**, farkı açıklaması için istediği `/sync` başarısız olduğunda da "kayıp" bildiriyordu
+  (geçmişsiz çıkarılıp yeniden eklenen kişi, o aralıkta koşan denetim ve düşen bir `/sync`; kayıpsız bir günde uyuşmazlık):
+  süren fark artık ancak sonradan yola çıkan bir `/sync` uygulandıktan sonra yargılanır; yargılanamayan sohbet saklanır,
+  koşu "tamamlandı" bildirmez ve sonraki koşu yeniden sorar. **Yeniden gönderilen mesajın onayı**, `Wr`'nin zaten kapsadığı
+  bir değişikliğin altına mesajın ilk hâlini yazıyordu (kişi kendi mesajının eski hâlini listenin son satırında
+  görürdü): onay artık o mesajı önce geçmişten okur. Üçüncüsü düzeneğin kendi hatasıydı.
+  (d) **Pilottan önceki orta bulgular.**
+  `m5-fix-guides`: sertifika adımı (belgelerden yazıldı: laboratuvarda bir kez koşulur), toplantı ve ekran paylaşımı
+  düğmelerinin yeri, bildirim anahtarı, son pilot gününün kayıp denetimi.
+  `m5-fix-web-pickers`: Enter yalnız yazılan metnin sonuçlarında işler; vurgulu satır görünür kalır; anmadan sonra Enter
+  gönderir; Escape yalnız o `@` için kapatır.
+  `m5-fix-web-threads`: süren düzenleme satırı ekrandan kaysa da durur (satırların üstünde çizilir); yanıt bağlantısı
+  `thread=<kök>` taşır ve yanıtı işaretler; konu paneli en yeni yanıtlardan açılır; resim görüntüleyici kapanmaz ve
+  sohbetin resimlerinde gezer. Zaman akışı önce ve sonra iki çift ölçüldü: belirgin fark yok (geçiş 25,7 / 27,4 ve
+  28,6 / 30,2 ms; kaydırma p99 17,6 / 17,8 ve 19,3 / 19,3 ms); kısıtlı işlemci ölçülmedi.
+  `m5-fix-web-notify`: aynı sohbetin sonraki mesajı yeniden uyarır (aynı mesajı ikinci kez duyurmaz); birebir sohbette
+  ve grupta konu yanıtı push tablosuna göre bildirilir; cevapsız arama bildirimi arayanın sohbetini açar. **Kararlar:**
+  okunmamış sayısı değişmez (yanıt satırda işaret oluşturmaz); kanalın kök mesajları "bütün mesajlar" düzeyinde
+  bildirilmeyi sürdürür (açık uygulamanın push tablosundan tek adlı ayrılığı).
+  `m5-fix-calls-surfaces`: kişiyi süren aramadan çıkaracak her düğme önce sorar (zilin kendi kutusu hariç); kimsenin
+  çaldırılmadığı yerde başlayan toplantı düzeye göre bir kez bildirilir; herkese seslenme kökte de yanıtta da yalnız
+  "bütün mesajlar" düzeyine ulaşır; küçültülmüş arama penceresi başlığın altında durur.
+  `m5-fix-sync-roles`: kanal rolü değişen kişiye sunucu ayrıca haber verir, yalnız o eşitler (protokolün cümlesi
+  daraltıldı; dondurulmuş `channel_private_members` akışı bilerek değişti, kilit ayrı kayıtta); çıkılan sohbetin giden
+  kutusu girdileri, art arda iki `/sync` yanıtı sohbeti listelemeyince kuyruktan çıkar ve hata sayılmaz; her okundu
+  bildirimi bağlantının ilk `/sync`'ini bekler.
+  `m5-fix-calls-client`: toplantı sürerken konuşmaya eklenen kişi bandı yeniden yüklemeden görür (kişinin kendi
+  `MembershipChanged`'i arama listesini okutur); uzun bir kopuştan sonra koltuğu bırakılan kişiye "arama bitti" denmez:
+  "Bağlantınız koptuğu için aramadan çıktınız; arama sürüyor" ve "Yeniden katıl" (dönüşte mikrofon kapalıdır). İstemci
+  "bitti" ya da "başka cihazda" demeden önce aramayı okur; protokolün istemci kuralı 6 ve `seat_moved` metni buna göre
+  yazıldı.
+  `m5-fix-call-polish`: "bulunamadı" yalnız izin verilmişken ve aygıt yokken söylenir; aygıt değişiminde yenisi eskisinin
+  yanında açılır, açılamazsa eskisi sürer; seçilmiş aygıt çıkarılınca varsayılan açılır. **Adlı kalan:** kitaplık eski
+  yakalamayı yenisini yeniden açmadan hemen önce durdurur (kısa bir boşluk; pilotta gerçek kulaklıkla dinlenir); aynı
+  anda çalışamayan iki kamera arasında geçiş reddedilebilir.
+  `m5-fix-leftovers-web`, `m5-fix-leftovers-server`: paketlerin dosya listeleri dışında bıraktıkları. `@`'in yanıtı
+  yoldayken Enter göndermez (en çok 3 sn; hata hemen bırakır); kaldırılmış mesajın düzenlemesi kaydedilemez, metni
+  kopyalanabilir; yarım düzenleme aynı oturumda sohbete dönünce geri gelir; silme sorusu ve "kimler tepki verdi" satırı
+  listeden çıksa da açık kalır; `yanki doctor` global katalog kaynağını uyarır; `includeHistory`'nin API açıklaması sınırı
+  söyler (kilit ayrı kayıtta).
+  (e) **3. satırın açık nedeni bulundu** (`m5-rig-device-evidence`). Windows oturumu kilitlenince, o an açık olan
+  tarayıcı yeni kamera başlatmaz (Chromium'un kendi kuralı; `NotReadableError`; mikrofon açılır; kilit sırasında başlayan
+  tarayıcı etkilenmez). Kanıt: bugünkü denetimdeki düşüş kilitten 53 sn sonra; 2026-12-20'nin iki düşen koşusu
+  (`shellans1`, `shellans3`) kilitten 45 ve 39 sn sonra, o günün öteki iki koşusunda kilit durumu hiç değişmedi; denemedeki
+  1.116 reddin tamamı kilit pencerelerinde; kilit bildirimi gönderilen tarayıcı 20'de 20 reddetti, öteki hiç. İki
+  sayfanın kamerayı aynı anda açması hiç ret vermedi (koşul başına 2.013 çift). P63 a, P64 b ve P74'ün "neden
+  bulunamadı"sı bununla kapanır; o iki koşuda hata adı kaydedilmediği için hüküm eşleşen saatlere dayanır. **Ölçüm
+  kuralına ek (§6):** medya ölçümü boyunca oturum ya açık kalır ya da tarayıcı başlamadan önce kilitlenmiştir; kilit
+  anına denk gelen medya akışı yinelenir, tanılanmaz. Düşen her akış artık tarayıcının hata adını yazar. Ayrı bir makine
+  olayı: oturum kilitli kaldıkça tarayıcının yakalama süreci ekran sürücüsünde çöküyordu ve arama akışları toplu
+  düşüyordu; `m5-rig-locked-session` ile akışların tarayıcıları ve masaüstü düzeneğinin arama senaryoları (Edge de kabuk
+  da) ekran kartsız koşar (CI'daki gibi), ölçüm sürücüleri ve uzun koşular eskisi gibi. Kilit içinde 23 medya akışı ve
+  öteki 49 akış geçti. Açık: `call-tray`'in son denetimi kilitli oturumda ayrı bir nedenle düştü; oturum açıkken bir kez
+  koşulunca anlaşılır.
+  (f) **Boyutlar.** Çekirdeğin sınırı 36'dan 37 kB'ye çıktı (36,82 kB). İlk yükleme 246,75 / 250 kB. Aramaların boşta
+  yüklenen parçası 25,39 / 25,5 kB (sınır 25 idi); medya kitaplığı 149,75 / 150 kB;
+  arama penceresi 19,15 / 20 kB. Soru ve toplantı bildirimi için iki yeni tembel parçanın
+  sınırı 1,5 ve 2 kB.
+  (g) **Ekranda bir kişinin doğrulayacakları** (laboratuvarda ya da pilotta): Edge'de aynı sohbetin ikinci mesajının
+  bildirimi ve sesi; masaüstünde cevapsız arama bildirimine tıklamak; toplantı başladı bildirimi. Laboratuvarda:
+  sertifika adımı, gerçek hizmet hesabıyla elle izin vermeden kurulum, pilot kaynağının global katalog kullanmadığı.
+  (h) **Adıyla bırakılanlar.** Çıkarıldığı sohbette bekleyen metni silinen kişiye bu söylenmez ve kayıp denetimi
+  raporunda sayısı yoktur (istemci günlüğünde bir satır). 200'den fazla üyeli sohbette `@`'ten sonraki her harf Enter'ı
+  yanıt gelene dek yeniden bekletir, ekranda nedeni yazmaz. Kayıp denetiminde sahte uyuşmazlığın ikinci bir yolu
+  (özet yanıtı yoldayken gelen düzenleme, tepki ya da silme; iki denetimde de olursa) protokole dördüncü bir koşul ister:
+  karar verildi (istemci özetin önündeyse karşılaştırmaz, en çok iki kez yeniden sorar, sonra kararsız sayar), paketin
+  ikinci oturumu yazıyor. HTTP gövdelerindeki yazılan adlar iyi biçimli yapılmaz (sunucu 400 verir; kimse
+  kilitlenmez).
+  (i) `docs/m6-plan.md` taslak olarak yazıldı ve sahibe verildi (sekiz karar); onaydan önce M6'nın hiçbir işi başlamaz.
+  (j) **Model gözlemi (Opus 5.6).** Bir günde yirmi iki paket: yazanlar görevin "dur ve bildir" koşulunda durdu (rol
+  çerçevesi, dondurulmuş akış), görev dışı kusurları değiştirmeden listeledi, kök nedene indi (kilit, boşluk doldurma);
+  okuyucular yalnız okuyarak gerçek kusurlar buldu (yutulan kısayollar, başarısız aygıt değişimi, tek yanıtla silinen
+  mesaj). Gözden kaçan: aynı gün iki paket aynı olay numarasını seçti; yük altındaki zaman aşımlarını kimse kovalamadı
+  (istendiği gibi), ama biriktiler: üç arama testi günün sonunda ayrı bir paketle (`m5-fix-calls-test-waits`) makinenin
+  hızından bağımsız kılındı.
 
 ## 4. İş paketleri
 
@@ -2661,6 +2783,13 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   kaydının okunması, push ayağı, gerçek kişilerle pilot (öncesinde kurulum yeniden yükseltilir), denetimin ikinci bölümü.
 - **Gecenin devamı birleşti (2026-12-25).** P79. `m5-rig-own-ice`, `m5-share-test-limit`, `m5-call-node-away`. Kalanlar
   bir önceki girdideki gibidir; ayrıca P66'nın denenmemiş kalanı (kamerası açık katılanda ilk saniye) için bir deneme.
+- **Çok ajanlı gün birleşti (2026-12-25).** P80. Ürünün derin incelemesi (876 doğrulanmış bulgu), sekiz kusurun ve
+  pilottan önceki orta bulguların düzeltmeleri: yirmi iki paket (`m5-fix-*`, `m5-rig-device-evidence`,
+  `m5-rig-locked-session`). 3. satırın açık nedeni bulundu (oturum kilidi). `docs/m6-plan.md` taslağı sahipte. Kalan:
+  sahibin denemesi ve oradaki kabuk kaydının okunması, push ayağı (sahibin çıkış yanıtı), gerçek kişilerle pilot
+  (öncesinde laboratuvar kurulumu yükseltilir; sertifika adımı ve hizmet hesabıyla kurulum orada denenir), denetimin
+  ikinci bölümü; ayrıca kayıp denetiminin dördüncü koşulu (`m5-fix-convergence-rare`, ikinci oturum, koşuyor) ve
+  sürümden önceki 210 orta bulgunun M7'ye aktarılması.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama

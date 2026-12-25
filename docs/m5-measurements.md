@@ -301,7 +301,7 @@ bekliyordu, yani kabukta asılı kalan bir zil onları düşürmezdi.
 | _Önceki:_ kabuk arar (`shellcalls1`) | 55 / 55 | 0 | 102 / 114 / 122 ms | geçti (adla ayrılmış; P63 b ile `shellcalls2` yerine geçti) |
 
 **Kabuk yanıtlarken: dört cümlede hikâye.** `shellans1` 87. döngüde, arayanın (Edge) kamerası çalarken açılmadığı için düştü;
-düzenek o sırada sayfanın durumunu yazmıyordu, neden bulunamadı. Sonra düzenek düşen döngüde iki sayfanın pencerelerini,
+düzenek o sırada sayfanın durumunu yazmıyordu, neden bulunamadı. (*Sonradan, 2026-12-25:* neden bulundu, bölüm 26.) Sonra düzenek düşen döngüde iki sayfanın pencerelerini,
 sorun cümlelerini, düğmelerini ve akışlarını yazmaya (`56d13291`) ve bir düğmeye ancak basış alırken basmaya (`40b481db`)
 başladı; bundan sonra bu çiftte 110 döngü koştu (`shellans2`'nin 100'ü, `shellans3`'ün ilk 10'u) ve hatasızdı. **Ek koşu
 (`docs/m5-plan.md` P63 a: §6'nın "nedeni bulunmadan yinelenmez" kuralına adı konmuş bir istisna, sonucu ne olursa olsun
@@ -1828,3 +1828,47 @@ olması yirmi altı kesintide **10,1–13,2 sn**, cümlenin gelmesi **20,7–22,
 gönderir); kesintiyi bu döngüye göre 0–4 sn kaydıran beş koşuda 10,2 / 10,2 / 13,0 / 13,2 / 12,3 sn. "Bağlantı zayıf" hiç gelmedi:
 değer "iyi"den doğrudan "koptu"ya geçti. Kopan kişi dönmezse kalan kişi aramanın bittiğini 77,1–84,3 sn'de gördü. Değişiklik bu anları
 oynatmaz; işaretin yanına yalnız sözlerini ("bağlantı koptu") yazar.
+
+## 26. 3. satırın düşüşlerinin nedeni: oturum kilidi (2026-12-25, `m5-rig-device-evidence`)
+
+Bölüm 5'in iki düşen koşusunda (`shellans1`, `shellans3`) arayanın kamerası başlamamış, neden bulunamamıştı (P63 a, P64 b,
+P74). Neden bu makinenin Windows oturumunun kilitlenmesidir: **oturum kilitlenirken açık olan bir tarayıcı, kilitten sonra
+yeni kamera başlatmaz** (Chromium'un kendi kuralı; hata `NotReadableError: Could not start video source`, birkaç milisaniyede;
+mikrofon açılmaya devam eder; kilit sürerken başlatılan tarayıcı etkilenmez).
+
+| Olay | Kilit (UTC) | Düşüş (UTC) | Arada |
+|---|---|---|---|
+| `shellans1`, 2026-12-20 | 16:32:51 | 16:33:36 (kamera için 30 sn bekledikten sonra) | 45 sn |
+| `shellans3`, 2026-12-20 | 20:21:49 | 20:22:28 (aynı bekleyişten sonra) | 39 sn |
+| Liderin tam denetimi, 2026-12-25 (C1 akışı) | 03:44:42 | 03:45:35 (sayfanın kendi hata bildirimi) | 53 sn |
+
+`shellans2` ve `shellans4` boyunca kilit durumu hiç değişmedi (oturum baştan sona kilitliydi; tarayıcılar kilit sırasında
+başlamıştı). Kilit ve açılma saatleri Windows'un oturum bildirimlerinden okundu (yalnız okuma). O iki koşuda tarayıcının
+hata adı kaydedilmemişti: hüküm eşleşen saatlere dayanır.
+
+**Deneme** (`e2e/flows/device-pairs.long.ts`; sahte kamera, başsız Edge 159, 4–6 şerit, paylaşılan makine; koşul başına
+2.013 çift, başlangıç farkı 0–300 ms):
+
+| Koşul | Tek tarayıcı süreci | İki ayrı süreç |
+|---|---|---|
+| İki sayfa kamerayı birlikte açar | 0 ret | 0 |
+| Aynısı, 20 ms içinde (gerçekten örtüşen 745 / 812 çift) | 0 | 0 |
+| Aynısı, çift başına yeni tarayıcı (örtüşen 1.976 / 2.013) | 0 | 0 |
+| Öteki sayfanın arama penceresi yüklenirken kamera | 0 | 0 |
+| Öteki kendi kamerasını durdururken kamera (20 ms içinde de) | 0 | 0 |
+| 600 gerçek arama, öteki pencere yüklenirken | 0 | koşmadı |
+| Kendi kamerasını durdurduktan 5 sn sonra yeniden açma | 1.116 ret | koşmadı |
+
+Son satırın 1.116 reddi beş saniyeyle ilgili değildir: altı tarayıcının hepsi yalnız 06:17:33–06:25:37 ve 06:39:36–06:39:52
+(UTC) arasında reddetti; oturum 06:17:32'de ve 06:39:35'te kilitlenmiş, 06:25:35'te ve 06:39:50'de açılmıştı. Karşı deney:
+iki Edge'den kilit bildirimi gönderileni 20 kameranın 20'sini reddetti (mikrofonu açıldı) ve açılma bildirimiyle düzeldi;
+öteki hiç reddetmedi; bir kez yinelendi, aynı sonuç. Sahibin oturumuna dokunulmadı.
+
+**Kural (bölüm 8'in koşullarına ek):** bir medya ölçümü ya da akışı boyunca oturum ya açık kalır ya da tarayıcı başlamadan
+önce kilitlenmiştir; koşu sırasındaki kilit saatleri kayda yazılır; kilit anına denk gelen bir akış yinelenir, tanılanmaz.
+Düşen her akış artık sayfalarının aygıt çağrılarını ve tarayıcının hata adını yazar (`e2e/rig/device-record.ts`).
+
+**Ayrı bir makine olayı.** Oturum kilitli kaldıkça (2026-12-25: 07:09–07:33, 09:19'dan sonra) Edge'in video yakalama süreci
+kamera açıldıktan yaklaşık bir saniye sonra ekran sürücüsünde çöktü; boş bir sayfada da, bütün kameralar "kendiliğinden
+bitti". Her açılmada geçti. Boş sayfada `--disable-gpu` ile kamera kilit boyunca yaşadı. Akışların tarayıcıları bu yüzden
+ekran kartsız koşar (`m5-rig-locked-session`); ölçüm sürücüleri eskisi gibi koşar ve yukarıdaki kurala bağlıdır.
