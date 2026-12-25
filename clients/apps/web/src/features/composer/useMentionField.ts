@@ -1,6 +1,6 @@
 import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { MessageMentions } from '@yanki/core';
-import { useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type {
   ChangeEvent,
   CompositionEvent,
@@ -39,19 +39,29 @@ export interface PickerHandle {
   pick(): boolean;
 }
 
-const LOADING: PickerHandle = {
-  count: 0,
-  pending: true,
-  move: () => undefined,
-  pick: () => false,
-};
+/** What does not come and tells no failure (the picker's code, the names) holds Enter this long. */
+export const WAIT_MS = 3_000;
 
 /**
- * Stands for the picker while its code loads: Enter waits then too. When the code cannot be loaded
- * the boundary's note takes its place, and Enter sends.
+ * Stands for the picker while its code loads: Enter waits then too, for {@link WAIT_MS} at most (a
+ * stalled import neither arrives nor fails). When the code cannot be loaded the boundary's note
+ * takes its place, and Enter sends.
  */
 export function PickerLoading({ handleRef }: Pick<PickerProps, 'handleRef'>): null {
-  useImperativeHandle(handleRef, () => LOADING, []);
+  const [pending, setPending] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setPending(false);
+    }, WAIT_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+  useImperativeHandle(
+    handleRef,
+    () => ({ count: 0, pending, move: () => undefined, pick: () => false }),
+    [pending],
+  );
   return null;
 }
 

@@ -12,6 +12,7 @@ import {
 import { cx, Spinner, useLocale, useT } from '../../ui/index.ts';
 import { textMessages } from '../../text/messages.ts';
 import { composerPartMessages } from './picker/messages.ts';
+import { WAIT_MS } from './useMentionField.ts';
 import type { MentionChoice, PickerProps } from './useMentionField.ts';
 
 type DirectoryCache = ReturnType<typeof useDirectoryCache>;
@@ -24,8 +25,6 @@ const LOCAL_MEMBERS = 200;
 const MEMBERS_FRESH_MS = 60_000;
 /** Typing pauses this long before the directory is searched (large conversations). */
 const SEARCH_DEBOUNCE_MS = 250;
-/** An answer that does not come (the directory cache tells no failure) holds Enter this long. */
-const WAIT_MS = 3_000;
 
 interface Members {
   readonly at: number;
