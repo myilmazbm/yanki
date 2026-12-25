@@ -69,9 +69,22 @@ the failure` satırları olarak yazılır ve sınamaya `devices` adıyla eklenir
 LiveKit logu, aşağıdaki kuyrukların süzgecinden geçirilip bütünüyle `results/livekit-logs/<koşu>.txt`'ye konur (sonraki koşu
 üzerine yazmaz; CI yüklemez). Mikrofon açılırken kameranın `NotReadableError: Could not start video source` ile hemen
 reddinin bilinen nedeni Windows oturumunun kilitlenmesidir: Chromium, oturum kilitlenirken açık olan tarayıcıda kilit
-kalkana dek yeni kamera başlatmaz; medya akışları koşarken oturum kilitlenmemelidir. İki sayfanın aygıtlarını aynı anda
-açan deneme `flows/device-pairs.long.ts`'dir: elle koşar, hiçbir standart koşuda ve CI'da yoktur; saatler sürdüğü için
-`YANKIE2E_PAIRS` ya da `YANKIE2E_CALLS` verilmedikçe uzun koşularda da atlanır.
+kalkana dek yeni kamera başlatmaz; bunu bir anahtar değiştirmez: kilitlenme anına denk gelen akış düşer ve yeniden koşulur.
+
+**Kilitli oturum ve `--disable-gpu`** (`m5-rig-locked-session`): oturum kilitli kaldıkça tarayıcının görüntü yakalama süreci,
+kamera açıldıktan yaklaşık bir saniye sonra ekran sürücüsünde çöküyor (`0xC0000005`) ve her kamera "kendiliğinden bitiyordu".
+Bu yüzden akışların bütün tarayıcıları (kişiler, konuklar, yabancılar, ekran paylaşanlar) ve masaüstü düzeneğinin arama
+senaryolarındaki Edge, CI koşucularında olduğu gibi grafik işlemcisi olmadan çizer (`flows/fixtures.ts`, `drawing`). Bu
+anahtarı **taşımayanlar** ölçüm sürücüleridir: masaüstü düzeneğinin `measure-calls`'ı, uzun koşular (`rig/long.config.ts`,
+`drawing: 'hardware'`) ve `clients/tools/web-perf`; onlar kaydedildikleri grafik yolunu korur, medya ölçümü de yalnız oturum
+koşunun başından sonuna dek açıksa geçerlidir (kilitli oturumda başlatılan ölçüm, geçse bile sayılmaz). Masaüstü kabuğunun
+kendi WebView2'si de anahtarsız koşar: oturum kilitliyken kabuğun kamerası Edge'e ulaşmaz ve bu makinede koşan bütün gerçek
+arama senaryoları (`call-real`, `call-tray`, `call-quit`, `call-update`, `call-second`, `call-crash`)
+`edge shows shell's video` beklerken düşer. Kilitliyken bu satırla düşen senaryo ürün hatası sayılmaz, oturum açıkken
+yeniden koşulur.
+
+İki sayfanın aygıtlarını aynı anda açan deneme `flows/device-pairs.long.ts`'dir: elle koşar, hiçbir standart koşuda ve
+CI'da yoktur; saatler sürdüğü için `YANKIE2E_PAIRS` ya da `YANKIE2E_CALLS` verilmedikçe uzun koşularda da atlanır.
 
 ## Gerçek medya (`m5-e2e-rig`)
 
@@ -131,7 +144,8 @@ silinir; yalnız düşen bir koşununki süzülerek saklanır (yukarıda).
 **Akış ne yazar:**
 
 - Medya düğümündeki kişi: `person(n, { node: 'media' })`. Bağlamı sahte aygıtlı ayrı tarayıcıdadır (`MEDIA_BROWSER_ARGS`:
-  kurulu Edge, başsız, `--use-fake-device-for-media-stream`, `--mute-audio`, `--allow-loopback-in-peer-connection`);
+  kurulu Edge, başsız, `--use-fake-device-for-media-stream`, `--mute-audio`, `--allow-loopback-in-peer-connection`,
+  yukarıdaki nedenle `--disable-gpu`);
   kamera ve mikrofon bağlama izin olarak verilir (ekranda soru yok). `--use-fake-ui-for-media-stream` konmaz: bir ekran
   yakalaması kendiliğinden "evet" almasın (ekran paylaşımı akışı kendi tarayıcısını `--auto-accept-this-tab-capture` ile
   açar, `docs/spike-media.md` §9). Bildirim izni verilmez. İkinci kişi aynı çağrıyla açılır; her biri kendi bağlamıdır.

@@ -27,7 +27,7 @@ import { recordDevices } from '../rig/device-record.ts';
 import { watchIceServers } from '../rig/ice-guard.ts';
 import { MEDIA_LIVEKIT_FOLDER } from '../rig/run-state.ts';
 import { readRigInfo, SESSION_COOKIE, sessionToken } from '../rig/rig-info.ts';
-import { expect, MEDIA_BROWSER_ARGS, serverView, test as base } from './fixtures.ts';
+import { drawingArgs, expect, MEDIA_BROWSER_ARGS, serverView, test as base } from './fixtures.ts';
 import type { ServerView } from './fixtures.ts';
 import type { Texts } from './text.ts';
 import { reportTabLocks } from './tab-lock-report.ts';
@@ -115,19 +115,19 @@ export const test = base.extend<MeetingFixtures>({
   // Test-scoped, not worker-scoped: a worker fixture of its own would make Playwright start a
   // second worker for these flows (the media part outlives it, rig/media.ts, but a worker more is
   // a browser and a start more for nothing).
-  shareBrowser: async ({ playwright }, provide) => {
+  shareBrowser: async ({ playwright, drawing }, provide) => {
     let browser: Promise<Browser> | undefined;
     await provide(
       () =>
         (browser ??= playwright.chromium.launch({
           channel: 'msedge',
           headless: true,
-          args: [...SHARE_BROWSER_ARGS],
+          args: [...SHARE_BROWSER_ARGS, ...drawingArgs(drawing)],
         })),
     );
     if (browser !== undefined) await (await browser).close();
   },
-  guest: async ({ media, shareBrowser, playwright, pageGuard }, provide, testInfo) => {
+  guest: async ({ media, shareBrowser, playwright, pageGuard, drawing }, provide, testInfo) => {
     const opened: (() => Promise<void>)[] = [];
     const contexts: BrowserContext[] = [];
     await provide(async (ordinal, options = {}) => {
@@ -142,7 +142,10 @@ export const test = base.extend<MeetingFixtures>({
           ? await playwright.chromium.launch({
               channel: 'msedge',
               headless: true,
-              args: [...(options.browser === 'share' ? SHARE_BROWSER_ARGS : MEDIA_BROWSER_ARGS)],
+              args: [
+                ...(options.browser === 'share' ? SHARE_BROWSER_ARGS : MEDIA_BROWSER_ARGS),
+                ...drawingArgs(drawing),
+              ],
             })
           : undefined;
       // Registered at once: a setup that fails below still closes the guest's own browser.

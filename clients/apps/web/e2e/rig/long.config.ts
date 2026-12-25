@@ -5,6 +5,8 @@
 //   pnpm exec playwright test -c e2e/rig/long.config.ts [-g <title>]
 // The device trial (flows/device-pairs.long.ts) takes hours: it is skipped unless its own variables ask for it.
 import { join } from 'node:path';
+import type { PlaywrightTestConfig } from '@playwright/test';
+import type { DrawingOption } from '../flows/fixtures.ts';
 import standard from '../playwright.config.ts';
 import { workRoot } from './paths.ts';
 
@@ -19,6 +21,8 @@ export default {
   globalSetup: './global-setup.ts',
   outputDir: join(workRoot(), 'results', 'long', process.env.YANKIE2E_LONG_RUN),
   reporter: [['list']],
+  // They record what they see: the browsers keep the graphics path the records were made with (flows/fixtures.ts).
+  use: { ...standard.use, drawing: 'hardware' },
   // A test's folder is kept whatever its end: it holds the record.
   preserveOutput: 'always',
-} satisfies typeof standard;
+} satisfies PlaywrightTestConfig<object, DrawingOption>;
