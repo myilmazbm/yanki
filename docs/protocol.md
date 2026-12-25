@@ -461,8 +461,9 @@ durumlarda yalnız üye listesini eskimiş sayar.
 
 **M3 değişikliği**: kanalda bir üyenin rolü değişince (kanal yöneticisi rolü, "HTTP API (M3)") de `membersRev` 1 artar ve
 `addedUserIds`/`removedUserIds` boş bir `MembershipChanged` her üyeye gider. Çerçeve kimin rolünün değiştiğini söylemez; tek
-başına kimseden `/sync` istemez, alan istemci yalnız üye listesini eskimiş sayar. Rolü değişen üye, ve yalnız o, çerçevenin
-ardından kendi bağlantılarında `ConversationUpdated` alır ("İpuçları (M3)") ve yeni `role`'ünü onun istediği `/sync`'te okur.
+başına kimseden `/sync` istemez, alan istemci yalnız üye listesini eskimiş sayar. Rolü değişen üye, ve yalnız o, kendi
+bağlantılarında ayrıca `ConversationUpdated` alır ("İpuçları (M3)"; iki çerçevenin sırası belirsizdir) ve yeni `role`'ünü onun
+istediği `/sync`'te okur.
 
 ## Odak ve typing (`Focus`, `Typing`)
 
