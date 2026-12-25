@@ -220,6 +220,15 @@ Kurallar (istemci):
    `H := rangeFrom − 1`, `W := rangeTo`; aradaki mesajlar tarihçe olur.
 5. `/sync`'teki `lastSeq < W` ya da `lastRev < Wr` ise (sunucu durumu geriye gitmiş, ör. geri yüklenmiş veritabanı) istemci o
    konuşmanın yerel durumunu atar ve konuşmayı yeniden yükler.
+6. **Tarihçe soyu (`lineage`).** Geri yüklenmiş bir veritabanı aynı `seq` ve `rev` değerlerini yeniden dağıtır; konuşma istemcinin
+   tuttuğu yeri yeniden geçtiyse kural 5 bunu göremez. `/sync` yanıtının `lineage` değeri sunulan tarihçenin adıdır: aynı değer
+   aynı tarihçe, başka değer "depo geri gitti ya da değişti" demektir. İstemci son değeri sohbet durumuyla birlikte saklar.
+   Gelen değer saklanandan farklıysa istek çıkarken bildiği **her** konuşmanın yerel durumunu (mesajlar, su işaretleri, okuma
+   imleci) sayaçlara bakmadan atar, satırları bu yanıttan ilk kez görülmüş gibi kurar, sonra yeni değeri saklar; atılan okuma
+   imleçlerini `MarkRead` ile göndermez. Oturum, işlem kuyruğundaki gönderilmemiş mesajlar ve taslaklar kalır. İstek yoldayken
+   gelen olaylar atılan durumla gitmiş olabileceği için ardından bir `/sync` daha ister. Saklanan değer yoksa (bu kuralı bilen ilk
+   çalışma) yalnız saklar; yanıtta değer yoksa (eski sunucu ya da değeri henüz okuyamamış düğüm) hiçbir şey yapmaz ve sakladığını
+   korur.
 
 `Hello.since[C] = W` ve `Hello.sinceRev[C] = Wr` bu değerleri taşır.
 
@@ -431,6 +440,8 @@ konuşmada da kabul edilir. Değer gerçekten arttıysa kullanıcının **her** 
 `ReadUpdated` arasında sıra garantisi yoktur. Okunmamış sayısı `lastSeq − lastReadSeq`'tir.
 İstemci aynı konuşma için en çok saniyede bir `MarkRead` gönderir. `/sync` isteği yola çıktığında yerel okuma
 imleci satırın `lastReadSeq`'inin önündeyse istemci okumasını (yerel imleci) `MarkRead` ile yeniden gönderir.
+Bağlantı yokken istenmiş ya da yanıtsız kalmış bir okuma `Welcome`'da değil, yeni bağlantının ilk `/sync`'inden sonra gider:
+`/sync` başka bir `lineage` getirirse o `seq` artık kullanıcının görmediği bir mesajındır ve gönderilmez (kural 6).
 Başka üyelere okundu bilgisi (görüldü) M2'de yoktur.
 
 ## Üyelik ipuçları (`MembershipChanged`)
@@ -586,7 +597,8 @@ Kullanıcının **şu anki** üyeliklerinin tam listesi; sayfalama yoktur. Liste
       "membersRev": "4", "role": "member", "lastMessageAt": "2026-11-28T09:00:00Z"
     }
   ],
-  "serverTime": "2026-11-28T09:00:01Z"
+  "serverTime": "2026-11-28T09:00:01Z",
+  "lineage": "5f0c2f6d8a3b4e0f9d1c7a6b5e4d3c2b"
 }
 ```
 
@@ -595,6 +607,12 @@ Kullanıcının **şu anki** üyeliklerinin tam listesi; sayfalama yoktur. Liste
 `archived`, `mentionCount`, `lastEveryoneSeq`, `muted`, `notifyLevel`) ve istemcinin okunmamış sayısı: "HTTP API (M3)", "Thread (T1)".
 Yakalama kabulünden geçer ("Akış denetimi"): `429` + `Retry-After`, gövdede `retryAfterMs`; istemci en erken o süre sonra
 yeniden çağırır.
+
+`lineage` sunulan tarihçenin adıdır ("İstemcinin imleçleri", kural 6): en çok 64 karakterlik opak bir dizge; istemci yalnız
+eşitliğine bakar. Bütün düğümlerde aynıdır; yeniden başlatma, yedek alma ve düğüm eklenmesi onu değiştirmez, veritabanının geri
+yüklenmesi değiştirir. Düğüm değeri bellekten verir (istek başına sorgu yoktur) ve en çok 30 sn'de bir yeniler: değerin çalışan
+düğümlerin altında değişmesinden sonraki 30 sn içinde iki düğüm iki değer verebilir, istemci o sürede birden çok kez baştan
+yükleyebilir. Düğüm değeri okuyamadıysa alan yoktur.
 
 ### `GET /api/v1/conversations/{id}/messages`
 

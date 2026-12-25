@@ -1024,12 +1024,19 @@ bu olağan durumdur. Yine de bir arama sürüyorsa:
 | Medya düğümü (`C:\Program Files\LiveKit`, `livekit.yaml` dahil) | Hayır | `livekit.yaml` API sırrını taşır, yedeğe girmemelidir. Kaybolursa §3.7 yeniden yapılır: yeni sır, `set-key` ile Yankı'ya (bakım penceresinde; A12). TURN sertifikası yetkiliden yeniden alınır. |
 
 Geri yükleme: `docs/operations.md` §7, "Geri yükleme sırası" (servisi durdurun, veritabanını geri yükleyin, **indeks
-klasörünün içini silin**, servisi başlatın: indeks geri yüklenen veritabanından yeniden kurulur, `doctor`). Anahtar halkası
+klasörünün içini silin**, servisi başlatın: indeks geri yüklenen veritabanından yeniden kurulur, `doctor`). `doctor`'ın `sql`
+satırı "After a restore run 'yanki lineage renew'" diyorsa bu komutu servisi başlatmadan önce çalıştırın; "noticed by the nodes
+themselves" diyorsa gerekmez. Veritabanını `RESTORE` yerine sanal makine ya da disk anlık görüntüsüyle geri götürdüyseniz komut
+her durumda gerekir. Anahtar halkası
 `LOCAL=machine` ile korunuyorsa veritabanı yalnız aynı makinede açılır; başka bir makinede OIDC istemci sırrı gibi korunan
 değerler yeniden girilir (§2).
 
-Geri yüklemeden sonra tarayıcılar sunucuda olmayan mesajları tutuyor olabilir: o günün kayıp denetimi uyuşmazlık gösterir.
-Bu beklenen bir sonuçtur; geri yükleme günü raporda not edilir.
+Geri yüklemeden sonra katılımcıların listeleri ve mesajları kendiliğinden bir kez yeniden yüklenir; yedekten sonra yazılmış
+mesajlar ekrandan kalkar, gönderilmemiş mesajlar korunur ve gönderilir. Bir istemci dönüşten sonraki ilk `/sync`'ine kadar
+(yeniden bağlanınca en çok 8 sn) eski mesajları tutabilir; o gün görülen bir kayıp denetimi uyuşmazlığı raporda not edilir ve
+sonraki günlerde yinelenmemelidir. **Yükseltme geri alınırken bunu bilmeyen eski bir yapıya dönüldüyse** (`doctor`'ın `sql`
+satırında geri yükleme cümlesi yoksa) listeler kendiliğinden yenilenmez: bekleyen mesajları gittikten sonra bütün katılımcılar
+oturumu kapatıp yeniden açar.
 
 ## 9. Pilotun sonunda kaldırma
 
