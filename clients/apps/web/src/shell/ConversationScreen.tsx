@@ -9,6 +9,7 @@ import {
   ConversationHeader,
   ConversationTimeline,
   MessageSlotsContext,
+  onJumpAgain,
   OperationFailureAnnouncer,
   TypingIndicator,
 } from '../features/timeline/index.ts';
@@ -92,13 +93,28 @@ export function ConversationScreen({
   // address belongs to the main timeline then. A new `seq` (a link) is a jump's again.
   const [openedHere, setOpenedHere] = useState<string>();
   const [seenTarget, setSeenTarget] = useState(targetSeq);
+  // Counts the jumps, for the panel: a reply's link followed again shows the reply again.
+  const [jumps, setJumps] = useState(0);
   if (targetSeq !== seenTarget) {
     setSeenTarget(targetSeq);
-    if (targetSeq !== undefined) setOpenedHere(undefined);
+    if (targetSeq !== undefined) {
+      setOpenedHere(undefined);
+      setJumps((count) => count + 1);
+    }
     // A link that names the thread already open (Activity, Search, a message link while this
     // screen stays) opens it again: the focus goes to the panel, as from the timeline (P20 (gk)).
     if (targetSeq !== undefined && threadId !== undefined) setThreadFocus((count) => count + 1);
   }
+  // The link to the address already shown: nothing changes there, so the timeline and this hear it.
+  useEffect(
+    () =>
+      onJumpAgain((id) => {
+        if (id !== conversationId) return;
+        setOpenedHere(undefined);
+        setJumps((count) => count + 1);
+      }),
+    [conversationId],
+  );
   // The rows read the slots: one value per screen, the route's latest callback behind it.
   const open = useRef(onOpenThread);
   useEffect(() => {
@@ -168,6 +184,7 @@ export function ConversationScreen({
                       rootId={threadId}
                       focusRequest={threadFocus}
                       targetSeq={openedHere === threadId ? undefined : targetSeq}
+                      targetRequest={jumps}
                       onClose={onCloseThread}
                       renderList={renderList}
                       composer={<Composer conversationId={conversationId} parentId={threadId} />}
@@ -198,7 +215,7 @@ function ThreadLoading({ label }: { readonly label: string }) {
 function renderList(
   entries: readonly TimelineEntry[],
   label: string,
-  target: { readonly key: string; readonly focus: boolean } | undefined,
+  target: { readonly key: string; readonly focus: boolean; readonly request: number } | undefined,
 ): ReactNode {
   return (
     <PartBoundary className="px-4 py-2">

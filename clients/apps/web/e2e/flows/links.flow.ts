@@ -113,4 +113,25 @@ test('a copied message link pasted into another conversation opens that message 
   await expect(reply).toHaveAttribute('aria-current', 'true');
   await expect(reply).toBeInViewport();
   await expect(reply).toBeFocused();
+
+  // Followed again with the panel scrolled elsewhere (here: at the reply that holds the link): the
+  // same address while the jump lasts, and once it ended and the address lost its `seq`.
+  await replyField.press('Control+V');
+  await replyField.press('Enter');
+  const again = pane.getByRole('link', { name: `thread=${target.id}` });
+  await expect(again).toBeInViewport();
+  await expect(reply).not.toBeInViewport();
+  await expect(ada.page).toHaveURL(/[?&]seq=/);
+  await again.click();
+  await expect(reply).toBeInViewport();
+  await expect(reply).toBeFocused();
+  await ada.page
+    .getByRole('button', { name: t.timeline('newMessagesButton', { count: 0 }) })
+    .click();
+  await expect(ada.page).not.toHaveURL(/[?&]seq=/);
+  await again.scrollIntoViewIfNeeded();
+  await expect(reply).not.toBeInViewport();
+  await again.click();
+  await expect(reply).toBeInViewport();
+  await expect(reply).toBeFocused();
 });

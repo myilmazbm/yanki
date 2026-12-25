@@ -30,6 +30,8 @@ export interface ThreadPanelProps {
    * panel is open: the conversation's own jump drops the address's `seq` when it ends.
    */
   readonly targetSeq?: bigint | undefined;
+  /** Counts the jumps: a link followed again brings its reply back into view. */
+  readonly targetRequest?: number;
   readonly onClose: () => void;
   /**
    * Draws the root and the replies (the shell gives the timeline's message list); `target` is the
@@ -38,7 +40,7 @@ export interface ThreadPanelProps {
   readonly renderList: (
     entries: readonly TimelineEntry[],
     label: string,
-    target: { readonly key: string; readonly focus: boolean } | undefined,
+    target: { readonly key: string; readonly focus: boolean; readonly request: number } | undefined,
   ) => ReactNode;
   /** The thread's writing field (the shell gives the composer with `parentId`). */
   readonly composer: ReactNode;
@@ -59,6 +61,7 @@ export default function ThreadPanel({
   rootId,
   focusRequest = 0,
   targetSeq,
+  targetRequest = 0,
   onClose,
   renderList,
   composer,
@@ -246,7 +249,9 @@ export default function ThreadPanel({
         {renderList(
           entries,
           t('repliesLabel'),
-          targetKey === undefined ? undefined : { key: targetKey, focus: true },
+          targetKey === undefined
+            ? undefined
+            : { key: targetKey, focus: true, request: targetRequest },
         )}
         {thread.entries.length === 0 && thread.rootState === 'shown' ? (
           <p className="px-4 py-2 text-sm text-fg-muted">{t('noReplies')}</p>
