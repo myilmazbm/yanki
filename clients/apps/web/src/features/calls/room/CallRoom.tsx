@@ -325,25 +325,28 @@ function useDuration(beganAt: number | undefined): string | undefined {
 /**
  * `HERE_KEY` and `RESUMED_KEY` of `../root.tsx`, written out: the window's chunk imports nothing
  * more from the calls chunk. In the tab's session storage, so a reload finds them and another tab
- * does not; `HERE_KEY` holds `{ id, at, mic }` (the call, when the page went, and whether its
- * microphone was on then), and `RESUMED_KEY` the same once the reloaded tab took its seat back.
+ * does not; `HERE_KEY` holds `{ id, at, joined, mic }` (the call, when the page went, whether the
+ * person was past the check, and whether the microphone was on then), and `RESUMED_KEY` the same
+ * once the reloaded tab took its seat back.
  */
 const HERE_KEY = 'yanki.call.here';
 const RESUMED_KEY = 'yanki.call.resumed';
 
 /**
- * Whether this window takes back the call its tab's page left by a reload (P52 a), and then the
- * microphone as the page left it: `true` on, `false` off (also when the key says nothing: never
- * more open than it was); `null` when this is no take-back.
+ * What this window takes back of the call its tab's page left by a reload (P52 a), never more open
+ * than it was: whether the person had joined (a key that does not say, an older page's, counts as
+ * not joined: the check is shown), and whether the microphone was on (not said: off). `null` when
+ * this is no take-back.
  */
-function resumedMicrophone(callId: string): boolean | null {
+function resumedCall(callId: string): { readonly joined: boolean; readonly mic: boolean } | null {
   const raw = tabStore((store) => store.getItem(RESUMED_KEY));
   if (raw === undefined || raw === null) return null;
   try {
     const left: unknown = JSON.parse(raw);
     if (typeof left !== 'object' || left === null || !('id' in left) || left.id !== callId)
       return null;
-    return 'mic' in left && left.mic === true;
+    const { joined, mic } = left as { joined?: unknown; mic?: unknown };
+    return { joined: joined === true, mic: mic === true };
   } catch {
     return null;
   }
@@ -364,6 +367,9 @@ function InCall({
   opened,
   media,
 }: CallWindowProps & { readonly media: CallMediaSession }) {
+  // Not compiled, as it always ran (the React Compiler used to give this component up by itself):
+  // compiled it adds 1.2 kB to the window's chunk.
+  'use no memo';
   const t = useT(roomMessages);
   const snapshot = useSnapshot(media);
   const title = useCallTitle(current);
@@ -373,31 +379,37 @@ function InCall({
   // the microphone on and the camera off; the check is for a meeting and a live call joined from
   // the band, unless the person turned it off (P40 c). So is a call this tab takes back after a
   // reload (`../root.tsx`): the person was in it a moment ago, and the microphone comes back as the
-  // page left it, never more open (P52 a).
-  const [resumedMic] = useState(() => resumedMicrophone(call.id));
-  const rang = current.via === 'ring' || current.via === 'answer' || resumedMic !== null;
-  // A page that goes away while this window is in the call leaves the call's id, the moment and
-  // its microphone in the tab's session storage, and only then: a reload takes the seat back
-  // (`../root.tsx`), while a tab duplicated or restored later finds no key, or an old one. A page
-  // brought back from the browser's page cache is still in the call and needs no key. The
-  // microphone is read at the first of `beforeunload` and `pagehide`: these listeners come before
-  // the media library's (it adds its own when it connects), which lets the room go on its way out.
+  // page left it, never more open (P52 a). A page reloaded on the check shows the check again, also
+  // when the person had just turned the check off there: nothing is published before Join.
+  const [resumed] = useState(() => resumedCall(call.id));
+  const rang = current.via === 'ring' || current.via === 'answer' || resumed?.joined === true;
+  const [check] = useState(() => !rang && (resumed !== null || readDevicePrefs().check));
+  // A page that goes away while this window is open leaves the call's id, the moment, whether the
+  // person had joined and the microphone in the tab's session storage, and only then: a reload takes
+  // the seat back (`../root.tsx`), while a tab duplicated or restored later finds no key, or an old
+  // one. A page brought back from the browser's page cache is still in the call and needs no key. The
+  // state is read at `beforeunload` (anew each time: the page may have stayed after one), or at `pagehide`
+  // without it: these listeners come before the media library's (it adds its own when it connects),
+  // which lets the room go on its way out.
   useEffect(() => {
     tabStore((store) => {
       store.removeItem(RESUMED_KEY);
     });
-    let mic: boolean | undefined;
+    let left: MediaSnapshot | undefined;
     const going = (): void => {
-      mic ??= media.getSnapshot().self.micOn;
+      left = media.getSnapshot();
     };
     const leaving = (): void => {
-      going();
+      const { joined, self } = left ?? media.getSnapshot();
       tabStore((store) => {
-        store.setItem(HERE_KEY, JSON.stringify({ id: call.id, at: Date.now(), mic }));
+        store.setItem(
+          HERE_KEY,
+          JSON.stringify({ id: call.id, at: Date.now(), joined, mic: self.micOn }),
+        );
       });
     };
     const back = (event: PageTransitionEvent): void => {
-      mic = undefined;
+      left = undefined;
       if (event.persisted)
         tabStore((store) => {
           store.removeItem(HERE_KEY);
@@ -417,9 +429,7 @@ function InCall({
   }, [call.id, media]);
   // A call that reaches the window without the person opening it starts minimised, unless the
   // check before joining waits for them (minimised it would sit unheard behind the strip).
-  const [minimised, setMinimised] = useState(
-    () => opened === 0 && (rang || !readDevicePrefs().check),
-  );
+  const [minimised, setMinimised] = useState(opened === 0 && !check);
   const panel = useRef<HTMLElement>(null);
 
   // The devices are opened once, on the remembered choice; without the check the call is joined
@@ -429,19 +439,21 @@ function InCall({
     if (started.current) return;
     started.current = true;
     const choice = readDevicePrefs();
-    if (rang || !choice.check) media.join();
-    // A webinar's viewer opens no device (m5-web-meeting).
-    if (current.call.role !== 'viewer')
-      void media.prepare(
-        rang ? { ...choice, cameraOn: false, microphoneOn: resumedMic !== false } : choice,
-      );
+    if (!check) media.join();
+    // A webinar's viewer opens no device (m5-web-meeting); the remembered ones are known for later.
+    const viewer = current.call.role === 'viewer';
+    void media.prepare({
+      ...choice,
+      cameraOn: choice.cameraOn && !rang && !viewer,
+      microphoneOn: resumed?.mic !== false && !viewer,
+    });
     // The remembered speaker, when it is still there, is the call's output.
     if (choice.speaker !== undefined && speakerChoice())
       void listDevices().then((found) => {
         const speaker = presentDevice(found.speaker, choice.speaker);
         if (speaker !== undefined) void media.chooseDevice('speaker', speaker);
       });
-  }, [media, rang, resumedMic, current.call.role]);
+  }, [media, rang, check, resumed, current.call.role]);
 
   // The call's start comes with a read over HTTP (a hint does not carry it); once the call is
   // answered its length counts from the answer.

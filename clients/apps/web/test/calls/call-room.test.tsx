@@ -273,7 +273,7 @@ describe('the call window', () => {
   test('a page that goes in a call leaves the call in the tab; a call taken back after a reload joins at once', async () => {
     window.sessionStorage.setItem(
       'yanki.call.resumed',
-      JSON.stringify({ id: CALL, at: Date.now(), mic: true }),
+      JSON.stringify({ id: CALL, at: Date.now(), joined: true, mic: true }),
     );
     // A join from the band (the check, by default) that the reloaded tab made to take its seat back.
     await openCall();
@@ -291,9 +291,11 @@ describe('the call window', () => {
     const kept = JSON.parse(window.sessionStorage.getItem('yanki.call.here') ?? '{}') as {
       id?: string;
       at?: number;
+      joined?: boolean;
       mic?: boolean;
     };
     expect(kept.id).toBe(CALL);
+    expect(kept.joined).toBe(true);
     expect(kept.mic).toBe(true);
     expect(Math.abs(Date.now() - (kept.at ?? 0))).toBeLessThan(5_000);
     await act(async () => {
@@ -310,7 +312,7 @@ describe('the call window', () => {
     async (_, mic) => {
       window.sessionStorage.setItem(
         'yanki.call.resumed',
-        JSON.stringify({ id: CALL, at: Date.now(), ...mic }),
+        JSON.stringify({ id: CALL, at: Date.now(), joined: true, ...mic }),
       );
       await openCall();
       const microphone = await screen.findByRole('button', { name: 'Microphone' });
@@ -333,6 +335,72 @@ describe('the call window', () => {
       expect(kept.mic).toBe(false);
     },
   );
+
+  /** The page goes; what it left is handed to the next page (`root.tsx`), whose window opens. */
+  async function reload(): Promise<void> {
+    window.dispatchEvent(new Event('beforeunload'));
+    window.dispatchEvent(new Event('pagehide'));
+    const left = window.sessionStorage.getItem('yanki.call.here');
+    if (left === null) throw new Error('nothing left');
+    cleanup();
+    calls = createFakeCallsClient();
+    library = new FakeLibrary();
+    shared.library.current = library;
+    window.sessionStorage.setItem('yanki.call.resumed', left);
+    await openCall();
+  }
+
+  test('a page reloaded on the check shows the check again, every time; nothing is published before Join', async () => {
+    await openCall();
+    await userEvent.click(await screen.findByRole('switch'));
+    // The switch ("show the check") is off now, and the check still waits after the reload.
+    await reload();
+    const join = await screen.findByRole('button', { name: 'Join' });
+    await waitFor(() => {
+      expect(library.tracks).toHaveLength(1);
+    });
+    expect(library.room.localParticipant.published).toEqual([]);
+    // The microphone switched off on the check: off after the next reload, and after Join.
+    await userEvent.click(screen.getByRole('button', { name: 'Microphone' }));
+    expect(join.isConnected).toBe(true);
+    await reload();
+    await userEvent.click(await screen.findByRole('button', { name: 'Join' }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(library.tracks).toHaveLength(0);
+    expect(library.room.localParticipant.published).toEqual([]);
+    // Joined now: the next reload returns to the call at once, still with the microphone off.
+    await reload();
+    await screen.findByRole('button', { name: 'Leave' });
+    expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+    expect(library.tracks).toHaveLength(0);
+  });
+
+  test("an older page's key, which does not say whether the person had joined, shows the check", async () => {
+    window.sessionStorage.setItem(
+      'yanki.call.resumed',
+      JSON.stringify({ id: CALL, at: Date.now(), mic: true }),
+    );
+    await openCall();
+    await screen.findByRole('button', { name: 'Join' });
+    expect(library.room.localParticipant.published).toEqual([]);
+  });
+
+  test('a page that was about to go and stayed leaves the microphone as it is when it goes', async () => {
+    await openCall({ via: 'answer' });
+    const microphone = await screen.findByRole('button', { name: 'Microphone' });
+    await waitFor(() => {
+      expect(microphone.getAttribute('aria-pressed')).toBe('true');
+    });
+    // A link the browser hands to another program: `beforeunload`, and the page stays.
+    window.dispatchEvent(new Event('beforeunload'));
+    await userEvent.click(microphone);
+    window.dispatchEvent(new Event('beforeunload'));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(JSON.parse(window.sessionStorage.getItem('yanki.call.here') ?? '{}')).toMatchObject({
+      joined: true,
+      mic: false,
+    });
+  });
 
   test("a 1:1 call: the other person's connection drops, said in words, gone when they are back", async () => {
     window.localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify({ check: false }));
@@ -479,6 +547,40 @@ describe('the call window', () => {
     } finally {
       Reflect.deleteProperty(navigator, 'mediaDevices');
       Reflect.deleteProperty(navigator, 'permissions');
+    }
+  });
+
+  test('a camera chosen in the menu while it is off: marked there, nothing captured; turned on, it is the one', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        enumerateDevices: () =>
+          Promise.resolve([
+            { kind: 'videoinput', deviceId: 'built-in', label: 'Built-in camera' },
+            { kind: 'videoinput', deviceId: 'usb', label: 'USB camera' },
+          ]),
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      },
+    });
+    try {
+      await openCall({ via: 'answer' });
+      const more = await screen.findByRole('button', { name: 'More actions' });
+      await userEvent.click(more);
+      await userEvent.click(await screen.findByRole('menuitemradio', { name: 'USB camera' }));
+      await userEvent.click(more);
+      const chosen = await screen.findByRole('menuitemradio', { name: 'USB camera' });
+      expect(chosen.getAttribute('aria-checked')).toBe('true');
+      await userEvent.keyboard('{Escape}');
+      const camera = screen.getByRole('button', { name: 'Camera' });
+      expect(camera.getAttribute('aria-pressed')).toBe('false');
+      expect(library.tracks.map((t) => t.kind)).toEqual(['audio']);
+      await userEvent.click(camera);
+      await waitFor(() => {
+        expect(library.tracks.map((t) => t.deviceId)).toEqual([undefined, 'usb']);
+      });
+    } finally {
+      Reflect.deleteProperty(navigator, 'mediaDevices');
     }
   });
 

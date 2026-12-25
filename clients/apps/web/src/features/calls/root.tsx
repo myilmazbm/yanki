@@ -21,11 +21,12 @@ export const LINK_KEY = 'yanki.meet';
 
 /**
  * A reload in the middle of a call (docs/m5-plan.md P52 a; docs/protocol.md, client rule 5): a page
- * that goes while its call window is in a call leaves the call's id, the moment and whether its
- * microphone was on in the tab's session storage (`HERE_KEY`, `room/CallRoom.tsx` writes the same
- * names). The reloaded tab finds its seat held by the request of the page it replaced (another
- * device to the entry), takes it back with a join, and its window joins at once as after an
- * answer, the microphone as it was and the camera off (`RESUMED_KEY` carries what `HERE_KEY` held).
+ * that goes while its call window is open leaves the call's id, the moment, whether the person was
+ * past the check and whether the microphone was on in the tab's session storage (`HERE_KEY`,
+ * `room/CallRoom.tsx` writes the same names). The reloaded tab finds its seat held by the request
+ * of the page it replaced (another device to the entry), takes it back with a join, and its window joins at once as after an
+ * answer, the microphone as it was and the camera off, or shows the check again when the page went
+ * on it (`RESUMED_KEY` carries what `HERE_KEY` held).
  * Another tab, or a tab that left or was moved out of the call, has no key.
  */
 export const HERE_KEY = 'yanki.call.here';
@@ -49,6 +50,8 @@ const RETRY_MS = 1_000;
 function leftByReload(): { readonly id: string; readonly raw: string } | null {
   let raw: string | null;
   try {
+    // A take-back another reload cut short: a later join of the call is not one.
+    forget(RESUMED_KEY);
     raw = sessionStorage.getItem(HERE_KEY);
   } catch {
     return null; // No session storage: nothing to take back.
