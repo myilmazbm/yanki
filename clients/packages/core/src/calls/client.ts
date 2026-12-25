@@ -1184,6 +1184,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     locating = false;
     if (current !== cur || gone(cur) || disposed) {
       changed();
+      // Another call meanwhile, whose own question waited for this one.
+      if (inDoubt()) void locate();
       return;
     }
     // 503 (no media node now) and 429 are not the end: asked again, with backoff.
