@@ -1,6 +1,6 @@
 // How long the media library keeps trying to get the signal back (room/reconnect.ts): the library's
 // own waits first, their spread, and the two ends (the node answers the page: ten tries as before;
-// it does not: two minutes since the loss).
+// it does not: 125 s since the loss).
 import type { RoomOptions } from 'livekit-client';
 import { expect, test, vi } from 'vitest';
 import { createCallMedia } from '../../src/features/calls/room/media.ts';
@@ -46,7 +46,7 @@ test('the node answers the page: the ten tries of the library, no more', () => {
   expect(follow(() => false, 0.5, 4_100).endedAt).toBe(85_250);
 });
 
-test('the node is away: the same ten, then one about every 7 s until 120 s have passed', () => {
+test('the node is away: the same ten, then one about every 7 s until 125 s have passed', () => {
   const { waits, endedAt } = follow(() => true, 0.5);
   expect(waits.slice(0, 10)).toEqual(TEN);
   expect(new Set(waits.slice(10))).toEqual(new Set([7_000]));

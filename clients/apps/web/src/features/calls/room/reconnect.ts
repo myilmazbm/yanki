@@ -9,12 +9,13 @@
 //   media node is gone, or refuses. The library's own policy, unchanged: ten tries, then the page
 //   has the call found again. More tries would only make it later.
 // - The node does not answer this page (stopped, draining, or the person's own network is away):
-//   after those ten tries, one about every 7 s until two minutes have passed since the loss. Well
-//   under the five minutes after which the media server would have renewed the session's token.
+//   after those ten tries, one about every 7 s until 125 s have passed since the loss (an
+//   absence of two minutes and a little room). Well under the five minutes after which the media
+//   server would have renewed the session's token.
 import type { RoomOptions } from 'livekit-client';
 
 /** No try is planned once this much time has passed since the signal was lost. */
-export const RETRY_FOR_MS = 120_000;
+export const RETRY_FOR_MS = 125_000;
 /** livekit-client 2.26.3's own number of tries (`DefaultReconnectPolicy`, which it does not export). */
 export const LIBRARY_TRIES = 10;
 /** Its waits after the first, each spread by half; the later ones are `LONG_WAIT_MS`. */

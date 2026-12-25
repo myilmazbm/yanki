@@ -1,10 +1,10 @@
 // The long form of D11 (m5-call-experiments, m5-call-node-away): what a live 1:1 call does when the node stays away
-// for up to two minutes, the time the page tries to get its signal connection back (room/reconnect.ts), and for
+// for up to two minutes (the page tries for 125 s to get its signal connection back, room/reconnect.ts), and for
 // longer, while LiveKit stays up (docs/pilot.md section 7). It records, second by second, what both pages, the server
 // and the media server show, and then checks it:
-// - away for less than the two minutes: sound and picture go on on both pages every second, neither page gives up,
+// - away for up to two minutes: sound and picture go on on both pages every second, neither page gives up,
 //   each resumes the session it had, nobody is told anything about the other or has to press anything;
-// - away for five minutes: both pages try for two minutes, give up, and return to the call by themselves.
+// - away for five minutes: both pages try for 125 s, give up, and return to the call by themselves.
 // In both, the server holds both seats whenever it answers. It fails also when the situation was not the one it names
 // (the media server not there the whole time, or the node not away). It is in no standard run and no CI job
 // (rig/long.config.ts).
@@ -470,8 +470,8 @@ async function nodeAway(
     } else {
       expect(from.gaveUp.length, `${name}: gave up once`).toBe(1);
       const gaveUpAfter = (from.gaveUp[0]?.at ?? 0) - zero;
-      expect(gaveUpAfter, `${name}: tried for two minutes`).toBeGreaterThanOrEqual(120_000);
-      expect(gaveUpAfter, `${name}: and not much longer`).toBeLessThanOrEqual(135_000);
+      expect(gaveUpAfter, `${name}: tried for 125 s`).toBeGreaterThanOrEqual(125_000);
+      expect(gaveUpAfter, `${name}: and not much longer`).toBeLessThanOrEqual(140_000);
       expect(signals.at(-1)?.kind, `${name}: joined anew`).toBe('join');
       const end = { ...page, samples: page.samples.slice(-10) };
       for (const kind of kinds)
@@ -510,9 +510,9 @@ for (const [seconds, answers] of [
     rig,
   }) => {
     test.setTimeout(900_000);
-    // The node's own stop and start take about five seconds on top of the pause. The 120 s form stays about a second
-    // inside the two minutes: past them a page may just have made its last try (1.1 s past: about one page in ten).
-    await nodeAway(person, rig, (seconds - 6) * 1_000, answers, { returnsInTime: seconds <= 120 });
+    // The node's own stop and start take about five seconds on top of the pause: the 120 s form is away for about
+    // 121 s, inside the 125 s for which a page keeps trying.
+    await nodeAway(person, rig, (seconds - 4) * 1_000, answers, { returnsInTime: seconds <= 120 });
   });
 
 test('D11 long: the node is away for about 60 s (closed), the caller muted and the other one without a camera', async ({

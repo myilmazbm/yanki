@@ -27,7 +27,7 @@
 //     mismatch, a closed signal, a media failure; and the library giving up after its attempts
 //     (`reconnect.ts`; livekit-client 2.26.3 then emits `disconnected` without a reason): with a dead
 //     media node behind a living Yanki node after ten tries (~86 s, §6 f, 78 to 93 s in four later
-//     pages: each try pays two refused connects of ~2 s), with the Yanki node away 120 to ~131 s
+//     pages: each try pays two refused connects of ~2 s), with the Yanki node away 125 to ~136 s
 //     after the loss (a failed try costs nothing there; the library's own policy gave up after 34
 //     to 52 s). The entry
 //     asks where the call is and hands over the next pair whatever its address, or says the call
