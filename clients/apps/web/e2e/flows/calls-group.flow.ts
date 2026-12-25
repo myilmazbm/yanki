@@ -120,10 +120,9 @@ test('a group call: rung, answered, joined later from the band, ended by the las
     const path = new URL(request.url()).pathname;
     if (request.method() === 'POST' && path.endsWith('/calls')) startsSent.push(path);
   });
-  // By the keyboard: the small window lies over the header's buttons (`IncomingCallStack`).
   const callCan = ada.page.getByRole('button', { name: t.calls('startCall'), exact: true });
   const question = ada.page.getByRole('dialog', { name: tq('title') });
-  await callCan.press('Enter');
+  await callCan.click();
   await expect(question).toContainText(tq('startCall'));
   await question.getByRole('button', { name: tq('stay'), exact: true }).click();
   await expect(question).toBeHidden();
@@ -134,7 +133,7 @@ test('a group call: rung, answered, joined later from the band, ended by the las
   );
   // She calls all the same: she is out of the group call and in the new one, whose window has the
   // focus; Can, in a call, sees the ring. She gives the call up and comes back to the group.
-  await callCan.press('Enter');
+  await callCan.click();
   await question.getByRole('button', { name: tq('leaveStart'), exact: true }).click();
   const directWindow = callWindow(ada.page, t, can.displayName);
   await expect(directWindow).toBeVisible({ timeout: MEDIA_WAIT });

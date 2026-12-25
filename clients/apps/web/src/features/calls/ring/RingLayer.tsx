@@ -358,10 +358,9 @@ function Rings({ calls, context, environment }: RingLayerProps) {
   const notes = ui.notes;
   const current = state.current;
   if (state.ringing.length === 0 && notes.length === 0 && current === null) return null;
-  // Nothing but notes (a ring answered elsewhere, a call that is over): clear of the header's buttons.
-  const onlyNotes = !ringing && (current === null || current.out !== undefined);
+  // Nothing rings: notes and the small call window stand clear of the header's buttons.
   return (
-    <IncomingCallStack {...(ringing ? {} : { label: t('callsRegion') })} belowHeader={onlyNotes}>
+    <IncomingCallStack {...(ringing ? {} : { label: t('callsRegion') })} belowHeader={!ringing}>
       {notes.map((note) => (
         <IncomingCallNote
           key={note.id}

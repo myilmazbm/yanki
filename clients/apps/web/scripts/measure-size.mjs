@@ -107,6 +107,21 @@ const LAZY_BUDGETS = [
     count: 1,
     budget: 4.5 * 1024,
   },
+  // The question asked before a button takes the person out of a running call, and the notice of a
+  // meeting that started where nobody is rung (m5-fix-calls-surfaces): two lazy parts loaded by the
+  // idle chunk when first needed. 1.18 and 1.50 kB measured; 1.5 and 2 kB (the lead's).
+  {
+    label: 'calls: leave question',
+    chunks: /^assets\/LeaveQuestion-[\w-]+\.js$/,
+    count: 1,
+    budget: 1.5 * 1024,
+  },
+  {
+    label: 'calls: meeting start notice',
+    chunks: /^assets\/MeetingStarts-[\w-]+\.js$/,
+    count: 1,
+    budget: 2 * 1024,
+  },
 ];
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const indexPath = join(dist, 'index.html');
