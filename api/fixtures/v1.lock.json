@@ -4,7 +4,7 @@
   "flows": {
     "api/fixtures/chat/audit_digest_shape.json": "93f44ad9bec255affb27dca37a0e8a6c9876f7d20cd56b96959849c4213926bf",
     "api/fixtures/chat/channel_archive.json": "0ea843e27386e0bc1ce19e1bca10ce768c0b923b5ceb32d4137a784dd6a29207",
-    "api/fixtures/chat/channel_private_members.json": "75bcc7ea62611374cfa99ed551869809ea88b3cfb47520aece353cbb47a7ae58",
+    "api/fixtures/chat/channel_private_members.json": "005f22383ea83a50b53df58735e676f1d9658688ff72077fbdc9245cc69ef8c0",
     "api/fixtures/chat/conversation_settings.json": "4293db82ed26c4e73f8a5199fcfd6d0974b54d18bff6facd308fa05ce2fa3603",
     "api/fixtures/chat/delete_ack_state_client.json": "49ac1eb98fffdac0333b5b162f6c4dfda1eb2b449ac4b99ef6bdbdfb6301914f",
     "api/fixtures/chat/delete_moderator.json": "f5f0f055b32a846c09891d90bbeb9705dddc9498558398f166e6a0f60264b3c0",
