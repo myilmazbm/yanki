@@ -54,6 +54,8 @@ export interface ChatHarness {
   }[];
   /** Every `operationFailed` of every client process, in order. */
   readonly operationFailures: OperationFailure[];
+  /** How many `/sync` requests the server has answered with rows, over every client process. */
+  readonly syncsServed: number;
 }
 
 export interface ChatHarnessOptions {
@@ -86,6 +88,7 @@ function killable(
   server: FakeChatServer,
   inflight: { count: number },
   clientErrors: ChatHarness['clientErrors'],
+  onSyncServed: () => void,
 ): {
   timers: TimerHost;
   storage: Storage;
@@ -148,7 +151,10 @@ function killable(
           text: () => Promise.resolve(''),
         });
       }
-      return server.fetch(url, init).then((r) => (dead ? never() : r));
+      return server.fetch(url, init).then((r) => {
+        if (r.status === 200 && new URL(url).pathname === '/api/v1/sync') onSyncServed();
+        return dead ? never() : r;
+      });
     },
     webSocketFactory: (url) => server.webSocketFactory(url),
     kill: () => {
@@ -174,12 +180,15 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
   const userId = server.addUser('client');
   const clientErrors: ChatHarness['clientErrors'] = [];
   const operationFailures: OperationFailure[] = [];
+  let syncsServed = 0;
   let kill: () => void = () => undefined;
   let client: ChatClient;
 
   const make = (): ChatClient => {
     storage = openStorage();
-    const seams = killable(clock, storage, server, inflight, clientErrors);
+    const seams = killable(clock, storage, server, inflight, clientErrors, () => {
+      syncsServed += 1;
+    });
     kill = seams.kill;
     const made = createChatClient({
       endpoints: ['ws://n1.corp.example/ws', 'ws://n2.corp.example/ws'],
@@ -239,6 +248,9 @@ export function createChatHarness(options: ChatHarnessOptions = {}): ChatHarness
     clock,
     clientErrors,
     operationFailures,
+    get syncsServed() {
+      return syncsServed;
+    },
     get storage() {
       return storage;
     },

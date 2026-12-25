@@ -402,10 +402,25 @@ export async function runConvergence(
     const own = new Map<string, string[]>(); // `${actor}|${conversation}` → message ids
     const sent = new Map<string, string[]>(); // conversation → client clientMsgIds, send order
     /**
-     * Sends not on the server when the client was removed from their conversation: they may leave the
-     * queue with it (a `/sync` read meanwhile), or go out after it was added back in time.
+     * Sends that may leave the queue with their conversation: not on the server when the client was
+     * removed from it, and a `/sync` was answered before the client was added back. Without such an
+     * answer nothing told the client to drop them: they must go out.
      */
     const mayGo = new Set<string>();
+    /**
+     * Likewise the edits that wait for a send's id: they leave with its entry, which may still be in
+     * the queue although the server holds the message (its `Ack` was lost).
+     */
+    const editMayGo = new Set<string>();
+    /** Per conversation the client is removed from: both, and `syncsServed` at the removal. */
+    const atRemoval = new Map<string, { sends: string[]; queued: string[]; syncs: number }>();
+    const settleRemoval = (c: string): void => {
+      const before = atRemoval.get(c);
+      atRemoval.delete(c);
+      if (before === undefined || h.syncsServed === before.syncs) return;
+      for (const id of before.sends) mayGo.add(id);
+      for (const id of before.queued) editMayGo.add(id);
+    };
     const edits = new Map<string, string>(); // message id → the client's last edit body
     const sendEdits = new Map<string, string>(); // clientMsgId → the body after its edit
     const exempt: Exempt = new Map();
@@ -642,10 +657,15 @@ export async function runConvergence(
           const index = step.conversation % conversations.length;
           const owner = owners[index] ?? bob;
           if (removed.delete(c)) {
+            settleRemoval(c);
             h.server.addMembers(owner, c, [h.userId], step.includeHistory);
           } else {
             const stored = new Set(serverMessages(owner, c).map((m) => m.clientMsgId));
-            for (const id of sent.get(c) ?? []) if (!stored.has(id)) mayGo.add(id);
+            atRemoval.set(c, {
+              sends: (sent.get(c) ?? []).filter((id) => !stored.has(id)),
+              queued: (await h.storage.listOutbox()).map((entry) => entry.clientMsgId),
+              syncs: h.syncsServed,
+            });
             h.server.removeMember(owner, c, h.userId);
             removed.add(c);
           }
@@ -746,6 +766,7 @@ export async function runConvergence(
     for (const entry of failed) expect(entry.error).toBe('ERROR_CODE_NOT_FOUND');
     // Signing out would lose exactly the failed sends (they wait for the user).
     expect(h.client.hasPendingOperations()).toBe(failed.length > 0);
+    for (const c of removed) settleRemoval(c);
     const refused = new Set(failed.map((entry) => entry.clientMsgId));
     // Exactly once and in send order, per conversation, as the owner (always a member) sees it.
     for (const [c, ids] of sent) {
@@ -762,6 +783,7 @@ export async function runConvergence(
         if (
           body !== undefined &&
           m.deletedAt === undefined &&
+          !editMayGo.has(m.clientMsgId) &&
           !failedOps.has(`${m.id}|edit`) &&
           !failedOps.has(`${m.clientMsgId}|edit`)
         )
