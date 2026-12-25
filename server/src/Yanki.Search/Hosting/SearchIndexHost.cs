@@ -716,9 +716,18 @@ public sealed class SearchIndexHost : BackgroundService, ISearchIndexProvider
         {
             SearchNodeLog.NodeFailed(_logger, 0, ex);
         }
-        finally
+
+        // Also called from the loop's own catch: a failure here must not end the loop.
+        try
         {
             await serving.Handle.DisposeAsync();
+        }
+        catch (Exception ex)
+        {
+            SearchNodeLog.NodeFailed(_logger, 0, ex);
+        }
+        finally
+        {
             serving.Hold.Dispose();
         }
     }

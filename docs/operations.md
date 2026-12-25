@@ -2075,10 +2075,6 @@ bunu zaten bilinen olayıyla söyler (1104, 1107, 1610, 1617, 3804, 3850, 4306, 
 | 3806 | Warning | İstemci hata raporları ya da kayıp denetimi satırları beklenmeyen bir hatayla yazılamadı (yalnız hata sınıfı yazılır); sonraki deneme için tutulur |
 | 4004 | Warning | Dosya payının bir denetimi beklenmeyen bir hatayla bitti; payın bilinen durumu değişmez, sonraki denetim zamanında çalışır. Dakikada en çok bir satır, bastırılanların sayısıyla |
 
-Bilinen istisna: arama düğümünün indeks döngüsü. Döngü bir hatadan (3614) sonra indeksi kapatırken ikinci bir hata alırsa
-indeksleme süreç yeniden başlayana dek durur ve bu ikinci hata ancak durdurmada loglanır. 3614'ten sonra düğümün araması
-geri gelmiyorsa düğümü yeniden başlatın.
-
 3851 bir döngünün adıyla yine de görülürse bu beklenmeyen bir durumdur; düğüm logundaki önceki satırla birlikte bildirin.
 
 **Arıza tatbikatı.** Çalışan sağlıklı bir düğümü bilerek düşürmenin tek yolu `Yanki:Operations:FaultDrillAfterSeconds`'tır
