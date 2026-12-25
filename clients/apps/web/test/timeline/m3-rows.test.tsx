@@ -292,12 +292,13 @@ test('a half-written edit comes back with its conversation, on its own message; 
   view.unmount();
 
   // Another person's session on this page: other drafts, the same conversation.
+  // Any field, seen or not, here and below: a new list hides its rows at first.
   const other = new FakeChat();
   other.stored = chat.stored;
   other.patch({ messagesVersion: 1 });
   view = render(<Screen />, { wrapper: providers(other) });
   await screen.findByText('ilk');
-  expect(screen.queryByRole('textbox', { name })).toBeNull();
+  expect(screen.queryByRole('textbox', { hidden: true })).toBeNull();
   view.unmount();
 
   // Back: the field with its text, on its message; the focus is left where it was.
@@ -315,7 +316,7 @@ test('a half-written edit comes back with its conversation, on its own message; 
   view.unmount();
   view = render(<Screen />, { wrapper: providers(chat) });
   await screen.findByText('ikinci');
-  expect(screen.queryByRole('textbox', { name })).toBeNull();
+  expect(screen.queryByRole('textbox', { hidden: true })).toBeNull();
 
   // The person was removed from the conversation: the edit is not kept for a return.
   await user.type(await edit('ikinci'), ' yarım');
@@ -331,7 +332,7 @@ test('a half-written edit comes back with its conversation, on its own message; 
   });
   render(<Screen />, { wrapper: providers(chat) });
   await screen.findByText('ikinci');
-  expect(screen.queryByRole('textbox', { name })).toBeNull();
+  expect(screen.queryByRole('textbox', { hidden: true })).toBeNull();
 });
 
 test('the delete question and "who reacted" outlive their row; a message already gone is not deleted', async () => {
