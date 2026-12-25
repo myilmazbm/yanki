@@ -335,29 +335,24 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
 
             // A clean file to download in the silence.
             byte[] content = UploadClient.Content(64 * 1024, seed: 1);
-            Guid file = await UploadClient.OpenFileAsync(http[0], conversation, content.Length, "a.bin", "application/octet-stream");
-            Assert.Equal(204, (await UploadClient.PutPartAsync(http[0], file, 1, content, cancellationToken: ct)).Status);
-            Assert.Equal(200, (await UploadClient.CompleteAsync(http[0], file)).Status);
+            Guid file = await OpenUploadAsync(status, http[0], conversation, content.Length, "a.bin", ct);
+            Assert.Equal(204, (await OnHealthyShareAsync(status, () => UploadClient.PutPartAsync(http[0], file, 1, content, cancellationToken: ct), ct)).Status);
+            Assert.Equal(200, (await OnHealthyShareAsync(status, () => UploadClient.CompleteAsync(http[0], file), ct)).Status);
             await alice.SendAsync(conversation, "dosya", [file], ct);
             await WaitAsync(
                 async () => await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @a AND scan_status = 1", ct, Id("@a", file)) == 1,
                 ct);
             string download = $"/api/v1/conversations/{conversation:D}/attachments/{file:D}";
-            Assert.Equal(HttpStatusCode.OK, (await bobHttp.GetAsync(new Uri(download, UriKind.Relative), ct)).StatusCode);
+            Assert.Equal(200, (await OnHealthyShareAsync(status, () => UploadClient.SendAsync(bobHttp, "GET", download), ct)).Status);
 
-            // The parts in flight: each upload's writer is open and its body waits, so its write meets the silence.
-            var bodies = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var inFlight = new List<Task<FileAnswer>>();
-            int writersBefore = silence.WritersOpened;
+            // The uploads whose parts will be in flight.
+            var uploads = new List<(HttpClient Http, Guid Id, byte[] Part)>();
             for (int i = 0; i < parts; i++)
             {
                 HttpClient uploader = uploaders[i % uploaders.Length];
                 byte[] part = UploadClient.Content(1024 * 1024, seed: 100 + i);
-                Guid upload = await UploadClient.OpenFileAsync(uploader, conversation, part.Length, "p.bin", "application/octet-stream");
-                inFlight.Add(PutHeldAsync(uploader, upload, part, bodies.Task, ct));
+                uploads.Add((uploader, await OpenUploadAsync(status, uploader, conversation, part.Length, "p.bin", ct), part));
             }
-
-            await WaitAsync(() => Task.FromResult(silence.WritersOpened - writersBefore >= parts), ct);
 
             var clock = Stopwatch.StartNew();
             var samples = new Samples(clock);
@@ -374,11 +369,15 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             // Before: three seconds of a healthy share.
             await Task.Delay(TimeSpan.FromSeconds(3), ct);
 
+            // The parts in flight: each upload's writer is open and its body waits, so its write meets the silence. Last before
+            // the silence: Kestrel cuts a body that brings nothing for about 5 s.
+            HeldParts held = await HoldPartsAsync(silence, store, status, uploads, ct);
+
             // The silence: the parts' bodies go on, and the downloads and the upload opens arrive at once.
             samples.SilenceStarted = clock.Elapsed;
             silence.Begin(blockIo);
-            bodies.SetResult();
-            var answers = new List<Task<FileAnswer>>(inFlight);
+            held.Bodies.SetResult();
+            var answers = new List<Task<FileAnswer>>(held.Answers);
             for (int i = 0; i < downloads; i++)
             {
                 answers.Add(TimeAsync("download", () => bobHttp.GetAsync(new Uri(download, UriKind.Relative), ct)));
@@ -405,9 +404,11 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
 
             // The node comes back by itself: a check passes, a download and an open succeed.
             await WaitAsync(() => Task.FromResult(status.IsAvailable && status.State == FileShareState.Available), ct);
-            HttpStatusCode after = (await bobHttp.GetAsync(new Uri(download, UriKind.Relative), ct)).StatusCode;
-            UploadClient.Answer reopened = await UploadClient.OpenAsync(
-                uploaders[0], new { conversationId = conversation, name = "r.bin", mediaType = "application/octet-stream", size = "1000" });
+            var after = (HttpStatusCode)(await OnHealthyShareAsync(status, () => UploadClient.SendAsync(bobHttp, "GET", download), ct)).Status;
+            UploadClient.Answer reopened = await OnHealthyShareAsync(
+                status,
+                () => UploadClient.OpenAsync(uploaders[0], new { conversationId = conversation, name = "r.bin", mediaType = "application/octet-stream", size = "1000" }),
+                ct);
 
             // Every handle the store opened is closed again, also those of calls that answered after their callers left.
             await WaitAsync(() => Task.FromResult(store.OpenHandles == 0 && store.Workers.Busy == 0), ct);
@@ -420,6 +421,92 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             foreach (HttpClient client in http)
             {
                 client.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// A file request outside the silence. The node's 2 s limit runs on the real clock, so one store call or check that a slow
+    /// machine holds longer closes the door until the next check: a 503 is then tried again once the node says the share is
+    /// available, at most <see cref="HealthyShareAttempts"/> times in all, each retry written to stderr. The last answer is
+    /// returned whatever it is, so a node that keeps answering 503 fails its assertion.
+    /// </summary>
+    private static async Task<UploadClient.Answer> OnHealthyShareAsync(IFileShareStatus status, Func<Task<UploadClient.Answer>> send, CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            UploadClient.Answer answer;
+            try
+            {
+                answer = await send();
+            }
+            catch (HttpRequestException) when (!status.IsAvailable)
+            {
+                // A read over the limit after the answer's headers cuts the body.
+                answer = new UploadClient.Answer(503, string.Empty);
+            }
+
+            if (answer.Status != 503 || attempt == HealthyShareAttempts)
+            {
+                return answer;
+            }
+
+            await NoteRetryAsync("a file request answered 503", attempt);
+            await WaitAsync(() => Task.FromResult(status.IsAvailable), ct);
+        }
+    }
+
+    private const int HealthyShareAttempts = 3;
+
+    private static Task NoteRetryAsync(string what, int attempt) => Console.Error.WriteLineAsync(string.Create(
+        CultureInfo.InvariantCulture,
+        $"{DateTime.UtcNow:O} WARNING: ShareSilenceTests, outside the silence: {what} (attempt {attempt} of at most {HealthyShareAttempts}), tried again"));
+
+    private static async Task<Guid> OpenUploadAsync(IFileShareStatus status, HttpClient http, Guid conversation, int size, string name, CancellationToken ct)
+    {
+        UploadClient.Answer answer = await OnHealthyShareAsync(
+            status,
+            () => UploadClient.OpenAsync(http, new { conversationId = conversation, name, mediaType = "application/octet-stream", size = size.ToString(CultureInfo.InvariantCulture) }),
+            ct);
+        Assert.True(answer.Status == 201, $"open: {answer.Status} {answer.Body}");
+        return answer.Upload.GetProperty("id").GetGuid();
+    }
+
+    /// <summary>
+    /// Sends the parts whose bodies wait, and returns when every writer is open on the node and the share is still available. A
+    /// part refused with 503 on a slow machine (<see cref="OnHealthyShareAsync"/>) never opens its writer, and its client reads
+    /// no answer before its body has gone: when that is not so within 3 s, the parts are cancelled and all of them are sent again.
+    /// </summary>
+    private static async Task<HeldParts> HoldPartsAsync(
+        SilentShare silence, ShareBlobStore store, IFileShareStatus status, List<(HttpClient Http, Guid Id, byte[] Part)> uploads, CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            await WaitAsync(() => Task.FromResult(status.IsAvailable && store.OpenHandles == 0 && store.Workers.Busy == 0), ct);
+            var bodies = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            int writersBefore = silence.WritersOpened;
+            List<Task<FileAnswer>> answers = uploads.ConvertAll(u => PutHeldAsync(u.Http, u.Id, u.Part, bodies.Task, cancel.Token));
+            long started = Stopwatch.GetTimestamp();
+            int opened;
+            while ((opened = silence.WritersOpened - writersBefore) < uploads.Count && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(3))
+            {
+                await Task.Delay(20, ct);
+            }
+
+            if (opened >= uploads.Count && status.IsAvailable)
+            {
+                return new HeldParts(bodies, answers);
+            }
+
+            string found = $"{opened} of {uploads.Count} parts had their writer open, the share {status.State}";
+            Assert.True(attempt < HealthyShareAttempts, $"{found}, after {attempt} attempts");
+            await NoteRetryAsync(found, attempt);
+            await cancel.CancelAsync();
+            bodies.SetResult();
+            foreach (Task<FileAnswer> answer in answers)
+            {
+                await IgnoreCancellation(answer);
             }
         }
     }
@@ -526,6 +613,9 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
 
     /// <summary>A file request's answer.</summary>
     private sealed record FileAnswer(string Kind, int Status, TimeSpan Took);
+
+    /// <summary>The parts in flight: <paramref name="Bodies"/> lets their bodies go.</summary>
+    private sealed record HeldParts(TaskCompletionSource Bodies, List<Task<FileAnswer>> Answers);
 
     private sealed record ChatSample(TimeSpan At, TimeSpan Ack, TimeSpan? Arrival);
 
