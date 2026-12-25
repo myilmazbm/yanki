@@ -225,7 +225,11 @@ export interface CallMediaSession {
    * every video is wanted.
    */
   showVideo(keys: readonly string[] | null): void;
-  /** Another device of a kind (a speaker takes effect on the call's sound). */
+  /**
+   * Another device of a kind (a speaker takes effect on the call's sound). It never turns a
+   * microphone or camera on: one that is off in the call opens the chosen device when the person
+   * turns it on. On the check a kind not opened yet opens its preview (only the person sees it).
+   */
   chooseDevice(kind: DeviceKind, deviceId: string): Promise<void>;
   /** After `audioBlocked`, from the person's press. */
   startAudio(): Promise<void>;
@@ -757,7 +761,14 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
   /** Opens `kind` on the chosen device and makes it this device's. */
   async function openAndAdopt(kind: 'microphone' | 'camera'): Promise<void> {
     if (!publishAllowed()) return;
-    const track = await open(kind, chosen[kind]);
+    let id: string | undefined;
+    let track: LibLocalTrack | null = null;
+    // A device chosen while another was opening: that one goes unused, the chosen one is opened.
+    do {
+      track?.stop();
+      id = chosen[kind];
+      track = await open(kind, id);
+    } while (id !== chosen[kind]);
     if (track !== null) adopt(track, kind);
   }
 
@@ -843,8 +854,12 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
       return;
     }
     setBusy(kind, true);
+    const id = chosen[kind];
     try {
       await track.unmute();
+      // Another device chosen while this one was opening.
+      const now = chosen[kind];
+      if (now !== undefined && now !== id) await track.restartTrack({ deviceId: now });
       if (!track.isMuted) setProblem(kind, undefined);
     } catch (error) {
       await failed(kind, error);
@@ -863,8 +878,14 @@ export function createCallMediaSession(options: CallMediaOptions): CallMediaSess
     }
     chosen[kind] = deviceId;
     const track = kind === 'microphone' ? microphone : camera;
+    // Off: the choice waits for the person to turn it on. One that is opening takes it by itself.
     if (track === null) {
-      await openAndAdopt(kind);
+      if (!joined && !busy[kind === 'microphone' ? 'micBusy' : 'cameraBusy'])
+        await openAndAdopt(kind);
+      return;
+    }
+    if (track.isMuted) {
+      await track.setDeviceId(deviceId);
       return;
     }
     setBusy(kind, true);

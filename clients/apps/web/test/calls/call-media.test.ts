@@ -442,6 +442,88 @@ describe('devices', () => {
     expect(library.tracks).toHaveLength(2);
   });
 
+  test.each([
+    ['microphone', 'setMicrophone'],
+    ['camera', 'setCamera'],
+  ] as const)(
+    'in a call, choosing a %s that is off only remembers it; turned on, it opens the chosen one',
+    async (kind, set) => {
+      // Never opened (an answered call's camera; a reloaded page whose microphone was off).
+      await media.prepare({ cameraOn: false, microphoneOn: false });
+      media.join();
+      media.port.connect({ url: URL_A, token: TOKEN });
+      library.room.joined();
+      await vi.advanceTimersByTimeAsync(0);
+      await media.chooseDevice(kind, 'usb');
+      await vi.advanceTimersByTimeAsync(PUBLISH_CHECK_MS);
+      expect(library.tracks).toEqual([]);
+      expect(library.room.localParticipant.published).toEqual([]);
+      await media[set](true);
+      const [track] = library.tracks;
+      expect(track?.deviceId).toBe('usb');
+      expect(library.room.localParticipant.published).toEqual([[track, kind]]);
+      // Used, then switched off: the choice captures nothing until it is on again.
+      await media[set](false);
+      await media.chooseDevice(kind, 'other');
+      expect(track).toMatchObject({ isMuted: true, restarts: [] });
+      await media[set](true);
+      expect(track).toMatchObject({ isMuted: false, deviceId: 'other', restarts: ['other'] });
+      expect(library.tracks).toHaveLength(1);
+    },
+  );
+
+  test('a device chosen while the kind is being turned on is the one that opens, and the only one published', async () => {
+    await media.prepare({ cameraOn: false });
+    media.join();
+    media.port.connect({ url: URL_A, token: TOKEN });
+    library.room.joined();
+    await vi.advanceTimersByTimeAsync(0);
+    const finish: (() => void)[] = [];
+    const open = library.createCamera.bind(library);
+    library.createCamera = (id) =>
+      new Promise((resolve) => {
+        finish.push(() => void open(id).then(resolve));
+      });
+    const on = media.setCamera(true);
+    await media.chooseDevice('camera', 'usb');
+    finish[0]?.();
+    await vi.advanceTimersByTimeAsync(0);
+    finish[1]?.();
+    await on;
+    const [, first, second] = library.tracks;
+    expect(first?.stopped).toBe(true);
+    expect(second).toMatchObject({ deviceId: 'usb', stopped: false });
+    const cameras = library.room.localParticipant.published.filter(([, s]) => s === 'camera');
+    expect(cameras).toEqual([[second, 'camera']]);
+
+    // The same while a camera switched off is turned on again.
+    await media.setCamera(false);
+    const track = second;
+    if (track === undefined) throw new Error('no camera');
+    const unmute = track.unmute.bind(track);
+    let go: (() => void) | undefined;
+    track.unmute = async () => {
+      await new Promise<void>((resolve) => (go = resolve));
+      return await unmute();
+    };
+    const again = media.setCamera(true);
+    await media.chooseDevice('camera', 'third');
+    go?.();
+    await again;
+    expect(track).toMatchObject({ isMuted: false, deviceId: 'third' });
+  });
+
+  test('on the check, choosing a camera opens its preview, published only by Join', async () => {
+    await media.prepare({ cameraOn: false, microphoneOn: false });
+    media.port.connect({ url: URL_A, token: TOKEN });
+    library.room.joined();
+    await vi.advanceTimersByTimeAsync(0);
+    await media.chooseDevice('camera', 'usb');
+    expect(library.tracks.map((t) => t.deviceId)).toEqual(['usb']);
+    expect(media.getSnapshot().self.cameraOn).toBe(true);
+    expect(library.room.localParticipant.published).toEqual([]);
+  });
+
   test('dispose releases every track, also one still opening', async () => {
     let finish: (() => void) | undefined;
     const slow = library.createMicrophone.bind(library);

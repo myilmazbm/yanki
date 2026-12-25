@@ -1,12 +1,14 @@
 // Flow D4 (flows.md, m5-e2e-calls): inside a call. What one side turns off and on is seen and heard
 // on the other (the page's own WebRTC statistics, not elements: sound energy received, frames
-// decoded); the device menu lists the fake devices and a microphone chosen there is heard; the
-// length is the server's (Can's device clock is seven minutes behind, his window counts the same
-// length as Ada's and as the server's answer time says); Can reloads the page and comes back into
-// the call, and Ada's picture returns on his side, his microphone as it was when the page went
-// (once on, once muted: never more open; P52 a). The audio's codec is read from the statistics
+// decoded); the device menu lists the fake devices and a microphone chosen there is heard, and one
+// chosen while the microphone is off stays unheard until it is turned on; the length is the
+// server's (Can's device clock is seven minutes behind, his window counts the same length as Ada's
+// and as the server's answer time says); Can reloads the page and comes back into the call, and
+// Ada's picture returns on his side, his microphone as it was when the page went (once on, once
+// muted: never more open; P52 a). The audio's codec is read from the statistics
 // (T17: RED, docs/m5-measurements.md). Can closes his tab: Ada is told in words at once that his
 // connection dropped, and the call ends after P48's 45 s (P52 b).
+import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import type { Person } from './fixtures.ts';
 import { openConversation, send, startDirectChat, textsOf } from './chat.ts';
@@ -47,6 +49,17 @@ const CLOSED_TAB_ENDS_MS = 150_000;
 
 /** Ada is told that Can's connection dropped within this of his tab closing (the rule: a second or two). */
 const DROPPED_NOTE_MS = 5_000;
+
+/** The label of the microphone the page's connection sends (`watchPeers` first). */
+function sentMicrophone(page: Page): Promise<string | undefined> {
+  return page.evaluate(() => {
+    const kept = window as unknown as { __yankiE2ePeers?: RTCPeerConnection[] };
+    return (kept.__yankiE2ePeers ?? [])
+      .flatMap((peer) => peer.getSenders())
+      .map((sender) => sender.track)
+      .find((track) => track?.kind === 'audio')?.label;
+  });
+}
 
 test('inside a call: toggles seen and heard, devices, the length, a reload, the codec', async ({
   person,
@@ -134,6 +147,21 @@ test('inside a call: toggles seen and heard, devices, the length, a reload, the 
   ).toBeVisible();
   await ada.page.keyboard.press('Escape');
   await keepsRising(can.page, 'audioEnergy', HEARD, "Can hears Ada's other microphone");
+
+  // Chosen while hers is off: it stays off (Can hears nothing); turned on, the chosen one is sent.
+  expect(await sentMicrophone(ada.page)).toBe(chosen);
+  await microphone.click();
+  await expect(microphone).toHaveAttribute('aria-pressed', 'false');
+  await adaWindow.getByRole('button', { name: t.callKit('more'), exact: true }).click();
+  const back = names.find((name) => name !== chosen) ?? '';
+  await ada.page.getByRole('menu').getByRole('menuitemradio', { name: back }).click();
+  await standsStill(can.page, 'audioEnergy', SILENT, 'Can hears nothing of a microphone chosen');
+  await expect(microphone).toHaveAttribute('aria-pressed', 'false');
+  expect(await sentMicrophone(ada.page), 'nothing is opened by the choice').toBe(chosen);
+  await microphone.click();
+  await expect(microphone).toHaveAttribute('aria-pressed', 'true', { timeout: MEDIA_WAIT });
+  await expect.poll(() => sentMicrophone(ada.page), { timeout: MEDIA_WAIT }).toBe(back);
+  await keepsRising(can.page, 'audioEnergy', HEARD, 'Can hears the one she chose while off');
 
   // The length is the server's: both windows, Can's clock seven minutes behind, and the server's
   // answer time agree within a second.

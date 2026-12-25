@@ -19,6 +19,11 @@ export interface LibLocalTrack extends LibTrack {
   unmute(): Promise<unknown>;
   /** Opens another device in place of this one; a publication keeps sending the new one. */
   restartTrack(options: { readonly deviceId: string }): Promise<void>;
+  /**
+   * The same for a track that may be muted: a muted one captures nothing now and opens the device
+   * when it is turned on.
+   */
+  setDeviceId(deviceId: string): Promise<boolean>;
   /** The device the track captures (`false`: as the browser names it, without a lookup). */
   getDeviceId(normalize: false): Promise<string | undefined>;
   stop(): void;
