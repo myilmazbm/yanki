@@ -511,3 +511,14 @@ jobs:
         env:
           CI: 'true'
         run: ./scripts/Invoke-ScriptAnalyzer.ps1
+
+      # How the installer grants the service account read on a certificate's private key: its functions against
+      # stand-ins, then the installer itself (-AclOnly) with throw-away certificates (a CNG key, a legacy CSP key),
+      # in both PowerShell editions. A gMSA needs a domain: the laboratory only.
+      - name: Test the installer's private key grant (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./scripts/Test-InstallKeyGrant.ps1 -RealKeys -AcknowledgeThrowAwayRunner
+
+      - name: Test the installer's private key grant (PowerShell 7)
+        shell: pwsh
+        run: ./scripts/Test-InstallKeyGrant.ps1 -RealKeys -AcknowledgeThrowAwayRunner
