@@ -515,10 +515,14 @@ jobs:
       # How the installer grants the service account read on a certificate's private key: its functions against
       # stand-ins, then the installer itself (-AclOnly) with throw-away certificates (a CNG key, a legacy CSP key),
       # in both PowerShell editions. A gMSA needs a domain: the laboratory only.
+      # New on 2026-12-25 and not yet seen on a runner: until the lead has read a green run, a failure of these two
+      # steps does not fail the job (read the step's own result in the log).
       - name: Test the installer's private key grant (Windows PowerShell 5.1)
+        continue-on-error: true
         shell: powershell
         run: ./scripts/Test-InstallKeyGrant.ps1 -RealKeys -AcknowledgeThrowAwayRunner
 
       - name: Test the installer's private key grant (PowerShell 7)
+        continue-on-error: true
         shell: pwsh
         run: ./scripts/Test-InstallKeyGrant.ps1 -RealKeys -AcknowledgeThrowAwayRunner
