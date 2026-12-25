@@ -77,7 +77,8 @@ Bu yüzden akışların bütün tarayıcıları (kişiler, konuklar, yabancılar
 senaryolarındaki Edge, CI koşucularında olduğu gibi grafik işlemcisi olmadan çizer (`flows/fixtures.ts`, `drawing`). Bu
 anahtarı **taşımayanlar** ölçüm sürücüleridir: masaüstü düzeneğinin `measure-calls`'ı, uzun koşular (`rig/long.config.ts`,
 `drawing: 'hardware'`) ve `clients/tools/web-perf`; onlar kaydedildikleri grafik yolunu korur, medya ölçümü de yalnız koşarken
-oturum kilitlenmediyse geçerlidir.
+oturum kilitlenmediyse geçerlidir. Masaüstü kabuğunun kendi WebView2'si de anahtarsız koşar: oturum kilitliyken
+kabuğun kamerası Edge'e ulaşmaz ve `call-real` düşer.
 
 İki sayfanın aygıtlarını aynı anda açan deneme `flows/device-pairs.long.ts`'dir: elle koşar, hiçbir standart koşuda ve
 CI'da yoktur; saatler sürdüğü için `YANKIE2E_PAIRS` ya da `YANKIE2E_CALLS` verilmedikçe uzun koşularda da atlanır.
