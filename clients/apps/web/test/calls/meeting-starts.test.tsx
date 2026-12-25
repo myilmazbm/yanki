@@ -1,14 +1,14 @@
 // A meeting that starts in a conversation rings nobody: its members get one ordinary notification
 // by the conversation's level (features/calls/ring/starts, docs/protocol.md "Toplantılar", T11),
 // raised through the calls' notification path. Nothing is raised here: `show` is the test's.
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import type { ConversationView } from '@yanki/core';
 import type { CallView } from '@yanki/core/calls';
 import { createFakeCallsClient } from '@yanki/core/testing/calls';
 import type { FakeCallsClient } from '@yanki/core/testing/calls';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { brand } from '@yanki/tokens';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Notice } from '../../src/features/calls/ring/notices.ts';
 import type { RingEnvironment } from '../../src/features/calls/ring/RingLayer.tsx';
 import { CallsRoot } from '../../src/features/calls/root.tsx';
@@ -76,8 +76,21 @@ function starts(call: Partial<CallView> & { id: string } = { id: CALL }): void {
   });
 }
 
-/** Everything a start waits for (the part's code, the name, the choice) has come. */
-const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+/**
+ * Everything a start waits for has come: the part's code (the import itself is awaited), then the
+ * name and the choice, which are at hand here. A notice that comes, and one that must not, is looked
+ * for after the same wait; no length of time is in it.
+ */
+async function settle(): Promise<void> {
+  await act(() => vi.dynamicImportSettled());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+}
+
+// The lazy parts the layer loads: their first transform on a busy machine takes seconds.
+beforeAll(async () => {
+  await import('../../src/features/calls/ring/starts/MeetingStarts.tsx');
+  await import('../../src/features/calls/meeting/link/link.tsx');
+}, 30_000);
 
 beforeEach(() => {
   setLocalePreference('en');
@@ -126,9 +139,8 @@ describe('a meeting that starts in a channel', () => {
   test('is told once, with a sound; a click opens the conversation; it goes with the meeting', async () => {
     draw();
     starts();
-    await waitFor(() => {
-      expect(shown).toHaveLength(1);
-    });
+    await settle();
+    expect(shown).toHaveLength(1);
     expect(shown[0]).toMatchObject({
       title: 'general',
       body: 'Ayşe Yılmaz started a meeting',
@@ -154,9 +166,8 @@ describe('a meeting that starts in a channel', () => {
   test('once across a layer drawn again (calls went away and came back)', async () => {
     const { unmount } = draw();
     starts();
-    await waitFor(() => {
-      expect(shown).toHaveLength(1);
-    });
+    await settle();
+    expect(shown).toHaveLength(1);
     unmount();
     draw();
     await settle();
@@ -172,9 +183,8 @@ describe('a meeting that starts in a channel', () => {
     act(() => {
       chat.patch({ type: 'channel', title: 'other' }, OTHER_CONVERSATION);
     });
-    await waitFor(() => {
-      expect(shown.map((notice) => notice.tag)).toEqual([SECOND]);
-    });
+    await settle();
+    expect(shown.map((notice) => notice.tag)).toEqual([SECOND]);
   });
 
   const quiet: [string, Partial<ConversationView>, Partial<CallView>][] = [
@@ -208,9 +218,8 @@ describe('a meeting that starts in a channel', () => {
     expect(shown).toEqual([]);
     // Open, but behind another window: told; coming back to it puts the notification away.
     starts({ id: SECOND });
-    await waitFor(() => {
-      expect(shown.map((notice) => notice.tag)).toEqual([SECOND]);
-    });
+    await settle();
+    expect(shown.map((notice) => notice.tag)).toEqual([SECOND]);
     seen = true;
     act(() => {
       for (const listener of seenListeners) listener();
@@ -221,9 +230,8 @@ describe('a meeting that starts in a channel', () => {
   test('it goes when the person opens that conversation in the focused page, not another', async () => {
     draw();
     starts();
-    await waitFor(() => {
-      expect(shown).toHaveLength(1);
-    });
+    await settle();
+    expect(shown).toHaveLength(1);
     // Back at the page, on another conversation: still unread.
     seen = true;
     opens(OTHER_CONVERSATION);
@@ -247,9 +255,8 @@ describe('a meeting that starts in a channel', () => {
     act(() => {
       chat.patch({ muted: false });
     });
-    await waitFor(() => {
-      expect(shown.map((notice) => notice.tag)).toEqual([SECOND]);
-    });
+    await settle();
+    expect(shown.map((notice) => notice.tag)).toEqual([SECOND]);
   });
 
   test.each([
@@ -259,9 +266,8 @@ describe('a meeting that starts in a channel', () => {
     content = choice;
     draw();
     starts();
-    await waitFor(() => {
-      expect(shown).toHaveLength(1);
-    });
+    await settle();
+    expect(shown).toHaveLength(1);
     expect(shown[0]).toMatchObject({ title, body });
     expect(JSON.stringify(shown[0])).not.toContain('Ayşe');
   });
