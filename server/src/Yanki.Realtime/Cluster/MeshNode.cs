@@ -56,6 +56,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
     private readonly TaskCompletionSource _subscribed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly long _ownStartMs;
+    private readonly LogRateGate _maintenanceGate;
     private MeshPeer[] _peerArray = [];
     private IClusterReceiver? _handler;
     private volatile bool _started;
@@ -80,6 +81,7 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         _node = node;
         _featureLevel = (services.GetService(typeof(NodeFeatureLevel)) as NodeFeatureLevel)?.Level ?? 0;
         _time = timeProvider;
+        _maintenanceGate = new LogRateGate(TimeSpan.FromMinutes(1), timeProvider);
         _policy = policy;
         Metrics = metrics;
         _logger = logger;
@@ -411,8 +413,10 @@ internal sealed class MeshNode : IClusterBus, IDisposable
 
     /// <summary>
     /// The periodic work: heartbeats into every link queue, link timeouts, and the catch-up tick for peers alive in
-    /// <c>cluster_nodes</c> but unreachable.
+    /// <c>cluster_nodes</c> but unreachable. One peer's failure is logged and the others get their turn.
     /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "One peer's failure must not cost the other links their heartbeats and time limits; it is logged.")]
     public void Maintain()
     {
         if (!_started || _stopping || _killed)
@@ -424,66 +428,91 @@ internal sealed class MeshNode : IClusterBus, IDisposable
         bool subscribed = _subscribed.Task.IsCompleted;
         foreach (MeshPeer peer in Volatile.Read(ref _peerArray))
         {
-            MeshLink? timedOut = null;
-            MeshLink? partitioned = null;
-            MeshLink? snapshotDue = null;
-            ClusterLinkEvent? tick = null;
-            lock (peer.Gate)
+            try
             {
-                MeshLink? link = peer.Link;
-                if (link is not null)
+                MaintainPeer(peer, now, subscribed);
+            }
+            catch (Exception ex)
+            {
+                MaintenanceFailed(peer.NodeId, ex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Logs a failed piece of the periodic work (<paramref name="peerNodeId"/>, or "(all)" for the whole tick), at most
+    /// once a minute for the node: the work runs several times a second.
+    /// </summary>
+    internal void MaintenanceFailed(string peerNodeId, Exception exception)
+    {
+        if (_maintenanceGate.TryEnter(out long suppressed))
+        {
+            MeshLog.MaintenanceFailed(_logger, peerNodeId, suppressed, exception);
+        }
+    }
+
+    private void MaintainPeer(MeshPeer peer, long now, bool subscribed)
+    {
+        MeshLink? timedOut = null;
+        MeshLink? partitioned = null;
+        MeshLink? snapshotDue = null;
+        ClusterLinkEvent? tick = null;
+        lock (peer.Gate)
+        {
+            MeshLink? link = peer.Link;
+            if (link is not null)
+            {
+                if (Faults?.IsPartitioned(peer.NodeId) == true)
                 {
-                    if (Faults?.IsPartitioned(peer.NodeId) == true)
-                    {
-                        partitioned = link;
-                    }
-                    else if (now - link.LastReceiveMs > _options.LinkTimeoutMs)
-                    {
-                        timedOut = link;
-                    }
-                    else if (now - link.LastHeartbeatSentMs >= _options.HeartbeatIntervalMs)
-                    {
-                        link.SendHeartbeat(now, peer.LastLinkSeq, ControlLimit);
-                    }
-
-                    if (link.SnapshotRetryAtMs is { } retryAt && now >= retryAt && partitioned is null && timedOut is null)
-                    {
-                        // Read outside the locks (QueuePresenceSnapshot), which sets the mark again if this read is not clear either.
-                        link.SnapshotRetryAtMs = null;
-                        snapshotDue = link;
-                    }
+                    partitioned = link;
                 }
-                else if (subscribed && peer.Alive && !peer.Departed)
+                else if (now - link.LastReceiveMs > _options.LinkTimeoutMs)
                 {
-                    // A peer never reached is first given the time of one dial attempt (a cluster that starts would
-                    // otherwise run a catch-up for every peer before the first links are up).
-                    long since = peer.LastRunUpperMs ?? peer.FirstSeenMs;
-                    long due = peer.LastRunUpperMs is null
-                        ? Math.Max(_options.UnreachableCatchUpIntervalMs, _options.ConnectTimeoutMs)
-                        : _options.UnreachableCatchUpIntervalMs;
-                    if (since > 0 && now - since >= due)
-                    {
-                        tick = new ClusterLinkEvent(peer.NodeId, peer.Incarnation ?? string.Empty, ClusterLinkEventKind.Unreachable,
-                            new CatchUpWindow(ToUtc(since - EffectiveMarginMs(peer))));
+                    timedOut = link;
+                }
+                else if (now - link.LastHeartbeatSentMs >= _options.HeartbeatIntervalMs)
+                {
+                    link.SendHeartbeat(now, peer.LastLinkSeq, ControlLimit);
+                }
 
-                        // Provisional: the run records its start as its upper bound (CatchUpRunStarted).
-                        peer.LastRunUpperMs = now;
-                        peer.RunAwaitingStart = tick;
-                    }
+                if (link.SnapshotRetryAtMs is { } retryAt && now >= retryAt && partitioned is null && timedOut is null)
+                {
+                    // Read outside the locks (QueuePresenceSnapshot), which sets the mark again if this read is not clear either.
+                    // Until then the mark stands, so a read that fails is tried again.
+                    link.SnapshotRetryAtMs = now + SnapshotRetryMs;
+                    snapshotDue = link;
                 }
             }
+            else if (subscribed && peer.Alive && !peer.Departed)
+            {
+                // A peer never reached is first given the time of one dial attempt (a cluster that starts would
+                // otherwise run a catch-up for every peer before the first links are up).
+                long since = peer.LastRunUpperMs ?? peer.FirstSeenMs;
+                long due = peer.LastRunUpperMs is null
+                    ? Math.Max(_options.UnreachableCatchUpIntervalMs, _options.ConnectTimeoutMs)
+                    : _options.UnreachableCatchUpIntervalMs;
+                if (since > 0 && now - since >= due)
+                {
+                    tick = new ClusterLinkEvent(peer.NodeId, peer.Incarnation ?? string.Empty, ClusterLinkEventKind.Unreachable,
+                        new CatchUpWindow(ToUtc(since - EffectiveMarginMs(peer))));
 
-            partitioned?.Terminate(MeshLinkEndReason.Transport);
-            timedOut?.Terminate(MeshLinkEndReason.Timeout);
-            if (snapshotDue is not null)
-            {
-                QueuePresenceSnapshot(peer, snapshotDue, retry: true);
+                    // Provisional: the run records its start as its upper bound (CatchUpRunStarted).
+                    peer.LastRunUpperMs = now;
+                    peer.RunAwaitingStart = tick;
+                }
             }
-            if (tick is not null)
-            {
-                MeshLog.Unreachable(_logger, peer.NodeId, tick.CatchUp!.Value.FromUtc);
-                RaiseLinkEvent(tick);
-            }
+        }
+
+        partitioned?.Terminate(MeshLinkEndReason.Transport);
+        timedOut?.Terminate(MeshLinkEndReason.Timeout);
+        if (snapshotDue is not null)
+        {
+            QueuePresenceSnapshot(peer, snapshotDue, retry: true);
+        }
+        if (tick is not null)
+        {
+            MeshLog.Unreachable(_logger, peer.NodeId, tick.CatchUp!.Value.FromUtc);
+            RaiseLinkEvent(tick);
         }
     }
 

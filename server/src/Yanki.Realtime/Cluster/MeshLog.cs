@@ -96,6 +96,6 @@ internal static partial class MeshLog
     public static partial void LoopFaulted(ILogger logger, string loop, Exception exception);
 
     [LoggerMessage(EventId = 1621, Level = LogLevel.Error,
-        Message = "A turn of the mesh maintenance (link heartbeats, link timeouts, periodic catch-up) failed; the next tick runs it again ({Suppressed} more since the last line).")]
-    public static partial void MaintenanceFailed(ILogger logger, long suppressed, Exception exception);
+        Message = "The mesh maintenance (link heartbeats, link timeouts, periodic catch-up) of peer {PeerNodeId} failed; the next tick runs it again ({Suppressed} more since the last line).")]
+    public static partial void MaintenanceFailed(ILogger logger, string peerNodeId, long suppressed, Exception exception);
 }

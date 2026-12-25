@@ -36,7 +36,6 @@ internal sealed class MeshHostedService(
     private Task _maintenance = Task.CompletedTask;
     private Lazy<Task>? _leave;
     private readonly List<CancellationTokenRegistration> _registrations = [];
-    private readonly LogRateGate _maintenanceGate = new(TimeSpan.FromMinutes(1), timeProvider);
     private volatile bool _running;
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -184,11 +183,8 @@ internal sealed class MeshHostedService(
                 }
                 catch (Exception ex)
                 {
-                    // Several ticks a second: at most one line a minute.
-                    if (_maintenanceGate.TryEnter(out long suppressed))
-                    {
-                        MeshLog.MaintenanceFailed(logger, suppressed, ex);
-                    }
+                    // The backstop: one peer's failure is handled inside.
+                    mesh.MaintenanceFailed("(all)", ex);
                 }
             }
         }

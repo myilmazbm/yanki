@@ -2071,7 +2071,7 @@ bunu zaten bilinen olayıyla söyler (1104, 1107, 1610, 1617, 3804, 3850, 4306, 
 |---|---|---|
 | 1018 | Error | Bir gerçek zamanlı bağlantının süpürülmesi (`Hello` ve kapanış süreleri) başarısız; ötekiler süpürülür, sonraki tur yine bakar. Dakikada en çok bir satır, bastırılanların sayısıyla |
 | 1583 | Warning | Süreç duraklamaları log için okunamadı (yalnız `Yanki:Realtime:InstrumentDumpPath` ayarlıyken) |
-| 1621 | Error | Mesh bakımının (bağlantı heartbeat'i, bağlantı zaman aşımı, düzenli yakalama) bir turu başarısız; sonraki tik yeniden dener. Dakikada en çok bir satır, bastırılanların sayısıyla. Yineleniyorsa düğümün mesh'i sağlıklı değildir: düğümü yeniden başlatın |
+| 1621 | Error | Mesh bakımının (bağlantı heartbeat'i, bağlantı zaman aşımı, düzenli yakalama) bir eş için başarısız (satır eşin düğüm kimliğini yazar; `(all)` turun tamamıdır); öteki eşlerin bakımı sürer, sonraki tik yeniden dener. Dakikada en çok bir satır, bastırılanların sayısıyla. Yineleniyorsa düğümün mesh'i sağlıklı değildir: düğümü yeniden başlatın |
 | 3806 | Warning | İstemci hata raporları ya da kayıp denetimi satırları beklenmeyen bir hatayla yazılamadı (yalnız hata sınıfı yazılır); sonraki deneme için tutulur |
 | 4004 | Warning | Dosya payının bir denetimi beklenmeyen bir hatayla bitti; payın bilinen durumu değişmez, sonraki denetim zamanında çalışır. Dakikada en çok bir satır, bastırılanların sayısıyla |
 
